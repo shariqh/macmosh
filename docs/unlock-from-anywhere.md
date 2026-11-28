@@ -1,14 +1,14 @@
-# Unlocking the workhorse from anywhere
+# Unlocking the remote Mac from anywhere
 
-This guide is for MacMosh users with Tailscale who want to unlock the workhorse after a restart while away from home. The short answer: with FileVault (Apple's disk encryption) on, the workhorse waits after a restart at a locked disk until someone types the Mac's password. Its Tailscale app doesn't run before login, so only its home address can be reached. An always-on device at home can pass your traffic to that address. Tailscale calls this a **subnet router**. With one, MacMosh's `Unlock disk…` and `Log in…` should work away as they do at home.
+This guide is for MacMosh users with Tailscale who want to unlock the remote Mac after a restart while away from home. The short answer: with FileVault (Apple's disk encryption) on, the remote Mac waits after a restart at a locked disk until someone types the Mac's password. Its Tailscale app doesn't run before login, so only its home address can be reached. An always-on device at home can pass your traffic to that address. Tailscale calls this a **subnet router**. With one, MacMosh's `Unlock disk…` and `Log in…` should work away as they do at home.
 
 **Nobody in this project has followed this guide yet.** Steps marked *(Tailscale's page)* come from Tailscale's documentation, read on 2026-11-26, not from a try. The other steps come from MacMosh's code.
 
-Two names come up throughout. The **workhorse** is the Mac that runs your work. The **daily Mac** is the one you sit at, with the MacMosh menu.
+Two names come up throughout. The **remote Mac** is the Mac that runs your work. The **daily Mac** is the one you sit at, with the MacMosh menu.
 
 ## Which one do I use?
 
-Tailscale's pages cover these three, among others (Windows and Android too). The device must be on the workhorse's home network.
+Tailscale's pages cover these three, among others (Windows and Android too). The device must be on the remote Mac's home network.
 
 | Device | What Tailscale's pages say | Pick it when |
 |---|---|---|
@@ -22,15 +22,15 @@ A **route** is a range of home addresses the always-on device offers to your Tai
 
 | Route | Example | Pick it when |
 |---|---|---|
-| The workhorse's address only | `192.168.1.20/32` (`/32` means this one address) | Almost always. |
+| The remote Mac's address only | `192.168.1.20/32` (`/32` means this one address) | Almost always. |
 | The whole home network | `192.168.1.0/24` (192.168.1.0 to 192.168.1.255) | You want other home devices too. Your router shows the range. |
 
 ## Before you start
 
 1. **On the daily Mac, run `macmosh list --json`.**
-   `macmosh` is the command inside the app: `/Applications/MacMosh.app/Contents/Helpers/macmosh`. The value after `"homeAddress"` is the workhorse's home address, such as `192.168.1.20`. If it is `null`, see `The home address is recorded` in the checklist (step 2).
+   `macmosh` is the command inside the app: `/Applications/MacMosh.app/Contents/Helpers/macmosh`. The value after `"homeAddress"` is the remote Mac's home address, such as `192.168.1.20`. If it is `null`, see `The home address is recorded` in the checklist (step 2).
 
-2. **Click the workhorse's `Run the checklist…` in the menu.**
+2. **Click the remote Mac's `Run the checklist…` in the menu.**
    The `macOS version and chip` line should end `Restart recovery over ssh is offered.` If it says you unlock it at the Mac, stop: the unlock over ssh needs Apple silicon and macOS 26 or later ([Apple](https://support.apple.com/guide/deployment/intro-to-filevault-dep82064ec40/web)).
 
 ## Set up the always-on device
@@ -38,7 +38,7 @@ A **route** is a range of home addresses the always-on device offers to your Tai
 1. **Install Tailscale on it and sign in to your tailnet** *(Tailscale's page)*.
    Your **tailnet** is your own Tailscale network. The device appears on the [Machines page](https://console.tailscale.com/admin/machines) of Tailscale's admin console, its web page for managing devices.
 
-2. **Advertise the workhorse's address** *(Tailscale's page)*.
+2. **Advertise the remote Mac's address** *(Tailscale's page)*.
    - Standalone Mac app: in its **Settings**, under CLI integration, select **Show me how**, then **Install Now**. Then, in Terminal: `sudo tailscale set --advertise-routes=192.168.1.20/32`.
    - App Store Mac app: `/Applications/Tailscale.app/Contents/MacOS/Tailscale set --advertise-routes=192.168.1.20/32`.
    - Linux: turn on IP forwarding as Tailscale's subnet router page shows (with `firewalld`, see its masquerading note), then run the `sudo tailscale set` command above.
@@ -69,19 +69,19 @@ A **route** is a range of home addresses the always-on device offers to your Tai
 1. **Leave the home network, with Tailscale on.**
    A phone's hotspot will do.
 
-2. **In the MacMosh menu, open the submenu of the workhorse's line**, `workhorse · Ready`, with its name in place of `workhorse`.
+2. **In the MacMosh menu, open the submenu of the remote Mac's line**, `Attic · Ready`, with your Mac's name in place of `Attic`.
    Under the summary it should say `Home address reachable from here: yes`.
 
 ## After a restart, from away
 
 1. **Open the MacMosh menu.**
-   It should say `workhorse · Locked after a restart`, with `Unlock disk…  (you type the Mac's password)`.
+   It should say `Attic · Locked after a restart`, with `Unlock disk…  (you type the Mac's password)`.
 
 2. **Click `Unlock disk…`.**
    A tab says `You are about to type the Mac's password into ssh. MacMosh can't see it.`
 
-3. **Type the workhorse's password when ssh asks for it.**
-   The tab then says `workhorse · Waiting for login` and `Next: press Log in…, or run: macmosh screen`, then the workhorse's id.
+3. **Type the remote Mac's password when ssh asks for it.**
+   The tab then says `Attic · Waiting for login` and `Next: press Log in…, or run: macmosh screen`, then the remote Mac's id.
 
 4. **Click `Log in…  (opens Screen Sharing)`.**
    Apple's Screen Sharing opens at the home address. Log in as you would at the Mac.
@@ -94,13 +94,13 @@ After `Restart…`, if its tab said `The Mac restarts with its disk already unlo
 ## What this does not give you
 
 - If the always-on device is off, asleep or logged out, or its key expired, you unlock at the Mac when away.
-- At home too, the daily Mac may send the workhorse's traffic through the always-on device: Tailscale says the more specific route wins, and that a route "may still be present" while its router is offline. Not tried.
-- If your router gives the workhorse a new address during the restart, the route points at the old one. [A fixed home address](fixed-home-address.md) prevents that.
+- At home too, the daily Mac may send the remote Mac's traffic through the always-on device: Tailscale says the more specific route wins, and that a route "may still be present" while its router is offline. Not tried.
+- If your router gives the remote Mac a new address during the restart, the route points at the old one. [A fixed home address](fixed-home-address.md) prevents that.
 - MacMosh sets none of this up.
 
 ## The safety side
 
-- With the single-address route, only the workhorse is exposed.
+- With the single-address route, only the remote Mac is exposed.
 - Approving a route doesn't allow traffic; your access rule decides who can use it.
 - `autogroup:member` includes "all invited users". If others share your tailnet, put your own login, such as `user@example.com`, in `src` instead.
 - Key expiry is a security feature. With it off, the device's keys "will no longer expire", so keep it somewhere you trust.
@@ -117,8 +117,8 @@ After `Restart…`, if its tab said `The Mac restarts with its disk already unlo
 | What you see | What to do |
 |---|---|
 | `Home address reachable from here: no`, away | On the Machines page, check the device is connected, its route approved and key expiry off. Then check your rule and **Use Tailscale subnets**. |
-| No `Home address reachable` line | It shows only while the workhorse is `Ready`. In the checklist, look at `The home address is recorded`. |
-| `Can't reach it` and `Tailscale says it is offline and you are away from home.` | The route isn't getting through, or the workhorse is off. If the Machines page shows the device connected, unlock at the Mac. |
+| No `Home address reachable` line | It shows only while the remote Mac is `Ready`. In the checklist, look at `The home address is recorded`. |
+| `Can't reach it` and `Tailscale says it is offline and you are away from home.` | The route isn't getting through, or the remote Mac is off. If the Machines page shows the device connected, unlock at the Mac. |
 | `Unlock disk…` fails at home while the always-on device is down | Untick **Use Tailscale subnets** on the daily Mac and try again. |
 | `its home address may have changed` | Unlock at the Mac, then advertise and approve the new address. |
 | `Log in…` fails after the unlock worked | If your rule lists ports, allow all (`"ip": ["*"]`). |
