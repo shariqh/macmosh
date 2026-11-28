@@ -240,15 +240,24 @@ import Testing
             if menu.entries.filter({ $0.id.hasPrefix("wh:") && !$0.isSeparator }).count == blocks.count {
                 #expect(board.symbol == menu.symbol, "case \(i)")
             }
-            for (block, w) in zip(blocks, board.workhorses) {
-                #expect(block.id == "wh:\(w.id)", "case \(i)")
+            // Look step 7 (issue 200): the menu puts the Mac that needs you first, so each board Mac is paired with
+            // the menu block of its first saved entry, wherever the menu's order put it.
+            let states = menu.entries.filter { $0.id.hasPrefix("wh:") && !$0.isSeparator }
+            let order = MenuModel.menuOrder(input.gathered, waitingForDeskServer: input.waitingForDeskServer)
+            for w in board.workhorses {
+                let saved = input.gathered.firstIndex { macID($0) == w.id }!
+                let block = states[order.firstIndex(of: saved)!]
+                #expect(block.id == "wh:\(w.id)" || block.id.hasPrefix("wh:\(w.id)#"), "case \(i)")
                 #expect(block.title == w.headline, "case \(i)")
                 // The text lines the two faces share: the hint, and the headline submenu's summary and home line.
-                #expect(block.children.first { $0.id == "\(block.id):hint" }?.title == w.hint, "case \(i)")
+                // A block that is not its id's first in the menu (case 10, since look step 7) has its lines' ids
+                // numbered too, so they are found by the id without its number.
+                let base = "wh:\(w.id)"
+                #expect(block.children.first { unnumbered($0.id) == "\(base):hint" }?.title == w.hint, "case \(i)")
                 // The menu draws the summary one fact per line (issue #124); the board keeps the joined line.
-                let facts = block.submenu.filter { $0.id.hasPrefix("\(block.id):summary:") }.map(\.title)
+                let facts = block.submenu.filter { unnumbered($0.id).hasPrefix("\(base):summary:") }.map(\.title)
                 #expect((facts.isEmpty ? nil : facts.joined(separator: " · ")) == w.summary, "case \(i)")
-                #expect(block.submenu.first { $0.id == "\(block.id):home" }?.title
+                #expect(block.submenu.first { unnumbered($0.id) == "\(base):home" }?.title
                         == w.homeReachable.map(WorkhorseBlock.homeLine), "case \(i)")
                 let menuSide = actionLines(block.children.filter { !$0.id.hasPrefix("desk:") } + block.submenu)
                 let boardSide = w.buttons.filter { !isWindowOnly($0.action) }
@@ -425,6 +434,9 @@ private func actionLines(_ entries: [MenuEntry]) -> [MenuEntry] {
 }
 
 /// The desk a row is for, from its id `desk:<workhorse id>:<desk>`, numbered or not.
+/// An entry's id without the `#n` that `MenuLines` adds to a repeat.
+private func unnumbered(_ id: String) -> String { String(id.split(separator: "#").first ?? "") }
+
 private func deskName(_ row: MenuEntry, workhorse id: String) -> String? {
     let prefix = "desk:\(id):"
     guard row.id.hasPrefix(prefix) else { return nil }

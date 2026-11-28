@@ -12,7 +12,46 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
     MenuModel.build([.checked(.sample(state, workhorse: workhorse, status: status, homeReachable: homeReachable))])
 }
 
+/// One Mac in a state, its id lower case and its name upper case, with a Ready report.
+private func mac(_ id: String, _ state: WorkhorseState) -> Gathered {
+    .checked(.sample(state, workhorse: .sample(id: id, name: id.uppercased()), status: .sampleReady))
+}
+
 @Suite struct MenuModelTests {
+    // MARK: Look step 7 (issue 200): the Mac that needs you comes first
+
+    @Test func theMacThatNeedsYouComesFirstInTheMenuBarsOrder() {
+        let gathered: [Gathered] = [mac("a", .ready(signIns: true)), mac("b", .locked), mac("c", .notSetUp(.hostScriptMissing)),
+            mac("d", .ready(signIns: false)), mac("e", .cantVerify), .stillChecking(.sample(id: "f", name: "F")),
+            mac("g", .notSetUp(.deskServerDown)), mac("h", .notSetUp(.notPaired)), mac("i", .cantReach(.nothingAnswers)),
+            mac("j", .waitingForLogin)]
+        #expect(MenuModel.menuOrder(gathered, waitingForDeskServer: ["g"]) == [4, 1, 9, 8, 2, 7, 3, 0, 5, 6])
+        let m = MenuModel.build(gathered, waitingForDeskServer: ["g"])
+        #expect(headlines(m) == ["E · Can't verify it", "B · Locked after a restart", "J · Waiting for login",
+            "I · Can't reach it", "C · Needs setting up", "H · Not paired", "D · Ready, sign-ins off", "A · Ready",
+            "F · Still checking…", "G · Waiting for the desk server"])
+        #expect(m.symbol == MenuModel.symbol(for: .cantVerify))
+    }
+
+    @Test func noMacThatNeedsYouKeepsTheSavedOrder() {
+        let g = [mac("a", .ready(signIns: true)), .stillChecking(.sample(id: "b", name: "B")), mac("c", .ready(signIns: true))]
+        #expect(MenuModel.menuOrder(g) == [0, 1, 2])
+    }
+
+    /// Review Focus 1: two Macs of equal rank keep their saved order, and a repeated id still numbers `#2` in tree order.
+    @Test func equalRanksKeepTheSavedOrderEvenWithARepeatedID() {
+        let g = [mac("a", .ready(signIns: true)), mac("s", .locked), mac("s", .locked)]
+        #expect(MenuModel.menuOrder(g) == [1, 2, 0])
+        #expect(MenuModel.build(g).entries.map(\.id).filter { $0.hasPrefix("wh:") } == ["wh:s", "wh:s#2", "wh:a"])
+    }
+
+    /// Review Focus 2: the wait for the desk server does not need you and keeps its place; a desk server really off does.
+    @Test func theWaitForTheDeskServerIsNotAMacThatNeedsYou() {
+        let g = [mac("a", .ready(signIns: true)), mac("b", .notSetUp(.deskServerDown)), mac("c", .notSetUp(.deskServerDown))]
+        #expect(headlines(MenuModel.build(g, waitingForDeskServer: ["b"]))
+                == ["C · Desk server is off", "A · Ready", "B · Waiting for the desk server"])
+    }
+
     /// Changed on purpose for issue #107: the headline's submenu first, then the desk's row and its
     /// submenu, then New desk…. Changed on purpose for issue #124: the summary is one fact per line.
     @Test func theReadyMenuMatchesTheDesign() {

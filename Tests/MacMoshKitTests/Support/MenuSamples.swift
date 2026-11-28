@@ -130,3 +130,8 @@ func macName(_ g: Gathered) -> String {
     case .stillChecking(let w): return w.name
     }
 }
+
+/// Each Mac's headline in menu order: each top-level entry whose id starts "wh:", its title.
+func headlines(_ menu: MenuLines) -> [String] {
+    menu.entries.filter { $0.id.hasPrefix("wh:") }.map(\.title)
+}

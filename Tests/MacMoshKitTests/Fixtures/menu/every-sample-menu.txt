@@ -13,6 +13,8 @@
 # lines come right after its row, one level in; the lines after them at the row's own level are back in
 # the top level.
 # The action is none, refresh, "tab <arguments>" or "run <arguments>" (and, in windows-menu.txt, "tabs" and "focus").
+# Changed on purpose for look step 7 (issue 200): the Macs that need you come first (case 10);
+# before-step-7-menu.txt keeps the copy from before, and a test compares.
 menu 0 symbol=checkmark.circle
 0	submenu	none	MacBook Pro · Ready
 1	sub-line	run screen mbp	Share screen
@@ -117,25 +119,33 @@ menu 9 symbol=plus.circle
 0	line	none	No workhorses yet
 0	line	tab pair	Add a Mac…
 menu 10 symbol=exclamationmark.triangle
-0	submenu	none	MacBook Pro · Ready
-1	sub-line	run screen mbp	Share screen
-1	sub-line	tab power mbp lid on	Turn on lid-closed mode…
-1	sub-line	tab restart mbp	Restart…
-1	sub-separator	none	
-1	sub-line	none	Sign-ins working
-1	sub-line	none	Awake on power
-1	sub-line	none	Lid-closed mode off
-1	sub-line	none	On power, 82%
-1	sub-line	none	Home address reachable from here: yes
-1	sub-separator	none	
-1	sub-line	tab prepare mbp --pause	Run the checklist…
-1	submenu	tab connect mbp website	website (2 windows: zsh, vim, open in 1 tab)
-2	sub-line	tab connect mbp website	Open website
-2	sub-line	run desk window mbp website	New window
-2	sub-separator	none	
-2	sub-line	tab desk rename mbp website	Rename website…
-2	sub-line	tab desk remove mbp website --ask	Remove website…
-1	line	tab desk new mbp	New desk…
+0	line	none	MacBook Pro · Can't verify it
+1	line	none	Something answers at its address with a different key. Stop. Don't type a password. Check or unlock at the Mac.
+1	line	tab prepare mbp --pause	Run the checklist…
+0	separator	none	
+0	line	none	MacBook Pro · Locked after a restart
+1	line	none	The disk is locked until someone types the Mac's password.
+1	line	tab unlock mbp	Unlock disk…  (you type the Mac's password)
+1	line	tab prepare mbp --pause	Run the checklist…
+0	separator	none	
+0	line	none	MacBook Pro · Waiting for login
+1	line	none	It is on and unlocked, but nobody has logged in.
+1	line	run screen mbp	Log in…  (opens Screen Sharing)
+1	line	tab prepare mbp --pause	Run the checklist…
+0	separator	none	
+0	line	none	MacBook Pro · Can't reach it
+1	line	none	Tailscale is off on this Mac.
+1	line	tab prepare mbp --pause	Run the checklist…
+0	separator	none	
+0	line	none	MacBook Pro · Not paired
+1	line	none	Run: macmosh pair mbp
+1	line	tab pair mbp	Pair…
+1	line	tab prepare mbp --pause	Run the checklist…
+0	separator	none	
+0	line	none	MacBook Pro · Needs setting up
+1	line	none	Run: macmosh prepare mbp --fix
+1	line	tab prepare mbp --fix --pause	Finish setting up…
+1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
 0	submenu	none	MacBook Pro · Ready, sign-ins off
 1	sub-line	run screen mbp	Share screen
@@ -159,33 +169,25 @@ menu 10 symbol=exclamationmark.triangle
 2	sub-line	tab desk remove mbp website --ask	Remove website…
 1	line	tab desk new mbp	New desk…
 0	separator	none	
-0	line	none	MacBook Pro · Waiting for login
-1	line	none	It is on and unlocked, but nobody has logged in.
-1	line	run screen mbp	Log in…  (opens Screen Sharing)
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	line	none	MacBook Pro · Locked after a restart
-1	line	none	The disk is locked until someone types the Mac's password.
-1	line	tab unlock mbp	Unlock disk…  (you type the Mac's password)
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	line	none	MacBook Pro · Can't verify it
-1	line	none	Something answers at its address with a different key. Stop. Don't type a password. Check or unlock at the Mac.
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	line	none	MacBook Pro · Can't reach it
-1	line	none	Tailscale is off on this Mac.
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	line	none	MacBook Pro · Not paired
-1	line	none	Run: macmosh pair mbp
-1	line	tab pair mbp	Pair…
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	line	none	MacBook Pro · Needs setting up
-1	line	none	Run: macmosh prepare mbp --fix
-1	line	tab prepare mbp --fix --pause	Finish setting up…
-1	line	tab prepare mbp --pause	Run the checklist…
+0	submenu	none	MacBook Pro · Ready
+1	sub-line	run screen mbp	Share screen
+1	sub-line	tab power mbp lid on	Turn on lid-closed mode…
+1	sub-line	tab restart mbp	Restart…
+1	sub-separator	none	
+1	sub-line	none	Sign-ins working
+1	sub-line	none	Awake on power
+1	sub-line	none	Lid-closed mode off
+1	sub-line	none	On power, 82%
+1	sub-line	none	Home address reachable from here: yes
+1	sub-separator	none	
+1	sub-line	tab prepare mbp --pause	Run the checklist…
+1	submenu	tab connect mbp website	website (2 windows: zsh, vim, open in 1 tab)
+2	sub-line	tab connect mbp website	Open website
+2	sub-line	run desk window mbp website	New window
+2	sub-separator	none	
+2	sub-line	tab desk rename mbp website	Rename website…
+2	sub-line	tab desk remove mbp website --ask	Remove website…
+1	line	tab desk new mbp	New desk…
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now

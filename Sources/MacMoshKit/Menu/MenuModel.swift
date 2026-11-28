@@ -106,7 +106,7 @@ public enum MenuModel {
         case .waitingForLogin: return 2
         case .cantReach: return 3
         case .notSetUp: return 4
-        case .ready(let signIns): return signIns ? 6 : 5
+        case .ready(let signIns): return signIns ? doesNotNeedYou : 5
         }
     }
 
@@ -132,9 +132,9 @@ public enum MenuModel {
             separators += 1
             entries.append(.separator(id: "top:sep\(separators)"))
         }
-        for (i, entry) in gathered.enumerated() {
+        for (i, index) in menuOrder(gathered, waitingForDeskServer: waitingForDeskServer).enumerated() {
             if i > 0 { separator() }
-            switch entry {
+            switch gathered[index] {
             case .checked(let result):
                 let block = WorkhorseBlock.of(result, waitingForDeskServer: waitingForDeskServer, now: now,
                                               timeZone: timeZone, tabs: tabs)
@@ -149,6 +149,24 @@ public enum MenuModel {
         entries.append(.button(ButtonRules.checkNow, under: "top"))
         return MenuLines(symbol: symbol(forAll: states), entries: entries)
     }
+
+    /// The menu's order of `gathered`, as indexes (look step 7, issue 200): by rank, then saved order. A Mac needs
+    /// you when it answered in any state but plain Ready: Can't verify it 0, Locked 1, Waiting for login 2, Can't
+    /// reach it 3, any "not set up" 4, Ready with sign-ins off 5 (`mostUrgent`'s order). Ready, Still checking… and
+    /// Waiting for the desk server are 6. So when a Mac needs you, the first Mac in the menu is the one whose state
+    /// the menu-bar picture shows (`symbol(forAll:)` picks the lowest rank, the earlier on a tie). The window's
+    /// sidebar keeps the saved order.
+    public static func menuOrder(_ gathered: [Gathered], waitingForDeskServer: Set<String> = []) -> [Int] {
+        let ranks = gathered.map { entry -> Int in
+            guard case .checked(let r) = entry, !WorkhorseBlock.isWaitingForDeskServer(r, waitingForDeskServer)
+            else { return doesNotNeedYou }
+            return rank(r.state)
+        }
+        return gathered.indices.sorted { (ranks[$0], $0) < (ranks[$1], $1) }
+    }
+
+    /// The rank of plain Ready, Still checking… and the wait for the desk server: none of them needs you.
+    private static let doesNotNeedYou = 6
 
     /// The menu's icon for the states of the workhorses that answered (a workhorse still being checked,
     /// or waiting for its desk server, adds nothing): the most urgent one's, or "Still checking" for none.

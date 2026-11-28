@@ -195,14 +195,16 @@ private func blocks(_ items: [MenuItem]) -> [[MenuItem]] {
     return out
 }
 
-/// What look step 7 (issue 200) does to a menu from before it, case by case. Task 2: nothing yet. The lines
-/// are split at each top-level separator: with Macs, the first `gathered.count` blocks are theirs in saved order
-/// and the next is the last lines; they are joined again with a top-level separator between each two.
+/// What look step 7 (issue 200) does to a menu from before it, case by case: the Macs' blocks in the menu's
+/// order (`MenuModel.menuOrder`). The lines are split at each top-level separator: with Macs, the first
+/// `gathered.count` blocks are theirs in saved order and the next is the last lines; they are joined again with
+/// a top-level separator between each two.
 func step7(_ items: [MenuItem], _ input: SampleMenuInput) -> [MenuItem] {
     let n = input.gathered.count
     guard n > 0 else { return items }
     let all = blocks(items)
-    let macs = Array(all.prefix(n)), foot = Array(all.dropFirst(n))
+    let saved = Array(all.prefix(n)), foot = Array(all.dropFirst(n))
+    let macs = MenuModel.menuOrder(input.gathered, waitingForDeskServer: input.waitingForDeskServer).map { saved[$0] }
     let separator = MenuItem(title: "", action: .none, indent: 0, isSeparator: true)
     var out: [MenuItem] = []
     for (i, block) in (macs + foot).enumerated() {

@@ -33,6 +33,17 @@ private func board(_ latest: [CheckResult], lastReady: [CheckResult] = [], check
 private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title) }
 
 @Suite struct BoardModelTests {
+    /// Look step 7 (issue 200): the menu puts the Mac that needs you first; the window's sidebar keeps the saved order.
+    @Test func theSidebarKeepsTheSavedOrderWhileTheMenuPutsTheLockedMacFirst() {
+        let ready = CheckResult.sampleReady(id: "workhorse", name: "Workhorse")
+        let locked = CheckResult.sample(.locked, workhorse: .sample(id: "spare", name: "Spare"))
+        #expect(headlines(MenuModel.build([.checked(ready), .checked(locked)]))
+                == ["Spare · Locked after a restart", "Workhorse · Ready"])
+        let b = board([ready, locked])
+        #expect(SidebarItem.list(b).map(\.title) == ["Workhorse", "Spare", "Add a Mac…", "Settings"])
+        #expect(WindowSelection.resolve(nil, board: b) == .workhorse("workhorse"))
+    }
+
     // MARK: Ready, from the recorded report
 
     @Test func theFixtureGivesSixDesksInNameOrderAndNotTheLeftover() throws {
