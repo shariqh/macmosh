@@ -1,243 +1,232 @@
-# Releases made on GitHub: the release workflow, its secrets and its two approvals
+# Releases made on GitHub, from a pushed tag to a published release, as Agent Inbox does
 
-Status: proposed, waiting for the owner's approval. Nothing in it is built yet. Written: 2026-11-27, revised the same day after a security reading. Issues: #36 (the release) and #37 (the cask). It changes how `scripts/release.sh` (merged on 2026-11-26, rehearsed on the owner's Mac) is run, and replaces the owner's runbook `docs/releasing.md`. Section 6 names the one sentence of the v1 design (`docs/superpowers/specs/2026-11-18-macmosh-v1-design.md`) it corrects.
+Status: proposed, waiting for the owner's approval; nothing is built. Written 2026-11-27, rewritten 2026-11-28 after the owner rejected the first design (section 1), then revised the same day after a security reading. Issues: #36 (the release) and #37 (the cask). It replaces how `scripts/release.sh` (merged 2026-11-26) is used, rewrites `docs/releasing.md`, and corrects one sentence of the v1 design (section 7).
 
-## 0. For the owner: what changes, what you approve, what only you can do
+## 0. For the owner
 
-### What changes for you
+**What happens when a release is made**
 
-- A release is built, signed and notarized on one of GitHub's Macs, not on yours. You start it with a button on GitHub.
-- The certificate and a new Apple notary key live as secrets in a protected GitHub environment, under the names Agent Inbox uses. You put them there once, from your own Terminal.
-- GitHub asks you twice per release: once before anything is signed, and once before the tag and the draft release are made.
-- The release page stays a draft until you publish it, with a click, when you choose. The tag, and for one day the zip, can be seen by anyone before that. The workflow never publishes.
-- Nothing is saved on your Mac: no notary login, no keychain profile. `docs/releasing.md` is rewritten for the new way.
+1. A pull request that changes the app's version is merged and CI passes on that commit (or you say "release", and the agent makes that pull request).
+2. The agent pushes the tag `vX.Y.Z` on that commit. Nothing else starts a release, and only one runs at a time.
+3. GitHub builds the app with no secrets; a second, protected workflow checks where the build came from, signs it, has Apple notarize it and checks it the way your Mac would.
+4. At each of the three protected stages the agent runs a checking script kept in the repository and, only if every check passes, approves on your account, writing what it checked into the approval.
+5. The last stage publishes the release and marks it latest by itself, with notes it writes; the agent then tests the public download and tells you it is out.
 
-### What you approve by approving this document
+**What you do once** (about 20 minutes, in a browser and your own Terminal; nothing here shows a value)
 
-1. Approach (b) of section 2: one release workflow that you start by hand on `main`, which runs `scripts/release.sh` and is protected Agent Inbox's way, with the differences listed there.
-2. An environment named `macos-release` holding six secrets (section 4), with you as its only required reviewer, set up before the workflow is merged.
-3. Two approvals per release, and a draft at the end that only you publish (section 3).
-4. The repository changes of section 6, including a written rule that agents never approve, reject or publish; and the trial run of section 7 before any real release.
-5. The open points of section 9 as recommended, unless you change one.
-
-**One honest limit.** GitHub checks the account, not the person. Any program signed in to GitHub as you, the agents on your Macs included, could approve a waiting job or publish a draft through GitHub's API. Today only a written rule stops them (section 5); a second GitHub account as the reviewer would make it a real lock (section 9).
-
-### The words, one line each
-
-- **GitHub Actions:** GitHub's service that runs scripts for a repository on GitHub's own computers. One such script is a **workflow**; it is made of **jobs**, and each job of **steps**.
-- **Runner:** one of those computers. For a MacMosh release it is a fresh Mac made for one job and thrown away afterwards.
-- **Environment:** a named gate in the repository's settings. It holds secrets, and a job that names it waits until a person on its list clicks "Approve and deploy".
-- **Secret:** a value GitHub keeps encrypted and hands only to the jobs that ask for it. Once saved, nobody can read it back, you included.
-- **Artifact:** a file one job keeps for a later job. In a public repository, anyone signed in to GitHub can download it.
-- **Draft release:** a release page that is saved but not published. Only people who can push to the repository can see it.
-- **gh** is GitHub's command-line tool, already on your Mac. **base64** turns a file into plain text that fits in a secret.
-
-### What only you can do
-
-Once, before the first release:
-
-1. **Make the environment, before the workflow is merged.** On github.com/shariqh/macmosh open Settings, then Environments, then New environment. Name it `macos-release` and click Configure environment. Select Required reviewers, enter yourself, and leave **Prevent self-review** unticked. Deselect **Allow administrators to bypass configured protection rules**. Under Deployment branches choose Selected branches and tags, click Add deployment branch or tag rule, choose Branch, enter `main`, click Add rule, then Save protection rules. Tell the agent when it is done.
-   You should see the environment with one reviewer and one branch rule, `main`. The order matters: a run that names a missing environment creates it with no protection.
-2. **Make a new notary key for MacMosh.** It needs an Admin account on the company's App Store Connect team. In App Store Connect select Users and Access, then the Integrations tab, then App Store Connect API, then Team Keys. Click Generate API Key, name it "MacMosh notary", choose the **Developer** role under Access, and click Generate. Download the `.p8` file; Apple offers it once only and keeps no copy. Note the key ID shown with it, and the issuer ID you also used for Agent Inbox.
-3. **Have the certificate as a `.p12` file.** Reuse the one you exported for Agent Inbox, with its password. If it is gone: open Keychain Access, select the Developer ID Application certificate together with its private key, choose File, then Export Items, pick the `.p12` file format, click Save and enter a new password. You also need your Team ID.
-4. **Put in the secrets**, in your own Terminal, not through an agent. For the two files (put your own path in place of the example):
-
+1. **Protect `main` as Agent Inbox's is.** On github.com/shariqh/macmosh click Settings, then Branches, then Add classic branch protection rule. Branch name pattern: `main`. Select Require status checks to pass before merging and Require branches to be up to date before merging, search for and select `check (macos-15)` and `check (macos-26)`, select Require linear history, leave Do not allow bypassing the above settings unticked, and click Create. You should see `main` listed under Branch protection rules.
+2. **Make the environment, before the workflows are merged.** Settings, Environments, New environment, name it `macos-release`, Configure environment. Select Required reviewers and add yourself; leave Prevent self-review unticked; deselect Allow administrators to bypass configured protection rules; in Deployment branches choose Protected branches only; click Save protection rules. You should see one reviewer and "Protected branches only".
+3. **Stop release tags being moved.** Settings, Rulesets, New ruleset, New tag ruleset. Name it `Immutable v* release tags`, set Enforcement status to Active, under Target tags choose Add a target and include the pattern `v*`, under Tag protections select Restrict updates and Restrict deletions (leave Restrict creations off), and click Create.
+4. **Put in the three secrets.** Use the certificate file and notary key file you made for Agent Inbox (open point 2). If you no longer have the certificate file, open Keychain Access, select your Developer ID Application certificate under My Certificates, choose File > Export Items, pick the `.p12` format and set a password. Put your own paths in place of the examples:
    ```
    base64 -i ~/path/to/certificate.p12 | gh secret set APPLE_DEVELOPER_ID_P12_BASE64 --env macos-release --repo shariqh/macmosh
-   base64 -i ~/path/to/key.p8 | gh secret set APPLE_NOTARY_PRIVATE_KEY_BASE64 --env macos-release --repo shariqh/macmosh
-   ```
-
-   For each of the four short values, run its line; gh asks "Paste your secret:", shows nothing as you paste, and you press Return:
-
-   ```
+   base64 -i ~/path/to/AuthKey.p8 | gh secret set APPLE_NOTARY_PRIVATE_KEY_BASE64 --env macos-release --repo shariqh/macmosh
    gh secret set APPLE_DEVELOPER_ID_P12_PASSWORD --env macos-release --repo shariqh/macmosh
-   gh secret set APPLE_NOTARY_KEY_ID --env macos-release --repo shariqh/macmosh
-   gh secret set APPLE_NOTARY_ISSUER_ID --env macos-release --repo shariqh/macmosh
-   gh secret set APPLE_TEAM_ID --env macos-release --repo shariqh/macmosh
    ```
+   The last one asks "Paste your secret:", shows nothing as you paste, and you press Return. You should see the three names, with no values, under Environment secrets. Then move the two files into your password manager or to the Trash.
+5. **Put in the four variables.** Run each line; each asks for its value (the same values Agent Inbox has):
+   ```
+   gh variable set APPLE_DEVELOPER_IDENTITY --env macos-release --repo shariqh/macmosh
+   gh variable set APPLE_TEAM_ID --env macos-release --repo shariqh/macmosh
+   gh variable set APPLE_NOTARY_KEY_ID --env macos-release --repo shariqh/macmosh
+   gh variable set APPLE_NOTARY_ISSUER_ID --env macos-release --repo shariqh/macmosh
+   ```
+6. **Tell the agent it is done.** It checks the names (never the values) with `gh secret list --env macos-release`, merges the workflows and runs the trial of section 8, which publishes nothing.
 
-   No value appears on the screen or in your shell's history, and gh encrypts each value on your Mac before sending it. Never use `--body`, which puts the value on the command line. Secrets belong to one repository, so even values you already gave Agent Inbox are entered again here.
-   You should see the six names under Environment secrets on the environment's page, with no values.
-5. **Approve the trial run** of section 7 when the agent starts it.
+**Or, if the values are in your password manager**, name the items and say so; 1Password may ask you to unlock it. The agent then pipes each value into GitHub without printing it, under `set -o pipefail` and only when the value read is not empty: `op read -n "op://<vault>/<item>/<field>"` into `gh secret set <NAME> --env macos-release --repo shariqh/macmosh`, with `base64` in between for a file, and `gh variable set` for the four variables. `-n` matters: without it `op` adds a newline that would end up inside the certificate.
 
-Each release:
+**If something's off**
 
-6. **Start it.** After the version's pull requests are merged and CI is green, open the Actions tab, choose Release on the left, click Run workflow, keep the branch `main`, type the version (for example `0.1.0`), tick "Make the tag and a draft release", and click Run workflow.
-   You should see a new run. Its first job, `preflight`, takes about a minute; then the run shows "Waiting" and GitHub sends you a review request.
-7. **Read the summary, then approve the build.** The run's page shows `preflight`'s summary: the commit, the version, and every commit since the last release that changed the workflows or the release scripts. If one surprises you, click Reject. Otherwise click Review deployments, tick `macos-release`, and click Approve and deploy.
-   You should see `build` run. It waits up to 30 minutes for Apple and ends with `release.sh: done. MacMosh <version> is notarized, stapled and checked.`
-8. **Approve the tag and the draft.** A second review request comes for the job `draft`. Approve it the same way.
-   You should see the run end green, with a draft release under Releases.
-9. **Publish, when you choose.** Before you are asked, the agent rewrites the draft's notes and tests the download on a Mac with no MacMosh on it. Then, on the Releases page, click the pencil next to the draft and click Publish release.
+- `check (macos-15)` is not offered in step 1: CI has not run since the rule page opened; type the name and search again.
+- Step 1 was skipped: with no protected branch, Protected branches only lets every branch through. The agent checks that `main` shows as protected before the trial, and stops if not.
+- `gh` says the environment does not exist: step 2 was not saved, or the name is not exactly `macos-release`.
+- `base64` says "No such file": that secret was stored empty; run the line again with the right path.
+- The trial's Sign stage says the certificate or its password is wrong, or Notarize says the key is refused: set that one secret or variable again; the message names it, never its value.
+- A secret appears in a log: tell the agent; it deletes the run's logs and you replace that secret.
 
-### If something's off
+**What you never do again:** start a release, approve a stage, publish, write notes, keep a notary login on your Mac, or be at a Mac for a release. You may still approve a stage by hand on the run's page (Review deployments, Approve and deploy), but nothing waits for you. Two things stay yours: when Apple's certificate or notary key expires or is revoked, you make a new one and set that one secret again as in step 4; and a fix to the app's own code merges by the repository's usual rule.
 
-- **No Review deployments button:** the environment's name is not exactly `macos-release`, or you are not its reviewer. Check step 1.
-- **GitHub says you cannot approve a run you started:** Prevent self-review is ticked. Untick it (step 1).
-- **A run is waiting that you did not start, or its summary surprises you:** click Reject. Nothing is signed.
-- **`preflight` fails:** its one line says why: the run is not on `main` or not at its newest commit, CI is not green on that commit, the version is not the app's, or the tag already exists. Fix that and start again; nothing was signed.
-- **`build` stops with `release.sh: refused:` or `release.sh: stopped:`:** the same messages as today, listed in `docs/releasing.md`. Nothing was tagged or published.
-- **The import step says a secret is empty or the password is wrong:** set that one secret again (step 4). It names the secret, never its value.
-- **Apple refuses the notary key's access:** tell the agent what the log says. Only then consider a wider role for the key.
-- **The `.p12`, its password or the `.p8` shows in a log:** open the run, choose the menu at the top right, click Delete all logs, then replace it: a new `.p12` export with a new password, or a new team key with the old one revoked in App Store Connect.
-- **Your name, the team ID, the key ID or the issuer ID shows in a log:** deleting the logs is optional and nothing needs replacing. The name and team are in every signed app anyway, and the two IDs are useless without the `.p8`. Tell the agent so the next run hides them.
-- **`draft` fails:** do not delete or move the tag. Within a day, re-run the failed job (the zip is kept for one day). After a day, bump the version and start a new release.
+**What you approve by approving this document**
 
-## 1. Why, and what the owner chose
+1. Releases run from a pushed tag to a published release marked latest, with no step that needs you (section 3).
+2. The agent pushes the tag when a version change is merged and CI has passed on it, or when you say "release" (section 4).
+3. **An agent approves each of the three protected stages on your GitHub account**, after the checks of section 4 pass in a committed script, and writes them into the approval comment, as Agent Inbox's agent does; **the last stage publishes by itself.** GitHub checks the account, not the person, so the gate is those checks, not a second person: the same as Agent Inbox today.
+4. When a release fails, the agent recovers it by itself where section 4 says it may, and otherwise stops and tells you.
+5. The one-time setup above, the repository changes of section 7, the trial of section 8, and the open points of section 9 as recommended.
 
-Asked how releases should be made, the owner wrote: "lets do it just like agent inbox." He chose this over saving a notary login on his Mac.
+**The words, one line each:** *GitHub Actions* runs a repository's scripts on GitHub's computers; one script is a *workflow*, made of *jobs* made of *steps*. A *runner* is one such computer, a fresh Mac or Linux machine thrown away after its job. An *annotated tag* is a named, dated marker on one commit. An *environment* is a named gate that holds secrets and makes each job naming it wait for an approval. A *secret* is a value GitHub keeps encrypted and hides in logs; a *variable* is a plain setting, shown in logs. An *artifact* is a file one job keeps for a later one. A *ruleset* or *branch protection rule* limits what pushes GitHub accepts. `gh` is GitHub's command-line tool; `op` is 1Password's; `base64` turns a file into text. `codesign` signs, `notarytool` sends the app to Apple's notary service, `stapler` attaches Apple's ticket, and Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app first opens. `scripts/release-approve.sh` is our own helper, new in this design.
 
-Agent Inbox's way, from its repository:
+## 1. What the owner asked for
 
-- Pushing an annotated `vX.Y.Z` tag starts a build with no secrets and read-only access (`.github/workflows/macos-release.yml:3-9`).
-- When it finishes, a second workflow, always read from the default branch, starts and holds the secrets (`.github/workflows/macos-release-protected.yml:3-8`).
-- Its first job, `authorize`, checks with no secrets that the build came from the same repository, the expected workflow and the tagged commit on `main`'s first-parent history (`macos-release-protected.yml:24-81`).
-- Four jobs name the environment `macos-release`, and the guide has the owner check the run before approving each (`docs/macos-release.md:1088-1090`; `test/macos-release-workflow.test.ts:663`).
-- The certificate goes into a throwaway keychain with a random password, and is always removed (`scripts/import-apple-signing.sh:66-148`).
-- The notary key is written to a private temporary file inside the notarize step and passed to `notarytool` with `--key`, `--key-id` and `--issuer` (`scripts/notarize-macos.sh:19-49`).
-- Only the last job may write to GitHub, with no checkout and one shell step; it makes a draft, uploads, downloads again, compares every byte, then publishes and marks the release latest by itself (`docs/macos-release.md:573-585, 663-668`).
+On 27 November: "lets do it just like agent inbox." On 28 November, after reading the first design: "why are you recommending the differences? i really wanted releases to be auto and not need much (if any) manual intervention".
 
-## 2. Approaches considered
+The first design kept `scripts/release.sh` whole and, to do so, changed Agent Inbox's shape: a button to start each release, two approvals that only he could give, a rule that agents never approve, and a draft he had to publish by hand. Each of those added a step for him, which is what he did not want; the reasons given (keeping one rehearsed script, a second look before the tag) mattered less than that. This design keeps Agent Inbox's shape and reshapes the scripts instead.
 
-**(a) Mirror Agent Inbox's protected pipeline.** A tag push builds an unsigned app; a second workflow on `main` checks the hand-off, then signs, notarizes and publishes in separate jobs. It is the closest copy. But `scripts/build-app.sh` signs as it builds, so the build and the checks of `scripts/release.sh` would be cut into new scripts, and most of yesterday's tested and rehearsed work would be rewritten. A tag that fails can never be used again, so each failure costs a version number. Much of Agent Inbox's length is for Node, Electron, the DMG, Linux packages and update manifests, which MacMosh does not have.
+## 2. How Agent Inbox does it
 
-**(b) The smallest workflow that runs `scripts/release.sh` on a runner, protected Agent Inbox's way.** You start one workflow by hand on `main`. A job with no secrets checks the request; a job in the `macos-release` environment imports the certificate and runs `scripts/release.sh`; a last job, the only one that may write, makes the tag and the draft. It keeps the script, its refusals, its checks and its tests. From Agent Inbox it takes the environment, the secret names, the throwaway keychain, the team key passed straight to `notarytool`, read-only defaults, one write job with one shell step, pinned actions and the draft-then-compare ending.
+- A pushed `vX.Y.Z` tag starts the producer, "Multi-platform release inputs", with read-only access and no secrets (`.github/workflows/macos-release.yml:1-13`); it has no hand-start, and a test forbids one (`test/macos-release-workflow.test.ts:624-634`).
+- When it completes, "Notarized macOS release" starts on `workflow_run`, read from the default branch, one run per commit at a time (`macos-release-protected.yml:1-16`; `docs/macos-release.md:469-471`).
+- `authorize` runs only for a successful `push` run of the producer from this repository, checks its workflow ID, reads the context by run ID, and requires the annotated tag on `main`'s first-parent history (`macos-release-protected.yml:24-81`).
+- `verify-handoff` re-runs the tag gate, compares its context byte for byte and binds the producer's files by SHA-256 (`:83-202`). `sign-developer-id` imports the certificate into a throwaway keychain and signs (`:204-274`; `scripts/import-apple-signing.sh:66-148`); `notarize-and-finalize` notarizes with the team key in a private file, staples, checks Gatekeeper and writes the notes (`:276-449`; `scripts/notarize-macos.sh:19-60`); `verify-publication` re-checks the exact file list (`:451-508`). Artifacts are kept 7 days (`:196-653`).
+- `publish`, the only job that may write, has one step (`:655-1590`): an exact public match ends as a no-op (`:1513-1523`); otherwise a draft whose body is a private marker of run, attempt and source, upload, download and compare, then one update that publishes and marks it latest (`:1531-1590`). Before that update it deletes only its own draft on failure; after it, it keeps the release (`:691-719`; `docs/macos-release.md:1121-1134`).
+- Recovery: a fix to the workflow is picked up by re-running the producer run; a fault in the tagged code means a new version and tag (`docs/macos-release.md:1116-1120, 1161-1168`). Its runbook has the operator check the run before approving each stage (`:1088-1090`); its latest release's four approvals are machine-written comments such as "v2.25.2 Sign: tag c8b43e63 -> 6f4c1362 unchanged and on main first-parent; succeeded so far: Authorize trusted release source, Verify handoff." (GitHub's API, 2026-11-28).
+- Settings read through GitHub's API on 2026-11-28: the environment has one required reviewer, prevent self-review off, no administrator bypass, protected branches only; `main` is protected with required CI checks, up to date, linear history; a ruleset "Immutable v* release tags" restricts updates and deletions of `refs/tags/v*`. Its guide asks for prevent self-review on (`docs/macos-release.md:674`); this design copies the live setting, since the account that pushes the tag also approves.
 
-**(c) Keep releasing from his Mac.** Rehearsed and ready, but it needs a notary login saved on his Mac, which he decided against.
-
-**This design takes (b).** It keeps the most of what was built and rehearsed, and it is Agent Inbox's way where the secrets live, who approves, and how the certificate and key are handled. Starting by hand on `main` instead of by a tag push means `scripts/release.sh`'s own checks (clean `main` equal to `origin/main`, no tag yet) run unchanged, and a run that fails before `draft` leaves no tag behind.
-
-**Where it differs from Agent Inbox, on purpose:** started by hand, in one workflow, not by a tag push into two; it ends at a draft, where Agent Inbox's last approval publishes and marks the release latest; two approvals, not one per environment job (four there, if GitHub asks once per job, which its pages imply but do not say); Prevent self-review off; key ID, issuer ID and team ID as secrets, not variables; no certificate name passed in, and signing through the keychain search list rather than `codesign --keychain`; no evidence files or protected hand-off; and `main` is not yet a protected branch, where Agent Inbox's guide asks for "only the protected default branch" (`docs/macos-release.md:672-675`), so `preflight` checks CI instead and a ruleset is the owner's choice (section 9).
-
-## 3. The release, step by step
-
-The workflow is `.github/workflows/release.yml`, named Release. It starts only from Run workflow (`workflow_dispatch`), with two inputs: `version` and `make_draft` (a tick box, off by default). It has no other trigger. One run at a time (`concurrency`).
-
-1. **`preflight`** (ubuntu-latest, no secrets, no environment, `contents: read` and `checks: read`). It refuses unless the run is on `refs/heads/main`, the commit is `main`'s newest, every CI check run on that commit succeeded, `version` has the shape `X.Y.Z` and equals the version in `Sources/MacMoshKit/MacMoshKit.swift` (read with `release.sh`'s own line), and the tag `v<version>` is not on GitHub. It writes the run summary: the commit, `github.workflow_sha`, the version, and the commits since the last `v*` tag (all of them, before the first release) that touched `.github/workflows/`, `scripts/release.sh`, `scripts/build-app.sh`, `scripts/import-signing.sh` or `scripts/with-notary-key.sh`. A wrong request fails here, before you are asked anything.
-2. **`build`** (macos-15, environment `macos-release`): **first approval.** Steps, in order: check out the commit; resolve the Swift package and build both products with `swift build -c release`, so third-party code is compiled before any secret exists; import the certificate (section 4); run `scripts/with-notary-key.sh scripts/release.sh <version>`, which decodes the notary key, runs the release (build, sign, check, notarize, staple, Gatekeeper, zip, check the unpacked copy, checksum, print the cask) and removes the key on exit; always remove the keychain, even after a failure. When `make_draft` is ticked, it then keeps `MacMosh-<version>.zip` and its `.sha256`, and nothing else, as a one-day artifact, and reports the commit and the SHA-256 to the next job.
-3. **`draft`** (macos-15, whose image ships gh, environment `macos-release`, only when `make_draft` is ticked): **second approval.** It is the only job allowed to write, and like Agent Inbox's it has no checkout, no `uses:` and one shell step, with the token only in that step's `env:`. It refuses unless the commit `build` reports equals `github.sha`; fetches the two files with `gh run download`; refuses unless their SHA-256 is the one `build` reported; makes the annotated tag `v<version>` on that commit through GitHub's REST API (an existing tag is accepted only if it points at that same commit, so a re-run can finish); runs `gh release create v<version> <zip> <sha256> --draft --verify-tag --title "MacMosh <version>, first public preview" --generate-notes`; downloads both files from the draft, compares them byte for byte, and prints the draft's address.
-4. **Your click.** Publishing the draft, and adding the cask to the tap (#37), each stay your own yes. The workflow never publishes, never marks a release latest and never touches the tap.
-
-## 4. Secrets and the environment
-
-Six environment secrets in `macos-release`. The first three are named as in Agent Inbox; Agent Inbox keeps the other three as plain variables, and MacMosh keeps them as secrets so that GitHub hides them in logs (section 9, point 2).
-
-| Secret | What it is | Read by |
+| Part | Agent Inbox | MacMosh |
 |---|---|---|
-| `APPLE_DEVELOPER_ID_P12_BASE64` | the Developer ID certificate and its private key, as base64 | `build`, import step |
-| `APPLE_DEVELOPER_ID_P12_PASSWORD` | the `.p12` file's password | `build`, import step |
-| `APPLE_TEAM_ID` | the developer team's ID, to check the certificate | `build`, import step |
-| `APPLE_NOTARY_PRIVATE_KEY_BASE64` | MacMosh's own App Store Connect team key (`.p8`), as base64 | `build`, release step |
-| `APPLE_NOTARY_KEY_ID` | that key's ID | `build`, release step |
-| `APPLE_NOTARY_ISSUER_ID` | the issuer ID | `build`, release step |
+| Start | pushed annotated `vX.Y.Z` tag | the same, pushed by the agent; until the first real release, also a hand-started run on `main` that can never publish (reason: the first run must publish nothing, section 8); removed after it |
+| Producer | no secrets; Node runtime, Electron thin app, Linux workflows | the same, building the Swift app ad hoc signed from `Package.resolved` only |
+| Authorise | as above | the same checks, in bash instead of Node; the kind (release or trial) comes from the event alone |
+| Hand-off check | tag gate re-run, context compared, archive tree report and SHA-256 | the same, by the zip's SHA-256 and its listed contents (reason: two binaries; the tree-report tool is Node) |
+| Sign | throwaway keychain, `codesign --keychain`, identity and team checked | the same, re-signing the producer's app with `codesign --force` |
+| Notarize | app zip, then a DMG with a second import | the app zip only |
+| Verify | exact allowlist, evidence, checksums | the same for two files: the zip and its `.sha256` |
+| Publish | owned draft, compare, publish and latest, exact-match no-op | the same; it also refuses when a higher version is already published (reason: one older run must never become latest) |
+| One at a time | one run per commit | one protected run at a time, the rest queued (the same reason) |
+| Approvals | four, by the agent on the owner's account | three, through `scripts/release-approve.sh` (reason: GitHub's API returns no job summaries, and the checks must not depend on which agent session approves); comment says "for the owner" (reason: the comment is public) |
+| Environment settings | as read above | the same |
+| Secret and variable names | four secrets, five variables | the same names, less the two for the update key |
+| Artifacts | 7 days | 7 days unsigned; 1 day signed or notarized, deleted after a refusal (reason: an unpublished signed build should not stay downloadable) |
+| Notes | fixed text written in the notarize job | the same opening, then GitHub's generated list of merged pull requests (reason: no other record of changes; open point 5) |
+| Rehearsal | `rehearsal-runners.yml`, by hand, tests published DMGs on fresh runners | its idea kept as a `check-download` job, and a trial of the whole path (section 8) |
 
-Secret values reach only the steps that name them, through that step's `env:`, never the whole job. What they become lasts longer: the unlocked keychain exists from the import step until cleanup, so the release step can sign; that is why third-party code is compiled before the import. `draft` names the environment only for its approval and reads no secret. There are no repository-level secrets.
+**Left out because MacMosh has no such part:** Node and npm (`setup-node`, `npm ci`, the Node gates), Electron and its thin app, the DMG and its second notarization, the update manifests, their key and the `sign-update-manifest` job, the Linux and Windows packages, and the universal/Intel release logic.
 
-**The certificate** goes in by a new script, `scripts/import-signing.sh`, written in bash after Agent Inbox's `scripts/import-apple-signing.sh`. With `umask 077`, under `RUNNER_TEMP` (the runner's own temporary folder, outside the checkout), it decodes the `.p12` (accepting a trailing newline), makes a keychain with a random password held only in a shell variable, imports the `.p12` for `codesign`, sets the partition list so no prompt can hang the job, and puts the keychain first on the search list. It requires exactly one valid Developer ID Application identity in that keychain, and that its team is `APPLE_TEAM_ID`, saying only a count or "the team does not match". It deletes the `.p12` file at once. It does not read the identity's name: it registers the identity's 40-character SHA-1 hash with `::add-mask::`, then sets `MACMOSH_SIGN_IDENTITY` to that hash, which `codesign` accepts in place of a name. Its `cleanup`, in an `if: always()` step, restores the search list and deletes the keychain. The `.p12` password reaches `security import` on its command line (`-P`, the only way without a window), as in Agent Inbox; that is visible only inside the throwaway runner.
+## 3. The release, stage by stage
 
-**The team key** is decoded by `scripts/with-notary-key.sh` inside the release step, as Agent Inbox decodes it inside its notarize step: a private file under `RUNNER_TEMP`, removed by an exit trap. `scripts/release.sh` passes it to `notarytool submit` and `notarytool log` as `--key`, `--key-id` and `--issuer`, in place of `--keychain-profile`. The key is MacMosh's own with the Developer role, so a leak cannot touch Agent Inbox's releases or the team's users (section 9, point 10).
+**Producer, `.github/workflows/macos-release.yml`, "Release inputs".** On a pushed tag `v*.*.*` (and, until the first real release, on Run workflow from `main`). Default `contents: read`; no environment, no secret; every checkout `persist-credentials: false`; one run per ref, as Agent Inbox's.
 
-## 5. Safety rules for a public repository
+1. `validate-tag` (ubuntu-latest): `scripts/release-tag-gate.sh` refuses a ref that is not exactly `refs/tags/vX.Y.Z`, a lightweight tag, a `HEAD`, `GITHUB_SHA` and peeled tag that differ, a version in `Sources/MacMoshKit/MacMoshKit.swift` that differs, and uncommitted changes; it writes `release-context.json` (kind, tag, version, commit, tag object). A trial requires `refs/heads/main`.
+2. `build` (macos-15): runs the release scripts' tests, `scripts/build-app.sh --adhoc --into dist/release/<version>` with `--force-resolved-versions`, then `scripts/release-checks.sh built`; zips the app with `ditto` and adds its SHA-256 to the context. Artifacts `release-context` and `release-unsigned`, 7 days.
 
-- **Who can start it:** only someone with write access, through Run workflow. There is no tag, push, pull-request, `pull_request_target` or `workflow_run` trigger, so a fork or a pull request cannot start it, and runs from forks get no secrets at all.
-- **From which branch and commit:** the environment admits only `main`, and `preflight` refuses anything but `main`'s newest commit with green CI. Its summary shows any change to the release files since the last release, because `main` itself is not protected today.
-- **Who approves:** you, in the environment, with the administrator bypass off. GitHub lets any program signed in as you approve too, so the rule for agents (section 6) is written down: they never approve or reject a deployment, never publish a draft, and never change an environment, secret, ruleset or Actions setting. A second account as reviewer is the only technical lock (section 9).
-- **Permissions:** the workflow's default is `contents: read`; only `draft` has `contents: write`. Checkouts use `persist-credentials: false`. Inputs reach scripts only through `env:`, never written into a `run:` line.
-- **Pinned actions:** only GitHub's own `actions/checkout` and `actions/upload-artifact`, each pinned to a full commit from its own repository with a version comment, as CI does today. No `actions/cache` and no `setup-*` action.
-- **Third-party code:** the one Swift package, swift-argument-parser, is pinned in `Package.resolved` and compiled in a step before any secret or keychain exists.
-- **Never printed (logs are public):** any secret; the certificate's name, owner or team; `security find-identity` output (kept in a variable). No step uses `set -x`. `scripts/release.sh` already keeps `codesign --display` and `spctl` answers in files; it prints `notary-submit.txt` in full only when Apple returned no submission ID (line 202), which the trial run and a test check.
-- **Never uploaded:** everything else under `dist/`: `signature-*.txt`, `gatekeeper*.txt`, `notary-submit.txt`, `notary-log.json`, the entitlements files, `for-notary.zip` and `MacMosh.app`. The upload names its two files exactly, never a folder.
-- **Masked:** the six secrets by GitHub; the identity hash by `::add-mask::`. GitHub warns that masking is not guaranteed, so the rule is never to print, and masking is only the second line.
+**Protected workflow, `.github/workflows/macos-release-protected.yml`, "Notarized release".** On `workflow_run` of "Release inputs", completed; read from `main`; default `actions: read`, `contents: read`; `run-name: release run <workflow_run.id>.<run_attempt>` (numbers only, so the agent can tie it to its producer run); one concurrency group for the whole workflow with `queue: max` and `cancel-in-progress: false`, so runs wait in turn and none is cancelled.
 
-## 6. What changes in the repository
+| Job | Runner | Environment, approval | What it does |
+|---|---|---|---|
+| `authorize` | ubuntu | none | Runs only for a successful producer run from this repository whose workflow ID is `macos-release.yml`'s. The kind comes from the event alone: `push` of `refs/tags/vX.Y.Z` is a release, `workflow_dispatch` with branch `main` is a trial, anything else stops; it must equal the context's kind. From `github.workflow_sha`: the context is read by exact run ID; for a release, the annotated tag peels to the run's `head_sha` and the version matches; the commit is on `main`'s first-parent history. Outputs the kind. |
+| `verify-handoff` | ubuntu | none | Re-runs the tag gate at the commit and compares the context byte for byte; checks the zip's SHA-256 and its exact contents; uploads `protected-handoff`. |
+| `sign` | macos-15 | `macos-release`, approval 1 | Steps, in this order and nothing else: import the certificate (`scripts/import-signing.sh`, which records the identity's SHA-1 hash in a private file); sign the helper then the app by that hash (`scripts/sign-app.sh`); remove the keychain (`if: always()`); `release-checks.sh signed`; upload `developer-id-app` (1 day) and `evidence-sign.json`. |
+| `notarize` | macos-15 | `macos-release`, approval 2 | Re-runs `signed`; `scripts/notarize.sh` decodes the key into a private file removed on exit, sends the zip, requires Accepted, keeps Apple's log in a file and lists its issues, staples with Agent Inbox's retry and validates; `release-checks.sh notarized` asks Gatekeeper; makes `MacMosh-<version>.zip`; `release-checks.sh download` checks the unpacked copy and writes the `.sha256`; writes `RELEASE_NOTES.md` and the cask text; uploads `final-notarized-release` (1 day) and `evidence-notarize.json`. |
+| `verify-publication` | ubuntu | none | Exactly two assets with the right names, the checksum recomputed, the context unchanged, notes not empty; uploads `verified-publish-handoff`. |
+| `publish` | ubuntu | `macos-release`, approval 3 | Only when `authorize`'s kind is `release`. `contents: write`, no checkout, no `uses:`, one step, the token only in its `env:`. Agent Inbox's step, less the manifests: an exact public match (marker, files, checksum) ends as a no-op; any other existing release or draft stops without change; a published release with a higher version stops; the remote tag is re-read (annotated, same commit); notes are generated with `previous_tag_name` from `GET /releases/latest` (none for the first release); a draft is created by `tag_name` only, never `target_commitish` (`docs/macos-release.md:1109-1115`), its body a private marker of run ID, attempt, commit and zip SHA-256; upload, download and compare; re-read the tag; then the publication boundary and one update: title, notes with a non-rendering marker, `draft: false`, `make_latest: "true"`. A failure before the boundary deletes only its own draft, matched by marker; after it the release is kept for an exact-match re-run. |
+| `check-download` | macos-15 | none | After `publish` (or after `verify-publication` in a trial): fetches the zip and checksum as a user would (the public address, or the trial's artifact), checks the checksum, marks the zip as downloaded (quarantine), unpacks it, runs `codesign --verify`, `stapler validate`, `spctl --assess` and `macmosh --version`, and writes `spctl --status` and a PASS or FAIL table. The only job that runs the built app. |
 
-- **`scripts/release.sh`, three places only.** The refusal at lines 73-75 asks for `MACMOSH_NOTARY_KEY` (the key file's path), `MACMOSH_NOTARY_KEY_ID` and `MACMOSH_NOTARY_ISSUER` instead of `MACMOSH_NOTARY_PROFILE`; lines 197 and 210 pass `--key`, `--key-id` and `--issuer`; the hint at line 206 no longer names a profile. The header comment follows. Every other refusal, check, message and the printed commands stay, and it still never runs `git tag`, `git push`, `gh` or `security`.
-- **Its tests.** `refusesWithoutANotaryProfile` becomes a refusal without the key settings; `aReleaseRunsEveryStepInOrder` and the notary-unfinished sentence (`ReleaseScriptTests.swift:200`) expect the new `notarytool` arguments; `ReleaseHarness` sets stand-in key values; a new test checks that the key ID, issuer and key path never appear in the output, the no-ID path of line 202 included; `theRunbookKeepsTheSecretOffEveryCommandLine` checks the new runbook's lines.
-- **`scripts/import-signing.sh` and `scripts/with-notary-key.sh`** (new), with stand-in tests in the harness's manner: no identity, two identities, a team mismatch, cleanup restoring the search list, and the key file gone after a failure. `scripts/check.sh` runs shellcheck on both.
-- **`.github/workflows/release.yml`** (new), with a test that reads it, as `AppBundleTests` reads `icon-pictures.yml`: the only trigger is `workflow_dispatch`; the default is `contents: read`; only `draft` writes, with no `uses:`, no checkout and one step; exactly two jobs name `macos-release`; every `uses:` is pinned to 40 hex characters; no `actions/cache` or `setup-*`; no `${{ secrets.` outside a step's `env:`; no `${{ inputs.` inside a `run:`; the upload keeps one day.
-- **`docs/releasing.md`**, rewritten from section 0: words, the one-time setup, each release, who does what, the rule for agents of section 5, a cleanup list for a failed run (a tag with no release, which you may delete before anything is published; the artifact, which expires; the logs, kept 90 days, deleted if they show something), and "If something's off" with today's refused and stopped messages.
-- **Issues #36 and #37:** a comment on each. On #36: the release is made by this workflow, and the notary login is a team key in GitHub's secrets, not a password saved on the Mac; its "done when" is unchanged. On #37: the cask text comes from the `build` job's log.
-- **The v1 design, line 575**, which says releases are built on the owner's Mac "so the certificate never leaves it", becomes: "**Releases** are built, signed and notarized on GitHub's macOS runners by a workflow the owner starts and approves; the certificate and the notary key are secrets in a protected GitHub environment (`docs/superpowers/specs/2026-11-27-release-from-github-design.md`). CI only builds and runs tests."
+Every later job `needs` every earlier one, so a failed check never reaches publication. Each check is its own step with a fixed name, so its result can be read through the API. Scripts run from the tagged commit; only `authorize` runs from `main`'s copy, as in Agent Inbox.
 
-## 7. A rehearsal on GitHub
+## 4. The agent's part
 
-The environment admits only `main`, so the workflow is tried after it is merged, and it is merged only after step 1 of section 0 is done. Merging it publishes nothing: it does nothing until someone clicks Run workflow and you approve.
+**When it pushes the tag.** When a pull request that changes `MacMoshKit.version` is merged and both CI checks succeeded on that merge commit on `main`, or when the owner says "release" (then it first opens and merges that version pull request), and only once the previous release has finished. It runs `git tag -a vX.Y.Z -m "MacMosh X.Y.Z (#N)" <commit>`, where #N is that pull request, and `git push origin vX.Y.Z`. It never moves, deletes or re-pushes a tag.
 
-1. **The trial run.** The agent starts Release on `main` with the current version and `make_draft` unticked. You approve `build` once; the agent never does. It runs the whole of `scripts/release.sh`, Apple's notarization included, and ends there: no artifact, no tag, no draft. Sending a build to Apple's notary service publishes nothing. It also proves that a Developer-role key can notarize.
-2. **The agent reads the whole log** for anything that names you, the team or a key, as GitHub advises after a test run, and checks that the second `swift build` compiled nothing. If a credential shows, you delete the run's logs and replace it; if only a name or ID shows, it is hidden in a pull request. Either way the trial is run again.
-3. **The first real run** is the same with `make_draft` ticked, and the draft is the test: the agent downloads it, tests it on the Air (#36's "done when"), and you publish only after that. The local `scripts/release.sh --rehearsal` on your Mac stays as it is, for development builds.
+**How it waits.** One blocking loop per stage on `GET .../actions/runs/{id}/pending_deployments`, checking every 30 seconds, with one deadline: 90 minutes after the tag (Agent Inbox's runs took 16 to 45). GitHub itself lets an approval wait up to 30 days.
 
-## 8. Non-goals, and what stays unproven until the first real run
+**Before every approval** it runs `scripts/release-approve.sh <run-id> <stage>` from `main` checked out at the run's workflow SHA. The script makes only GET requests, compares named fields, and prints either the approval comment or the reason it refuses, exiting non-zero on any mismatch. It confirms, for every stage:
 
-**Not in this design:** publishing by the workflow; Agent Inbox's tag-push start and two-workflow split; Intel or universal builds; a DMG; update manifests; artifact attestations; the tap or its cask file; a self-hosted runner.
+- exactly one waiting environment, `macos-release`, on run `<run-id>` of `macos-release-protected.yml`, event `workflow_run`, whose `display_title` names a producer run of `macos-release.yml` from this repository that succeeded, with event `push`, branch the tag and `head_sha` the tag's commit (a trial: `workflow_dispatch` on `main`);
+- the remote tag is annotated, still names the same tag object and commit, and its message names a merged pull request whose merge commit is that commit, which changed the version, and on which both CI checks passed; this works whichever agent session pushed the tag;
+- the commit and the run's workflow SHA are on `main`'s first-parent history, and every commit between them that touches `.github/` or `scripts/` came from a merged pull request whose two CI checks passed;
+- every earlier job and every named check step succeeded.
 
-**Unproven until a run shows it:**
+Then, for the stage, from the named steps and the evidence files (fixed fields, no names):
 
-- whether `actions/checkout` leaves a local `main` or a detached HEAD, which `release.sh` refuses (if detached, the builder adds a step that makes `main` at the checked-out commit after checking `GITHUB_REF`);
-- whether `git fetch --no-tags origin` works in a one-commit clone without stored credentials;
-- whether Gatekeeper assessment is on in the macos-15 image; if not, `release.sh` stops at its Gatekeeper check;
-- what `notarytool` (submit, log, an error), `stapler` and the notary log print: none is documented to name the team, but none has been seen on a runner;
-- whether the Developer role is enough for `notarytool` (Apple's page names no minimum role; its forums report Developer works);
-- whether a re-run of `draft` asks for approval again, and whether making the draft fails if `main` has changed `.github/workflows/` since the built commit (GitHub's pages do not say either);
-- whether a draft's tag would be created only on publishing (the managing-releases page does not say), which could let `draft` skip making the tag; until then it makes the annotated tag itself;
-- whether the second `swift build`, inside the release step, compiles nothing.
+- **Sign:** `verify-handoff`'s zip SHA-256 equals the producer's, and the version is the tag's.
+- **Notarize:** `sign`'s steps for signature, entitlements, hardened runtime, timestamp, arm64 only, no build paths, no sample menu, version, identity and team succeeded, and the keychain-removal step succeeded.
+- **Publish:** `notarize` shows Accepted with a submission ID, a validated staple, Gatekeeper accepted, the unpacked copy passed and a SHA-256; `verify-publication` shows exactly two assets with that SHA-256; no other release exists for the tag and none with a higher version is published.
 
-## 9. Left to the builder, and open points
+It approves with `POST /repos/shariqh/macmosh/actions/runs/{id}/pending_deployments` (`state: approved`, the environment's ID) and the printed comment, such as: `v0.1.0 Sign: tag 1a2b3c4d -> 5e6f7a8b unchanged and on main first-parent; succeeded so far: Authorize trusted release source, Verify handoff. Approved by Claude Code for the owner (standing direction: docs/releasing.md).` A trial's comment starts `trial 5e6f7a8b Sign: on main first-parent`.
 
-**Left to the builder:** pinning Xcode 16.4 for the release (the macos-15 default, as CI uses); the REST calls `draft` uses to make the annotated tag, read from GitHub's REST documentation before they are written; the permissions `gh run download` and the CI check read need, from GitHub's documentation; step names and the summary's wording; job time limits; turning the scripts' failures into one-line messages that name the secret.
+**When it stops and tells the owner.** A check about where the build came from fails: the tag moved, the run or its producer is not the expected one, the event or workflow path is wrong, an unexpected stage waits, or a workflow change on `main` did not come through a checked pull request. It rejects that stage with the failed check as the comment, deletes the run's signed artifacts, tells the owner through Agent Inbox with the run's link, and does nothing more.
 
-**Open points, each with a recommendation.** Lines marked **(owner)** or **(coordinator)** are theirs to decide.
+**When it recovers by itself**, and sends the owner a report, not a task: any other failure, after rejecting or letting the stage fail and deleting the run's signed artifacts. A passing fault (a runner, a notary or stapler time-out, a GitHub 5xx) gets one re-run of the producer run, which starts a fresh protected run (`docs/macos-release.md:1116-1120`); a second failure stops. A fault in `main`'s workflow gets a fix pull request, then that re-run. A fault in the tagged code gets a fix and version pull request, merged by the repository's usual rule, then a new tag (`:1161-1168`). A re-run is possible only within 30 days of the run, and a lost reply to the final update ends, on re-run, as Agent Inbox's exact-match no-op.
 
-1. **The notary login in `release.sh`.** Recommended: replace the keychain profile with the team key, so there is one way. Otherwise keep both, which keeps more tests but leaves a path nobody uses.
-2. **Key ID, issuer ID and team ID as secrets, not variables as in Agent Inbox.** Recommended: secrets, so the logs hide them. The same names keep the two repositories alike; the values are entered again.
-3. **The certificate's name.** Recommended: never pass it in; use the hash found in the throwaway keychain. Agent Inbox passes it as a variable, which puts it, with your name, into run scripts and evidence files.
-4. **Prevent self-review.** Recommended: off. Agent Inbox's guide turns it on, but GitHub says that the person who starts a run cannot then approve it, and you are the only reviewer.
-5. **Two approvals.** Recommended: two (build, then tag and draft). One approval would make the tag without a second look.
-6. **The one-day artifact between `build` and `draft`.** Anyone signed in to GitHub could fetch the notarized zip from the run page for up to a day before you publish. Recommended: accept this, to keep the write token out of the job that holds the certificate, as Agent Inbox does. The alternative is one job holding both, with no artifact.
-7. **(owner) Immutable releases** (published files and tags can never change, and a tag name is never reused). Recommended: turn it on in Settings, under Releases, before you publish the first draft.
-8. **A failed first draft.** Recommended: bump the version and leave the tag, as Agent Inbox never moves a tag. Immutability locks only published releases, so an unpublished draft's tag could still be deleted and its number reused, but only with your yes.
-9. **(owner) The company certificate leaves your Mac**, as a secret on GitHub. Recommended: yes, as you already do for Agent Inbox.
-10. **(owner) The notary key.** Recommended: a new team key for MacMosh only, with the Developer role. Reusing Agent Inbox's key is one fewer step, but one leak would then stop both apps' releases, and an Admin-role key can add and delete the team's users.
-11. **(owner) A ruleset on `main`** that requires a pull request and a green CI, with no required reviews so you can still merge alone; and one that stops anyone moving or deleting `v*` tags, as Agent Inbox's guide asks. Recommended: yes to both, after the builder has read GitHub's ruleset pages, which this design did not.
-12. **(owner) Actions settings:** "Require actions to be pinned to a full-length commit SHA", and allowing only GitHub's own actions. Recommended: yes; every workflow already complies.
-13. **(owner) A second GitHub account as the only reviewer**, so no agent signed in as you can approve. Recommended: not now; the written rule and the run summary are enough for a one-person project, and this note records the risk.
-14. **(coordinator) Where the rule for agents lives.** The repository has no agent-instructions file. Recommended: in `docs/releasing.md` with this change, and in the owner's global agent instructions through a separate pull request in that repository.
+**Afterwards** it reads the public release (published, latest, two assets, the notes) and the `check-download` table, then downloads the zip on the Air, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`; for the first release that is #36's "done when". Then it sends the owner one announcement.
+
+## 5. Secrets, variables and the environment
+
+All in the environment `macos-release`; none at repository level. Each is named only in the `env:` of the steps that need it.
+
+| Name | Kind | What it is | Read by |
+|---|---|---|---|
+| `APPLE_DEVELOPER_ID_P12_BASE64` | secret | the Developer ID certificate and private key, base64 | `sign`, import step |
+| `APPLE_DEVELOPER_ID_P12_PASSWORD` | secret | the `.p12` file's password | `sign`, import step |
+| `APPLE_NOTARY_PRIVATE_KEY_BASE64` | secret | the App Store Connect team key (`.p8`), base64 | `notarize`, notarize step |
+| `APPLE_DEVELOPER_IDENTITY` | variable | the certificate's name | `sign`, import step only (later steps use the hash) |
+| `APPLE_TEAM_ID` | variable | the team ID | `sign` import and check steps; `notarize` check steps |
+| `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID` | variables | the team key's ID and issuer | `notarize`, notarize step |
+
+**What the public log shows.** A variable named in a step's `env:` is printed in clear in that step's log header; a secret shows as `***`. Agent Inbox's public Sign log shows its identity and team ID 11 times each, and its secrets masked (read 2026-11-28, values not printed). So the identity, team ID, key ID and issuer of MacMosh's steps will be public. The identity and team are what any signed copy of the app shows; the key ID and issuer are useless without the `.p8`; with the same certificate and key as Agent Inbox (open point 2) nothing new is shown.
+
+## 6. Safety rules that stay
+
+- Read-only defaults; `contents: write` only in `publish`, which has one step, no checkout and no action. `persist-credentials: false` on every checkout.
+- No `${{ github.event.* }}`, `${{ vars.* }}`, `${{ inputs.* }}`, job or step outputs inside a `run:`; each goes through `env:`, as GitHub advises for untrusted input. The producer's files are treated as untrusted, as GitHub advises for `workflow_run`.
+- Every action is GitHub's own (`checkout`, `upload-artifact`, `download-artifact`), pinned to a full commit SHA with a version comment; no `actions/cache` in either release workflow; the build uses only the versions in `Package.resolved` (swift-argument-parser, pinned by revision).
+- No `pull_request`, `pull_request_target` or fork path reaches a secret: the producer has none, and the protected workflow runs only for a successful producer run from this repository, of the event its kind allows.
+- The certificate goes into a throwaway keychain under `RUNNER_TEMP` with a random password, `umask 077`, exactly one identity whose team is `APPLE_TEAM_ID`, the `.p12` deleted at once, the keychain removed in an `if: always()` step straight after signing; no built binary runs in `sign` or `notarize`. The `.p12` password reaches `security import -P` on a command line, as in Agent Inbox (`scripts/import-apple-signing.sh:118-121`), although GitHub advises against it; the runner is thrown away after the job.
+- The notary key is decoded into a private file under `RUNNER_TEMP` and removed by an exit trap (after `scripts/notarize-macos.sh:19-37`).
+- Nothing printed or uploaded names the owner beyond section 5: `codesign --display`, `spctl` and Apple's log stay in files that are never uploaded; no `set -x`; artifacts name their files exactly; signed and notarized artifacts last 1 day.
+- The tag ruleset stops a release tag being moved or deleted; the environment admits only protected branches, with no administrator bypass.
+
+## 7. What changes in the repository
+
+- **Workflows:** `.github/workflows/macos-release.yml` and `macos-release-protected.yml` (new), merged only after steps 1 to 5 of section 0, because a run naming a missing environment creates it unprotected. After the first real release, one agent pull request removes the producer's Run workflow and makes the test forbid it, as Agent Inbox's does.
+- **Scripts.** `scripts/build-app.sh` keeps its behaviour; its signing block moves to `scripts/sign-app.sh` (which also takes a keychain and a hash) and build-app calls it. New: `scripts/release-tag-gate.sh`, `scripts/release-checks.sh` (stages `built`, `signed`, `notarized`, `download`), `scripts/import-signing.sh`, `scripts/notarize.sh`, `scripts/release-approve.sh`. `scripts/release.sh` keeps only `--rehearsal`, now build-app plus `release-checks.sh built` and `signed` on the owner's Mac; its full mode goes, as the workflows do that. Every check of `release.sh` stays:
+
+| `release.sh` check | Now in |
+|---|---|
+| version readable and equal; clean checkout | `release-tag-gate.sh` |
+| on `main`, equal to `origin/main` | `authorize`: first-parent of `main` |
+| tag not yet on origin | `publish`: no other release for the tag |
+| identity set | `import-signing.sh`: exactly one identity, team matches |
+| notary login set | `notarize.sh`: key, key ID and issuer set |
+| signature, entitlements, hardened runtime, timestamp | `release-checks.sh signed` (plus identity and team, from Agent Inbox) |
+| arm64 only, no `/Users/`, no sample menu, version | `release-checks.sh built`, again in `signed` |
+| submission ID, finished, log kept, issues listed, Accepted, staple, validate | `notarize.sh` |
+| Gatekeeper | `release-checks.sh notarized` |
+| zip from the stapled app, unpacked copy, NOT-FOR-RELEASE rename, checksum | `release-checks.sh download` |
+
+- **Tests.** `ReleaseScriptTests` splits by script with the same harness and stand-in tools: one test per refusal and per check, as today; the key file gone after a failure; the key ID, issuer and identity never printed; `release.sh --rehearsal` unchanged in effect; `release-approve.sh` refusing each mismatch of section 4 on recorded API replies. A new workflow test reads both files: the triggers; read-only defaults; one write job with one step and no `uses:`; exactly three jobs name `macos-release`; every `uses:` pinned to 40 hex characters; no `actions/cache`; no `${{ secrets.` outside a step's `env:`; none of the expressions of section 6 in a `run:`; `publish` only on `authorize`'s kind; the order of `sign`'s steps; no built binary run in `sign` or `notarize`; the queued concurrency group. `scripts/check.sh` runs shellcheck on the new scripts.
+- **`docs/releasing.md`** rewritten from section 0: the setup, what a release does, the agent's checks and comment (this is where the standing direction lives), recovery, renewal of the certificate and key, and "If something's off".
+- **#36:** a comment that releases are made by these workflows from a tag; its "done when" is unchanged. **#37:** the cask text comes from `notarize`.
+- **The v1 design, line 575**, becomes: "**Releases** are built, signed, notarized and published by GitHub Actions from a pushed version tag; the certificate and the notary key are secrets in a protected environment (`docs/superpowers/specs/2026-11-27-release-from-github-design.md`). CI only builds and runs tests."
+
+**Later, the Homebrew tap (#37).** A job after `check-download` could render `Casks/macmosh.rb` from the version and the SHA-256 (the text `release.sh` prints today) and commit it to the tap. GitHub's own token cannot write to another repository, so it would need a token or deploy key limited to the tap, kept as a secret in its own environment; making that key is the owner's yes, once. Because `check-download` has already fetched the public URL the cask names, the tap would never point at a broken download.
+
+## 8. The trial before the first real release
+
+Agent Inbox's `rehearsal-runners.yml` is started by hand, reads only (`:9-22`), records the runner's state including `spctl --status` (`:64-91`), installs the published app on fresh runners as a user would (`:106-127`) and ends in one PASS or FAIL table that gates a release (`:170-263`). The idea carries over; what MacMosh must also prove, the secrets, signing and notarizing, needs the protected path itself.
+
+1. With the setup done and the workflows merged, the agent clicks Run workflow on "Release inputs" on `main`. The protected run goes through `authorize` (trial), `verify-handoff`, `sign` and `notarize`, each stage approved through the script with a trial comment, then `verify-publication` and `check-download` from the artifact. There is no `publish` job, tag or release; sending a build to Apple publishes nothing.
+2. The agent reads every log for any secret and for anything beyond section 5; records `spctl --status` and the times; tests the trial zip on the Air; then deletes the run's artifacts.
+3. If anything is wrong it is fixed by a pull request and the trial runs again. When it passes, the next version pull request is the first real release; its tag gate, the release kind of `authorize` and `publish` are the parts the trial did not run.
+
+## 9. Unproven until a run shows it, and open points
+
+**Unproven:** that `workflow_run` starts after a hand-started producer run (GitHub's page does not say; if not, the builder asks before changing the trial); that Gatekeeper is on in the macos-15 image; what `notarytool`, `stapler` and Apple's log print; that re-signing an ad hoc signed app with `--force` passes every check; that a job's evidence file can be listed through the API while its run waits for the next approval (if not, the script reads the named steps and the job log); that `op read` of a file attachment works through a pipe (the page shows `--out-file`).
+
+**Open points**, each with a recommendation; **(owner)** marks his.
+
+1. **A workflow that tags a version bump by itself.** It would remove the agent from starting a release, but a tag pushed with GitHub's own token starts no workflow, so it needs a new credential that can push tags, and the three approvals still need the agent. Recommended: not now; the agent tags.
+2. **(owner) The same certificate and notary key as Agent Inbox.** Recommended: yes, the fewest steps, and nothing new in public logs (section 5). If the `.p8` file is gone (Apple offers it once), make a team key for MacMosh with the Developer role and use its ID.
+3. **(owner) Protecting `main` with required checks and up-to-date branches**, as Agent Inbox's. Recommended: yes; the other way, Selected branches `main` in the environment, leaves `main` unprotected.
+4. **(owner) Immutable releases and "Require actions to be pinned to a full-length commit SHA"** are off in Agent Inbox. Immutable releases would cost nothing in this flow, since files go to a draft first and the lock applies at publication; without them a published release's files can still be replaced by anyone with write access. Recommended: leave both as Agent Inbox's now, and turn both on for both repositories together.
+5. **Generated notes under the fixed opening.** Recommended: yes; the first release, with no earlier one, gets the opening and a link to the history only.
+6. **`check-download` after publication.** Recommended: keep; it costs nothing and catches a broken download before the agent's own test.
 
 ## 10. Sources
 
-GitHub, each read on 2026-11-27:
+GitHub, read 2026-11-27 or 2026-11-28:
 
-- Environment secrets: "Secrets stored in an environment are only available to workflow jobs that reference the environment. If the environment requires approval, a job cannot access environment secrets until one of the required reviewers approves it." Self-review: "users who initiate a deployment cannot approve the deployment job, even if they are a required reviewer." Plans: "required reviewers are only available for public repositories." Bypass: "By default, administrators can bypass the protection rules." Branch rules are "matched against the `GITHUB_REF` of the workflow run". https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments
-- Setup: "Select **Required reviewers**", "Deselect **Allow administrators to bypass configured protection rules**", "click **Add deployment branch or tag rule**"; "Running a workflow that references an environment that does not exist will create an environment with the referenced name. ... the newly created environment will not have any protection rules or secrets configured." https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments
-- Approval: "click **Review deployments**", "To approve the job, click **Approve and deploy**." https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments ; by API, `POST /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments`: "Required reviewers with read access to the repository contents and deployments can use this endpoint." https://docs.github.com/en/rest/actions/workflow-runs
-- Manual runs: "Once a workflow has run at least once, you can dispatch it against any branch or tag"; `GITHUB_SHA` is the "Last commit on the `GITHUB_REF` branch or tag". https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows ; "Write access to the repository is required". https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow
-- Re-runs: allowed "up to 30 days after its initial run", with "the same `GITHUB_SHA` (commit SHA) and `GITHUB_REF`"; approvals and artifacts are not mentioned. https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs
-- Forks: "secrets are not passed to the runner when a workflow is triggered from a forked repository." Command lines: "Avoid passing secrets between processes from the command line". Base64: "You can use Base64 encoding to store small binary blobs as secrets." https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets
-- Masking: "automatic redaction is not guaranteed", "If your secret is transformed in some way (such as Base64 or URL-encoded), be sure to register the new value as a secret too", "View the run logs for your workflow after testing", "If an unredacted secret is sent to a workflow run log, you should delete the log and rotate the secret", "Pin references to actions to a commit SHA", and for inputs in scripts, "set the value of the expression to an intermediate environment variable". https://docs.github.com/en/actions/reference/security/secure-use ; `::add-mask::{value}`: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands
-- Permissions: "If you specify the access for any of these permissions, all of those that are not specified are set to `none`", "`contents: write` allows the action to create a release." https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
-- Drafts: "Only users with push access will receive listings for draft releases." A release fails if its commit changes `.github/workflows/` and "The GITHUB_TOKEN available to GitHub Actions cannot be authorized for this". https://docs.github.com/en/rest/releases/releases ; publishing: "click **Publish release**". https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository
-- Tokens: "events triggered by the `GITHUB_TOKEN` will not create a new workflow run". https://docs.github.com/en/actions/concepts/security/github_token
-- Artifacts: "you can use `retention-days` with the `upload-artifact` action". https://docs.github.com/en/actions/tutorials/store-and-share-data ; downloading them needs "Read access to the repository", and "Public repositories are accessible to everyone on the internet". https://docs.github.com/en/actions/how-tos/monitor-workflows/use-workflow-run-logs (which also says "click **Delete all logs**") and https://docs.github.com/en/repositories/creating-and-managing-repositories/about-repositories
-- Actions settings: "When you enable Require actions to be pinned to a full-length commit SHA, all actions must be pinned to a full-length commit SHA to be used." https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository
-- Immutable releases: "Scroll down to the "Releases" section, then select **Enable release immutability**. Be aware that immutability will only apply to future releases." https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/prevent-release-changes
-- Runner images: "macOS 15 Arm64 | arm64 | `macos-15`". https://github.com/actions/runner-images/blob/main/README.md ; the macos-15 image's default Xcode is 16.4 and it ships gh: https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md
-- gh's source (`pkg/cmd/secret/set/set.go` on its main branch): at a terminal it asks `Prompter.Password("Paste your secret:")`; from a pipe it reads standard input and applies `bytes.TrimRight(body, "\r\n")`. https://github.com/cli/cli
+- `workflow_run`: "This event will only trigger a workflow run if the workflow file exists on the default branch"; `GITHUB_REF` is the "Default branch"; "Running untrusted code on the `workflow_run` trigger may lead to security vulnerabilities." Push: "Events will not be created for tags when more than three tags are pushed at once." https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows
+- Environments: "Protected branches only: Only branches with branch protection rules enabled can deploy to the environment. If no branch protection rules are defined for any branch in the repository, then all branches can deploy."; "Secrets stored in an environment are only available to workflow jobs that reference the environment." https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments ; setup: "Select **Required reviewers**", "Deselect **Allow administrators to bypass configured protection rules**", "Running a workflow that references an environment that does not exist will create an environment with the referenced name." https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments
+- Approvals by API: `POST /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments`, "Approve or reject pending deployments that are waiting on approval by a required reviewer"; "Required reviewers with read access to the repository contents and deployments can use this endpoint"; the run object has `display_title` and `head_branch`. https://docs.github.com/en/rest/actions/workflow-runs ; by hand: "Review deployments", "Approve and deploy". https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments . The owner's `gh` login carries the `repo` scope (GitHub's response header, read 2026-11-28 by the security reader). Jobs: each step has `name`, `status` and `conclusion`; no endpoint on the page returns a job summary or job outputs (not found). https://docs.github.com/en/rest/actions/workflow-jobs . Artifacts: "Anyone with read access to the repository can use this endpoint." https://docs.github.com/en/rest/actions/artifacts
+- Limits: "A workflow may wait for up to 30 days on environment approvals"; a run's 35 days include "time spent on waiting and approval". https://docs.github.com/en/actions/reference/limits ; concurrency: "`single` (default): ... any existing `pending` job or workflow run in the same group is canceled and replaced"; "`max`: Up to 100 jobs or workflow runs can be `pending` in the concurrency group"; "`queue: max` cannot be combined with `cancel-in-progress: true`". https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency ; re-runs: possible "up to 30 days after its initial run"; "The workflow will also use the same `GITHUB_SHA` (commit SHA) and `GITHUB_REF` (git ref) of the original event". https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs ; `run-name` "can reference the `github` and `inputs` contexts". https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+- Secure use: "set the value of the expression to an intermediate environment variable"; "Workflows triggered on `workflow_run` should treat artifacts uploaded from other workflows with caution"; "Avoid passing secrets between processes from the command line, whenever possible." https://docs.github.com/en/actions/reference/security/secure-use ; tokens: "events triggered by the `GITHUB_TOKEN` will not create a new workflow run". https://docs.github.com/en/actions/concepts/security/github_token
+- Branch protection: "click **Add classic branch protection rule**", "Select **Require status checks to pass before merging**", "select **Require linear history**", "Click **Create**." https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/managing-a-branch-protection-rule ; tag rulesets: "Click **New tag ruleset**"; "Restrict updates": "only users with bypass permissions can push to branches or tags whose name matches the pattern". https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets
+- Releases: `POST /repos/{owner}/{repo}/releases/generate-notes` with `previous_tag_name`; `GET /repos/{owner}/{repo}/releases/latest`, "the most recent non-prerelease, non-draft release"; `make_latest`: "Drafts and prereleases cannot be set as latest." https://docs.github.com/en/rest/releases/releases ; generate-notes and the approval endpoint need "write" (Contents and Deployments). https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps ; immutable releases: "Release assets cannot be modified or deleted", made by "1. Create the release as a draft." https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases
+- `gh secret set --help` (gh 2.105.0): "-b, --body string   The value for the secret (reads from standard input if not specified)"; its source trims piped input with `bytes.TrimRight(body, "\r\n")` and prompts with `Password("Paste your secret:")`. https://raw.githubusercontent.com/cli/cli/trunk/pkg/cmd/secret/set/set.go . Runner image: "macOS 15 Arm64 | arm64 | `macos-15`" https://github.com/actions/runner-images/blob/main/README.md Read-only GitHub API, 2026-11-28: the Agent Inbox settings of section 2; Agent Inbox's run 45894709341 Sign log (counts only); for MacMosh: `main` not protected, no rulesets, immutable releases off, `sha_pinning_required: false`, default workflow permissions read.
 
-Apple, each read on 2026-11-27:
+Apple and others:
 
-- Team keys: "Team API keys can access all apps, regardless of their role"; "keys with the Admin role have broad permissions and can do things like create new users and delete users"; "To generate team keys, you must have an Admin account in App Store Connect"; "The private key is available for download a single time"; steps from "Select Users and Access, and then select the Integrations tab" to "Under Access, select the role for the key." No minimum role for notarization is named. https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api ; that the Developer role works is reported in Apple's forums, not by Apple (https://developer.apple.com/forums/thread/133063, cited by the security reader, not re-read)
-- Keychain Access: "Select the items you want to export", File > Export Items, "click the File Format pop-up menu, then choose a file type", then "Enter a password." https://support.apple.com/guide/keychain-access/import-and-export-keychain-items-kyca35961/mac
+- `notarytool submit --help` (1.1.4): "-k, --key <key> App Store Connect API key. File system path to the private key", "-i, --issuer <issuer> ... Required for Team API Keys." `man codesign`: "-f, --force When signing, causes codesign to replace any existing signature on the path(s) given." `swift package --help`: "--force-resolved-versions ... Only use versions from the Package.resolved file and fail resolution if it is out-of-date." Team keys: "The private key is available for download a single time". https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api ; Keychain Access: "Choose File > Export Items", "choose a file type", "Enter a password." https://support.apple.com/guide/keychain-access/import-and-export-keychain-items-kyca35961/mac 1Password: "-n, --no-newline Do not print a new line after the secret."; "-o, --out-file string Write the secret to a file instead of stdout." https://www.1password.dev/cli/reference/commands/read/
 
-Tools and state on this Mac and the repository, 2026-11-27:
-
-- `gh secret set --help` (gh 2.105.0): "-b, --body string   The value for the secret (reads from standard input if not specified)", "-e, --env environment   Set deployment environment secret", "Secret values are locally encrypted before being sent to GitHub." `xcrun notarytool submit --help` (notarytool 1.1.4): "-k, --key <key> App Store Connect API key. File system path to the private key", "-i, --issuer <issuer> App Store Connect API Issuer ID, UUID format. Required for Team API Keys."
-- `man codesign`: "If identity consists of exactly forty hexadecimal digits, it is instead interpreted as the SHA-1 hash". `man security`, import: "-P passphrase   Specify the unwrapping passphrase immediately. The default is to obtain a secure passphrase via GUI." macOS `base64` ends its output with a newline.
-- Read-only `gh api` calls: `main` is not protected, the repository has no rulesets, and its Actions settings are `allowed_actions: all` and `sha_pinning_required: false`. CI runs on every push to `main` (`.github/workflows/ci.yml:3-6`).
-
-The agent-inbox repository:
-
-- Tag-only, read-only producer: `.github/workflows/macos-release.yml:3-9`. Protected workflow on `workflow_run`: `.github/workflows/macos-release-protected.yml:3-8`; jobs and runners: lines 24, 83, 204-210, 276-283, 451-457, 510-520, 655-665; `authorize`'s checks: lines 24-81 and `scripts/macos-release-gates.mjs:164-197`.
-- Approval at each protected stage: `docs/macos-release.md:1088-1090`; four environment jobs: `test/macos-release-workflow.test.ts:663`. Self-review, bypass and "only the protected default branch": `docs/macos-release.md:670-682`. Secret and variable names: `docs/macos-release.md:682-699`; step-level reads: `macos-release-protected.yml:242-245, 333-335, 341-346`.
-- Throwaway keychain and cleanup: `scripts/import-apple-signing.sh:66-148`; `-P` on the command line: lines 118-121; the identity name from a variable: lines 127-147.
-- Team key decoded and passed to `notarytool` in the notarize step: `scripts/notarize-macos.sh:19-49`.
-- Draft, re-download, compare, then publish and mark latest: `docs/macos-release.md:573-585`; one write job with one shell step and no checkout: lines 663-668; a failed tag is never moved: lines 1166-1168.
+The agent-inbox repository: the file and line cited at each point of section 2, plus `.github/workflows/rehearsal-runners.yml:9-263` (section 8), `macos-release-protected.yml:400-439` (its notes) and `docs/macos-release.md:670-699` (its one-time setup and names).
