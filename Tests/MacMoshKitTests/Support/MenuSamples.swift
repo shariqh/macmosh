@@ -114,3 +114,19 @@ func everySampleInput() -> [SampleMenuInput] {
     inputs.append(SampleMenuInput(gathered: results.map(Gathered.checked)))
     return inputs
 }
+
+/// The id of the Mac one gathered entry is about: the checked workhorse's, or the one still being checked.
+func macID(_ g: Gathered) -> String {
+    switch g {
+    case .checked(let r): return r.workhorse.id
+    case .stillChecking(let w): return w.id
+    }
+}
+
+/// The name of the Mac one gathered entry is about.
+func macName(_ g: Gathered) -> String {
+    switch g {
+    case .checked(let r): return r.workhorse.name
+    case .stillChecking(let w): return w.name
+    }
+}

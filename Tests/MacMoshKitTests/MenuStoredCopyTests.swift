@@ -87,14 +87,15 @@ import Testing
         #expect(items.contains { $0.inSubmenu && !$0.isSeparator })
     }
 
-    /// Main's copy before issue #124 (`Fixtures/menu/s1-menu.txt`, kept as it was) is every sample's menu now,
-    /// line for line, but for one change made on purpose: the summary line in a Ready workhorse's submenu is
-    /// drawn one fact per line, the same words split where the line joined them with " · ". None of these
-    /// samples passes the gate for a line per window (an older script, or no window details), so nothing else
-    /// may differ.
+    /// Main's copy before issue #124 (`Fixtures/menu/s1-menu.txt`, kept as it was) is every sample's menu from
+    /// before look step 7 (`Fixtures/menu/before-step-7-menu.txt`), line for line, but for one change made on
+    /// purpose: the summary line in a Ready workhorse's submenu is drawn one fact per line, the same words split
+    /// where the line joined them with " · ". None of these samples passes the gate for a line per window (an
+    /// older script, or no window details), so nothing else may differ. This test keeps the history up to look
+    /// step 7; `everyMenuIsItsCopyBeforeStep7WithOnlyStep7sChanges` carries it on from there.
     @Test func everyGatedOffMenuIsMainsCopyWithTheSummaryOneFactPerLine() throws {
         let main = try storedMenus("menu/s1-menu.txt")
-        let now = everySampleMenu() + moreSampleMenus()
+        let now = try storedMenus("menu/before-step-7-menu.txt")
         #expect(main.count == now.count)
         var split = 0
         for (i, (was, menu)) in zip(main, now).enumerated() {
@@ -117,10 +118,12 @@ import Testing
     }
 
     /// Every block that is not Ready (every other state, "Still checking…", "Waiting for the desk
-    /// server", "No workhorses yet") is exactly step 1's, line for line. A Ready block keeps its headline.
+    /// server", "No workhorses yet") is exactly step 1's, line for line, in the menu from before look step 7
+    /// (`Fixtures/menu/before-step-7-menu.txt`). A Ready block keeps its headline. This test keeps the history
+    /// up to look step 7; `everyMenuIsItsCopyBeforeStep7WithOnlyStep7sChanges` carries it on from there.
     @Test func onlyTheReadyBlocksChangedSinceStep1() throws {
         let before = try storedMenus("menu/step-1-menu.txt")
-        let now = everySampleMenu() + moreSampleMenus()
+        let now = try storedMenus("menu/before-step-7-menu.txt")
         #expect(before.count == now.count)
         var ready = 0, other = 0
         for (i, (was, menu)) in zip(before, now).enumerated() {
@@ -142,6 +145,33 @@ import Testing
         #expect(other > 20)
     }
 
+    /// Look step 7 (issue 200): every menu is its copy from before step 7, changed only as `step7` says.
+    @Test func everyMenuIsItsCopyBeforeStep7WithOnlyStep7sChanges() throws {
+        for (file, inputs) in [("menu/before-step-7-menu.txt", everySampleInput() + moreSampleInputs()),
+                               ("menu/before-step-7-windows-menu.txt", windowSampleInputs())] {
+            let before = try storedMenus(file)
+            #expect(before.count == inputs.count && before.count > 0, "\(file)")
+            for (i, (was, input)) in zip(before, inputs).enumerated() {
+                #expect(input.menu.symbol == was.symbol, "\(file), menu \(i)")
+                #expect(input.menu.items == step7(was.items, input), "\(file), menu \(i)")
+            }
+        }
+    }
+
+    /// Writes each copy's cases as the menu is now into the folder MACMOSH_RECORD_MENU_COPIES names, with no
+    /// notes; nothing without it. The notes are put back by hand, with one saying what changed and why.
+    @Test func recordTheCopiesWhenAsked() throws {
+        guard let folder = ProcessInfo.processInfo.environment["MACMOSH_RECORD_MENU_COPIES"], !folder.isEmpty else {
+            return
+        }
+        let into = URL(fileURLWithPath: folder, isDirectory: true)
+        try FileManager.default.createDirectory(at: into, withIntermediateDirectories: true)
+        try storedText(everySampleMenu() + moreSampleMenus())
+            .write(to: into.appendingPathComponent("every-sample-menu.txt"), atomically: true, encoding: .utf8)
+        try storedText(windowSampleInputs().map(\.menu))
+            .write(to: into.appendingPathComponent("windows-menu.txt"), atomically: true, encoding: .utf8)
+    }
+
     /// Nothing the menu could do is lost: each case offers the same actions, with the same arguments, as
     /// in step 1. The desk's row and its `Open` line share one action, so the set is the same.
     @Test func everyCaseOffersTheSameActionsAsInStep1() throws {
@@ -161,6 +191,23 @@ private func blocks(_ items: [MenuItem]) -> [[MenuItem]] {
     var out: [[MenuItem]] = [[]]
     for item in items {
         if item.isSeparator && item.indent == 0 { out.append([]) } else { out[out.count - 1].append(item) }
+    }
+    return out
+}
+
+/// What look step 7 (issue 200) does to a menu from before it, case by case. Task 2: nothing yet. The lines
+/// are split at each top-level separator: with Macs, the first `gathered.count` blocks are theirs in saved order
+/// and the next is the last lines; they are joined again with a top-level separator between each two.
+func step7(_ items: [MenuItem], _ input: SampleMenuInput) -> [MenuItem] {
+    let n = input.gathered.count
+    guard n > 0 else { return items }
+    let all = blocks(items)
+    let macs = Array(all.prefix(n)), foot = Array(all.dropFirst(n))
+    let separator = MenuItem(title: "", action: .none, indent: 0, isSeparator: true)
+    var out: [MenuItem] = []
+    for (i, block) in (macs + foot).enumerated() {
+        if i > 0 { out.append(separator) }
+        out += block
     }
     return out
 }
