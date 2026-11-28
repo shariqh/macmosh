@@ -100,7 +100,7 @@ Nothing in this guide has been tried in this project: no reservation on any rout
 |---|---|
 | `Can't reach it` after a restart, with `If it just restarted, its home address may have changed.` | Unlock at the Mac. Run `macmosh status` so MacMosh saves the new address, then look at the reservation. |
 | `Tailscale says it is offline and you are away from home.` | A reservation alone doesn't change this: from away you need an always-on device, as in [unlocking from anywhere](unlock-from-anywhere.md). Without one, unlock at the Mac. |
-| `"homeAddress":null` | Run `macmosh status` while the remote Mac is `Ready`, then look again. If the checklist says `Workhorse didn't report a home address. It may not be on a home network right now.`, check its network. |
+| `"homeAddress":null` | Run `macmosh status` while the remote Mac is `Ready`, then look again. If the checklist says `Attic didn't report a home address. It may not be on a home network right now.` (with your Mac's name in place of `Attic`), check its network. |
 | The address changed although you reserved it | Check that Private Wi-Fi Address isn't Rotating, and whether the Mac forgot the network or had its network settings reset. Reserve again. |
 | The router has no such setting | Do nothing, and unlock at the Mac if the address changes. |
 
