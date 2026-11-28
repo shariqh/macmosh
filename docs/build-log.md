@@ -510,6 +510,6 @@ Design: `superpowers/specs/2026-11-18-macmosh-v1-design.md`. Plan: `superpowers/
 - "Every agent pane is a full-screen view": a read-only census of nine Claude Code panes showed tmux holds no history to copy, so the in-tab scrolling prototype was not built.
 - The animation drawn from the icon's own table: 8 seconds of lights in the M's tiles, made by a small Swift program from the same cells and colours as the icon.
 - "why are you recommending the differences?": a release design that added a start button, two approvals and a manual publish, against "i really wanted releases to be auto and not need much (if any) manual intervention", and the coordinator's own line, "the opposite of what he wanted".
-- The Mac that stopped being a workhorse: "we're not really going all on on the workhorse analogy right now", then 861 lines of one repository's code, 117 of the command and 39 of the app's views counted for the change to "remote Mac".
+- The Mac that stopped being a workhorse: "we're not really going all on on the workhorse analogy right now", then a count of where the word lives: 861 lines of MacMoshKit, 117 of the command and 39 of the app's views.
 - The release script's first rehearsal: 35 seconds, "Nothing was sent to Apple's notary service", and Gatekeeper saying "rejected, source=Unnotarized Developer ID", as it should.
-- "Roll out now": a signed app packed in advance, swapped on the Air in two seconds, and "MacMosh 0.1.0 started" at 07:44:01.
+- "Roll out now": a signed app packed in advance, copied to the Air in two seconds, and "MacMosh 0.1.0 started" at 07:44:01.
