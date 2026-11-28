@@ -1,0 +1,7 @@
+{
+  "total_count": 2,
+  "check_runs": [
+    { "id": 6011, "name": "check (macos-15)", "status": "completed", "conclusion": "success" },
+    { "id": 6012, "name": "check (macos-26)", "status": "completed", "conclusion": "success" }
+  ]
+}

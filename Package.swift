@@ -23,6 +23,6 @@ let package = Package(
         ),
         .executableTarget(name: "MacMoshApp", dependencies: ["MacMoshKit"]),
         .testTarget(name: "MacMoshKitTests", dependencies: ["MacMoshKit"], exclude: ["Fixtures"]),
-        .testTarget(name: "MacMoshHostTests", dependencies: ["MacMoshKit"]),
+        .testTarget(name: "MacMoshHostTests", dependencies: ["MacMoshKit"], exclude: ["Fixtures"]),
     ]
 )

@@ -270,8 +270,188 @@ extension ReleaseHarness {
             """#),
         ("gh", #"""
             #!/bin/bash
+            # Answers from $STANDIN_REPLIES: GET repos/<o>/<n>/a/b?q from GET_a_b.json, a <file>.status beside it
+            # holding the HTTP status. It never reaches GitHub.
             echo "gh $*" >> "$STANDIN_LOG"
-            exit 97
+            \#(has)
+            jq=@@JQ@@
+            replies=$STANDIN_REPLIES
+            mkdir -p "$replies"
+            reason() {
+                case "$1" in
+                    200) echo OK ;;
+                    201) echo Created ;;
+                    204) echo "No Content" ;;
+                    404) echo "Not Found" ;;
+                    422) echo "Unprocessable Entity" ;;
+                    500) echo "Internal Server Error" ;;
+                    *) echo "Status $1" ;;
+                esac
+            }
+            api() {
+                local method=GET path="" expression="" include=0 input="" fields=()
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --method | -X) method=$2; shift ;;
+                        --jq | -q) expression=$2; shift ;;
+                        -f | --raw-field | -F | --field) fields+=("$1" "$2"); shift ;;
+                        --input) input=$2; shift ;;
+                        -H | --header | --repo | -R) shift ;;
+                        --paginate | --silent | --verbose) ;;
+                        --include | -i) include=1 ;;
+                        -*) exit 97 ;;
+                        *)
+                            [ -z "$path" ] || exit 97
+                            path=$1
+                            ;;
+                    esac
+                    shift
+                done
+                [ -n "$path" ] || exit 97
+                local short
+                short=$(sed -E 's#\?.*##; s#^/?repos/[^/]+/[^/]+/##; s#/#_#g' <<< "$path")
+                local name="${method}_$short.json" file
+                file="$replies/$name"
+                if [ "${#fields[@]}" -gt 0 ] || [ -n "$input" ]; then
+                    mkdir -p "$replies/requests"
+                    local n i=0 value
+                    n=$(( $(find "$replies/requests" -type f | wc -l) + 1 ))
+                    : > "$replies/requests/$n-$method-$short.txt"
+                    while [ "$i" -lt "${#fields[@]}" ]; do
+                        value=${fields[$((i + 1))]}
+                        case "${fields[$i]}:$value" in
+                            -F:*=@* | --field:*=@*) value="${value%%=*}=$(cat "${value#*=@}")" ;;
+                        esac
+                        printf '%s\n' "$value" >> "$replies/requests/$n-$method-$short.txt"
+                        i=$((i + 2))
+                    done
+                    [ -z "$input" ] || cat "$input" >> "$replies/requests/$n-$method-$short.txt"
+                fi
+                if [ "$method" = PATCH ] && has patch-fails; then
+                    echo "gh: Internal Server Error (HTTP 500)" >&2
+                    exit 1
+                fi
+                case "$name" in
+                    GET_git_ref_tags_*)
+                        if [ -e "$replies/.tag-moved" ] && [ -f "${file%.json}.moved.json" ]; then
+                            file="${file%.json}.moved.json"
+                        fi
+                        ;;
+                esac
+                if [ ! -f "$file" ]; then
+                    echo '{"message":"Not Found","status":"404"}'
+                    echo "gh: Not Found (HTTP 404)" >&2
+                    exit 1
+                fi
+                echo "$name" >> "$replies/read.txt"
+                local status=200
+                [ ! -f "$file.status" ] || status=$(tr -d '[:space:]' < "$file.status")
+                if [ "$include" -eq 1 ]; then
+                    printf 'HTTP/2.0 %s %s\n\n' "$status" "$(reason "$status")"
+                fi
+                case "$status" in
+                    2??) ;;
+                    *)
+                        cat "$file"
+                        echo "gh: $(reason "$status") (HTTP $status)" >&2
+                        exit 1
+                        ;;
+                esac
+                [ -s "$file" ] || exit 0
+                if [ -n "$expression" ]; then
+                    "$jq" -r "$expression" "$file"
+                    exit
+                fi
+                cat "$file"
+            }
+            run_download() {
+                local id=$1 name="" dir=.
+                shift
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        -n | --name) name=$2; shift ;;
+                        -D | --dir) dir=$2; shift ;;
+                        --repo | -R) shift ;;
+                        *) exit 97 ;;
+                    esac
+                    shift
+                done
+                local from="$replies/artifacts/$id/$name"
+                if [ -z "$name" ] || [ ! -d "$from" ]; then
+                    echo "no artifact matches any of the names or patterns provided" >&2
+                    exit 1
+                fi
+                mkdir -p "$dir"
+                cp -R "$from/." "$dir/"
+            }
+            run_view() {
+                local job="" log=0
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --job | -j) job=$2; shift ;;
+                        --log) log=1 ;;
+                        --repo | -R) shift ;;
+                        *) exit 97 ;;
+                    esac
+                    shift
+                done
+                [ -n "$job" ] && [ "$log" -eq 1 ] || exit 97
+                if [ ! -f "$replies/logs/$job.txt" ]; then
+                    echo "gh: Not Found (HTTP 404)" >&2
+                    exit 1
+                fi
+                cat "$replies/logs/$job.txt"
+            }
+            release_upload() {
+                local files=()
+                shift   # the tag
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --repo | -R) shift ;;
+                        --clobber) ;;
+                        -*) exit 97 ;;
+                        *) files+=("$1") ;;
+                    esac
+                    shift
+                done
+                has upload-fails && exit 9
+                mkdir -p "$replies/uploaded"
+                cp "${files[@]}" "$replies/uploaded/"
+                has tag-moves-after-upload && : > "$replies/.tag-moved"
+                return 0
+            }
+            release_download() {
+                local patterns=() dir=. from="$replies/uploaded" pattern file
+                shift   # the tag
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        -p | --pattern) patterns+=("$2"); shift ;;
+                        -D | --dir) dir=$2; shift ;;
+                        --repo | -R) shift ;;
+                        *) exit 97 ;;
+                    esac
+                    shift
+                done
+                [ ! -d "$replies/published" ] || from="$replies/published"
+                mkdir -p "$dir"
+                for pattern in "${patterns[@]}"; do
+                    for file in "$from"/$pattern; do
+                        [ -f "$file" ] || { echo "no assets match the file pattern" >&2; exit 1; }
+                        cp "$file" "$dir/"
+                        case "$file" in
+                            *.zip) has download-differs && printf 'x' | dd of="$dir/${file##*/}" bs=1 seek=0 conv=notrunc 2> /dev/null ;;
+                        esac
+                    done
+                done
+            }
+            case "${1:-} ${2:-}" in
+                "api "*) shift; api "$@" ;;
+                "run download") shift 2; run_download "$@" ;;
+                "run view") shift 2; run_view "$@" ;;
+                "release upload") shift 2; release_upload "$@" ;;
+                "release download") shift 2; release_download "$@" ;;
+                *) exit 97 ;;
+            esac
             """#),
         ("security", #"""
             #!/bin/bash
