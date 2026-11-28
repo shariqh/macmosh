@@ -20,6 +20,13 @@ private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "sp
         #expect(ready.last?.id == "wh:workhorse:newDesk" && m.rows.count == m.items.filter { !$0.inSubmenu }.count)
     }
 
+    /// With no Mac there is no title, so every top-level entry is a row of its own, as `rows` gives it.
+    @Test func withNoMacEveryGroupIsARow() {
+        let m = MenuModel.build([])
+        #expect(m.groups == m.rows.map(MenuGroup.row))
+        #expect(m.groups.map(\.id) == ["top:none", "top:add"])
+    }
+
     @Test func aReadyMenuIsTheHeadlineItsDesksNewDeskAndTheLastLines() {
         let m = MenuModel.build([.checked(.sampleReady(id: "mbp", name: "MacBook Pro"))])
         let rows = m.rows
