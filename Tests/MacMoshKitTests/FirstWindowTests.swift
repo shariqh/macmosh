@@ -356,7 +356,7 @@ private func form(_ version: String = "0.12.0", name: String = "web") -> NewDesk
                 == "First window's name (Enter: same name as the desk, website; -: named after the program running in it): ")
         #expect(NewDeskRequest.windowNameHelp == "A name for the desk's first window, or - to name it after the program running in it. "
                 + WindowName.rule + " Left out with the desk's name and folder given, the window gets the desk's name; when the "
-                + "questions run, they ask for it. With a workhorse script older than 0.12.0, only - or leaving it out works, and "
+                + "questions run, they ask for it. With a MacMosh script older than 0.12.0, only - or leaving it out works, and "
                 + "the window is named after the program running in it.")
     }
 }

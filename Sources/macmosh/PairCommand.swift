@@ -5,13 +5,13 @@ import MacMoshKit
 struct PairCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "pair",
-        abstract: "Install MacMosh's own ssh key on a workhorse. You type its password into ssh once."
+        abstract: "Install MacMosh's own ssh key on a remote Mac. You type its password into ssh once."
     )
 
-    @Argument(help: "A saved workhorse, or user@address. Leave it out to pick from your Tailscale devices.")
+    @Argument(help: ArgumentHelp("A saved remote Mac, or user@address. Leave it out to pick from your Tailscale devices.", valueName: "mac"))
     var workhorse: String?
 
-    @Option(help: "The fingerprint you have already compared at the workhorse; skips the question.")
+    @Option(help: "The fingerprint you have already compared at the remote Mac; skips the question.")
     var confirmed: String?
 
     func run() async throws {
