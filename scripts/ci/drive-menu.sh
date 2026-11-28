@@ -19,7 +19,10 @@
 # submenu closes under the pointer, or a held change is shown before the clicked
 # row has run. In the "changing" sample it also fails when the hold could not be tested (the
 # submenu never opened, fewer than two changes landed during the wait, or the held change was never
-# shown), so the job cannot go green without testing it. How a picture looks never fails it.
+# shown), so the job cannot go green without testing it. Since look step 7 (issue 200) it also fails when a
+# click on a Mac's state line does not run its row or open the window, when the two-Mac menu is not in the order
+# the step gives it (the Mac that needs you first, each under its name), or when a Mac's name is a row that can be
+# clicked. How a picture looks never fails it.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -259,7 +262,9 @@ six_desks() {
     start_app six-desks || return
     if ! opened_or_fail "first click"; then stop_app; return; fi
     snap menu
-    rest_on "Workhorse" workhorse-submenu
+    # Look step 7 (issue 200): "Workhorse" is the Mac's name, a title above its lines; the state line "Ready" has the
+    # submenu.
+    rest_on "Ready" workhorse-submenu
     rest_on "   website" open-desk-submenu
     rest_on "   garden" closed-desk-submenu
 
@@ -301,6 +306,27 @@ six_desks() {
             result DIFFERS "Escape closes the menu" "menu windows=$n"
         fi
         snap after-escape
+    fi
+
+    # Look step 7 (issue 200): a click on the Ready line's row shows the Mac's page in the window, its primary action.
+    if opened_or_fail "for the Ready line"; then
+        read -r idx x y name <<< "$(find_xy top "Ready")"
+        if [ -z "${y:-}" ]; then
+            result FAIL "a click on the Ready line runs its row" "no row named Ready in the accessibility tree"
+        else
+            since=$(moment)
+            say "click on row $idx [$name] at $x,$y"
+            tool click "$x" "$y" > /dev/null
+            expect_row "a click on the Ready line runs its row" "$since" "wh:workhorse"
+            expect_asked "a click on the Ready line is logged as the row" "$since" "menu action: page (row)"
+            if wait_log "$since" "window opened" 10; then
+                result PASS "a click on the Ready line opens the window" "log: window opened"
+            else
+                result FAIL "a click on the Ready line opens the window" "no 'window opened' line within 10 s of the click"
+            fi
+        fi
+        sleep 1
+        snap after-ready-click
     fi
     stop_app
 }
@@ -374,8 +400,9 @@ windows_sample() {
         snap after-name-window-click
     fi
     if opened_or_fail "for the workhorse's submenu"; then
-        rest_on "Workhorse" workhorse-submenu
-        ax names "Workhorse" > "$OUT/ax/$base-workhorse-submenu-names.txt"
+        # Look step 7 (issue 200): the state line "Ready" has the submenu; "Workhorse" is the title above it.
+        rest_on "Ready" workhorse-submenu
+        ax names "Ready" > "$OUT/ax/$base-workhorse-submenu-names.txt"
         if grep -qx "Sign-ins working" "$OUT/ax/$base-workhorse-submenu-names.txt" \
             && grep -qx "On power, 82%" "$OUT/ax/$base-workhorse-submenu-names.txt"; then
             result PASS "the summary is one fact per line" "lines 'Sign-ins working' … 'On power, 82%' in the workhorse's submenu"
@@ -386,6 +413,83 @@ windows_sample() {
         rest_on "   shop" shop-submenu
         rest_on "   garden" garden-submenu
     fi
+    stop_app
+}
+
+# Look step 7 (issue 200): two Macs, Workhorse Ready and Spare Locked, saved in that order. The Mac that needs you
+# comes first, each under its name as a section title, and a click on a state line runs its row and opens the window.
+# A SwiftUI Section adds rows with no name that the picture does not draw (the trial on look/7-trial: one before
+# the first title, three where two sections meet across a separator, two where a section meets one), so the list
+# holds them as the accessibility tree reads them.
+two_workhorses() {
+    local since base idx x y name dump want_enabled
+    start_app two-workhorses || return
+    if ! opened_or_fail "first click"; then stop_app; return; fi
+    snap menu
+    base=$(printf '%s-%s' "$os" "$sample")
+    ax names top > "$OUT/ax/$base-names.txt"
+    cat > "$OUT/ax/$base-names-wanted.txt" <<'NAMES'
+<no name>
+Spare
+Locked after a restart
+   The disk is locked until someone types the Mac's password.
+   Unlock disk…  (you type the Mac's password)
+   Run the checklist…
+<no name>
+<no name>
+<no name>
+Workhorse
+Ready
+   website (3 windows: claude, zsh, vim, kept running, permanent, open in 2 tabs)
+   api (2 windows: server, tests)
+   notes (1 window: zsh, open in 1 tab)
+   blog (1 window: zsh)
+   shop (2 windows: web, db, open in 1 tab)
+   garden (closed)
+   New desk…
+<no name>
+<no name>
+Add a Mac…
+Check now
+<no name>
+Open MacMosh
+Quit MacMosh
+NAMES
+    if diff "$OUT/ax/$base-names-wanted.txt" "$OUT/ax/$base-names.txt" >> "$LOG" 2>&1; then
+        result PASS "the Mac that needs you comes first, each under its name" "ax/$base-names.txt is the wanted list, line for line"
+    else
+        result FAIL "the Mac that needs you comes first, each under its name" "ax/$base-names.txt differs from ax/$base-names-wanted.txt (the diff is in driver.log)"
+    fi
+    # Each title's enabled value, as the accessibility tree reads it (the plan's decision 13).
+    ax dump top > "$OUT/ax/$base-dump-top.txt"
+    want_enabled=0
+    for name in Spare Workhorse; do
+        dump=$(grep -F "name=\"$name\"" "$OUT/ax/$base-dump-top.txt" | head -n 1)
+        say "title [$name]: ${dump:-no such row}"
+        [[ "$dump" == *"enabled=false"* ]] && want_enabled=$((want_enabled + 1))
+    done
+    if [ "$want_enabled" -eq 2 ]; then
+        result PASS "each Mac's name is a title that does nothing" "the rows Spare and Workhorse read enabled=false (ax/$base-dump-top.txt)"
+    else
+        result FAIL "each Mac's name is a title that does nothing" "$want_enabled of the rows Spare and Workhorse read enabled=false (ax/$base-dump-top.txt)"
+    fi
+    read -r idx x y name <<< "$(find_xy top "Locked after a restart")"
+    if [ -z "${y:-}" ]; then
+        result FAIL "a click on the state line runs that Mac's row" "no row named Locked after a restart in the accessibility tree"
+    else
+        since=$(moment)
+        say "click on row $idx [$name] at $x,$y"
+        tool click "$x" "$y" > /dev/null
+        expect_row "a click on the state line runs that Mac's row" "$since" "wh:spare"
+        expect_asked "a click on the state line is logged as a line" "$since" "menu action: page (line)"
+        if wait_log "$since" "window opened" 10; then
+            result PASS "a click on the state line opens the window" "log: window opened"
+        else
+            result FAIL "a click on the state line opens the window" "no 'window opened' line within 10 s of the click"
+        fi
+    fi
+    sleep 1
+    snap after-state-click
     stop_app
 }
 
@@ -523,7 +627,7 @@ windows_sample
 plain_sample sign-ins-off
 plain_sample locked
 plain_sample waiting-for-login
-plain_sample two-workhorses
+two_workhorses
 plain_sample no-workhorses
 changing
 

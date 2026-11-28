@@ -594,7 +594,50 @@ two_workhorses() {
     else
         result NOT-SHOWN "a click on the second workhorse shows its page" "no sidebar row for Spare"
     fi
+    # Look step 7 (issue 200): with the window open on Spare's page, a click on Workhorse's Ready line in the menu shows
+    # Workhorse's page there.
+    menu_line_page "Ready" "Workhorse · Ready" "the Ready line shows its Mac's page in the open window" ready-line-page
     stop_app
+    # With the window closed, a click on Spare's state line opens it on Spare's page (its own first page would be
+    # Workhorse's, the first saved).
+    start_app two-workhorses || return
+    menu_line_page "Locked after a restart" "Spare · Locked after a restart" \
+        "the state line opens the window on its Mac's page" state-line-page opens
+    stop_app
+}
+
+# menu_line_page <line> <headline> <check> <step> [opens]: opens the menu, clicks its top-level line <line>, and checks
+# that the window's page.headline then reads <headline>; with "opens", also that the click opened the window.
+menu_line_page() {
+    local since idx x y name n v
+    if ! open_menu; then
+        result FAIL "$3" "no menu window within 6 s of the click on the menu-bar item"
+        return 1
+    fi
+    read -r idx x y name <<< "$(max find top "$1" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+    if [ -z "${y:-}" ]; then
+        result FAIL "$3" "no line [$1] in the menu"
+        close_menu
+        return 1
+    fi
+    since=$(moment)
+    say "click on line $idx [$name] at $x,$y"
+    tool click "$x" "$y" > /dev/null
+    if [ "${5:-}" = opens ]; then
+        n=$(wait_windows 1 10)
+        if ! wait_log "$since" "window opened" 10 || [ "${n:-0}" -lt 1 ]; then
+            result FAIL "$3" "windows=${n:-0}; 'window opened' in the log: $(applog "$since" | grep -cF "window opened")"
+            return 1
+        fi
+    fi
+    sleep 1.5
+    v=$(val page.headline)
+    if [ "$v" = "$2" ]; then
+        result PASS "$3" "headline: $v"
+    else
+        result FAIL "$3" "headline: ${v:-none}"
+    fi
+    snap "$4"
 }
 
 # The "window-sidebar" sample (look step 3): five Macs in five states. Each sidebar row is a button read as its name
