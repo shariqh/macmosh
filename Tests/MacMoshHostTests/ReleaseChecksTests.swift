@@ -27,6 +27,39 @@ private func steps(_ h: ReleaseHarness) -> [String] {
 
 private func lastLine(_ text: String) -> String? { text.split(separator: "\n").last.map(String.init) }
 
+/// The signed checks in their order, and the stand-in calls each makes.
+private let signedOrder = ["signature", "entitlements", "runtime", "timestamp", "arm64", "build-paths", "sample-menu", "version", "identity", "team"]
+private let command = "\(app)/Contents/Helpers/macmosh"
+private let signedCalls: [String: [String]] = [
+    "signature": ["codesign --verify --deep --strict --verbose=2 \(app)"],
+    "entitlements": ["codesign --display --entitlements - --xml \(app)", "codesign --display --entitlements - --xml \(command)"],
+    "runtime": ["codesign --display --verbose=4 \(app)", "codesign --display --verbose=4 \(command)"],
+    "timestamp": ["codesign --display --verbose=4 \(app)", "codesign --display --verbose=4 \(command)"],
+    "arm64": ["lipo -archs \(app)/Contents/MacOS/MacMosh", "lipo -archs \(command)"],
+    "build-paths": [], "sample-menu": [], "version": [],
+    "identity": ["codesign --display --extract-certificates dist/c/checks/certificate-app- \(app)",
+                 "openssl x509 -inform DER -in dist/c/checks/certificate-app-0 -noout -fingerprint -sha1",
+                 "codesign --display --extract-certificates dist/c/checks/certificate-command- \(command)",
+                 "openssl x509 -inform DER -in dist/c/checks/certificate-command-0 -noout -fingerprint -sha1"],
+    "team": ["codesign --display --verbose=4 \(app)", "codesign --display --verbose=4 \(command)"],
+]
+
+/// The codesign, openssl and lipo calls.
+private func signedSteps(_ h: ReleaseHarness) -> [String] {
+    h.calls.filter { $0.hasPrefix("codesign ") || $0.hasPrefix("openssl ") || $0.hasPrefix("lipo ") }
+}
+
+/// `signed` with --team, the hash file (holding `hash`) and APPLE_TEAM_ID=TEAM000000, unless `environment` says else.
+private func runSigned(_ h: ReleaseHarness, fault: String? = nil, check: String? = nil, hash: String = "ABCDEF0123456789ABCDEF0123456789ABCDEF01",
+                       environment: [String: String?] = [:]) -> (exitCode: Int32, stdout: String, stderr: String) {
+    let file = h.runnerTemp.appendingPathComponent("id.sha1")
+    try? (hash + "\n").write(to: file, atomically: true, encoding: .utf8)
+    var env: [String: String?] = ["APPLE_TEAM_ID": "TEAM000000"]
+    for (name, value) in environment { env[name] = value }
+    return h.run(["signed", "--app", app, "--version", "0.1.0", "--out", "dist/c/checks", "--team", "--identity-sha1-file", file.path]
+                 + (check.map { ["--check", $0] } ?? []), script: checks, fault: fault, environment: env)
+}
+
 extension HostScriptTests {
     /// scripts/release-checks.sh (issue #36): the checks of each release stage, one at a time.
     @Suite struct ReleaseChecksTests {
@@ -66,6 +99,66 @@ extension HostScriptTests {
             #expect(out.exitCode == 0, "\(out.stderr)")
             #expect(lastLine(out.stdout) == "release-checks.sh: built: sdk passed")
             #expect(steps(h) == ["otool -l \(app)/Contents/MacOS/MacMosh", "otool -l \(app)/Contents/Helpers/macmosh"]) }
+
+        // MARK: signed
+
+        @Test func signedRunsEveryCheckInOrder() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = runSigned(h)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(lastLine(out.stdout) == "release-checks.sh: signed: signature, entitlements, hardened runtime, timestamp, arm64 only, no build paths, no sample menu, version 0.1.0, identity, team")
+            #expect(signedSteps(h) == signedOrder.flatMap { signedCalls[$0]! }) }
+
+        @Test(arguments: [
+            ("verify-fails", "the signature of dist/c/MacMosh.app did not verify (codesign --verify --deep --strict)."),
+            ("extra-entitlement", "the entitlements on MacMosh.app are not exactly those of App/MacMosh.entitlements."),
+            ("no-runtime", "MacMosh.app does not have the hardened runtime switched on."),
+            ("no-timestamp", "MacMosh.app has no secure timestamp."),
+            ("helper-no-timestamp", "Contents/Helpers/macmosh has no secure timestamp."),
+            ("other-team", "the signature on MacMosh.app is not from the team in APPLE_TEAM_ID."),
+            ("other-certificate", "the certificate that signed MacMosh.app is not the one import-signing.sh imported."),
+            ("intel", "Contents/MacOS/MacMosh is built for x86_64 arm64; the first release is for Apple silicon (arm64) only."),
+            ("home-path", "Contents/Helpers/macmosh contains a folder path from the Mac that built it (the text /Users/)."),
+            ("sample-menu", "Contents/MacOS/MacMosh contains MACMOSH_SAMPLE_MENU, so it is not a release build."),
+            ("wrong-version", "MacMosh.app says version 0.0.9, not 0.1.0.")])
+        func signedStopsOnEachCheck(_ fault: String, _ sentence: String) throws {
+            let h = try harness(fault); defer { h.cleanUp() }
+            let out = runSigned(h, fault: fault)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: " + sentence, "\(out.stderr)") }
+
+        @Test func signedStopsWithoutATeamOrAHash() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let empty = runSigned(h, environment: ["APPLE_TEAM_ID": ""])
+            #expect(empty.exitCode == 1 && lastLine(empty.stderr) == "release-checks.sh: FAILED: APPLE_TEAM_ID is empty, so the team cannot be checked.")
+            let file = h.runnerTemp.appendingPathComponent("id.sha1")
+            let wrong = runSigned(h, hash: "xyz")
+            #expect(wrong.exitCode == 1
+                    && lastLine(wrong.stderr) == "release-checks.sh: FAILED: \(file.path) does not hold a certificate's SHA-1 (40 hexadecimal digits).") }
+
+        /// Review Focus 2: OpenSSL 4.1.0's, LibreSSL's and a spaced shape of the fingerprint line all read the same.
+        @Test(arguments: [nil, "old-openssl", "spaced-openssl"] as [String?])
+        func signedReadsEveryFingerprintShape(_ fault: String?) throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = runSigned(h, fault: fault)
+            #expect(out.exitCode == 0, "\(out.stderr)") }
+
+        @Test func signedKeepsTheOwnerOffTheTerminal() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = runSigned(h)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(!(out.stdout + out.stderr).contains("Stand-in Signer") && !(out.stdout + out.stderr).contains("TEAM000000"))
+            let signature = try String(contentsOf: h.repo.appendingPathComponent("dist/c/checks/signature-app.txt"), encoding: .utf8)
+            #expect(signature.contains("Authority=Stand-in Signer (TEAM000000)")) }
+
+        /// Each check alone, in a fresh harness with an empty --out, as each step of the Sign job starts.
+        @Test(arguments: signedOrder)
+        func eachCheckRunsAlone(_ name: String) throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = runSigned(h, check: name)
+            #expect(out.exitCode == 0, "\(name): \(out.stderr)")
+            #expect(lastLine(out.stdout) == "release-checks.sh: signed: \(name) passed")
+            #expect(signedSteps(h) == signedCalls[name]!, "\(name)") }
 
         @Test func refusesAMissingApp() throws {
             let h = try harness(); defer { h.cleanUp() }

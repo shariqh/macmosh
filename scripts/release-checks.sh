@@ -175,7 +175,141 @@ run_built() {
     fi
 }
 
+# The two signed items: the app (the bundle), then the command inside it.
+item_path() {
+    if [ "$1" = app ]; then
+        echo "$app"
+    else
+        echo "$app/Contents/Helpers/macmosh"
+    fi
+}
+
+item_name() {
+    if [ "$1" = app ]; then
+        echo MacMosh.app
+    else
+        echo Contents/Helpers/macmosh
+    fi
+}
+
+check_signature() {
+    if ! codesign --verify --deep --strict --verbose=2 "$app"; then
+        fail "the signature of $app did not verify (codesign --verify --deep --strict)."
+    fi
+}
+
+check_entitlements() {
+    local item path name
+    plutil -convert xml1 -o "$out/entitlements-expected.xml" App/MacMosh.entitlements ||
+        fail "could not read App/MacMosh.entitlements."
+    for item in app command; do
+        path=$(item_path "$item")
+        name=$(item_name "$item")
+        codesign --display --entitlements - --xml "$path" > "$out/entitlements-$item.plist" 2> /dev/null || true
+        if ! plutil -convert xml1 -o "$out/entitlements-$item.xml" "$out/entitlements-$item.plist" > /dev/null 2>&1 ||
+            ! cmp -s "$out/entitlements-$item.xml" "$out/entitlements-expected.xml"; then
+            fail "the entitlements on $name are not exactly those of App/MacMosh.entitlements."
+        fi
+    done
+}
+
+# display <item>: codesign --display --verbose=4 into <out>/signature-<item>.txt, made again by each check that reads
+# it, so no check reads another's file or a stale one. It names the certificate's owner and is never printed.
+display() {
+    codesign --display --verbose=4 "$(item_path "$1")" > "$out/signature-$1.txt" 2>&1 || true
+}
+
+check_runtime() {
+    local item
+    for item in app command; do
+        display "$item"
+        # A basic regular expression, in which ( is a plain character.
+        if ! grep -q '^CodeDirectory .*flags=0x[0-9a-f]*([^)]*runtime' "$out/signature-$item.txt"; then
+            fail "$(item_name "$item") does not have the hardened runtime switched on."
+        fi
+    done
+}
+
+check_timestamp() {
+    local item
+    for item in app command; do
+        display "$item"
+        if ! grep -q '^Timestamp=' "$out/signature-$item.txt"; then
+            fail "$(item_name "$item") has no secure timestamp."
+        fi
+    done
+}
+
+check_team() {
+    local item line
+    [ -n "${APPLE_TEAM_ID:-}" ] || fail "APPLE_TEAM_ID is empty, so the team cannot be checked."
+    for item in app command; do
+        display "$item"
+        line=$(grep -m 1 '^TeamIdentifier=' "$out/signature-$item.txt" || true)
+        if [ "$line" != "TeamIdentifier=$APPLE_TEAM_ID" ]; then
+            fail "the signature on $(item_name "$item") is not from the team in APPLE_TEAM_ID."
+        fi
+    done
+}
+
+# fingerprint <openssl's line>: the text after the first =, colons removed, upper case. OpenSSL prints
+# "sha1 Fingerprint=AB:CD:…" and LibreSSL "SHA1 Fingerprint=AB:CD:…".
+fingerprint() {
+    local text=${1#*=}
+    text=${text//:/}
+    text=${text//[[:space:]]/}
+    tr 'a-f' 'A-F' <<< "$text"
+}
+
+check_identity() {
+    local expected item path name found
+    if [ "$(grep -c '' "$identity_file" 2> /dev/null || true)" != 1 ] ||
+        ! grep -Eqx '[0-9A-Fa-f]{40}' "$identity_file"; then
+        fail "$identity_file does not hold a certificate's SHA-1 (40 hexadecimal digits)."
+    fi
+    expected=$(tr 'a-f' 'A-F' < "$identity_file")
+    for item in app command; do
+        path=$(item_path "$item")
+        name=$(item_name "$item")
+        found=""
+        if codesign --display --extract-certificates "$out/certificate-$item-" "$path" > "$out/certificates-$item.txt" 2>&1; then
+            found=$(openssl x509 -inform DER -in "$out/certificate-$item-0" -noout -fingerprint -sha1 2> /dev/null || true)
+            found=$(fingerprint "$found")
+        fi
+        grep -Eqx '[0-9A-F]{40}' <<< "$found" || fail "could not read the certificate that signed $name."
+        [ "$found" = "$expected" ] || fail "the certificate that signed $name is not the one import-signing.sh imported."
+    done
+}
+
+run_signed() {
+    local name passed
+    mkdir -p "$out"
+    for name in $names; do
+        case "$name" in
+            signature) check_signature ;;
+            entitlements) check_entitlements ;;
+            runtime) check_runtime ;;
+            timestamp) check_timestamp ;;
+            arm64) check_arm64 ;;
+            build-paths) check_build_paths ;;
+            sample-menu) check_sample_menu ;;
+            version) check_version ;;
+            identity) check_identity ;;
+            team) check_team ;;
+        esac
+    done
+    if [ -n "$only" ]; then
+        echo "release-checks.sh: signed: $only passed"
+        return 0
+    fi
+    passed="signature, entitlements, hardened runtime, timestamp, arm64 only, no build paths, no sample menu, version $version"
+    [ -n "$identity_file" ] && passed="$passed, identity"
+    [ "$team" -eq 1 ] && passed="$passed, team"
+    echo "release-checks.sh: signed: $passed"
+}
+
 case "$stage" in
     built) run_built ;;
+    signed) run_signed ;;
     *) fail "the $stage stage is not written yet." ;;
 esac
