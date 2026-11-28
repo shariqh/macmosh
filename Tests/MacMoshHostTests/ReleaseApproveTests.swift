@@ -1,0 +1,421 @@
+import Foundation
+import Testing
+
+private let script = "release-approve.sh"
+private let closing = "Approved by Claude Code for the owner (standing direction: docs/releasing.md)."
+private let succeeded: [ApprovalStage: String] = [
+    .sign: "Authorize trusted release source, Verify handoff",
+    .notarize: "Authorize trusted release source, Verify handoff, Sign",
+    .publish: "Authorize trusted release source, Verify handoff, Sign, Notarize, Verify publication",
+]
+
+/// A harness with only release-approve.sh, the history the replies describe, and the replies of run 1001 waiting at
+/// `stage`.
+private func approval(_ stage: ApprovalStage, _ kind: ApprovalKind = .release, versionBefore: String = "0.0.9") throws
+    -> (ReleaseHarness, ApprovalCommits) {
+    let h = try ReleaseHarness(scripts: [script], standInBuild: false)
+    do {
+        let c = try ApprovalReplies.prepare(h, versionBefore: versionBefore)
+        try ApprovalReplies.write(h, c, stage: stage, kind: kind)
+        return (h, c)
+    } catch {
+        h.cleanUp()
+        throw error
+    }
+}
+
+/// Runs the script on run 1001 and checks, for every run of this suite, that it made only GET requests.
+private func approve(_ h: ReleaseHarness, _ stage: ApprovalStage, sourceLocation: SourceLocation = #_sourceLocation)
+    -> (exitCode: Int32, stdout: String, stderr: String) {
+    let out = h.run(["1001", stage.rawValue], script: script)
+    for call in h.calls where call.hasPrefix("gh ") {
+        let allowed = call.hasPrefix("gh api repos/sample/macmosh/") || call.hasPrefix("gh api --paginate repos/sample/macmosh/")
+            || call.hasPrefix("gh run download ") || (call.hasPrefix("gh run view --job ") && call.contains(" --log"))
+        let writes = [" --method", " -X ", " -f ", " -F ", " --input", " --field", " --raw-field"].contains { call.contains($0) }
+        #expect(allowed && !writes, "\(call)", sourceLocation: sourceLocation)
+    }
+    #expect(!FileManager.default.fileExists(atPath: h.replies.appendingPathComponent("requests").path), sourceLocation: sourceLocation)
+    return out
+}
+
+private func comment(_ stage: ApprovalStage, _ c: ApprovalCommits, kind: ApprovalKind = .release) -> String {
+    switch kind {
+    case .release:
+        "v0.1.0 \(stage.job): tag \(c.tagObject.prefix(8)) -> \(c.commit.prefix(8)) unchanged and on main first-parent; succeeded so far: \(succeeded[stage]!). \(closing)\n"
+    case .trial:
+        "trial \(c.commit.prefix(8)) \(stage.job): on main first-parent; succeeded so far: \(succeeded[stage]!). \(closing)\n"
+    }
+}
+
+// MARK: - Changing the written replies
+
+private func reply(_ h: ReleaseHarness, _ name: String) -> URL { h.replies.appendingPathComponent(name) }
+
+private func replace(_ h: ReleaseHarness, _ name: String, _ from: String, _ to: String) throws {
+    let url = reply(h, name)
+    let text = try String(contentsOf: url, encoding: .utf8)
+    try #require(text.contains(from), "\(name) has no \(from)")
+    try text.replacingOccurrences(of: from, with: to).write(to: url, atomically: true, encoding: .utf8)
+}
+
+private func remove(_ h: ReleaseHarness, _ name: String) throws {
+    try FileManager.default.removeItem(at: reply(h, name))
+}
+
+private func setJSON(_ h: ReleaseHarness, _ name: String, _ change: (inout Any) throws -> Void) throws {
+    let url = reply(h, name)
+    var object = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+    try change(&object)
+    try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted]).write(to: url)
+}
+
+/// Removes one key, `path` naming objects by key and arrays by index ("jobs", "0", "steps", "0", "name").
+private func removing(_ path: [String]) -> (inout Any) throws -> Void {
+    func strip(_ value: Any, _ rest: ArraySlice<String>) -> Any {
+        guard let key = rest.first else { return value }
+        if var list = value as? [Any], let index = Int(key), list.indices.contains(index) {
+            list[index] = rest.count == 1 ? list[index] : strip(list[index], rest.dropFirst()); return list }
+        if var map = value as? [String: Any] {
+            if rest.count == 1 { map.removeValue(forKey: key) } else if let inner = map[key] { map[key] = strip(inner, rest.dropFirst()) }
+            return map }
+        return value
+    }
+    return { object in object = strip(object, path[...]) }
+}
+
+private func setJob(_ h: ReleaseHarness, _ job: String, conclusion: String? = nil, step: String? = nil, stepConclusion: String? = nil,
+                    dropStep: String? = nil) throws {
+    try setJSON(h, "GET_actions_runs_1001_jobs.json") { object in
+        guard var reply = object as? [String: Any], var jobs = reply["jobs"] as? [[String: Any]] else { return }
+        for i in jobs.indices where jobs[i]["name"] as? String == job {
+            if let conclusion { jobs[i]["conclusion"] = conclusion }
+            var steps = jobs[i]["steps"] as? [[String: Any]] ?? []
+            if let dropStep { steps.removeAll { $0["name"] as? String == dropStep } }
+            for s in steps.indices where steps[s]["name"] as? String == step { steps[s]["conclusion"] = stepConclusion ?? NSNull() }
+            jobs[i]["steps"] = steps
+        }
+        reply["jobs"] = jobs
+        object = reply
+    }
+}
+
+private func git(_ h: ReleaseHarness, _ arguments: [String]) throws {
+    try #require(h.git(arguments).exitCode == 0, "git \(arguments)")
+}
+
+// MARK: - The refusals
+
+private struct Mismatch: CustomTestStringConvertible, Sendable {
+    let name: String
+    let stage: ApprovalStage
+    var kind: ApprovalKind = .release
+    var versionBefore = "0.0.9"
+    let change: @Sendable (ReleaseHarness, ApprovalCommits) throws -> Void
+    let sentence: @Sendable (ApprovalCommits) -> String
+    var testDescription: String { name }
+    /// A change to the repository, not only to the replies: it needs a harness of its own.
+    var repository: Bool { versionBefore != "0.0.9" || name.hasPrefix("9 checkout") || name.hasPrefix("12 ") }
+}
+
+private let other64 = String(repeating: "b3", count: 32)
+
+private let mismatches: [Mismatch] = [
+    Mismatch(name: "1 path", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_1001.json", "macos-release-protected.yml", "other.yml") },
+             sentence: { _ in "run 1001 is not a run of .github/workflows/macos-release-protected.yml." }),
+    Mismatch(name: "2 event", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_1001.json", "\"workflow_run\"", "\"push\"") },
+             sentence: { _ in "run 1001 was started by push, not workflow_run." }),
+    Mismatch(name: "3 title", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_1001.json", "release run 2001.1", "Notarized release") },
+             sentence: { _ in "run 1001 is titled \"Notarized release\", which names no producer run." }),
+    Mismatch(name: "4 two environments", stage: .sign, change: { h, _ in
+        try setJSON(h, "GET_actions_runs_1001_pending_deployments.json") { object in
+            guard var list = object as? [[String: Any]], var second = list.first else { return }
+            second["environment"] = ["id": 3002, "name": "other"]; list.append(second); object = list } },
+             sentence: { _ in "run 1001 waits on 2 environment(s) (macos-release, other), not exactly macos-release." }),
+    Mismatch(name: "4 nothing waits", stage: .sign, change: { h, _ in
+        try "[]\n".write(to: reply(h, "GET_actions_runs_1001_pending_deployments.json"), atomically: true, encoding: .utf8) },
+             sentence: { _ in "run 1001 waits on 0 environment(s) (none), not exactly macos-release." }),
+    Mismatch(name: "4 cannot approve", stage: .sign, change: { h, _ in
+        try replace(h, "GET_actions_runs_1001_pending_deployments.json", "\"current_user_can_approve\": true", "\"current_user_can_approve\": false") },
+             sentence: { _ in "this account cannot approve run 1001." }),
+    Mismatch(name: "5 another stage waits", stage: .notarize, change: { h, c in try ApprovalReplies.write(h, c, stage: .sign, kind: .release) },
+             sentence: { _ in "run 1001 waits at Sign, not at Notarize." }),
+    Mismatch(name: "6 producer path", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_2001.json", "macos-release.yml", "other.yml") },
+             sentence: { _ in "producer run 2001 is not a run of .github/workflows/macos-release.yml." }),
+    Mismatch(name: "6 producer repository", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_2001.json", "\"sample/macmosh\"", "\"fork/macmosh\"") },
+             sentence: { _ in "producer run 2001 ran from fork/macmosh, not sample/macmosh." }),
+    Mismatch(name: "6 producer failed", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_2001.json", "\"success\"", "\"failure\"") },
+             sentence: { _ in "producer run 2001 ended failure, not success." }),
+    Mismatch(name: "6 producer attempt", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_2001.json", "\"run_attempt\": 1", "\"run_attempt\": 2") },
+             sentence: { _ in "producer run 2001 is at attempt 2, not 1." }),
+    Mismatch(name: "7 producer event", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_2001.json", "\"push\"", "\"pull_request\"") },
+             sentence: { _ in "producer run 2001's event pull_request on v0.1.0 is neither a pushed release tag nor a hand-started run on main." }),
+    Mismatch(name: "7 a trial at publish", stage: .publish, kind: .trial, change: { _, _ in },
+             sentence: { _ in "a trial has no Publish stage." }),
+    Mismatch(name: "8 no context", stage: .sign, change: { h, _ in try remove(h, "artifacts/2001/release-context") },
+             sentence: { _ in "producer run 2001's release context is missing." }),
+    Mismatch(name: "8 context shape", stage: .sign, change: { h, _ in try replace(h, "artifacts/2001/release-context/release-context.json", "  \"schema\": 1,\n", "") },
+             sentence: { _ in "producer run 2001's release context is not in the gate's shape." }),
+    Mismatch(name: "8 context kind", stage: .sign, change: { h, c in
+        try replace(h, "artifacts/2001/release-context/release-context.json", "\"kind\": \"release\",\n  \"tag\": \"v0.1.0\"", "\"kind\": \"trial\",\n  \"tag\": \"\"")
+        try replace(h, "artifacts/2001/release-context/release-context.json", c.tagObject, "") },
+             sentence: { _ in "producer run 2001's release context says trial." }),
+    Mismatch(name: "8 context commit", stage: .sign, change: { h, c in try replace(h, "GET_actions_runs_2001.json", c.commit, c.between) },
+             sentence: { c in "producer run 2001's release context names \(c.commit), not \(c.between)." }),
+    Mismatch(name: "9 no record", stage: .sign, change: { h, _ in try remove(h, "artifacts/1001/evidence-authorize"); try remove(h, "logs/5001.txt") },
+             sentence: { _ in "authorize left no record of its workflow commit." }),
+    Mismatch(name: "9 another workflow commit", stage: .sign, change: { h, c in
+        try replace(h, "artifacts/1001/evidence-authorize/evidence-authorize.json", c.workflowSHA, c.between) },
+             sentence: { c in "this checkout is at \(c.workflowSHA), not the run's workflow commit \(c.between); check out main at \(c.between) first." }),
+    Mismatch(name: "9 record kind", stage: .sign, change: { h, _ in
+        try replace(h, "artifacts/1001/evidence-authorize/evidence-authorize.json", "\"release\"", "\"trial\"") },
+             sentence: { _ in "authorize's record says trial, not release." }),
+    Mismatch(name: "9 checkout behind", stage: .sign, change: { h, _ in try git(h, ["checkout", "-q", "HEAD~1"]) },
+             sentence: { c in "this checkout is at \(c.between), not the run's workflow commit \(c.workflowSHA); check out main at \(c.workflowSHA) first." }),
+    Mismatch(name: "10 lightweight", stage: .sign, change: { h, _ in try replace(h, "GET_git_ref_tags_v0.1.0.json", "\"tag\"", "\"commit\"") },
+             sentence: { _ in "the tag v0.1.0 is not annotated." }),
+    Mismatch(name: "10 tag moved", stage: .sign, change: { h, c in try replace(h, "GET_git_ref_tags_v0.1.0.json", c.tagObject, c.between) },
+             sentence: { _ in "the tag v0.1.0 is another tag object now." }),
+    Mismatch(name: "10 tag on another commit", stage: .sign, change: { h, c in try replace(h, "GET_git_tags_\(c.tagObject).json", c.commit, c.between) },
+             sentence: { c in "the tag v0.1.0 is on \(c.between), not \(c.commit)." }),
+    Mismatch(name: "10 message", stage: .sign, change: { h, c in try replace(h, "GET_git_tags_\(c.tagObject).json", "MacMosh 0.1.0 (#7)", "MacMosh 0.1.0") },
+             sentence: { _ in "the tag's message names no pull request (\"MacMosh 0.1.0\")." }),
+    Mismatch(name: "11 not merged", stage: .sign, change: { h, _ in try replace(h, "GET_pulls_7.json", "\"2026-11-28T10:00:00Z\"", "null") },
+             sentence: { _ in "pull request #7 is not merged." }),
+    Mismatch(name: "11 merged as another", stage: .sign, change: { h, c in try replace(h, "GET_pulls_7.json", c.commit, c.between) },
+             sentence: { c in "pull request #7 was merged as \(c.between), not \(c.commit)." }),
+    Mismatch(name: "11 version unchanged", stage: .sign, versionBefore: "0.1.0", change: { _, _ in },
+             sentence: { c in "\(c.commit.prefix(8)) does not change the version (it says 0.1.0 before and 0.1.0 after)." }),
+    Mismatch(name: "11 macos-26 failed", stage: .sign, change: { h, c in
+        try replace(h, "GET_commits_\(c.commit)_check-runs.json", "\"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\"",
+                    "\"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"failure\"") },
+             sentence: { c in "check (macos-26) did not succeed on \(c.commit.prefix(8))." }),
+    Mismatch(name: "11 the newest macos-15 failed", stage: .sign, change: { h, c in
+        try replace(h, "GET_commits_\(c.commit)_check-runs.json", "\"id\": 5999", "\"id\": 6999") },
+             sentence: { c in "check (macos-15) did not succeed on \(c.commit.prefix(8))." }),
+    Mismatch(name: "12 no origin", stage: .sign, change: { h, _ in
+        try FileManager.default.moveItem(at: h.root.appendingPathComponent("origin.git"), to: h.root.appendingPathComponent("origin-gone.git")) },
+             sentence: { _ in "could not fetch main from origin." }),
+    Mismatch(name: "12 workflow commit not pushed", stage: .sign, change: { h, c in
+        try git(h, ["commit", "-q", "--allow-empty", "-m", "not pushed"])
+        let head = h.git(["rev-parse", "HEAD"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        try replace(h, "artifacts/1001/evidence-authorize/evidence-authorize.json", c.workflowSHA, head) },
+             sentence: { _ in "" }),   // filled in the test: the new commit's first 8 digits
+    Mismatch(name: "13 no pull request", stage: .sign, change: { h, c in try remove(h, "GET_commits_\(c.between)_pulls.json") },
+             sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
+    Mismatch(name: "13 another merge commit", stage: .sign, change: { h, c in try replace(h, "GET_commits_\(c.between)_pulls.json", "\"merge_commit_sha\": \"\(c.between)\"", "\"merge_commit_sha\": \"\(c.commit)\"") },
+             sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
+    Mismatch(name: "13 checks failed", stage: .sign, change: { h, c in
+        try replace(h, "GET_commits_\(c.between)_check-runs.json", "\"id\": 6012, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\"",
+                    "\"id\": 6012, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"cancelled\"") },
+             sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
+    Mismatch(name: "14 job failed", stage: .sign, change: { h, _ in try setJob(h, "Verify handoff", conclusion: "failure") },
+             sentence: { _ in "Verify handoff ended failure." }),
+    Mismatch(name: "14 check step failed", stage: .sign, change: { h, _ in try setJob(h, "Verify handoff", step: "Check the handoff", stepConclusion: "failure") },
+             sentence: { _ in "Verify handoff step \"Check the handoff\" ended failure." }),
+    Mismatch(name: "sign: another zip", stage: .sign, change: { h, c in try replace(h, "artifacts/1001/protected-handoff/release-context.json", c.zipSHA256, other64) },
+             sentence: { c in "the zip verify-handoff checked is not the producer's (\(other64.prefix(8)) against \(c.zipSHA256.prefix(8)))." }),
+    Mismatch(name: "notarize: a step missing", stage: .notarize, change: { h, _ in try setJob(h, "Sign", dropStep: "Check team") },
+             sentence: { _ in "Sign's step \"Check team\" is missing." }),
+    Mismatch(name: "notarize: keychain kept", stage: .notarize, change: { h, _ in try setJob(h, "Sign", step: "Remove the signing keychain", stepConclusion: "failure") },
+             sentence: { _ in "Sign's step \"Remove the signing keychain\" ended failure." }),
+    Mismatch(name: "publish: not accepted", stage: .publish, change: { h, _ in try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"Accepted\"", "\"Invalid\"") },
+             sentence: { _ in "Notarize shows no Accepted answer with a submission ID." }),
+    Mismatch(name: "publish: not stapled", stage: .publish, change: { h, _ in try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"stapled\": true", "\"stapled\": false") },
+             sentence: { _ in "Notarize shows no validated staple." }),
+    Mismatch(name: "publish: another checksum", stage: .publish, change: { h, c in
+        try replace(h, "artifacts/1001/verified-publish-handoff/MacMosh-0.1.0.zip.sha256", c.finalSHA256, other64) },
+             sentence: { _ in "verify-publication's checksum is not Notarize's." }),
+    Mismatch(name: "publish: a draft", stage: .publish, change: { h, _ in
+        try "[{\"tag_name\": \"v0.1.0\", \"draft\": true, \"name\": \"MacMosh 0.1.0\"}]\n".write(to: reply(h, "GET_releases.json"), atomically: true, encoding: .utf8) },
+             sentence: { _ in "a release or draft for v0.1.0 already exists." }),
+    Mismatch(name: "publish: a release", stage: .publish, change: { h, _ in
+        try "[{\"tag_name\": \"v0.1.0\", \"draft\": false, \"name\": \"MacMosh 0.1.0\"}]\n".write(to: reply(h, "GET_releases.json"), atomically: true, encoding: .utf8) },
+             sentence: { _ in "a release or draft for v0.1.0 already exists." }),
+    Mismatch(name: "publish: a higher one", stage: .publish, change: { h, _ in
+        try remove(h, "GET_releases_latest.json.status")
+        try "{\"tag_name\": \"v0.2.0\", \"name\": \"MacMosh 0.2.0\"}\n".write(to: reply(h, "GET_releases_latest.json"), atomically: true, encoding: .utf8) },
+             sentence: { _ in "v0.2.0 is published and higher than v0.1.0." }),
+]
+
+/// Each field the script reads, removed from its reply, with the path and the label it names.
+private struct Lacking: Sendable {
+    let stage: ApprovalStage
+    let file: @Sendable (ApprovalCommits) -> String
+    let remove: [String]
+    let path: @Sendable (ApprovalCommits) -> String
+    let label: String
+}
+
+private let lackingFields: [Lacking] = {
+    var list: [Lacking] = []
+    func add(_ stage: ApprovalStage, _ file: @escaping @Sendable (ApprovalCommits) -> String, _ path: @escaping @Sendable (ApprovalCommits) -> String,
+             _ fields: [([String], String)]) {
+        for (remove, label) in fields { list.append(Lacking(stage: stage, file: file, remove: remove, path: path, label: label)) }
+    }
+    add(.sign, { _ in "GET_actions_runs_1001.json" }, { _ in "actions/runs/1001" },
+        [(["path"], "path"), (["event"], "event"), (["display_title"], "display_title")])
+    add(.sign, { _ in "GET_actions_runs_1001_pending_deployments.json" }, { _ in "actions/runs/1001/pending_deployments" },
+        [(["0", "environment", "name"], "environment.name"), (["0", "current_user_can_approve"], "current_user_can_approve")])
+    add(.sign, { _ in "GET_actions_runs_1001_jobs.json" }, { _ in "actions/runs/1001/jobs" },
+        [(["jobs"], "jobs"), (["jobs", "0", "id"], "jobs[].id"), (["jobs", "0", "name"], "jobs[].name"), (["jobs", "0", "status"], "jobs[].status"),
+         (["jobs", "0", "conclusion"], "jobs[].conclusion"), (["jobs", "0", "steps"], "jobs[].steps"),
+         (["jobs", "0", "steps", "0", "name"], "jobs[].steps[].name"), (["jobs", "0", "steps", "0", "conclusion"], "jobs[].steps[].conclusion")])
+    add(.sign, { _ in "GET_actions_runs_2001.json" }, { _ in "actions/runs/2001" },
+        [(["path"], "path"), (["head_repository", "full_name"], "head_repository.full_name"), (["conclusion"], "conclusion"),
+         (["run_attempt"], "run_attempt"), (["event"], "event"), (["head_branch"], "head_branch"), (["head_sha"], "head_sha")])
+    add(.sign, { _ in "GET_actions_runs_1001_artifacts.json" }, { _ in "actions/runs/1001/artifacts" },
+        [(["artifacts"], "artifacts"), (["artifacts", "0", "name"], "artifacts[].name")])
+    add(.sign, { _ in "GET_git_ref_tags_v0.1.0.json" }, { _ in "git/ref/tags/v0.1.0" },
+        [(["object", "type"], "object.type"), (["object", "sha"], "object.sha")])
+    add(.sign, { c in "GET_git_tags_\(c.tagObject).json" }, { c in "git/tags/\(c.tagObject)" },
+        [(["object", "type"], "object.type"), (["object", "sha"], "object.sha"), (["message"], "message")])
+    add(.sign, { _ in "GET_pulls_7.json" }, { _ in "pulls/7" }, [(["merged_at"], "merged_at"), (["merge_commit_sha"], "merge_commit_sha")])
+    add(.sign, { c in "GET_commits_\(c.commit)_check-runs.json" }, { c in "commits/\(c.commit)/check-runs" },
+        [(["check_runs"], "check_runs"), (["check_runs", "0", "id"], "check_runs[].id"), (["check_runs", "0", "name"], "check_runs[].name"),
+         (["check_runs", "0", "conclusion"], "check_runs[].conclusion")])
+    add(.sign, { c in "GET_commits_\(c.between)_pulls.json" }, { c in "commits/\(c.between)/pulls" },
+        [(["0", "merged_at"], "merged_at"), (["0", "merge_commit_sha"], "merge_commit_sha")])
+    return list
+}()
+
+extension HostScriptTests {
+    /// scripts/release-approve.sh (issue #36): GET requests only, on recorded replies; it prints the approval
+    /// comment, or the one check that failed.
+    @Suite struct ReleaseApproveTests {
+        @Test(arguments: ApprovalStage.allCases)
+        func printsTheCommentForEachStage(_ stage: ApprovalStage) throws {
+            let (h, c) = try approval(stage); defer { h.cleanUp() }
+            let out = approve(h, stage)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout == comment(stage, c))
+            #expect(!out.stderr.contains("refused"))
+            #expect(out.stderr.contains("release-approve.sh: read evidence-authorize from the artifact\n")) }
+
+        @Test(arguments: [ApprovalStage.sign, .notarize])
+        func printsTheTrialComment(_ stage: ApprovalStage) throws {
+            let (h, c) = try approval(stage, .trial); defer { h.cleanUp() }
+            let out = approve(h, stage)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout == comment(stage, c, kind: .trial))
+            #expect(!h.calls.contains { $0.contains("/git/ref/tags/") || $0.contains("/pulls/7") }) }
+
+        /// The changes to the repository, each in a harness of its own.
+        @Test(arguments: mismatches.filter(\.repository))
+        fileprivate func refusesEachMismatchOfTheRepository(_ mismatch: Mismatch) throws {
+            let (h, c) = try approval(mismatch.stage, mismatch.kind, versionBefore: mismatch.versionBefore); defer { h.cleanUp() }
+            try expectRefusal(h, c, mismatch) }
+
+        /// The changes to the replies alone, one harness for each stage and kind, the replies written again before each.
+        @Test func refusesEachMismatchOfTheReplies() throws {
+            for stage in ApprovalStage.allCases {
+                for kind in [ApprovalKind.release, .trial] {
+                    let cases = mismatches.filter { !$0.repository && $0.stage == stage && $0.kind == kind }
+                    guard !cases.isEmpty else { continue }
+                    let (h, c) = try approval(stage, kind); defer { h.cleanUp() }
+                    for mismatch in cases {
+                        try ApprovalReplies.write(h, c, stage: stage, kind: kind)
+                        try expectRefusal(h, c, mismatch) } } } }
+
+        fileprivate func expectRefusal(_ h: ReleaseHarness, _ c: ApprovalCommits, _ mismatch: Mismatch) throws {
+            try mismatch.change(h, c)
+            var sentence = mismatch.sentence(c)
+            if mismatch.name == "12 workflow commit not pushed" {
+                let head = h.git(["rev-parse", "HEAD"]).stdout.prefix(8)
+                sentence = "\(head) is not on main's first-parent history."
+            }
+            let out = approve(h, mismatch.stage)
+            #expect(out.exitCode == 1, "\(mismatch.name)")
+            #expect(out.stderr == "release-approve.sh: refused: " + sentence + "\n", "\(mismatch.name)")
+            #expect(out.stdout.isEmpty, "\(mismatch.name)") }
+
+        @Test func checksTheCommitsBetweenTheTagAndTheWorkflowCommit() throws {
+            for stage in ApprovalStage.allCases {
+                let (h, c) = try approval(stage); defer { h.cleanUp() }
+                #expect(approve(h, stage).exitCode == 0)
+                #expect(h.calls.contains { $0.hasPrefix("gh api repos/sample/macmosh/commits/\(c.between)/pulls ") })
+                #expect(h.calls.contains { $0.hasPrefix("gh api repos/sample/macmosh/commits/\(c.between)/check-runs") })
+                #expect(!h.calls.contains { $0.contains("/commits/\(c.workflowSHA)/") }) } }
+
+        @Test func readsTheEvidenceFromTheLogWhenNoArtifactIsListed() throws {
+            for stage in ApprovalStage.allCases {
+                let (h, c) = try approval(stage); defer { h.cleanUp() }
+                try "{\"total_count\": 0, \"artifacts\": []}\n".write(to: reply(h, "GET_actions_runs_1001_artifacts.json"), atomically: true, encoding: .utf8)
+                let out = approve(h, stage)
+                #expect(out.exitCode == 0, "\(stage): \(out.stderr)")
+                #expect(out.stdout == comment(stage, c))
+                #expect(out.stderr.contains("release-approve.sh: read evidence-authorize from the job log\n"), "\(out.stderr)")
+                #expect(!h.calls.contains { $0.hasPrefix("gh run download 1001 ") })
+                if stage == .sign { #expect(out.stderr.contains("read protected-handoff from the job log")) }
+                if stage == .publish { #expect(out.stderr.contains("read evidence-notarize from the job log") && out.stderr.contains("read verified-publish-handoff from the job log")) } } }
+
+        @Test func everyRecordedReplyIsRead() throws {
+            var reached: Set<String> = []
+            var runs: [(ApprovalStage, ApprovalKind, Bool)] = ApprovalStage.allCases.map { ($0, .release, false) }
+            runs += [(.sign, .trial, false), (.notarize, .trial, false)] + ApprovalStage.allCases.map { ($0, .release, true) }
+            var commits: ApprovalCommits?
+            for (stage, kind, fromLogs) in runs {
+                let (h, c) = try approval(stage, kind); defer { h.cleanUp() }
+                commits = c
+                if fromLogs {
+                    try "{\"total_count\": 0, \"artifacts\": []}\n".write(to: reply(h, "GET_actions_runs_1001_artifacts.json"), atomically: true, encoding: .utf8) }
+                #expect(approve(h, stage).exitCode == 0)
+                let read = (try? String(contentsOf: h.replies.appendingPathComponent("read.txt"), encoding: .utf8)) ?? ""
+                for name in read.split(separator: "\n") { reached.insert(String(name)); reached.insert(String(name) + ".status") }
+                for call in h.calls {
+                    let words = call.split(separator: " ").map(String.init)
+                    if call.hasPrefix("gh run download "), let n = words.firstIndex(of: "-n") { reached.insert("artifacts/\(words[3])/\(words[n + 1])") }
+                    if call.hasPrefix("gh run view --job ") { reached.insert("logs/\(words[4]).txt") } } }
+            let c = try #require(commits)
+            for name in try ApprovalReplies.files() {
+                let filled = ApprovalReplies.fill(name, c)
+                let artifact = filled.split(separator: "/").prefix(3).joined(separator: "/")
+                #expect(reached.contains(filled) || (filled.hasPrefix("artifacts/") && reached.contains(artifact)), "\(name) is never read") } }
+
+        /// Review Focus 5: each field, removed from its reply, in one harness whose replies are written again each time.
+        @Test func refusesAReplyThatLacksAField() throws {
+            let (h, c) = try approval(.sign); defer { h.cleanUp() }
+            for lacking in lackingFields {
+                try ApprovalReplies.write(h, c, stage: lacking.stage, kind: .release)
+                try setJSON(h, lacking.file(c), removing(lacking.remove))
+                let out = approve(h, lacking.stage)
+                #expect(out.exitCode == 1, "\(lacking.remove)")
+                #expect(out.stderr == "release-approve.sh: refused: GitHub's reply to \(lacking.path(c)) has no \(lacking.label).\n", "\(lacking.remove)") } }
+
+        @Test func refusesAReleaseListOrLatestThatLacksAField() throws {
+            for (body, latest, sentence) in [("[{\"draft\": false}]", nil, "GitHub's reply to releases has no [].tag_name."),
+                                             ("[{\"tag_name\": \"v0.0.1\"}]", nil, "GitHub's reply to releases has no [].draft."),
+                                             ("[]", "{\"name\": \"MacMosh 0.0.9\"}", "GitHub's reply to releases/latest has no tag_name.")] as [(String, String?, String)] {
+                let (h, _) = try approval(.publish); defer { h.cleanUp() }
+                try (body + "\n").write(to: reply(h, "GET_releases.json"), atomically: true, encoding: .utf8)
+                if let latest {
+                    try remove(h, "GET_releases_latest.json.status")
+                    try (latest + "\n").write(to: reply(h, "GET_releases_latest.json"), atomically: true, encoding: .utf8) }
+                let out = approve(h, .publish)
+                #expect(out.exitCode == 1 && out.stderr == "release-approve.sh: refused: " + sentence + "\n", "\(out.stderr)") } }
+
+        @Test func acceptsALowerLatestRelease() throws {
+            let (h, c) = try approval(.publish); defer { h.cleanUp() }
+            try remove(h, "GET_releases_latest.json.status")
+            try "{\"tag_name\": \"v0.0.9\"}\n".write(to: reply(h, "GET_releases_latest.json"), atomically: true, encoding: .utf8)
+            let out = approve(h, .publish)
+            #expect(out.exitCode == 0 && out.stdout == comment(.publish, c), "\(out.stderr)") }
+
+        @Test func makesOnlyGetRequests() throws {
+            let (h, _) = try approval(.publish); defer { h.cleanUp() }
+            #expect(approve(h, .publish).exitCode == 0)
+            #expect(h.calls.contains { $0.hasPrefix("gh api --paginate repos/sample/macmosh/releases") }) }
+
+        @Test func refusesAWrongShape() throws {
+            let h = try ReleaseHarness(scripts: [script], standInBuild: false); defer { h.cleanUp() }
+            for arguments in [[], ["abc", "sign"], ["1001", "approve"], ["1001"], ["1001", "sign", "now"]] {
+                let out = h.run(arguments, script: script)
+                #expect(out.exitCode == 2 && out.stderr == "usage: scripts/release-approve.sh <run-id> sign|notarize|publish\n", "\(arguments)") }
+            #expect(!h.calls.contains { $0.hasPrefix("gh ") }) }
+
+        @Test func refusesAnOriginThatIsNotOnGitHub() throws {
+            let h = try ReleaseHarness(scripts: [script], standInBuild: false); defer { h.cleanUp() }
+            let out = h.run(["1001", "sign"], script: script)
+            #expect(out.exitCode == 1 && out.stderr == "release-approve.sh: refused: origin is not a GitHub repository.\n") }
+    }
+}
+

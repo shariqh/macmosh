@@ -44,15 +44,15 @@ enum ApprovalReplies {
     /// version 0.0.9, the version-0.1.0 commit (`commit`) tagged v0.1.0 with "MacMosh 0.1.0 (#7)", a commit that
     /// touches scripts/ (`between`), and a last one that touches only docs/ (`workflowSHA`, HEAD). origin's URL is
     /// then the made-up github.com/sample/macmosh, which git rewrites to the bare repository.
-    static func prepare(_ h: ReleaseHarness) throws -> ApprovalCommits {
+    static func prepare(_ h: ReleaseHarness, versionBefore: String = "0.0.9") throws -> ApprovalCommits {
         let version = h.repo.appendingPathComponent("Sources/MacMoshKit/MacMoshKit.swift")
         func commit(_ message: String) throws {
-            guard h.git(["add", "-A"]).exitCode == 0, h.git(["commit", "-q", "-m", message]).exitCode == 0 else {
+            guard h.git(["add", "-A"]).exitCode == 0, h.git(["commit", "-q", "--allow-empty", "-m", message]).exitCode == 0 else {
                 throw ReleaseHarnessError.setUp("git commit \(message) failed") }
         }
         func rev(_ name: String) -> String { h.git(["rev-parse", name]).stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
-        try "    public static let version = \"0.0.9\"\n".write(to: version, atomically: true, encoding: .utf8)
-        try commit("version 0.0.9")
+        try "    public static let version = \"\(versionBefore)\"\n".write(to: version, atomically: true, encoding: .utf8)
+        try commit("version \(versionBefore)")
         try "    public static let version = \"0.1.0\"\n".write(to: version, atomically: true, encoding: .utf8)
         try commit("MacMosh 0.1.0 (#7)")
         let tagged = rev("HEAD")
