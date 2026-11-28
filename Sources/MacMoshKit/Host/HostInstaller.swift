@@ -88,7 +88,7 @@ public struct HostInstaller: Sendable {
 
     /// The last line ssh or the remote shell printed, or the exit code when it printed nothing.
     private static func reason(_ r: CommandResult) -> String {
-        if r.timedOut { return "the workhorse didn't answer within \(Int(timeLimit.components.seconds)) seconds" }
+        if r.timedOut { return "the remote Mac didn't answer within \(Int(timeLimit.components.seconds)) seconds" }
         let last = r.stderr.split(whereSeparator: \.isNewline).last.map(String.init)?
             .trimmingCharacters(in: .whitespaces) ?? ""
         return last.isEmpty ? "exit code \(r.exitCode)" : last

@@ -1,6 +1,8 @@
 # every-sample-menu.txt as it was before look step 7 (issue 200), never re-recorded. MenuStoredCopyTests
 # checks that every case now is this copy changed only as step 7 changes it (step7 in that file), and the
 # history tests from before step 7 read it in place of the live menus.
+# One line changed with the wording of pull request #199, as in s1-menu.txt and step-1-menu.txt:
+# "No workhorses yet" became "No remote Macs yet" in case 9.
 # The menu as MenuModel.build gives it, flattened (MenuEntry.flatten).
 # Cases 0 to 10 are everySampleMenu(), in its order; 11 on are moreSampleMenus() (MenuStoredCopyTests.swift).
 # Made from the code at commit 2b9075b (issue #108). Changed on purpose once, for issue #107: each Ready
@@ -117,7 +119,7 @@ menu 8 symbol=ellipsis.circle
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 9 symbol=plus.circle
-0	line	none	No workhorses yet
+0	line	none	No remote Macs yet
 0	line	tab pair	Add a Mac…
 menu 10 symbol=exclamationmark.triangle
 0	submenu	none	MacBook Pro · Ready

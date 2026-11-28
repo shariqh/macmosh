@@ -79,12 +79,12 @@ import Testing
         func line(_ p: Prediction) -> String {
             page([Workhorse.sample(id: "attic", name: "Attic", prediction: p)]).workhorses[0].predictionLine
         }
-        let first = "Mosh can show what you type before the workhorse answers."
+        let first = "Mosh can show what you type before the remote Mac answers."
         let last = "Only Mosh uses this."
         #expect(line(.adaptive) == "\(first) Adaptive shows it on slow links and through network glitches. \(last)")
         #expect(line(.always) == "\(first) Always shows it on fast links too, once mosh is confident. \(last)")
         // Read at a glance, it must not say the opposite: with Never you wait for the workhorse every time.
-        #expect(line(.never) == "\(first) With Never, you see what you type only after the workhorse answers. \(last)")
+        #expect(line(.never) == "\(first) With Never, you see what you type only after the remote Mac answers. \(last)")
         #expect(line(.experimental) == "\(first) Experimental shows it even when it may be wrong. \(last)")
     }
 
@@ -106,7 +106,7 @@ import Testing
     @Test func theTwoButtonsOpenTodaysTabs() {
         let a = page([attic]).workhorses[0]
         #expect(a.checklist == BoardButton(title: "Run the checklist…", action: .menu(.tab(["prepare", "attic", "--pause"]))))
-        #expect(a.remove == BoardButton(title: "Remove MacMosh from this workhorse…", action: .menu(.tab(["remove", "attic"]))))
+        #expect(a.remove == BoardButton(title: "Remove MacMosh from this remote Mac…", action: .menu(.tab(["remove", "attic"]))))
         // The checklist is the menu's own button.
         #expect(a.checklist.action == BoardAction(ButtonRules.checklist("attic").action))
         // Each goes through the menu's path, as a tab, and every argument passes `TabCommand`'s check.
@@ -120,7 +120,7 @@ import Testing
     @Test func withNoWorkhorsesThePageSaysSoUnderThisMac() {
         let p = page([])
         #expect(p.workhorses.isEmpty)
-        #expect(p.none == "No workhorses yet. Add a Mac… in the sidebar adds one.")
+        #expect(p.none == "No remote Macs yet. Add a Mac… in the sidebar adds one.")
     }
 
     // MARK: look step 4 (design 6.9 and 7, issue 160 items 1 to 4)

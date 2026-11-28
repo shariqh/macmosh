@@ -713,10 +713,10 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
         let p = AddMacPage.standard
         #expect(p.heading == "Add a Mac")
         #expect(p.lines == [
-            "At the other Mac, turn on these two in System Settings > General > Sharing:",
+            "At the remote Mac, turn on these two in System Settings > General > Sharing:",
             "Remote Login, so MacMosh can reach it.",
             "Screen Sharing, so you can log in to it after a restart.",
-            "The button below opens a terminal tab, where the first connection asks for the other Mac's password. MacMosh never sees it.",
+            "The button below opens a terminal tab, where the first connection asks for the remote Mac's password. MacMosh never sees it.",
         ])
         #expect(p.button == BoardButton(title: "Add a Mac…", action: .menu(.tab(["pair"]))))
         #expect(p.button.title == ButtonRules.addAMac.title)
@@ -729,8 +729,8 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
                             AddMacStep(number: 2, name: "Screen Sharing", rest: ", so you can log in to it after a restart.")])
         #expect(p.steps.map(\.sentence) == ["Remote Login, so MacMosh can reach it.",
                                             "Screen Sharing, so you can log in to it after a restart."])
-        #expect(p.intro == "At the other Mac, turn on these two in System Settings > General > Sharing:")
-        #expect(p.closing == "The button below opens a terminal tab, where the first connection asks for the other Mac's password. MacMosh never sees it.")
+        #expect(p.intro == "At the remote Mac, turn on these two in System Settings > General > Sharing:")
+        #expect(p.closing == "The button below opens a terminal tab, where the first connection asks for the remote Mac's password. MacMosh never sees it.")
         #expect(p.lines == [p.intro] + p.steps.map(\.sentence) + [p.closing])
     }
 

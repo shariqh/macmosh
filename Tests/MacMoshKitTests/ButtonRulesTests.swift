@@ -233,7 +233,7 @@ import Testing
             // Changed for look step 7 (issue 200): each Mac's name is a title line of its own, not outside the Macs.
             let outside = menu.entries.filter { !$0.id.hasPrefix("wh:") && !$0.isSeparator && !$0.isSectionTitle }
                 .map(\.title)
-            #expect(outside == (input.gathered.isEmpty ? ["No workhorses yet", "Add a Mac…"] : ["Add a Mac…", "Check now"]),
+            #expect(outside == (input.gathered.isEmpty ? ["No remote Macs yet", "Add a Mac…"] : ["Add a Mac…", "Check now"]),
                     "case \(i)")
             // A saved list edited by hand can repeat an id: the board shows it once, from its first block.
             let blocks = menu.entries.filter { $0.id.hasPrefix("wh:") && !$0.id.contains("#") }

@@ -47,7 +47,7 @@ jobs:
           fi
 
           # The app says in the system log what its menu did (MenuLog). With no workhorses saved, the
-          # first check must end in the "No workhorses yet" menu. Without that line the menu would
+          # first check must end in the "No remote Macs yet" menu. Without that line the menu would
           # still say "Checking…" and offer nothing to click.
           want='menu refreshed: symbol=plus.circle workhorses=0 lines=2'
           seen=0

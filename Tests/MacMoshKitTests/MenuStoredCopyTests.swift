@@ -125,7 +125,7 @@ import Testing
     }
 
     /// Every block that is not Ready (every other state, "Still checking…", "Waiting for the desk
-    /// server", "No workhorses yet") is exactly step 1's, line for line, in the menu from before look step 7
+    /// server", "No remote Macs yet") is exactly step 1's, line for line, in the menu from before look step 7
     /// (`Fixtures/menu/before-step-7-menu.txt`). A Ready block keeps its headline. This test keeps the history
     /// up to look step 7; `everyMenuIsItsCopyBeforeStep7WithOnlyStep7sChanges` carries it on from there.
     @Test func onlyTheReadyBlocksChangedSinceStep1() throws {

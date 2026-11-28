@@ -5,16 +5,16 @@ import MacMoshKit
 struct AddCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "add",
-        abstract: "Save a workhorse and pin its ssh host key. Run macmosh pair next."
+        abstract: "Save a remote Mac and pin its ssh host key. Run macmosh pair next."
     )
 
-    @Argument(help: "The workhorse, as user@address (for example alex@workhorse).")
+    @Argument(help: "The remote Mac, as user@address (for example alex@attic).")
     var target: String
 
     @Option(help: "The name shown for it. Without one, the address's first part is used.")
     var name: String?
 
-    @Flag(help: "Print the saved workhorse as JSON.")
+    @Flag(help: "Print the saved remote Mac as JSON.")
     var json = false
 
     /// What `--json` prints.
@@ -43,7 +43,7 @@ struct AddCommand: AsyncParsableCommand {
             } else {
                 ui.say("Saved \(w.name) as \(w.id), with its host key pinned.")
                 ui.say("Its key fingerprint is: \(fingerprint)")
-                ui.say("At the workhorse, run this and compare: \(HostKeys.compareCommand)")
+                ui.say("At the remote Mac, run this and compare: \(HostKeys.compareCommand)")
                 ui.say(w.paired ? "It is already paired." : "Next: macmosh pair \(w.id)")
             }
         } catch {
