@@ -124,7 +124,20 @@ Each says what the plan builds. Tasks cite them by number.
 
 ## Decisions on the plan's open points
 
-The coordinator fills this in. Until it does, the builder builds the default written beside each line marked **Coordinator's choice** (branches, order and squash merges, open point 1; the two `rm -f` lines, open point 4; the wording proposals, open point 5; the quarantine placeholder, open point 6), so no task waits on this section; a later decision that differs is a small follow-up commit.
+The coordinator's, 2026-11-28. The owner approved the design the same day ("Approve; agent does the setup").
+
+1. **Three pull requests, merged 0, 1, 2, each squash-merged** (open point 1, as recommended). Pull request 0 is the design and this plan. Pull request 2 may merge once it is green, before the secrets are in: the environment exists with its protection, and nothing runs until a tag is pushed or the coordinator starts the trial. Turning off rebase merging and merge commits in the repository's settings is the owner's yes; the coordinator asks him and squash-merges meanwhile.
+2. **Testing workflows nobody may run** (open point 2): as recommended.
+3. **The unproven items** (open point 3): as recommended; each fails closed and the trial records it.
+4. **The two `rm -f` lines** (open point 4): allowed, exactly as written there. The rule against `rm` protects the owner's Macs and the builder's own commands; a key file on a runner must be gone, not moved.
+5. **Words a stranger reads** (open point 5): the builder builds the proposals; the coordinator shows them to the owner before the first real release.
+6. **The quarantine flag** (open point 6): the placeholder and the recorded "present or absent", as recommended. The coordinator reads the real flags field from a browser download on the owner's daily Mac (flags only, no file name) and gives it in a follow-up commit; that Mac did not answer when this was written.
+7. **The first release's version** (open point 7): the owner names it; the coordinator asks him with the words of point 5.
+8. **The contradictions** (1 to 15): each as the plan builds it.
+9. **The pinned SDK** (`--sdk 15.5` beside `runs-on: macos-15`): kept. When GitHub's image changes its Xcode, a release stops at this check and the fix is a pull request that names the new value, so the change is seen. `docs/releasing.md`'s "If something's off" says so.
+10. **Order of building:** at most two builds run tests on the owner's Mac at once, and two are running today (the wording change and look step 7a). Pull request 1 starts when one of them is back.
+
+Until a later decision says otherwise, the builder builds the default written beside each line marked **Coordinator's choice** (branches, order and squash merges, open point 1; the two `rm -f` lines, open point 4; the wording proposals, open point 5; the quarantine placeholder, open point 6), so no task waits on this section; a later decision that differs is a small follow-up commit.
 
 ---
 
