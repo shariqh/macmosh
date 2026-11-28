@@ -43,7 +43,7 @@ struct AddCommand: AsyncParsableCommand {
             } else {
                 ui.say("Saved \(w.name) as \(w.id), with its host key pinned.")
                 ui.say("Its key fingerprint is: \(fingerprint)")
-                ui.say("At the workhorse, run this and compare: \(HostKeys.compareCommand)")
+                ui.say("At the remote Mac, run this and compare: \(HostKeys.compareCommand)")
                 ui.say(w.paired ? "It is already paired." : "Next: macmosh pair \(w.id)")
             }
         } catch {

@@ -96,13 +96,13 @@ public struct Pairing: Sendable {
         let fingerprint = try HostKeys.fingerprint(of: w.hostKey)
         ui.say("This installs MacMosh's own ssh key on \(w.user)@\(w.mainAddress), so MacMosh can check on that Mac without a password.")
         ui.say("Its key fingerprint is: \(fingerprint)")
-        ui.say("At the workhorse, run this and compare: \(HostKeys.compareCommand)")
+        ui.say("At the remote Mac, run this and compare: \(HostKeys.compareCommand)")
         if confirmedFingerprint != fingerprint {
             let answer = ui.ask("Type yes if they match: ").trimmingCharacters(in: .whitespacesAndNewlines)
             guard answer.lowercased() == "yes" else { throw PairingError.declined }
         }
 
-        ui.say("Next, ssh asks for the workhorse's password. You are typing into ssh; MacMosh can't see it.")
+        ui.say("Next, ssh asks for the remote Mac's password. You are typing into ssh; MacMosh can't see it.")
         let code = await interactive.runAttached(copyIDArgv(for: w), environment: [:])
         guard code == 0 else { throw PairingError.copyFailed(code) }
 
@@ -153,7 +153,7 @@ public struct Pairing: Sendable {
                 ui.say("  \(i + 1). \(label)\(mac.online ? "" : ", offline")")
             }
         }
-        let answer = ui.ask(macs.isEmpty ? "Workhorse address: " : "Pick a number, or type an address: ")
+        let answer = ui.ask(macs.isEmpty ? "Remote Mac address: " : "Pick a number, or type an address: ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !answer.isEmpty else { return nil }
         let address: String
@@ -165,7 +165,7 @@ public struct Pairing: Sendable {
         } else {
             address = answer
         }
-        let user = ui.ask("User name on the workhorse [\(currentUser)]: ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = ui.ask("User name on the remote Mac [\(currentUser)]: ").trimmingCharacters(in: .whitespacesAndNewlines)
         return "\(user.isEmpty ? currentUser : user)@\(address)"
     }
 
@@ -263,14 +263,14 @@ public struct Pairing: Sendable {
     /// One sentence about what ssh answered.
     private static func describe(_ result: CommandResult) -> String {
         switch SSHProbe.classify(result) {
-        case .authDenied: return "The workhorse turned the key down."
-        case .hostKeyChanged: return "The workhorse answered with a different host key."
+        case .authDenied: return "The remote Mac turned the key down."
+        case .hostKeyChanged: return "The remote Mac answered with a different host key."
         case .hostKeyUnknown: return "No host key is pinned for it."
         case .timedOut: return "Nothing answered in time."
         case .refused: return "The connection was refused."
         case .unresolved: return "The address couldn't be found."
         case .identityUnusable(let detail), .unreachable(let detail): return "ssh said: \(detail)"
-        case .remoteFailed(let code, _): return "The command on the workhorse exited with code \(code)."
+        case .remoteFailed(let code, _): return "The command on the remote Mac exited with code \(code)."
         case .ok: return "It worked."
         }
     }

@@ -3,7 +3,7 @@ import Foundation
 /// The words and the JSON `macmosh status`, `list` and `desks` print. The wording is the design's
 /// (5.1, 5.2, 7.4). "Now" and the time zone are parameters, so a test fixes them.
 public enum StatusFormat {
-    public static let noWorkhorses = "No workhorses yet. Run: macmosh pair <user@address>"
+    public static let noWorkhorses = "No remote Macs yet. Run: macmosh pair <user@address>"
 
     // MARK: States
 

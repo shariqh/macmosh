@@ -189,7 +189,7 @@ public enum DeskFormat {
     public static let nothingChanged = "Nothing changed."
 
     static func noWindowIDs(_ desk: DeskName) -> String {
-        "The workhorse's report doesn't say which windows \(desk.value) has, so MacMosh can't ask which one."
+        "The remote Mac's report doesn't say which windows \(desk.value) has, so MacMosh can't ask which one."
     }
 
     /// "  0  claude": the number tmux gives the window, then its name, or `(no name)`.
