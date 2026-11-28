@@ -101,8 +101,6 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
                          waitingForDeskServer: r.waitingForDeskServer, tabs: r.tabsSeen, now: formatNow, timeZone: timeZone)
     }
 
-    /// Only this Mac's tab records change between two checks: the board changes with them, as the menu does,
-    /// and is built from the records, terminal and time the menu's build had (issue #134).
     // MARK: Look step 7 (issue 200): the menu asks the window for a Mac's page
 
     /// Review Focus 3: a page asked with no window watching reaches the next window to watch, first and once.
@@ -131,6 +129,20 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
         l.cancel()
     }
 
+    /// Review Focus 3: two pages asked before any window watches: the later replaces the earlier, so the window shows
+    /// only the last one asked.
+    @Test func aLaterAskWhileNoneWatchesReplacesTheEarlier() async {
+        let (_, screen) = make(Script([[ready()]]), saved: SavedList([attic]))
+        screen.ask(.addMac)
+        screen.ask(.workhorse("attic"))
+        var first: [WindowSelection] = []
+        let a = screen.pagesAsked.sink { first.append($0) }
+        #expect(first == [.workhorse("attic")])
+        a.cancel()
+    }
+
+    /// Only this Mac's tab records change between two checks: the board changes with them, as the menu does,
+    /// and is built from the records, terminal and time the menu's build had (issue #134).
     @Test func aChangeInTheTabRecordsAloneChangesTheBoard() async throws {
         let w = Workhorse.sample(id: "attic", name: "Attic", user: "alex")
         let same = Gathered.checked(.sample(.ready(signIns: true), workhorse: w, status: windowsReport(),

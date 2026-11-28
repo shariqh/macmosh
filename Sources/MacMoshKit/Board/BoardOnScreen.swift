@@ -202,8 +202,9 @@ public final class BoardOnScreen: ObservableObject {
 /// with Apple's Deferred (https://developer.apple.com/documentation/combine/deferred): "A publisher that awaits
 /// subscription before running the supplied closure to create a publisher for the new subscriber", and sent first with
 /// prepend(_:) (https://developer.apple.com/documentation/combine/publisher/prepend(_:)-v9sb): "Prefixes a publisher's
-/// output with the specified sequence." Every watcher subscribes on the main actor, as the
-/// window's views do; `MainActor.assumeIsolated` "will crash" if that is ever not so.
+/// output with the specified sequence." Every watcher subscribes on the main actor, as the window's views do: no Apple
+/// page says so for onReceive, but the runners show it (runs 46184337363 and 46191175925, no crash, the pages arrived);
+/// `MainActor.assumeIsolated` "will crash" if that is ever not so.
 @MainActor
 private final class PageAsks {
     private let subject = PassthroughSubject<WindowSelection, Never>()

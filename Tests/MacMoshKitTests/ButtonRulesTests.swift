@@ -439,10 +439,10 @@ private func actionLines(_ entries: [MenuEntry]) -> [MenuEntry] {
     entries.filter { !$0.isSeparator && $0.action != .none }
 }
 
-/// The desk a row is for, from its id `desk:<workhorse id>:<desk>`, numbered or not.
 /// An entry's id without the `#n` that `MenuLines` adds to a repeat.
 private func unnumbered(_ id: String) -> String { String(id.split(separator: "#").first ?? "") }
 
+/// The desk a row is for, from its id `desk:<workhorse id>:<desk>`, numbered or not.
 private func deskName(_ row: MenuEntry, workhorse id: String) -> String? {
     let prefix = "desk:\(id):"
     guard row.id.hasPrefix(prefix) else { return nil }

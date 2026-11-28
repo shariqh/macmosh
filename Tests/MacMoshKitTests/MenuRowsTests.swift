@@ -2,10 +2,10 @@ import Foundation
 import Testing
 @testable import MacMoshKit
 
-/// The rows the menu's view draws, one for one (issue #107): every decision the view makes is here.
 /// A locked Mac that can be unlocked over ssh, for look step 7's tests.
 private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "spare", name: "Spare", osVersion: "27.3", arch: "arm64"))
 
+/// The rows the menu's view draws, one for one (issue #107): every decision the view makes is here.
 @Suite struct MenuRowsTests {
     /// Look step 7 (issue 200): each Mac's lines are a section under its name; the view draws `groups`.
     @Test func eachMacsLinesAreGroupedUnderItsTitle() {

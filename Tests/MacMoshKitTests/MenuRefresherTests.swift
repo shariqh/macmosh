@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import MacMoshKit
 
-/// Collects what `save` was given. The closure is `@Sendable`, so the list sits behind a lock.
 /// A count kept behind a lock, for a closure the refresher calls off the main actor.
 private final class Count: @unchecked Sendable {
     private let lock = NSLock()
@@ -11,6 +10,7 @@ private final class Count: @unchecked Sendable {
     var count: Int { lock.withLock { n } }
 }
 
+/// Collects what `save` was given. The closure is `@Sendable`, so the list sits behind a lock.
 private final class Saved: @unchecked Sendable {
     private let lock = NSLock()
     private var ids: [String] = []
