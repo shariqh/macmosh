@@ -25,6 +25,15 @@ public final class BoardOnScreen: ObservableObject {
     /// last read failed; nil once a read works. The board keeps the last list it read.
     @Published public private(set) var listProblem: String?
 
+    /// Each page the menu asked the window to show (look step 7, issue 200), delivered once as a value: a window
+    /// watching gets it at once; with none watching, the next one to start watching gets it first, once. Not a
+    /// `@Published` property read back: Apple, Published (https://developer.apple.com/documentation/combine/published):
+    /// "publishing occurs in the property's willSet block, meaning subscribers receive the new value before it's
+    /// actually set on the property", so a view that read it, or cleared it, in its `onReceive` would see the old
+    /// value or have its clear overwritten. A stored `let`, built once in init, so the view keeps one subscription.
+    public let pagesAsked: AnyPublisher<WindowSelection, Never>
+    private let asks: PageAsks
+
     /// Checks the workhorses and does what a button asks; the same one the menu uses.
     public let refresher: MenuRefresher
 
@@ -61,6 +70,9 @@ public final class BoardOnScreen: ObservableObject {
         self.log = log
         self.now = now
         self.timeZone = timeZone
+        let asks = PageAsks()
+        self.asks = asks
+        pagesAsked = asks.publisher
         inputs = Inputs(latest: refresher.latest, lastReady: refresher.lastReady, checking: refresher.checking,
                         waitingForDeskServer: refresher.waitingForDeskServer, tabs: refresher.tabsSeen,
                         ended: refresher.ended)
@@ -121,6 +133,12 @@ public final class BoardOnScreen: ObservableObject {
         startReading()
     }
 
+    /// Asks the window to show `page` (`pagesAsked`). A window watching gets it at once; with none watching, the next
+    /// one to start watching gets it first, once. A later ask while none watches replaces an earlier one.
+    public func ask(_ page: WindowSelection) {
+        asks.ask(page)
+    }
+
     /// The page for the workhorse with that id, laid out with the time and time zone passed in; nil when
     /// it is not on the board.
     public func page(_ id: String, activity: WindowActivity = WindowActivity()) -> WorkhorsePage? {
@@ -171,5 +189,39 @@ public final class BoardOnScreen: ObservableObject {
                                     ended: inputs.ended, results: inputs.results, resultKinds: inputs.resultKinds,
                                     now: now(), timeZone: timeZone)
         if next != board { board = next }
+    }
+}
+
+/// The pages asked of the window, and the one held while no window watches (`BoardOnScreen.pagesAsked`).
+///
+/// Apple, PassthroughSubject (https://developer.apple.com/documentation/combine/passthroughsubject): "Unlike
+/// CurrentValueSubject, a PassthroughSubject doesn't have an initial value or a buffer of the most recently-published
+/// element. A PassthroughSubject drops values if there are no subscribers", so the page asked while nobody watches is
+/// held here, and the watchers are counted with Apple's handleEvents (https://developer.apple.com/documentation/combine/publisher/handleevents(receivesubscription:receiveoutput:receivecompletion:receivecancel:receiverequest:)):
+/// "Performs the specified closures when publisher events occur." Every watcher subscribes on the main actor, as the
+/// window's views do; `MainActor.assumeIsolated` "will crash" if that is ever not so.
+@MainActor
+private final class PageAsks {
+    private let subject = PassthroughSubject<WindowSelection, Never>()
+    private var held: WindowSelection?
+    private var watchers = 0
+
+    func ask(_ page: WindowSelection) {
+        if watchers > 0 { subject.send(page) } else { held = page }
+    }
+
+    /// A new watcher takes the held page, if any, first; then every ask as it comes.
+    var publisher: AnyPublisher<WindowSelection, Never> {
+        let subject = subject
+        return Deferred { [weak self] in
+            let first = MainActor.assumeIsolated { () -> WindowSelection? in
+                defer { self?.held = nil }
+                return self?.held
+            }
+            return subject.prepend(first.map { [$0] } ?? [])
+        }
+        .handleEvents(receiveSubscription: { [weak self] _ in MainActor.assumeIsolated { self?.watchers += 1 } },
+                      receiveCancel: { [weak self] in MainActor.assumeIsolated { self?.watchers -= 1 } })
+        .eraseToAnyPublisher()
     }
 }

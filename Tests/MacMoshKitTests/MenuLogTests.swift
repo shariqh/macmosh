@@ -22,6 +22,16 @@ private final class Lines: @unchecked Sendable {
 
     // MARK: the lines
 
+    /// Look step 7 (issue 200): a state line shows its Mac's page; the log names the action, never the Mac.
+    @Test func aPageIsLoggedWithoutItsMac() {
+        #expect(MenuLog.asked(.showPage(workhorse: "spare"), from: .line) == "menu action: page (line)")
+        #expect(MenuLog.asked(.showPage(workhorse: "spare"), from: .row) == "menu action: page (row)")
+        #expect(MenuLog.finished(.showPage(workhorse: "spare"), summary: "nothing to run")
+                == "menu action done: page: nothing to run")
+        #expect(MenuAction.showPage(workhorse: "spare").words == ["spare"] && MenuAction.refresh.shownPage == nil)
+        #expect(MenuAction.showPage(workhorse: "spare").shownPage == "spare")
+    }
+
     @Test func theStartLineHasTheVersion() {
         #expect(MenuLog.started(version: "0.1.0") == "MacMosh 0.1.0 started")
     }

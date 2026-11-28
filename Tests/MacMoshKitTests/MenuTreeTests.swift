@@ -294,6 +294,9 @@ private func twoWithTheSameDesk() -> MenuLines {
                     #expect(!orOpen.isEmpty)
                     #expect(PlainWords.isPlain(label), "\(label)")
                     for word in orOpen { #expect(PlainWords.isPlain(word), "\(word)") }
+                case .showPage(let id):
+                    seen += 1
+                    #expect(PlainWords.isPlain(id))
                 case .refresh, .none:
                     break
                 }

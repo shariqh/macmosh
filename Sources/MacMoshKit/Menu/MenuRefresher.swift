@@ -232,8 +232,15 @@ public final class MenuRefresher: ObservableObject {
     }
 
     /// The same for one action and the title of its line or row: a row's primary action (`.row`), or a line
-    /// (`.line`), which the log says.
+    /// (`.line`), which the log says. An action that shows a Mac's page (look step 7) is logged and does nothing
+    /// more here: the window shows the page, which shows the notice (so it stays), and a window that opens asks
+    /// for a check of its own.
     public func perform(_ action: MenuAction, title: String, from click: MenuClick, using actions: MenuActionRunner) async {
+        if action.shownPage != nil {
+            log(MenuLog.asked(action, from: click))
+            log(MenuLog.finished(action, summary: "nothing to run"))
+            return
+        }
         notice = nil
         log(MenuLog.asked(action, from: click))
         let outcome = await actions.outcome(of: action, title: title)

@@ -3,6 +3,14 @@ import Testing
 @testable import MacMoshKit
 
 /// Collects what `save` was given. The closure is `@Sendable`, so the list sits behind a lock.
+/// A count kept behind a lock, for a closure the refresher calls off the main actor.
+private final class Count: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func add() { lock.withLock { n += 1 } }
+    var count: Int { lock.withLock { n } }
+}
+
 private final class Saved: @unchecked Sendable {
     private let lock = NSLock()
     private var ids: [String] = []
@@ -228,6 +236,28 @@ private final class Saved: @unchecked Sendable {
         task.cancel()
         await task.value   // returns; it would hang here if the loop ignored the cancel
         #expect(r.menu.symbol == "checkmark.circle")
+    }
+
+    /// Look step 7 (issue 200): a state line only shows its Mac's page, so it keeps the notice (the page shows it)
+    /// and starts no check of its own (a window that opens asks for one).
+    @Test func showingAPageKeepsTheNoticeAndChecksNothing() async {
+        let gathered = Count()
+        let r = MenuRefresher(
+            load: { [.sample(id: "mbp", name: "MacBook Pro")] },
+            gather: { list in
+                gathered.add()
+                return list.map { .checked(.sampleReady(id: $0.id, name: $0.name)) }
+            },
+            save: { _ in },
+            pause: { _ in })
+        let fake = FakeRunner { argv in argv.contains("screen") ? FakeRunner.failed(1, stderr: "no screen sharing\n") : FakeRunner.ok() }
+        let actions = MenuActionRunner(macmoshPath: "/Applications/MacMosh.app/Contents/Helpers/macmosh",
+                                       tabs: RecordingTabs(), runner: fake, records: scratchTabRecords())
+        await r.perform(.line("Share screen", .run(["screen", "mbp"])), using: actions)
+        let checks = gathered.count
+        #expect(checks > 0)
+        await r.perform(.showPage(workhorse: "mbp"), title: "Ready", from: .line, using: actions)
+        #expect(r.notice == "no screen sharing" && gathered.count == checks)
     }
 
     @Test func anActionsSentenceShowsUntilTheNextAction() async {

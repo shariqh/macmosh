@@ -70,6 +70,8 @@ import Testing
                 == .tabs([["connect", "a", "b", "--window", "@1"], ["connect", "a", "b", "--window", "@2"]]))
         #expect(try storedAction("focus 0123abcd connect a b --window @1")
                 == .focus(label: "0123abcd", orOpen: ["connect", "a", "b", "--window", "@1"]))
+        #expect(try storedAction("page spare") == .showPage(workhorse: "spare")
+                && storedWords(.showPage(workhorse: "spare")) == "page spare")
     }
 
     @Test func theStoredCopyCoversEveryKindOfLine() throws {
@@ -277,7 +279,7 @@ struct StoredMenu {
 /// `separator`, `submenu` (a row that opens one), `sub-line` or `sub-separator`, and the action is
 /// `none`, `refresh`, `tab <arguments>`, `run <arguments>`, `tabs <arguments> | <arguments> …` (one list
 /// of arguments per tab, in order) or `focus <label> <arguments>` (the tab to bring forward, then what to
-/// open when it has gone). Arguments are plain words, which never hold a space or `|`, so a space separates
+/// open when it has gone) or `page <id>` (look step 7: the window shows that Mac's page). Arguments are plain words, which never hold a space or `|`, so a space separates
 /// them and `|` separates two tabs.
 func storedMenus(_ name: String = "menu/every-sample-menu.txt") throws -> [StoredMenu] {
     try storedMenus(text: fixture(name))
@@ -313,6 +315,7 @@ func storedAction(_ text: String) throws -> MenuAction {
     case "run": return .run(Array(words.dropFirst()))
     case "tabs": return .tabs(words.dropFirst().split(separator: "|").map(Array.init))
     case "focus" where words.count >= 3: return .focus(label: words[1], orOpen: Array(words.dropFirst(2)))
+    case "page" where words.count == 2: return .showPage(workhorse: words[1])
     default: throw StoredCopyError.badLine(text)
     }
 }
@@ -326,6 +329,7 @@ func storedWords(_ action: MenuAction) -> String {
     case .run(let a): return (["run"] + a).joined(separator: " ")
     case .tabs(let list): return "tabs " + list.map { $0.joined(separator: " ") }.joined(separator: " | ")
     case .focus(let label, let orOpen): return (["focus", label] + orOpen).joined(separator: " ")
+    case .showPage(let id): return "page \(id)"
     }
 }
 

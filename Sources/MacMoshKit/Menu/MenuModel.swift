@@ -10,6 +10,8 @@ public enum MenuAction: Sendable, Equatable {
     case focus(label: String, orOpen: [String])
     case run([String])               // macmosh arguments to run in the background, then check again
     case refresh
+    /// Look step 7 (issue 200): the MacMosh window shows that Mac's page. A state line does this.
+    case showPage(workhorse: String)
     case none
 
     /// Every word the action hands on: each macmosh argument of every tab, and a focus action's label.
@@ -19,8 +21,15 @@ public enum MenuAction: Sendable, Equatable {
         case .tab(let arguments), .run(let arguments): return arguments
         case .tabs(let list): return list.flatMap { $0 }
         case .focus(let label, let orOpen): return [label] + orOpen
+        case .showPage(let id): return [id]
         case .refresh, .none: return []
         }
+    }
+
+    /// The id of the Mac whose page the action shows (`showPage`); nil for every other action.
+    public var shownPage: String? {
+        if case .showPage(let id) = self { return id }
+        return nil
     }
 }
 

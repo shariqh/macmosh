@@ -103,6 +103,34 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
 
     /// Only this Mac's tab records change between two checks: the board changes with them, as the menu does,
     /// and is built from the records, terminal and time the menu's build had (issue #134).
+    // MARK: Look step 7 (issue 200): the menu asks the window for a Mac's page
+
+    /// Review Focus 3: a page asked with no window watching reaches the next window to watch, first and once.
+    @Test func aPageAskedBeforeTheWindowWatchesComesFirstAndOnce() async {
+        let (_, screen) = make(Script([[ready()]]), saved: SavedList([attic]))
+        screen.ask(.workhorse("attic"))
+        var first: [WindowSelection] = [], second: [WindowSelection] = []
+        let a = screen.pagesAsked.sink { first.append($0) }
+        #expect(first == [.workhorse("attic")])
+        a.cancel()
+        let b = screen.pagesAsked.sink { second.append($0) }
+        #expect(second.isEmpty)
+        b.cancel()
+    }
+
+    /// Review Focus 3: an open window gets every ask as it comes; asks delivered to a watcher are not held for the next.
+    @Test func anOpenWindowGetsEachAskAsItComes() async {
+        let (_, screen) = make(Script([[ready()]]), saved: SavedList([attic]))
+        var got: [WindowSelection] = [], late: [WindowSelection] = []
+        let w = screen.pagesAsked.sink { got.append($0) }
+        screen.ask(.workhorse("attic")); screen.ask(.workhorse("attic")); screen.ask(.addMac)
+        #expect(got == [.workhorse("attic"), .workhorse("attic"), .addMac])
+        w.cancel()
+        let l = screen.pagesAsked.sink { late.append($0) }
+        #expect(late.isEmpty)
+        l.cancel()
+    }
+
     @Test func aChangeInTheTabRecordsAloneChangesTheBoard() async throws {
         let w = Workhorse.sample(id: "attic", name: "Attic", user: "alex")
         let same = Gathered.checked(.sample(.ready(signIns: true), workhorse: w, status: windowsReport(),
