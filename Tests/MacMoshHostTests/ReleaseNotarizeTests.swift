@@ -1,0 +1,155 @@
+import Foundation
+import Testing
+
+private let script = "notarize.sh"
+private let usage = "usage: scripts/notarize.sh --zip <for-notary.zip> --app <MacMosh.app> --out <folder>\n"
+private let id = "2efe2717-0000-4000-8000-000000000036"
+private let issuer = "00000000-0000-4000-8000-0000000000aa"
+private let arguments = ["--zip", "dist/c/for-notary.zip", "--app", "dist/c/MacMosh.app", "--out", "dist/c/notary"]
+private let notaryNames = ["APPLE_NOTARY_PRIVATE_KEY_BASE64", "APPLE_NOTARY_KEY_ID", "APPLE_NOTARY_ISSUER_ID"]
+
+/// A harness with notarize.sh and the stand-in app in dist/c, zipped for Apple with the real ditto.
+private func harness() throws -> ReleaseHarness {
+    let h = try ReleaseHarness(scripts: [script])
+    #expect(h.run(["--into", "dist/c"], script: "build-app.sh").exitCode == 0)
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto"); p.currentDirectoryURL = h.repo
+    p.arguments = ["-c", "-k", "--keepParent", "dist/c/MacMosh.app", "dist/c/for-notary.zip"]; try p.run(); p.waitUntilExit()
+    return h
+}
+
+private func values(_ changes: [String: String?] = [:]) -> [String: String?] {
+    var env: [String: String?] = [:]
+    for name in notaryNames { env[name] = ReleaseHarness.standInValues[name] }
+    for (name, value) in changes { env[name] = value }
+    return env
+}
+
+private func notarize(_ h: ReleaseHarness, fault: String? = nil, _ changes: [String: String?] = [:]) -> (exitCode: Int32, stdout: String, stderr: String) {
+    h.run(arguments, script: script, fault: fault, environment: values(changes))
+}
+
+private func lastLine(_ text: String) -> String? { text.split(separator: "\n").last.map(String.init) }
+
+private func noNotaryFolder(_ h: ReleaseHarness) throws -> Bool {
+    try !FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).contains { $0.hasPrefix("macmosh-notary.") }
+}
+
+/// The faults that stop before stapling, with their last stderr line.
+private let stops: [(String, String)] = [
+    ("json-upload-fails", "notarytool could not send for-notary.zip to Apple; what it said is above."),
+    ("json-notary-unfinished", "Apple had not finished after 30 minutes; submission \(id) goes on without this run."),
+    ("log-fails", "could not download Apple's notary log for submission \(id), so nothing was stapled."),
+    ("log-other-sha", "Apple's notary log is not for submission \(id) of for-notary.zip (job ID, file name or SHA-256 differ), so nothing was stapled."),
+    ("json-notary-invalid", "Apple's answer is Invalid, not Accepted, so nothing was stapled; the whole log is in dist/c/notary/notary-log.json."),
+    ("log-not-accepted", "Apple's notary log for submission \(id) says Invalid (status code 2), not Accepted, so nothing was stapled; the whole log is in dist/c/notary/notary-log.json."),
+]
+
+extension HostScriptTests {
+    /// scripts/notarize.sh (issue #36): the team key in a private file, Apple's answer and log checked, the ticket
+    /// stapled with Agent Inbox's retry, and no value on the terminal.
+    @Suite struct ReleaseNotarizeTests {
+        @Test func notarizesStaplesAndWritesTheReceipt() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = notarize(h)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            let calls = h.calls.filter { $0.hasPrefix("xcrun ") || $0.hasPrefix("key-file ") }
+            try #require(calls.count == 5, "\(calls)")
+            let key = "--key \(h.runnerTemp.path)/macmosh-notary."
+            #expect(calls[0].hasPrefix("xcrun notarytool submit dist/c/for-notary.zip \(key)"))
+            #expect(calls[0].hasSuffix("/AuthKey_STANDINKEY.p8 --key-id STANDINKEY --issuer \(issuer) --wait --timeout 30m --output-format json"))
+            #expect(calls[1] == "key-file 600")
+            #expect(calls[2].hasPrefix("xcrun notarytool log \(id) dist/c/notary/notary-log.json \(key)"))
+            #expect(calls[2].hasSuffix("/AuthKey_STANDINKEY.p8 --key-id STANDINKEY --issuer \(issuer)"))
+            #expect(Array(calls[3...]) == ["xcrun stapler staple dist/c/MacMosh.app", "xcrun stapler validate dist/c/MacMosh.app"])
+            let hex = try sha256Hex(h.repo.appendingPathComponent("dist/c/for-notary.zip"))
+            #expect(try String(contentsOf: h.repo.appendingPathComponent("dist/c/notary/notary-receipt.json"), encoding: .utf8) == """
+                {
+                  "schema": 1,
+                  "submission_id": "\(id)",
+                  "status": "Accepted",
+                  "zip_sha256": "\(hex)",
+                  "stapled": true
+                }
+
+                """)
+            #expect(out.stdout.contains("notarize.sh: Apple's notary log lists 1 issue(s):\n  warning: MacMosh.app/Contents/Helpers/macmosh: stand-in warning\n"))
+            // Log lines 3 and 4 of the approval script (plan Task 10).
+            #expect(out.stdout.contains("\nnotarize.sh: Apple accepted submission \(id)\n"))
+            #expect(lastLine(out.stdout) == "notarize.sh: stapled and validated dist/c/MacMosh.app") }
+
+        @Test(arguments: stops.indices)
+        func stopsBeforeStapling(_ index: Int) throws {
+            let (fault, sentence) = stops[index]
+            let h = try harness(); defer { h.cleanUp() }
+            let out = notarize(h, fault: fault)
+            #expect(out.exitCode == 1)
+            let lines = out.stderr.split(separator: "\n").map(String.init)
+            #expect(lines.last == "notarize.sh: FAILED: " + sentence, "\(out.stderr)")
+            if fault == "json-upload-fails" {
+                #expect(lines.dropLast().last == "notarize.sh: notarytool said: Error: stand-in upload failure for key APPLE_NOTARY_KEY_ID, issuer APPLE_NOTARY_ISSUER_ID") }
+            #expect(!h.calls.contains { $0.hasPrefix("xcrun stapler") })
+            #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/c/notary/notary-receipt.json").path)) }
+
+        @Test func retriesAPassingStapleFault() throws {
+            let once = try harness(); defer { once.cleanUp() }
+            let passed = notarize(once, fault: "staple-passing-once")
+            #expect(passed.exitCode == 0, "\(passed.stderr)")
+            #expect(once.calls.filter { $0.hasPrefix("sleep ") } == ["sleep 15"])
+            #expect(once.calls.filter { $0 == "xcrun stapler staple dist/c/MacMosh.app" }.count == 2)
+            #expect(passed.stdout.contains("notarize.sh: xcrun stapler staple hit a passing fault; trying again in 15 seconds (try 1 of 5)\n"))
+
+            let always = try harness(); defer { always.cleanUp() }
+            let failed = notarize(always, fault: "staple-passing-always")
+            #expect(failed.exitCode == 1)
+            #expect(always.calls.filter { $0.hasPrefix("sleep ") } == ["sleep 15", "sleep 30", "sleep 60", "sleep 120"])
+            #expect(always.calls.filter { $0 == "xcrun stapler staple dist/c/MacMosh.app" }.count == 5)
+            #expect(lastLine(failed.stderr) == "notarize.sh: FAILED: xcrun stapler staple dist/c/MacMosh.app failed after 5 tries; its output is above.")
+
+            let validate = try harness(); defer { validate.cleanUp() }
+            let stopped = notarize(validate, fault: "validate-fails")
+            #expect(stopped.exitCode == 1 && validate.calls.filter { $0.hasPrefix("sleep ") }.isEmpty)
+            #expect(validate.calls.filter { $0.hasPrefix("xcrun stapler validate") }.count == 1)
+            #expect(lastLine(stopped.stderr) == "notarize.sh: FAILED: xcrun stapler validate dist/c/MacMosh.app failed after 1 tries; its output is above.") }
+
+        @Test func theKeyFileIsGoneAfterEveryRun() throws {
+            for fault in [nil] + stops.map(\.0) + ["staple-passing-always", "validate-fails"] as [String?] {
+                let h = try harness(); defer { h.cleanUp() }
+                let out = notarize(h, fault: fault)
+                #expect(out.exitCode == (fault == nil ? 0 : 1), "\(fault ?? "none")")
+                #expect(try noNotaryFolder(h), "\(fault ?? "none")")
+                if fault == nil { #expect(h.calls.contains("key-file 600")) } } }
+
+        /// Review Focus 4: no value of the seven, on any path, json-upload-fails included (its stand-in error holds both).
+        @Test func noValueIsPrintedOnAnyPath() throws {
+            let secrets = ["Stand-in Signer", "TEAM000000", "stand-in-password", ReleaseHarness.standInValues["APPLE_DEVELOPER_ID_P12_BASE64"]!,
+                           ReleaseHarness.standInValues["APPLE_NOTARY_PRIVATE_KEY_BASE64"]!, "STANDINKEY", issuer]
+            var runs: [(String?, [String: String?])] = ([nil] + stops.map(\.0) + ["staple-passing-once", "staple-passing-always", "validate-fails"]).map { ($0, [:]) }
+            runs += notaryNames.map { (nil, [$0: ""]) }
+            runs.append((nil, ["APPLE_NOTARY_PRIVATE_KEY_BASE64": "c3RhbmQt\naW4gcDg="]))
+            for (fault, changes) in runs {
+                let h = try harness(); defer { h.cleanUp() }
+                var env = changes
+                for name in ["APPLE_DEVELOPER_ID_P12_BASE64", "APPLE_DEVELOPER_ID_P12_PASSWORD", "APPLE_DEVELOPER_IDENTITY", "APPLE_TEAM_ID"] where env[name] == nil {
+                    env[name] = ReleaseHarness.standInValues[name] }
+                let out = notarize(h, fault: fault, env)
+                for text in [out.stdout, out.stderr] {
+                    for secret in secrets { #expect(!text.contains(secret), "\(secret) with \(fault ?? "no fault")") } } } }
+
+        @Test func refusesAWrongShapeAndMissingValues() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            for shape in [[], ["--zip", "dist/c/for-notary.zip"], arguments + ["--extra"], ["--zip", "dist/c/for-notary.zip", "--app", "dist/c/MacMosh.app", "--out"]] {
+                let out = h.run(shape, script: script, environment: values())
+                #expect(out.exitCode == 2 && out.stderr == usage, "\(shape)") }
+            for name in notaryNames {
+                let out = notarize(h, [name: ""])
+                #expect(out.exitCode == 1 && out.stderr == "notarize.sh: FAILED: \(name) is empty; set it in the macos-release environment.\n") }
+            let broken = notarize(h, ["APPLE_NOTARY_PRIVATE_KEY_BASE64": "c3RhbmQt\naW4gcDg="])
+            #expect(broken.exitCode == 1 && lastLine(broken.stderr) == "notarize.sh: FAILED: APPLE_NOTARY_PRIVATE_KEY_BASE64 is not one unbroken base64 text, so it was not decoded.")
+            let zip = h.run(["--zip", "dist/c/none.zip", "--app", "dist/c/MacMosh.app", "--out", "dist/c/notary"], script: script, environment: values())
+            #expect(zip.exitCode == 1 && zip.stderr == "notarize.sh: FAILED: dist/c/none.zip does not exist.\n")
+            let app = h.run(["--zip", "dist/c/for-notary.zip", "--app", "dist/c/None.app", "--out", "dist/c/notary"], script: script, environment: values())
+            #expect(app.exitCode == 1 && app.stderr == "notarize.sh: FAILED: dist/c/None.app does not exist.\n")
+            #expect(!h.calls.contains { $0.hasPrefix("xcrun ") })
+            #expect(try noNotaryFolder(h)) }
+    }
+}

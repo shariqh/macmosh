@@ -48,6 +48,8 @@ echo "check.sh: shellcheck scripts/release-checks.sh"
 shellcheck scripts/release-checks.sh
 echo "check.sh: shellcheck scripts/import-signing.sh"
 shellcheck scripts/import-signing.sh
+echo "check.sh: shellcheck scripts/notarize.sh"
+shellcheck scripts/notarize.sh
 
 echo "check.sh: shellcheck scripts/make-icon.sh"
 shellcheck scripts/make-icon.sh
