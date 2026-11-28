@@ -11,7 +11,11 @@ extension HostScriptTests {
                 #expect(FileManager.default.isExecutableFile(atPath: h.root.appendingPathComponent("stubs/\(tool)").path), "\(tool)") } }
 
         @Test func theHarnessCopiesOnlyTheScriptsItIsGiven() throws {
-            #expect(throws: ReleaseHarnessError.self) { _ = try ReleaseHarness(scripts: ["release-checks.sh"], standInBuild: false) } }
+            let h = try ReleaseHarness(scripts: ["release-checks.sh"], standInBuild: false); defer { h.cleanUp() }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: h.repo.appendingPathComponent("scripts").path) == ["release-checks.sh"])
+            let d = try ReleaseHarness(); defer { d.cleanUp() }
+            #expect(try FileManager.default.contentsOfDirectory(atPath: d.repo.appendingPathComponent("scripts").path).sorted() == ["build-app.sh", "release.sh"])
+            #expect(throws: ReleaseHarnessError.self) { _ = try ReleaseHarness(scripts: ["no-such-script.sh"], standInBuild: false) } }
 
         @Test func theHarnessDropsTheInheritedAppleValues() throws {
             setenv("APPLE_TEAM_ID", "INHERITED", 1)
