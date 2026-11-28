@@ -143,7 +143,7 @@ public struct HostCommands: Sendable {
 
     /// Why a call failed when it passed `timeLimit`: ssh here was stopped, which may be after the script there
     /// did its work (`DeskFormat.windowUnsure`).
-    public static let noAnswer = "The workhorse didn't answer within \(Int(timeLimit.components.seconds)) seconds."
+    public static let noAnswer = "The remote Mac didn't answer within \(Int(timeLimit.components.seconds)) seconds."
 
     private static func error(for outcome: ProbeOutcome) -> HostCommandError {
         func failed(_ message: String) -> HostCommandError { .failed(exitCode: 255, message: message) }
@@ -160,19 +160,19 @@ public struct HostCommands: Sendable {
             default: return .failed(exitCode: code, message: scriptMessage(code, stderr))
             }
         case .authDenied:
-            return failed("The workhorse turned MacMosh's key down. Check it with: macmosh status")
+            return failed("The remote Mac turned MacMosh's key down. Check it with: macmosh status")
         case .hostKeyChanged:
-            return failed("The workhorse's host key is different from the one MacMosh saved. Stop, and check at the Mac.")
+            return failed("The remote Mac's host key is different from the one MacMosh saved. Stop, and check at the Mac.")
         case .hostKeyUnknown:
-            return failed("MacMosh has no saved host key for this workhorse. Pair it again with: macmosh pair")
+            return failed("MacMosh has no saved host key for this remote Mac. Pair it again with: macmosh pair")
         case .timedOut:
             return failed(noAnswer)
         case .refused:
-            return failed("The workhorse refused the connection. Is Remote Login on?")
+            return failed("The remote Mac refused the connection. Is Remote Login on?")
         case .unresolved:
-            return failed("MacMosh couldn't find the workhorse's address.")
+            return failed("MacMosh couldn't find the remote Mac's address.")
         case .unreachable(let detail):
-            return failed(detail.isEmpty ? "ssh couldn't connect to the workhorse." : "ssh couldn't connect: \(detail)")
+            return failed(detail.isEmpty ? "ssh couldn't connect to the remote Mac." : "ssh couldn't connect: \(detail)")
         case .identityUnusable(let detail):
             return failed("MacMosh can't use its ssh key: \(detail)")
         }
@@ -184,7 +184,7 @@ public struct HostCommands: Sendable {
             .trimmingCharacters(in: .whitespaces) ?? ""
         let prefix = "macmosh-host: "
         let text = last.hasPrefix(prefix) ? String(last.dropFirst(prefix.count)) : last
-        if text.isEmpty { return "The script on the workhorse stopped with exit code \(code)." }
+        if text.isEmpty { return "The script on the remote Mac stopped with exit code \(code)." }
         return text.prefix(1).uppercased() + text.dropFirst() + (text.hasSuffix(".") ? "" : ".")
     }
 }

@@ -5,10 +5,10 @@ import MacMoshKit
 struct FoldersCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "folders",
-        abstract: "List the folders inside a workhorse's projects folder."
+        abstract: "List the folders inside a remote Mac's projects folder."
     )
 
-    @Argument(help: "The workhorse's id or name.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
     var workhorse: String
 
     @Flag(help: "Print JSON for programs instead of one name per line.")

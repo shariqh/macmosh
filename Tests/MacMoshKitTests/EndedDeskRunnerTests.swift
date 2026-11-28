@@ -241,7 +241,7 @@ private func ok() -> FakeRunner { FakeRunner { _ in FakeRunner.ok() } }
         let ssh = ok()
         let rig = try await Rig(ssh: ssh, version: "0.4.2")
         #expect(await rig.runner.startAgain("attic", desk: "garden", keepIt: true)
-                == .failed("Start again and keep it needs the workhorse script 0.5.0 or newer, and Attic has 0.4.2."))
+                == .failed("Start again and keep it needs the MacMosh script 0.5.0 or newer, and Attic has 0.4.2."))
         #expect(ssh.calls.isEmpty)
     }
 

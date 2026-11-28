@@ -48,7 +48,7 @@ public struct NewDeskRequest: Sendable, Equatable {
     /// `macmosh desk new --window-name`'s help.
     public static let windowNameHelp = "A name for the desk's first window, or - to name it after the program running in it. "
         + WindowName.rule + " Left out with the desk's name and folder given, the window gets the desk's name; when the "
-        + "questions run, they ask for it. With a workhorse script older than 0.12.0, only - or leaving it out works, and "
+        + "questions run, they ask for it. With a MacMosh script older than 0.12.0, only - or leaving it out works, and "
         + "the window is named after the program running in it."
 
     /// The form that asks questions. Everything given in the arguments is taken as it is; it never asks.

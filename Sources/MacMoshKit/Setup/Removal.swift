@@ -108,7 +108,7 @@ public struct Removal: Sendable {
         } catch StoreError.notFound {
             // Already gone from the list: nothing left to do.
         } catch {
-            throw stop(ui, "MacMosh is off the workhorse, but couldn't change its list: \(StatusFormat.storeMessage(error))")
+            throw stop(ui, "MacMosh is off the remote Mac, but couldn't change its list: \(StatusFormat.storeMessage(error))")
         }
         ui.say("\(w.name) is no longer in your list.")
     }

@@ -159,7 +159,7 @@ private func mode(_ url: URL) throws -> Int {
         let f = try PairingFixture(answers: ["yes"], onCopy: { _ in saidAtCopy.value = ui.value?.said })
         ui.value = f.ui
         _ = try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)
-        let sentence = "Next, ssh asks for the workhorse's password. You are typing into ssh; MacMosh can't see it."
+        let sentence = "Next, ssh asks for the remote Mac's password. You are typing into ssh; MacMosh can't see it."
         #expect(saidAtCopy.value?.last == sentence)
     }
 
@@ -228,8 +228,8 @@ private func mode(_ url: URL) throws -> Int {
             "Created MacMosh's own ssh key at \(f.paths.defaultIdentity.path).",
             "This installs MacMosh's own ssh key on alex@workhorse, so MacMosh can check on that Mac without a password.",
             "Its key fingerprint is: \(fingerprint)",
-            "At the workhorse, run this and compare: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub",
-            "Next, ssh asks for the workhorse's password. You are typing into ssh; MacMosh can't see it.",
+            "At the remote Mac, run this and compare: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub",
+            "Next, ssh asks for the remote Mac's password. You are typing into ssh; MacMosh can't see it.",
             "Paired. Next: macmosh prepare workhorse --fix",
         ]
         #expect(f.ui.said == expected)
@@ -376,13 +376,13 @@ private func mode(_ url: URL) throws -> Int {
         #expect(Pairing.chooseTarget(ui: ui, tailscale: status, currentUser: "alex") == "alex@workhorse.example-tailnet.ts.net")
         #expect(ui.said.contains { $0.contains("1. Spare MacBook Pro") })
         #expect(!ui.said.contains { $0.contains("media-box") })
-        #expect(ui.asked.last == "User name on the workhorse [alex]: ")
+        #expect(ui.asked.last == "User name on the remote Mac [alex]: ")
 
         let typed = ScriptedInteraction(answers: ["192.168.1.20", "sam"])
         #expect(Pairing.chooseTarget(ui: typed, tailscale: status, currentUser: "alex") == "sam@192.168.1.20")
         let whole = ScriptedInteraction(answers: ["sam@studio"])
         #expect(Pairing.chooseTarget(ui: whole, tailscale: nil, currentUser: "alex") == "sam@studio")
-        #expect(whole.asked == ["Workhorse address: "])
+        #expect(whole.asked == ["Remote Mac address: "])
         let nothing = ScriptedInteraction(answers: [""])
         #expect(Pairing.chooseTarget(ui: nothing, tailscale: status, currentUser: "alex") == nil)
         let outOfRange = ScriptedInteraction(answers: ["7"])

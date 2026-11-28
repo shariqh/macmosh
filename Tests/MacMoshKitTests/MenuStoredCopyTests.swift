@@ -117,7 +117,7 @@ import Testing
     }
 
     /// Every block that is not Ready (every other state, "Still checking…", "Waiting for the desk
-    /// server", "No workhorses yet") is exactly step 1's, line for line. A Ready block keeps its headline.
+    /// server", "No remote Macs yet") is exactly step 1's, line for line. A Ready block keeps its headline.
     @Test func onlyTheReadyBlocksChangedSinceStep1() throws {
         let before = try storedMenus("menu/step-1-menu.txt")
         let now = everySampleMenu() + moreSampleMenus()

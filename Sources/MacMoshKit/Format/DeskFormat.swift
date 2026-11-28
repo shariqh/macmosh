@@ -171,7 +171,7 @@ public enum DeskFormat {
     /// don't name a command.
     public static func nameWindowNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
         let has = version.isEmpty ? "an older one" : version
-        let first = "Naming a window needs the workhorse script \(DeskFlow.nameWindowNeeds) or newer, and \(w.name) has \(has)."
+        let first = "Naming a window needs the MacMosh script \(DeskFlow.nameWindowNeeds) or newer, and \(w.name) has \(has)."
         return wording == .window ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
     }
 
@@ -179,7 +179,7 @@ public enum DeskFormat {
     /// it; the window's name no `macmosh` command.
     public static func firstWindowNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
         let has = version.isEmpty ? "an older one" : version
-        let first = "Naming a new desk's first window needs the workhorse script \(DeskFlow.firstWindowNameNeeds) or newer, and \(w.name) has \(has)."
+        let first = "Naming a new desk's first window needs the MacMosh script \(DeskFlow.firstWindowNameNeeds) or newer, and \(w.name) has \(has)."
         return wording == .window ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
     }
 
@@ -189,7 +189,7 @@ public enum DeskFormat {
     public static let nothingChanged = "Nothing changed."
 
     static func noWindowIDs(_ desk: DeskName) -> String {
-        "The workhorse's report doesn't say which windows \(desk.value) has, so MacMosh can't ask which one."
+        "The remote Mac's report doesn't say which windows \(desk.value) has, so MacMosh can't ask which one."
     }
 
     /// "  0  claude": the number tmux gives the window, then its name, or `(no name)`.

@@ -7,10 +7,10 @@ extension PowerSetting: ExpressibleByArgument {}
 struct PowerCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "power",
-        abstract: "Change a power setting on a workhorse. It shows the exact command first; you type the Mac's password into ssh."
+        abstract: "Change a power setting on a remote Mac. It shows the exact command first; you type the Mac's password into ssh."
     )
 
-    @Argument(help: "The workhorse's id or name.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
     var workhorse: String
 
     @Argument(help: "awake (stay awake on power), autorestart (start again after a power cut, desktop Macs) or lid (keep a laptop running with its lid closed).")

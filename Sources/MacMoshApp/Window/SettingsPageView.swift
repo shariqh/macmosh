@@ -16,7 +16,7 @@ import SwiftUI
 ///
 /// Look step 4 (look design 6.9): on the ground, one soft panel per Mac and one for This Mac, each with its name as
 /// the panel's heading; "Each change is saved as you make it." under the page's heading; a green tick before
-/// "Saved."; Run the checklist… secondary, and Remove MacMosh from this workhorse… last in its panel in red words with
+/// "Saved."; Run the checklist… secondary, and Remove MacMosh from this remote Mac… last in its panel in red words with
 /// its grey line. Apple, AccessibilityTraits.isHeader (macOS 10.15,
 /// https://developer.apple.com/documentation/swiftui/accessibilitytraits/isheader): "The accessibility element is a
 /// header that divides content into sections, like the title of a navigation bar."
@@ -391,7 +391,7 @@ enum SettingsMarks {
     static func remove(_ id: String) -> String { "settings.\(id).remove" }
     /// The line under Connection while tabs open in Terminal: `settings.spare.connection.inTerminal` (look step 4).
     static func inTerminal(_ id: String) -> String { "settings.\(id).connection.inTerminal" }
-    /// The grey line under Remove MacMosh from this workhorse…: `settings.attic.remove.about` (look step 4).
+    /// The grey line under Remove MacMosh from this remote Mac…: `settings.attic.remove.about` (look step 4).
     static func removeAbout(_ id: String) -> String { "settings.\(id).remove.about" }
     /// The About panel at the end of the page (look step 5b).
     static let aboutHeading = "settings.about.heading"

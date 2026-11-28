@@ -11,8 +11,8 @@ import Testing
         let errors: [HostCommandError] = [
             .badInput, .alreadyExists, .noSuchDesk, .noProjectsFolder, .nobodyLoggedIn, .serverDidNotStart,
             .failed(exitCode: 255, message: "Your ssh key is locked: MacMosh can't use its key file. Run: macmosh status attic"),
-            .failed(exitCode: 255, message: "The workhorse turned MacMosh's key down. Check it with: macmosh status"),
-            .failed(exitCode: 255, message: "MacMosh has no saved host key for this workhorse. Pair it again with: macmosh pair"),
+            .failed(exitCode: 255, message: "The remote Mac turned MacMosh's key down. Check it with: macmosh status"),
+            .failed(exitCode: 255, message: "MacMosh has no saved host key for this remote Mac. Pair it again with: macmosh pair"),
         ]
         for error in errors {
             let window = DeskFormat.message(error, workhorse: attic, for: .window)
@@ -44,8 +44,8 @@ import Testing
 
     /// A message from ssh keeps its first sentence and loses the one that names a command.
     @Test func aCommandAtTheEndOfAnSshMessageIsLeftOut() {
-        #expect(DeskFormat.message(.failed(exitCode: 255, message: "The workhorse turned MacMosh's key down. Check it with: macmosh status"),
-                                   workhorse: attic, for: .window) == "The workhorse turned MacMosh's key down.")
+        #expect(DeskFormat.message(.failed(exitCode: 255, message: "The remote Mac turned MacMosh's key down. Check it with: macmosh status"),
+                                   workhorse: attic, for: .window) == "The remote Mac turned MacMosh's key down.")
         #expect(DeskFormat.message(.failed(exitCode: 255, message: "Your ssh key is locked: MacMosh can't use its key file. Run: macmosh status attic"),
                                    workhorse: attic, for: .window) == "Your ssh key is locked: MacMosh can't use its key file.")
         #expect(DeskFormat.message(.failed(exitCode: 1, message: "It broke."), workhorse: attic, for: .window) == "It broke.")

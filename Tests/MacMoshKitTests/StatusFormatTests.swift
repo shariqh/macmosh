@@ -265,8 +265,8 @@ private func report(replacing target: String? = nil, with new: String = "") thro
     }
 
     @Test func noWorkhorsesSaysHowToStart() {
-        #expect(StatusFormat.text([], now: formatNow, timeZone: formatZone) == "No workhorses yet. Run: macmosh pair <user@address>\n")
-        #expect(StatusFormat.listText([]) == "No workhorses yet. Run: macmosh pair <user@address>\n")
+        #expect(StatusFormat.text([], now: formatNow, timeZone: formatZone) == "No remote Macs yet. Run: macmosh pair <user@address>\n")
+        #expect(StatusFormat.listText([]) == "No remote Macs yet. Run: macmosh pair <user@address>\n")
     }
 
     // MARK: JSON
