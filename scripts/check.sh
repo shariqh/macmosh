@@ -42,6 +42,8 @@ echo "check.sh: shellcheck scripts/sign-app.sh"
 shellcheck scripts/sign-app.sh
 echo "check.sh: shellcheck scripts/release.sh"
 shellcheck scripts/release.sh
+echo "check.sh: shellcheck scripts/release-tag-gate.sh"
+shellcheck scripts/release-tag-gate.sh
 
 echo "check.sh: shellcheck scripts/make-icon.sh"
 shellcheck scripts/make-icon.sh
