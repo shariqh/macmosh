@@ -259,7 +259,7 @@ six_desks() {
     start_app six-desks || return
     if ! opened_or_fail "first click"; then stop_app; return; fi
     snap menu
-    rest_on "Workhorse" workhorse-submenu
+    rest_on "Ready" workhorse-submenu
     rest_on "   website" open-desk-submenu
     rest_on "   garden" closed-desk-submenu
 
@@ -374,8 +374,8 @@ windows_sample() {
         snap after-name-window-click
     fi
     if opened_or_fail "for the workhorse's submenu"; then
-        rest_on "Workhorse" workhorse-submenu
-        ax names "Workhorse" > "$OUT/ax/$base-workhorse-submenu-names.txt"
+        rest_on "Ready" workhorse-submenu
+        ax names "Ready" > "$OUT/ax/$base-workhorse-submenu-names.txt"
         if grep -qx "Sign-ins working" "$OUT/ax/$base-workhorse-submenu-names.txt" \
             && grep -qx "On power, 82%" "$OUT/ax/$base-workhorse-submenu-names.txt"; then
             result PASS "the summary is one fact per line" "lines 'Sign-ins working' … 'On power, 82%' in the workhorse's submenu"

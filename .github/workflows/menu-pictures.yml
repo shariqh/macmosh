@@ -62,7 +62,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        # TRIAL ONLY (look/7-trial): xcode-27 is GitHub's standard macOS 27 runner; never an -xlarge label.
+        os: [macos-15, macos-26, xcode-27]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -72,6 +73,15 @@ jobs:
           sw_vers
           xcodebuild -version | head -n 1
           system_profiler SPDisplaysDataType | grep -E 'Resolution|UI Looks like' || true
+
+      # TRIAL ONLY: the macOS, Xcode and SDK the app is built and linked on, and the Swift that builds it.
+      - name: The toolchain
+        timeout-minutes: 2
+        run: |
+          sw_vers
+          xcodebuild -version
+          echo "macOS SDK: $(xcrun --sdk macosx --show-sdk-version)"
+          swift --version
 
       - name: Build the debug app and the driver
         timeout-minutes: 15
@@ -133,7 +143,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        # TRIAL ONLY (look/7-trial): xcode-27 is GitHub's standard macOS 27 runner; never an -xlarge label.
+        os: [macos-15, macos-26, xcode-27]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -143,6 +154,15 @@ jobs:
           sw_vers
           xcodebuild -version | head -n 1
           system_profiler SPDisplaysDataType | grep -E 'Resolution|UI Looks like' || true
+
+      # TRIAL ONLY: the macOS, Xcode and SDK the app is built and linked on, and the Swift that builds it.
+      - name: The toolchain
+        timeout-minutes: 2
+        run: |
+          sw_vers
+          xcodebuild -version
+          echo "macOS SDK: $(xcrun --sdk macosx --show-sdk-version)"
+          swift --version
 
       - name: Build the debug app and the driver
         timeout-minutes: 15
@@ -167,7 +187,16 @@ jobs:
           echo "AppleInterfaceStyle reads: ${style:-nothing}"
           [ "$style" = Dark ] || { echo "::error::The runner did not switch to dark; no dark pictures were taken."; exit 1; }
 
+      # TRIAL ONLY: the menu in dark too, for the trial's readings of its section titles and marks.
+      - name: Drive the menu in dark
+        id: menu
+        timeout-minutes: 12
+        env:
+          MENU_OUT: ${{ runner.temp }}/window-dark/menu
+        run: scripts/ci/drive-menu.sh
+
       - name: Drive the window in dark
+        if: ${{ !cancelled() && (steps.menu.outcome == 'success' || steps.menu.outcome == 'failure') }}
         timeout-minutes: 24
         env:
           WINDOW_APPEARANCE: dark

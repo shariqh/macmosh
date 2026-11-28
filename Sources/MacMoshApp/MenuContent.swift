@@ -64,23 +64,102 @@ struct MenuRows: View {
     let rows: [MenuRow]
     /// The row's own click (a submenu row's primary action) is `.row`; every other click is `.line`.
     let run: @MainActor (MenuAction, MenuRow, MenuClick) -> Void
+    /// TRIAL ONLY (look/7-trial): the menu's top level is split into blocks with section titles and marks;
+    /// a submenu's rows are drawn as before.
+    var topLevel = true
 
     var body: some View {
-        ForEach(rows) { row in
-            switch row.kind {
-            case .separator:
-                Divider()
-            case .text:
-                Text(verbatim: row.label)
-            case .button(let action):
-                Button { run(action, row, .line) } label: { Text(verbatim: row.label) }
-            case .submenu(let lines, nil):
-                Menu { MenuRows(rows: lines, run: run) } label: { Text(verbatim: row.label) }
-            case .submenu(let lines, let primary?):
-                Menu { MenuRows(rows: lines, run: run) } label: { Text(verbatim: row.label) } primaryAction: {
-                    run(primary, row, .row)
+        if topLevel {
+            ForEach(TrialBlock.split(rows)) { block in
+                if let separator = block.separator {
+                    MenuRowView(row: separator, mark: nil, run: run)
+                } else if let title = block.title {
+                    Section {
+                        ForEach(block.rows) { row in MenuRowView(row: row, mark: block.mark(row), run: run) }
+                    } header: {
+                        Text(verbatim: title)
+                    }
+                } else {
+                    ForEach(block.rows) { row in MenuRowView(row: row, mark: block.mark(row), run: run) }
                 }
             }
+        } else {
+            ForEach(rows) { row in MenuRowView(row: row, mark: nil, run: run) }
+        }
+    }
+}
+
+/// TRIAL ONLY: the top level's rows between two separators (or one separator on its own). A block whose first row's
+/// label holds " · " gets the words before it as its title and its first row the words after it.
+struct TrialBlock: Identifiable {
+    let id: String
+    var separator: MenuRow?
+    var title: String?
+    var rows: [MenuRow]
+
+    static func split(_ rows: [MenuRow]) -> [TrialBlock] {
+        var blocks: [TrialBlock] = []
+        var current: [MenuRow] = []
+        func flush() {
+            guard let first = current.first else { return }
+            var block = TrialBlock(id: "block:\(first.id)", separator: nil, title: nil, rows: current)
+            if let cut = first.label.range(of: " · ") {
+                block.title = String(first.label[..<cut.lowerBound])
+                block.rows[0].label = String(first.label[cut.upperBound...])
+            }
+            blocks.append(block)
+            current = []
+        }
+        for row in rows {
+            if row.kind == .separator {
+                flush()
+                blocks.append(TrialBlock(id: "sep:\(row.id)", separator: row, title: nil, rows: []))
+            } else {
+                current.append(row)
+            }
+        }
+        flush()
+        return blocks
+    }
+
+    /// The state line of a titled block, and a desk's own row (`desk:<workhorse>:<desk>`), get a mark.
+    func mark(_ row: MenuRow) -> TrialMark? {
+        if title != nil, row.id == rows.first?.id { return TrialMark.state(words: row.label) }
+        let parts = row.id.split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count == 3, parts[0] == "desk" { return TrialMark.desk(label: row.label) }
+        return nil
+    }
+}
+
+/// One row, as `MenuRows` drew it before the trial; with a mark, its label is a `Label` with the mark as its icon.
+struct MenuRowView: View {
+    let row: MenuRow
+    let mark: TrialMark?
+    let run: @MainActor (MenuAction, MenuRow, MenuClick) -> Void
+
+    var body: some View {
+        switch row.kind {
+        case .separator:
+            Divider()
+        case .text:
+            label
+        case .button(let action):
+            Button { run(action, row, .line) } label: { label }
+        case .submenu(let lines, nil):
+            Menu { MenuRows(rows: lines, run: run, topLevel: false) } label: { label }
+        case .submenu(let lines, let primary?):
+            Menu { MenuRows(rows: lines, run: run, topLevel: false) } label: { label } primaryAction: {
+                run(primary, row, .row)
+            }
+        }
+    }
+
+    @ViewBuilder private var label: some View {
+        if let mark {
+            Label { Text(verbatim: row.label) } icon: { Image(nsImage: TrialMarks.image(mark)) }
+                .labelStyle(.titleAndIcon)
+        } else {
+            Text(verbatim: row.label)
         }
     }
 }
