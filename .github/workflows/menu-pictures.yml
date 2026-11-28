@@ -339,6 +339,8 @@ jobs:
           otool -l dist/built-on-15/MacMosh.app/Contents/MacOS/MacMosh | grep -A4 LC_BUILD_VERSION || true
           swiftc -O -o dist/debug/menutool scripts/ci/menutool.swift
           codesign --force --sign - dist/debug/menutool
+          swiftc -O -o dist/debug/windowtool scripts/ci/windowtool.swift
+          codesign --force --sign - dist/debug/windowtool
       - name: Turn on keyboard navigation
         timeout-minutes: 2
         run: |
