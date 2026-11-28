@@ -81,7 +81,7 @@ private let lidOffCommand = "sudo pmset -a disablesleep 0"
                 _ = try PowerPlanner.plan(.lid, turnOn: turnOn, status: .sampleDesktop)
                 Issue.record("a Mac with no battery was given a lid plan")
             } catch let error as PowerError {
-                #expect(error == .notApplicable("This setting is for laptops. This Mac has no battery, so it has no lid to close."))
+                #expect(error == .notApplicable("This setting is for laptops. The remote Mac has no battery, so it has no lid to close."))
             } catch {
                 Issue.record("unexpected error \(error)")
             }
@@ -120,7 +120,7 @@ private let lidOffCommand = "sudo pmset -a disablesleep 0"
         for word in [nil, "", "maybe", "ON", "1"] as [String?] {
             #expect(throws: PowerUsageError.self) { try PowerRequest.parse(setting: .lid, word: word) }
         }
-        #expect(PowerUsageError.lidNeedsOnOrOff.description == "Say whether to turn lid-closed mode on or off: macmosh power <workhorse> lid on, or macmosh power <workhorse> lid off.")
+        #expect(PowerUsageError.lidNeedsOnOrOff.description == "Say whether to turn lid-closed mode on or off: macmosh power <mac> lid on, or macmosh power <mac> lid off.")
     }
 
     @Test func onAndOffBelongToLidOnly() {
@@ -129,7 +129,7 @@ private let lidOffCommand = "sudo pmset -a disablesleep 0"
             #expect(throws: PowerUsageError.self) { try PowerRequest.parse(setting: setting, word: "off") }
         }
         #expect(PowerUsageError.onOffOnlyForLid(.awake).description
-            == "awake takes no on or off. Only lid does: macmosh power <workhorse> lid on.")
+            == "awake takes no on or off. Only lid does: macmosh power <mac> lid on.")
     }
 
     @Test func requestsParse() throws {

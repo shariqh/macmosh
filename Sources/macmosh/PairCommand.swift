@@ -36,7 +36,7 @@ struct PairCommand: AsyncParsableCommand {
             }
         } else {
             code = 1
-            reason = "No workhorse was chosen. Run: macmosh pair alex@workhorse, with the workhorse's user name and address."
+            reason = "No remote Mac was chosen. Run: macmosh pair alex@attic, with the remote Mac's user name and address."
         }
         let result = ui.finish(code, reason: reason)
         if result != 0 { throw ExitCode(result) }

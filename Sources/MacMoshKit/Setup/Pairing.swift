@@ -184,18 +184,18 @@ public struct Pairing: Sendable {
     public static func explain(_ error: Error, target: String) -> String {
         switch error {
         case PairingError.badTarget(let t):
-            return "\"\(t)\" isn't a user name and an address. Check it and give both, like this: alex@workhorse"
+            return "\"\(t)\" isn't a user name and an address. Check it and give both, like this: alex@attic"
         case PairingError.keyDiffers:
             return "MacMosh already has a different key pinned for that address, so something else may be answering there. "
-                + "Stop. Don't type a password. Check at the workhorse with: \(HostKeys.compareCommand)"
+                + "Stop. Don't type a password. Check at the remote Mac with: \(HostKeys.compareCommand)"
         case PairingError.declined:
             return "Nothing was installed. Check that you are pairing the right Mac, then run: macmosh pair \(target)"
         case PairingError.copyFailed(let code):
             return "ssh-copy-id stopped with code \(code), so MacMosh's key may not be installed. "
-                + "Check the user name and that Remote Login is on at the workhorse, then run: macmosh pair \(target)"
+                + "Check the user name and that Remote Login is on at the remote Mac, then run: macmosh pair \(target)"
         case PairingError.keyNotAccepted:
             return "The key was copied, but signing in with it didn't work. "
-                + "Check that Remote Login is on at the workhorse, then run: macmosh pair \(target)"
+                + "Check that Remote Login is on at the remote Mac, then run: macmosh pair \(target)"
         case PairingError.identityUnusable(let path):
             return "Your ssh key is locked. MacMosh can't use \(path). "
                 + "Check that it and its .pub file are there, that only you can read it, and that it has no passphrase."
@@ -205,11 +205,11 @@ public struct Pairing: Sendable {
             return "Your ssh key is locked. MacMosh can't read \(path). Check that the .pub file next to the key is there."
         case HostKeyError.noKey(let address):
             return "Tried ssh-keyscan at \(address), and no ed25519 key came back. "
-                + "Check the address, and that Remote Login is on at the workhorse (System Settings > General > Sharing)."
+                + "Check the address, and that Remote Login is on at the remote Mac (System Settings > General > Sharing)."
         case HostKeyError.malformed:
-            return "Tried ssh-keyscan, and the answer wasn't an ed25519 key MacMosh can read. Check that the address is the workhorse."
+            return "Tried ssh-keyscan, and the answer wasn't an ed25519 key MacMosh can read. Check that the address is the remote Mac's."
         case StoreError.notFound(let name):
-            return "No workhorse called \"\(name)\". Run: macmosh list"
+            return "No remote Mac called \"\(name)\". Run: macmosh list"
         default:
             return "Pairing stopped: \(error). Run: macmosh pair \(target)"
         }
