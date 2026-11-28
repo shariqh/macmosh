@@ -81,7 +81,7 @@
 # middle), "with a folder chosen nothing stands beside Make desk" and "a taken name's reason is under its field only";
 # in "window-forms-0.11", "Escape closes the New desk sheet and sends nothing"; in "window-names", "the sheet's other
 # button says what it does"; in "window-ended", "Start again and keep it says what keep it means"; in
-# "window-settings", "under the heading the page says changes save themselves", "Remove MacMosh from this workhorse…
+# "window-settings", "under the heading the page says changes save themselves", "Remove MacMosh from this remote Mac…
 # has its grey line", "Remove MacMosh… is last in its panel, on a line of its own, and still a button", "with tabs in
 # iTerm2 Spare's Tabs has no Mosh line", "with tabs in Terminal Spare's Tabs says Mosh is used instead, and Mosh's
 # Attic says nothing", "the typed text reached Spare's name" and "the typed text reached Spare's projects folder".
@@ -1017,7 +1017,7 @@ no_workhorses() {
     snap add-a-mac-minimum-size
     wax size 880 680 > /dev/null
     sleep 1
-    # Settings with no workhorse: This Mac's terminal and "No workhorses yet…" (issue 157).
+    # Settings with no workhorse: This Mac's terminal and "No remote Macs yet…" (issue 157).
     if click_id "sidebar.settings" && wait_id "settings.none" 5; then
         result PASS "Settings with no workhorse says so" "settings.none reads: $(val settings.none)"
     else
@@ -2328,7 +2328,7 @@ settings_sample() {
     # Look step 4: the saving line under the heading, and Remove apart, last in Attic's panel, with its grey line.
     expect_value "under the heading the page says changes save themselves" "settings.howSaved" \
         "Each change is saved as you make it." 3
-    expect_value "Remove MacMosh from this workhorse… has its grey line" "settings.attic.remove.about" \
+    expect_value "Remove MacMosh from this remote Mac… has its grey line" "settings.attic.remove.about" \
         "Opens a terminal tab that lists what goes and asks first." 3
     local kb rmb ab rr
     kb=$(box settings.attic.checklist); rmb=$(box settings.attic.remove); ab=$(box settings.attic.remove.about)
@@ -2505,7 +2505,7 @@ settings_sample() {
     into_view settings.attic.remove
     since=$(moment)
     click_id "settings.attic.remove" > /dev/null
-    expect_ran "Remove MacMosh from this workhorse… opens remove's tab" "$since" "tab remove attic"
+    expect_ran "Remove MacMosh from this remote Mac… opens remove's tab" "$since" "tab remove attic"
 
     # No click or key press on the page set off the menu-open signal.
     v=$(applog "$page_since" | grep -cE "menu opened|menu tracking")

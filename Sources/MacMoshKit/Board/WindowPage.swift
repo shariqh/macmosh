@@ -472,7 +472,7 @@ public enum WindowSelection: Sendable, Hashable {
     /// The chosen page while it is still there; otherwise the first workhorse, or Add a Mac when there
     /// is none (main window design, section 7.1 A). When the list can't be read and none was read
     /// before, the store's sentence in place of either. Settings, once chosen, stays chosen in every case: with no
-    /// workhorse it shows This Mac's terminal and "No workhorses yet…", and with a list that can't be read, the
+    /// workhorse it shows This Mac's terminal and "No remote Macs yet…", and with a list that can't be read, the
     /// terminal and the store's sentence (`SettingsPage.none`).
     public static func resolve(_ chosen: WindowSelection?, board: Board, listUnreadable: Bool = false) -> WindowSelection {
         if chosen == .settings { return .settings }
