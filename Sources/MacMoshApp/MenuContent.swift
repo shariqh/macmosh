@@ -70,7 +70,7 @@ struct MenuRows: View {
             switch row.kind {
             case .separator:
                 Divider()
-            case .text:
+            case .text, .sectionTitle:
                 Text(verbatim: row.label)
             case .button(let action):
                 Button { run(action, row, .line) } label: { Text(verbatim: row.label) }

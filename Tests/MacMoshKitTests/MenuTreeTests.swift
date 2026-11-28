@@ -37,7 +37,35 @@ private func twoWithTheSameDesk() -> MenuLines {
     ], waitingForDeskServer: ["spare"])
 }
 
+/// A locked Mac that can be unlocked over ssh, for look step 7's tests.
+private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "spare", name: "Spare", osVersion: "27.3", arch: "arm64"))
+
 @Suite struct MenuTreeTests {
+    // MARK: Look step 7 (issue 200): each Mac's name as a title, its state as a line that shows its page
+
+    @Test func eachMacHasItsNameAsATitleThenItsStateAsALineThatShowsItsPage() {
+        let m = MenuModel.build([.checked(.sampleReady(id: "workhorse", name: "Workhorse")), .checked(lockedSpare)])
+        #expect(m.entries.map(\.id) == ["title:spare", "wh:spare", "top:sep1", "title:workhorse", "wh:workhorse", "top:sep2",
+                                        "top:add", "top:check"])
+        #expect(m.items.filter(\.isSectionTitle).map(\.title) == ["Spare", "Workhorse"])
+        #expect(m.entries[0].action == .none && m.entries[0].children.isEmpty && m.entries[0].submenu.isEmpty)
+        let locked = m.entries[1], ready = m.entries[4]
+        #expect(locked.title == "Locked after a restart" && locked.action == .showPage(workhorse: "spare") && !locked.opensSubmenu)
+        #expect(locked.children.map(\.title) == ["The disk is locked until someone types the Mac's password.",
+                                                "Unlock disk…  (you type the Mac's password)", "Run the checklist…"])
+        #expect(ready.title == "Ready" && ready.action == .showPage(workhorse: "workhorse") && ready.opensSubmenu)
+        #expect(headlines(m) == ["Spare · Locked after a restart", "Workhorse · Ready"])
+    }
+
+    /// Review Focus 4: the title holds the whole name, the state line only the state's words, and joined they are
+    /// still the window's headline.
+    @Test func aNameWithTheSeparatorInItStaysWholeInItsTitle() {
+        let r = CheckResult.sample(.locked, workhorse: .sample(id: "attic", name: "Attic · old"))
+        let m = MenuModel.build([.checked(r)])
+        #expect(m.items[0].title == "Attic · old" && m.items[0].isSectionTitle && m.items[1].title == "Locked after a restart")
+        #expect(headlines(m) == [StatusFormat.headline(r)])
+    }
+
     // MARK: flattening
 
     @Test func flatteningPutsEachEntryAtItsDepthAndItsChildrenOneDeeper() {
@@ -121,10 +149,12 @@ private func twoWithTheSameDesk() -> MenuLines {
     /// New desk… are under it at the top level.
     @Test func aReadyWorkhorseIsOneEntryWithItsSubmenuAndItsDesksUnderIt() {
         let m = MenuModel.build([.checked(.sampleReady(id: "mbp", name: "MacBook Pro"))])
-        #expect(m.entries.map(\.id) == ["wh:mbp", "top:sep1", "top:add", "top:check"])
-        let block = m.entries[0]
-        #expect(block.title == "MacBook Pro · Ready")
-        #expect(block.action == .none)   // the headline's row has no primary action
+        // Changed on purpose for look step 7 (issue 200): the Mac's name is a title before its state line, and the state
+        // line's row shows the Mac's page.
+        #expect(m.entries.map(\.id) == ["title:mbp", "wh:mbp", "top:sep1", "top:add", "top:check"])
+        let block = m.entries[1]
+        #expect(headlines(m).first == "MacBook Pro · Ready")
+        #expect(block.action == .showPage(workhorse: "mbp"))   // the state line's row shows the Mac's page
         #expect(block.submenu.map(\.id) == [
             "wh:mbp:share", "wh:mbp:lid", "wh:mbp:restart", "wh:mbp:sep1", "wh:mbp:summary:1", "wh:mbp:summary:2",
             "wh:mbp:summary:3", "wh:mbp:summary:4", "wh:mbp:home", "wh:mbp:sep2", "wh:mbp:checklist",
@@ -134,8 +164,8 @@ private func twoWithTheSameDesk() -> MenuLines {
                 == ["Sign-ins working", "Awake on power", "Lid-closed mode off", "On power, 82%"])
         #expect(block.submenu.filter { $0.id.contains(":summary:") }.allSatisfy { $0.action == .none && $0.submenu.isEmpty })
         #expect(block.children.map(\.id) == ["desk:mbp:website", "wh:mbp:newDesk"])
-        #expect(m.entries[1].isSeparator)
-        #expect(m.entries[2].title == "Add a Mac…" && m.entries[3].title == "Check now")
+        #expect(m.entries[2].isSeparator)
+        #expect(m.entries[3].title == "Add a Mac…" && m.entries[4].title == "Check now")
     }
 
     /// Changed on purpose for issue #107: a desk's actions are in its submenu, which starts with Open.
@@ -191,27 +221,29 @@ private func twoWithTheSameDesk() -> MenuLines {
 
     @Test func withSixDesksTheTopLevelIsTheHeadlineTheDesksAndNewDesk() {
         let top = topLevel(sixDesks().entries)
+        // Changed on purpose for look step 7 (issue 200): the Mac's name as a title, then the state's words.
         #expect(top.map(\.title) == [
-            "workhorse · Ready",
+            "workhorse", "Ready",
             "website (3 windows: claude, zsh, vim, open in 1 tab)", "api (2 windows: server, tests)",
             "notes (1 window: zsh, open in 1 tab)", "blog (1 window: zsh)", "shop (2 windows: web, db, open in 1 tab)",
             "garden (closed)", "New desk…", "", "Add a Mac…", "Check now",
         ])
-        #expect(top.count == 11)   // 35 lines before
+        #expect(top.count == 12)   // 35 lines before issue #107, 11 before look step 7
         let opens = top.map(\.opensSubmenu)
-        #expect(opens == Array(repeating: true, count: 7) + Array(repeating: false, count: 4))
+        #expect(opens == [false] + Array(repeating: true, count: 7) + Array(repeating: false, count: 4))
     }
 
     @Test func withSignInsOffTheHintAndFixAreAtTheTopAboveTheDesks() {
         let top = topLevel(sixDesks(signIns: false).entries)
-        #expect(Array(top.prefix(4).map(\.title)) == [
-            "workhorse · Ready, sign-ins off", "Tools that keep logins in the keychain look signed out here.", "Fix…",
+        // Changed on purpose for look step 7 (issue 200): the Mac's name as a title, then the state's words.
+        #expect(Array(top.prefix(5).map(\.title)) == [
+            "workhorse", "Ready, sign-ins off", "Tools that keep logins in the keychain look signed out here.", "Fix…",
             "website (3 windows: claude, zsh, vim, open in 1 tab)",
         ])
-        #expect(top.count == 13)
-        #expect(top[2].action == .tab(["prepare", "workhorse", "--restart-desk-server", "--pause"]))
+        #expect(top.count == 14)
+        #expect(top[3].action == .tab(["prepare", "workhorse", "--restart-desk-server", "--pause"]))
         // A problem is never inside a submenu.
-        let headline = sixDesks(signIns: false).entries[0]
+        let headline = sixDesks(signIns: false).entries[1]
         #expect(!headline.submenu.contains { $0.title == "Fix…" || $0.id.hasSuffix(":hint") })
     }
 
@@ -230,13 +262,15 @@ private func twoWithTheSameDesk() -> MenuLines {
         }
     }
 
-    /// A desk's row does what its first line, Open <desk>, does. The headline's row does nothing of its own.
+    /// A desk's row does what its first line, Open <desk>, does. Changed on purpose for look step 7 (issue 200): the
+    /// state line's row, which did nothing of its own, shows its Mac's page.
     @Test func aRowWithAPrimaryActionDoesWhatItsOpenLineDoes() {
         var seen = 0
         for menu in everySampleMenu() + moreSampleMenus() + [twoWithTheSameDesk(), sixDesks()] {
             for e in allEntries(menu.entries) where e.opensSubmenu {
                 if e.id.hasPrefix("wh:") {
-                    #expect(e.action == .none, "\(e.id)")
+                    let id = String(e.id.dropFirst(3).split(separator: "#").first ?? "")
+                    #expect(e.action == .showPage(workhorse: id), "\(e.id)")
                 } else {
                     seen += 1
                     guard case .tab(let args) = e.action, args.count == 3, args[0] == "connect" else {
@@ -255,7 +289,7 @@ private func twoWithTheSameDesk() -> MenuLines {
     @Test func onlyAReadyWorkhorseOpensASubmenu() {
         let menus = everySampleMenu() + moreSampleMenus()
         for (i, menu) in menus.enumerated() {
-            let ready = menu.entries.contains { $0.title.contains(" · Ready") }
+            let ready = headlines(menu).contains { $0.contains(" · Ready") }
             #expect(menu.hasSubmenu == ready, "menu \(i)")
         }
         #expect(!MenuModel.build([]).hasSubmenu)
@@ -308,20 +342,22 @@ private func twoWithTheSameDesk() -> MenuLines {
 
     @Test func theHintAndTheStatesButtonAreUnderTheHeadline() {
         let m = MenuModel.build([.checked(.sample(.waitingForLogin))])
-        #expect(m.entries[0].children.map(\.id) == ["wh:mbp:hint", "wh:mbp:login", "wh:mbp:checklist"])
+        // Changed on purpose for look step 7 (issue 200): entry 0 is the Mac's name, the state line entry 1.
+        #expect(m.entries[1].children.map(\.id) == ["wh:mbp:hint", "wh:mbp:login", "wh:mbp:checklist"])
         let wait = MenuModel.build([.checked(.sample(.notSetUp(.deskServerDown), status: .sampleReady))],
                                    waitingForDeskServer: ["mbp"])
-        #expect(wait.entries[0].children.map(\.id) == ["wh:mbp:hint", "wh:mbp:checklist"])
+        #expect(wait.entries[1].children.map(\.id) == ["wh:mbp:hint", "wh:mbp:checklist"])
         let still = MenuModel.build([.stillChecking(.sample())])
-        #expect(still.entries[0].id == "wh:mbp")
-        #expect(still.entries[0].children.map(\.id) == ["wh:mbp:checklist"])
+        #expect(still.entries[0].id == "title:mbp" && still.entries[1].id == "wh:mbp")
+        #expect(still.entries[1].children.map(\.id) == ["wh:mbp:checklist"])
     }
 
     @Test func separatorsAreTopLevelAndNumberedInOrder() {
         let m = twoWithTheSameDesk()
         #expect(m.entries.filter(\.isSeparator).map(\.id) == ["top:sep1", "top:sep2", "top:sep3", "top:sep4"])
         #expect(m.entries.filter { !$0.isSeparator }.map(\.id)
-                == ["wh:workhorse", "wh:daily-mac", "wh:attic", "wh:spare", "top:add", "top:check"])
+                == ["title:workhorse", "wh:workhorse", "title:daily-mac", "wh:daily-mac", "title:attic", "wh:attic",
+                    "title:spare", "wh:spare", "top:add", "top:check"])
         #expect(m.entries.allSatisfy { e in e.children.allSatisfy { !$0.isSeparator } })
     }
 
@@ -371,9 +407,11 @@ private func twoWithTheSameDesk() -> MenuLines {
         let ids = allIDs(build().entries)
         #expect(Set(ids).count == ids.count, "\(ids)")
         #expect(ids == allIDs(build().entries))
-        // The first of each keeps its id; a repeat gets a number.
-        #expect(ids.first == "wh:mbp")
+        // The first of each keeps its id; a repeat gets a number. Changed for look step 7 (issue 200): each Mac's
+        // title comes first, and the locked one is first in the menu.
+        #expect(Array(ids.prefix(2)) == ["title:mbp", "wh:mbp"])
         #expect(ids.contains("wh:mbp#2") && ids.contains("wh:mbp#3") && ids.contains("wh:mbp#4"))
+        #expect(ids.contains("title:mbp#2") && ids.contains("title:mbp#3") && ids.contains("title:mbp#4"))
     }
 
     /// A report that lists one desk twice.

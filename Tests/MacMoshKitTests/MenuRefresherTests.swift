@@ -26,7 +26,7 @@ private final class Saved: @unchecked Sendable {
                               save: { _ in })
         await r.refresh()
         #expect(r.menu.symbol == "checkmark.circle")
-        #expect(r.menu.items.first?.title == "MacBook Pro · Ready")
+        #expect(headlines(r.menu).first == "MacBook Pro · Ready")
     }
 
     @Test func theMenuStartsAsStillLoading() {
@@ -57,7 +57,7 @@ private final class Saved: @unchecked Sendable {
             save: { saved.add($0.workhorse.id) })
         await r.refresh()
         #expect(saved.all == ["a"])
-        #expect(r.menu.items.contains { $0.title == "B · Still checking…" })
+        #expect(headlines(r.menu).contains("B · Still checking…"))
     }
 
     /// Counts gathers, how many run at once, and holds the first one open until released.
@@ -449,15 +449,15 @@ private final class Saved: @unchecked Sendable {
                           Self.down(at: 83),
                           Self.found(.ready(signIns: true), at: 112)])
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Waiting for login")
+        #expect(headlines(r.menu).first == "MacBook Pro · Waiting for login")
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Waiting for the desk server")
+        #expect(headlines(r.menu).first == "MacBook Pro · Waiting for the desk server")
         #expect(r.menu.symbol == "ellipsis.circle")
         #expect(!r.menu.items.contains { $0.title == "Finish setting up…" })
         #expect(!r.menu.items.contains { $0.title.hasPrefix("Run: macmosh prepare") })
         #expect(r.menu.items.contains { $0.title == "Run the checklist…" })
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Ready")
+        #expect(headlines(r.menu).first == "MacBook Pro · Ready")
     }
 
     @Test func theLogLineTellsTheWaitApartFromTheOldWrongMenu() async {
@@ -467,7 +467,7 @@ private final class Saved: @unchecked Sendable {
                               gather: { _ in script.next() }, save: { _ in }, log: { lines.add($0) })
         await r.refresh()
         await r.refresh()
-        #expect(lines.all.last == "menu refreshed: symbol=ellipsis.circle workhorses=1 lines=6")
+        #expect(lines.all.last == "menu refreshed: symbol=ellipsis.circle workhorses=1 lines=7")   // look step 7: one more line, the Mac's name
     }
 
     private final class LockedLines: @unchecked Sendable {
@@ -487,9 +487,9 @@ private final class Saved: @unchecked Sendable {
 
         let r = scripted([Self.found(.waitingForLogin, at: -30), Self.down(at: 0), Self.down(at: 30), Self.down(at: 60)])
         for _ in 0..<3 { await r.refresh() }
-        #expect(r.menu.items.first?.title == "MacBook Pro · Waiting for the desk server")
+        #expect(headlines(r.menu).first == "MacBook Pro · Waiting for the desk server")
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Desk server is off")
+        #expect(headlines(r.menu).first == "MacBook Pro · Desk server is off")
         #expect(r.menu.items.contains { $0.title == "Finish setting up…" })
     }
 
@@ -500,7 +500,7 @@ private final class Saved: @unchecked Sendable {
         let r = scripted([Self.found(.ready(signIns: true), at: 0), Self.down(at: 30)])
         await r.refresh()
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Desk server is off")
+        #expect(headlines(r.menu).first == "MacBook Pro · Desk server is off")
         #expect(r.menu.items.contains { $0.title == "Finish setting up…" })
     }
 
@@ -511,7 +511,7 @@ private final class Saved: @unchecked Sendable {
         let r = scripted([Self.found(.waitingForLogin, at: 0), Self.down(agent: false, at: 30)])
         await r.refresh()
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Desk server is off")
+        #expect(headlines(r.menu).first == "MacBook Pro · Desk server is off")
     }
 
     @Test func aFirstCheckWithTheServerDownWaitsAMinute() {
@@ -607,7 +607,7 @@ private final class Saved: @unchecked Sendable {
         await r.refresh()
         #expect(r.latest == ["a": first])
         // The menu still says so, exactly as before.
-        #expect(r.menu.items.first?.title == "A · Still checking…")
+        #expect(headlines(r.menu).first == "A · Still checking…")
     }
 
     @Test func latestTakesEachNewResultAndLastReadyOnlyAReadyOne() async {

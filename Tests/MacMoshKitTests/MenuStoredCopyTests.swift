@@ -83,10 +83,15 @@ import Testing
         #expect(items.contains { if case .tabs = $0.action { return true }; return false })
         #expect(items.contains { if case .focus = $0.action { return true }; return false })
         #expect(Set(items.map(\.indent)) == [0, 1, 2])
-        #expect(items.contains { $0.opensSubmenu && $0.action == .none })
-        #expect(items.contains { $0.opensSubmenu && $0.action != .none })
+        // Changed for look step 7 (issue 200): no row that opens a submenu runs nothing any more; the Ready state
+        // line's row shows its Mac's page, and a desk's row opens the desk.
+        #expect(!items.contains { $0.opensSubmenu && $0.action == .none })
+        #expect(items.contains { $0.opensSubmenu && $0.action.shownPage != nil })
+        #expect(items.contains { $0.opensSubmenu && $0.action != .none && $0.action.shownPage == nil })
         #expect(items.contains { $0.inSubmenu && $0.isSeparator })
         #expect(items.contains { $0.inSubmenu && !$0.isSeparator })
+        #expect(items.contains { $0.isSectionTitle })
+        #expect(items.contains { $0.action.shownPage != nil })
     }
 
     /// Main's copy before issue #124 (`Fixtures/menu/s1-menu.txt`, kept as it was) is every sample's menu from
@@ -175,15 +180,19 @@ import Testing
     }
 
     /// Nothing the menu could do is lost: each case offers the same actions, with the same arguments, as
-    /// in step 1. The desk's row and its `Open` line share one action, so the set is the same.
-    @Test func everyCaseOffersTheSameActionsAsInStep1() throws {
+    /// in step 1. The desk's row and its `Open` line share one action, so the set is the same. Changed on purpose
+    /// for look step 7 (issue 200), from `everyCaseOffersTheSameActionsAsInStep1`: each Mac's state line adds one
+    /// action that shows its page, one per Mac in the menu's order, and nothing else is new.
+    @Test func everyCaseOffersStep1sActionsAndEachMacsPage() throws {
         let before = try storedMenus("menu/step-1-menu.txt")
-        let now = everySampleMenu() + moreSampleMenus()
-        for (i, (was, menu)) in zip(before, now).enumerated() {
-            let wasActions = was.items.map(\.action).filter { $0 != .none }
-            let nowActions = allActions(menu.entries)
-            for a in wasActions { #expect(nowActions.contains(a), "menu \(i): \(a) is gone") }
-            for a in nowActions { #expect(wasActions.contains(a), "menu \(i): \(a) is new") }
+        let inputs = everySampleInput() + moreSampleInputs()
+        #expect(before.count == inputs.count)
+        for (i, (was, input)) in zip(before, inputs).enumerated() {
+            let wasActions = was.items.map(\.action).filter { $0 != .none }, now = allActions(input.menu.entries)
+            #expect(now.filter { $0.shownPage != nil } == MenuModel.menuOrder(input.gathered, waitingForDeskServer:
+                input.waitingForDeskServer).map { .showPage(workhorse: macID(input.gathered[$0])) }, "menu \(i)")
+            for a in wasActions { #expect(now.contains(a), "menu \(i): \(a) is gone") }
+            for a in now where a.shownPage == nil { #expect(wasActions.contains(a), "menu \(i): \(a) is new") }
         }
     }
 }
@@ -198,7 +207,8 @@ private func blocks(_ items: [MenuItem]) -> [[MenuItem]] {
 }
 
 /// What look step 7 (issue 200) does to a menu from before it, case by case: the Macs' blocks in the menu's
-/// order (`MenuModel.menuOrder`). The lines are split at each top-level separator: with Macs, the first
+/// order (`MenuModel.menuOrder`), and each block's first line, `<name> · <state>`, becomes a title line with the
+/// Mac's name and then the state's words alone, which show that Mac's page. The lines are split at each top-level separator: with Macs, the first
 /// `gathered.count` blocks are theirs in saved order and the next is the last lines; they are joined again with
 /// a top-level separator between each two.
 func step7(_ items: [MenuItem], _ input: SampleMenuInput) -> [MenuItem] {
@@ -206,7 +216,15 @@ func step7(_ items: [MenuItem], _ input: SampleMenuInput) -> [MenuItem] {
     guard n > 0 else { return items }
     let all = blocks(items)
     let saved = Array(all.prefix(n)), foot = Array(all.dropFirst(n))
-    let macs = MenuModel.menuOrder(input.gathered, waitingForDeskServer: input.waitingForDeskServer).map { saved[$0] }
+    let macs = MenuModel.menuOrder(input.gathered, waitingForDeskServer: input.waitingForDeskServer).map { index in
+        let g = input.gathered[index]
+        var block = saved[index]
+        guard var head = block.first else { return block }
+        head.title = String(head.title.dropFirst(macName(g).count + 3))
+        head.action = .showPage(workhorse: macID(g))
+        block[0] = head
+        return [MenuItem(title: macName(g), action: .none, indent: 0, isSeparator: false, isSectionTitle: true)] + block
+    }
     let separator = MenuItem(title: "", action: .none, indent: 0, isSeparator: true)
     var out: [MenuItem] = []
     for (i, block) in (macs + foot).enumerated() {
@@ -276,7 +294,8 @@ struct StoredMenu {
 
 /// Reads a stored copy. Lines starting with `#` are notes. `menu <n> symbol=<symbol>` starts a case;
 /// each line after it is `<indent> TAB <kind> TAB <action> TAB <title>`, where the kind is `line`,
-/// `separator`, `submenu` (a row that opens one), `sub-line` or `sub-separator`, and the action is
+/// `separator`, `submenu` (a row that opens one), `sub-line`, `sub-separator` or `title` (look step 7: a Mac's
+/// name above its lines, at the top level), and the action is
 /// `none`, `refresh`, `tab <arguments>`, `run <arguments>`, `tabs <arguments> | <arguments> …` (one list
 /// of arguments per tab, in order) or `focus <label> <arguments>` (the tab to bring forward, then what to
 /// open when it has gone) or `page <id>` (look step 7: the window shows that Mac's page). Arguments are plain words, which never hold a space or `|`, so a space separates
@@ -295,13 +314,13 @@ func storedMenus(text: String) throws -> [StoredMenu] {
             continue
         }
         let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-        let kinds = ["line", "separator", "submenu", "sub-line", "sub-separator"]
+        let kinds = ["line", "separator", "submenu", "sub-line", "sub-separator", "title"]
         guard !menus.isEmpty, fields.count == 4, let indent = Int(fields[0]),
               kinds.contains(fields[1]) else { throw StoredCopyError.badLine(String(line)) }
         menus[menus.count - 1].items.append(
             MenuItem(title: fields[3], action: try storedAction(fields[2]), indent: indent,
                      isSeparator: fields[1].hasSuffix("separator"), opensSubmenu: fields[1] == "submenu",
-                     inSubmenu: fields[1].hasPrefix("sub-")))
+                     inSubmenu: fields[1].hasPrefix("sub-"), isSectionTitle: fields[1] == "title"))
     }
     return menus
 }
@@ -338,7 +357,7 @@ func storedText(_ menus: [MenuLines]) -> String {
     menus.enumerated().map { i, menu in
         "menu \(i) symbol=\(menu.symbol)\n" + menu.items.map { item in
             let kind = item.isSeparator ? (item.inSubmenu ? "sub-separator" : "separator")
-                : item.opensSubmenu ? "submenu" : item.inSubmenu ? "sub-line" : "line"
+                : item.isSectionTitle ? "title" : item.opensSubmenu ? "submenu" : item.inSubmenu ? "sub-line" : "line"
             return "\(item.indent)\t\(kind)\t\(storedWords(item.action))\t\(item.title)\n"
         }.joined()
     }.joined()

@@ -3,23 +3,43 @@ import Testing
 @testable import MacMoshKit
 
 /// The rows the menu's view draws, one for one (issue #107): every decision the view makes is here.
+/// A locked Mac that can be unlocked over ssh, for look step 7's tests.
+private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "spare", name: "Spare", osVersion: "27.3", arch: "arm64"))
+
 @Suite struct MenuRowsTests {
+    /// Look step 7 (issue 200): each Mac's lines are a section under its name; the view draws `groups`.
+    @Test func eachMacsLinesAreGroupedUnderItsTitle() {
+        let m = MenuModel.build([.checked(.sampleReady(id: "workhorse", name: "Workhorse")), .checked(lockedSpare)])
+        #expect(m.groups.map(\.id) == ["title:spare", "top:sep1", "title:workhorse", "top:sep2", "top:add", "top:check"])
+        guard case .section(let title, let rows) = m.groups[0], case .section(_, let ready) = m.groups[2],
+              case .submenu(_, let primary) = ready[0].kind else { Issue.record("two sections"); return }
+        #expect(title.label == "Spare" && title.kind == .sectionTitle)
+        #expect(rows.map(\.label) == ["Locked after a restart", "   The disk is locked until someone types the Mac's password.",
+                                      "   Unlock disk…  (you type the Mac's password)", "   Run the checklist…"])
+        #expect(rows[0].kind == .button(.showPage(workhorse: "spare")) && primary == .showPage(workhorse: "workhorse"))
+        #expect(ready.last?.id == "wh:workhorse:newDesk" && m.rows.count == m.items.filter { !$0.inSubmenu }.count)
+    }
+
     @Test func aReadyMenuIsTheHeadlineItsDesksNewDeskAndTheLastLines() {
         let m = MenuModel.build([.checked(.sampleReady(id: "mbp", name: "MacBook Pro"))])
         let rows = m.rows
-        #expect(rows.map(\.id) == ["wh:mbp", "desk:mbp:website", "wh:mbp:newDesk", "top:sep1", "top:add", "top:check"])
-        #expect(rows.map(\.label) == ["MacBook Pro · Ready", "   website (2 windows: zsh, vim, open in 1 tab)",
+        // Changed on purpose for look step 7 (issue 200): the Mac's name is a title row first; the state line says
+        // the state's words alone and its row shows the Mac's page.
+        #expect(rows.map(\.id) == ["title:mbp", "wh:mbp", "desk:mbp:website", "wh:mbp:newDesk", "top:sep1", "top:add",
+                                   "top:check"])
+        #expect(rows.map(\.label) == ["MacBook Pro", "Ready", "   website (2 windows: zsh, vim, open in 1 tab)",
                                       "   New desk…", "", "Add a Mac…", "Check now"])
-        guard case .submenu(let head, let none) = rows[0].kind,
-              case .submenu(let desk, let open) = rows[1].kind else {
-            Issue.record("the headline and the desk should open submenus"); return
+        #expect(rows[0].kind == .sectionTitle)
+        guard case .submenu(let head, let primary) = rows[1].kind,
+              case .submenu(let desk, let open) = rows[2].kind else {
+            Issue.record("the state line and the desk should open submenus"); return
         }
-        #expect(none == nil)   // the headline's row runs nothing
+        #expect(primary == .showPage(workhorse: "mbp"))   // the state line's row shows the Mac's page
         #expect(open == .tab(["connect", "mbp", "website"]))
-        #expect(rows[1].title == "website (2 windows: zsh, vim, open in 1 tab)")
-        #expect(rows[2].kind == .button(.tab(["desk", "new", "mbp"])))
-        #expect(rows[3].kind == .separator)
-        #expect(rows[5].kind == .button(.refresh))
+        #expect(rows[2].title == "website (2 windows: zsh, vim, open in 1 tab)")
+        #expect(rows[3].kind == .button(.tab(["desk", "new", "mbp"])))
+        #expect(rows[4].kind == .separator)
+        #expect(rows[6].kind == .button(.refresh))
 
         // Inside a submenu nothing is indented.
         // Changed on purpose for issue #124: the summary is one fact per line, each grey text.
@@ -60,7 +80,8 @@ import Testing
             #expect(rows.map(\.label) == menu.items.map { String(repeating: "   ", count: $0.indent) + $0.title })
             #expect(rows.map(\.title) == menu.items.map(\.title))
             for (row, item) in zip(rows, menu.items) {
-                let want: MenuRow.Kind = item.isSeparator ? .separator
+                // Changed for look step 7 (issue 200): a Mac's name is drawn as its section's title.
+                let want: MenuRow.Kind = item.isSeparator ? .separator : item.isSectionTitle ? .sectionTitle
                     : item.action == .none ? .text : .button(item.action)
                 #expect(row.kind == want, "\(item.title)")
             }
@@ -85,9 +106,10 @@ import Testing
     @Test func withSignInsOffTheHintAndFixAreTopLevelRows() {
         let m = MenuModel.build([.checked(.sample(.ready(signIns: false), status: .sampleWithDesk))])
         let rows = m.rows
-        #expect(rows[1].label == "   Tools that keep logins in the keychain look signed out here.")
-        #expect(rows[1].kind == .text)
-        #expect(rows[2].label == "   Fix…")
-        #expect(rows[2].kind == .button(.tab(["prepare", "mbp", "--restart-desk-server", "--pause"])))
+        // Changed for look step 7 (issue 200): row 0 is the Mac's name, so each row moves by one.
+        #expect(rows[2].label == "   Tools that keep logins in the keychain look signed out here.")
+        #expect(rows[2].kind == .text)
+        #expect(rows[3].label == "   Fix…")
+        #expect(rows[3].kind == .button(.tab(["prepare", "mbp", "--restart-desk-server", "--pause"])))
     }
 }

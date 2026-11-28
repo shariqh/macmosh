@@ -392,9 +392,11 @@ private let a = "aaaaaaaaaaaaaaaa", b = "bbbbbbbbbbbbbbbb", c = "ccccccccccccccc
     /// From script 0.8.0, as the design draws it: 0.11.0 adds only "Name a window…" (MenuStoredCopyTests).
     @Test func theDesignsExampleReadsAsTheDesignDrawsIt() {
         let menu = windowSampleInputs(version: "0.8.0")[0].menu
-        let block = menu.entries[0]
+        // Changed for look step 7 (issue 200): the Mac's name is entry 0, a title; its state line is entry 1.
+        #expect(menu.entries[0].isSectionTitle && menu.entries[0].title == "Attic")
+        let block = menu.entries[1]
         #expect(([block] + block.children).map(\.title) == [
-            "Attic · Ready",
+            "Ready",
             "website · 3 windows, 2 in tabs", "api · 2 windows", "notes · 1 window, in a tab", "blog · 1 window",
             "shop · 2 windows, 1 in a tab", "garden (closed)", "New desk…",
         ])
@@ -445,7 +447,7 @@ private let a = "aaaaaaaaaaaaaaaa", b = "bbbbbbbbbbbbbbbb", c = "ccccccccccccccc
         #expect(entry(today.entries, "desk:attic:website:window")?.action == .run(["desk", "window", "attic", "website"]))
         #expect(entry(today.entries, "desk:attic:garden")?.action == .tab(["connect", "attic", "garden"]))
         // Tabs mode outside iTerm2 is mosh, so the gate passes.
-        #expect(inputs[3].menu.entries[0].children.map(\.title) == inputs[0].menu.entries[0].children.map(\.title))
+        #expect(inputs[3].menu.entries[1].children.map(\.title) == inputs[0].menu.entries[1].children.map(\.title))
     }
 
     /// A tab opened a minute ago that the report doesn't list yet already counts for the window it asked for.

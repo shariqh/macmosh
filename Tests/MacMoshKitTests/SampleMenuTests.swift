@@ -12,7 +12,7 @@ import Testing
 
     @Test func theSixDeskSampleHasSixDeskRowsOneClosedAndOneWithThreeWindows() {
         let rows = menu(.sixDesks).rows
-        #expect(rows.first?.label == "Workhorse · Ready")
+        #expect(headlines(menu(.sixDesks)).first == "Workhorse · Ready")
         let desks = rows.filter { $0.id.hasPrefix("desk:workhorse:") }
         #expect(desks.map(\.id) == ["website", "api", "notes", "blog", "shop", "garden"].map { "desk:workhorse:\($0)" })
         #expect(desks[0].title == "website (3 windows: claude, zsh, vim, kept running, permanent, open in 2 tabs)")
@@ -34,10 +34,11 @@ import Testing
     @Test func eachOtherSampleIsTheStateItsNameSays() {
         #expect(menu(.signInsOff).symbol == "exclamationmark.circle")
         #expect(menu(.signInsOff).rows.contains { $0.id == "wh:workhorse:fix" })
-        #expect(menu(.locked).rows.first?.label == "Workhorse · Locked after a restart")
+        #expect(headlines(menu(.locked)).first == "Workhorse · Locked after a restart")
         #expect(!menu(.locked).hasSubmenu)
-        #expect(menu(.waitingForLogin).rows.first?.label == "Workhorse · Waiting for login")
-        #expect(menu(.twoWorkhorses).rows.map(\.label).contains("Spare · Locked after a restart"))
+        #expect(headlines(menu(.waitingForLogin)).first == "Workhorse · Waiting for login")
+        // Look step 7 (issue 200): the Mac that needs you comes first.
+        #expect(headlines(menu(.twoWorkhorses)) == ["Spare · Locked after a restart", "Workhorse · Ready"])
         #expect(menu(.twoWorkhorses).hasSubmenu)
         #expect(menu(.noWorkhorses).items.count == 2)
         #expect(SampleMenu.noWorkhorses.workhorses.isEmpty)
@@ -45,11 +46,11 @@ import Testing
 
     /// Look step 6: the menu-bar mark of every state can be pictured.
     @Test func theMenuBarSamplesShowTheirStates() {
-        #expect(menu(.cantReach).symbol == "wifi.slash" && menu(.cantReach).rows.first?.label == "Workhorse · Can't reach it")
+        #expect(menu(.cantReach).symbol == "wifi.slash" && headlines(menu(.cantReach)).first == "Workhorse · Can't reach it")
         #expect(menu(.notSetUp).symbol == "wrench.and.screwdriver")
-        #expect(menu(.notSetUp).rows.first?.label == "Workhorse · Needs setting up")
+        #expect(headlines(menu(.notSetUp)).first == "Workhorse · Needs setting up")
         #expect(menu(.stillChecking).symbol == "ellipsis.circle")
-        #expect(menu(.stillChecking).rows.first?.label == "Workhorse · Still checking…")
+        #expect(headlines(menu(.stillChecking)).first == "Workhorse · Still checking…")
         for s in [SampleMenu.cantReach, .notSetUp, .stillChecking] { #expect(s.workhorses.map(\.id) == ["workhorse"]) }
     }
 
@@ -71,9 +72,11 @@ import Testing
     @Test func theWindowsSampleHasEveryKindOfWindowLine() {
         let menu = MenuModel.build(SampleMenu.windows.gathered(change: 0),
                                    tabs: TabsOnThisMac(records: SampleMenu.windowRecords(openedAt: Date()), terminal: .iterm2))
-        let block = menu.entries[0]
+        // Changed for look step 7 (issue 200): the Mac's name is entry 0, a title; its state line is entry 1.
+        #expect(menu.entries[0].isSectionTitle && menu.entries[0].title == "Workhorse")
+        let block = menu.entries[1]
         #expect(([block] + block.children).map(\.title) == [
-            "Workhorse · Ready", "website · 3 windows, 2 in tabs", "api · 2 windows", "notes · 1 window, in a tab",
+            "Ready", "website · 3 windows, 2 in tabs", "api · 2 windows", "notes · 1 window, in a tab",
             "blog · 1 window", "shop · 2 windows, 1 in a tab", "garden (closed)", "New desk…",
         ])
         let website = entry(menu.entries, "desk:workhorse:website")?.submenu ?? []

@@ -12,11 +12,16 @@
 # action is what a click on the row does), and sub-line or sub-separator inside a submenu. A submenu's
 # lines come right after its row, one level in; the lines after them at the row's own level are back in
 # the top level.
+# A title line (kind title) is a Mac's name above its lines, at the top level (look step 7).
 # The action is none, refresh, "tab <arguments>" or "run <arguments>" (and, in windows-menu.txt, "tabs" and "focus").
+# Since look step 7 the action can also be "page <id>": the window shows that Mac's page.
 # Changed on purpose for look step 7 (issue 200): the Macs that need you come first (case 10);
 # before-step-7-menu.txt keeps the copy from before, and a test compares.
+# Changed on purpose for look step 7 (issue 200): each Mac's name is a title line; its state line holds the
+# state's words and shows its page (page <id>).
 menu 0 symbol=checkmark.circle
-0	submenu	none	MacBook Pro · Ready
+0	title	none	MacBook Pro
+0	submenu	page mbp	Ready
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab power mbp lid on	Turn on lid-closed mode…
 1	sub-line	tab restart mbp	Restart…
@@ -39,7 +44,8 @@ menu 0 symbol=checkmark.circle
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 1 symbol=exclamationmark.circle
-0	submenu	none	MacBook Pro · Ready, sign-ins off
+0	title	none	MacBook Pro
+0	submenu	page mbp	Ready, sign-ins off
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab power mbp lid on	Turn on lid-closed mode…
 1	sub-line	tab restart mbp	Restart…
@@ -64,7 +70,8 @@ menu 1 symbol=exclamationmark.circle
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 2 symbol=person.crop.circle.badge.questionmark
-0	line	none	MacBook Pro · Waiting for login
+0	title	none	MacBook Pro
+0	line	page mbp	Waiting for login
 1	line	none	It is on and unlocked, but nobody has logged in.
 1	line	run screen mbp	Log in…  (opens Screen Sharing)
 1	line	tab prepare mbp --pause	Run the checklist…
@@ -72,7 +79,8 @@ menu 2 symbol=person.crop.circle.badge.questionmark
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 3 symbol=lock.circle
-0	line	none	MacBook Pro · Locked after a restart
+0	title	none	MacBook Pro
+0	line	page mbp	Locked after a restart
 1	line	none	The disk is locked until someone types the Mac's password.
 1	line	tab unlock mbp	Unlock disk…  (you type the Mac's password)
 1	line	tab prepare mbp --pause	Run the checklist…
@@ -80,21 +88,24 @@ menu 3 symbol=lock.circle
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 4 symbol=exclamationmark.triangle
-0	line	none	MacBook Pro · Can't verify it
+0	title	none	MacBook Pro
+0	line	page mbp	Can't verify it
 1	line	none	Something answers at its address with a different key. Stop. Don't type a password. Check or unlock at the Mac.
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 5 symbol=wifi.slash
-0	line	none	MacBook Pro · Can't reach it
+0	title	none	MacBook Pro
+0	line	page mbp	Can't reach it
 1	line	none	Tailscale is off on this Mac.
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 6 symbol=wrench.and.screwdriver
-0	line	none	MacBook Pro · Not paired
+0	title	none	MacBook Pro
+0	line	page mbp	Not paired
 1	line	none	Run: macmosh pair mbp
 1	line	tab pair mbp	Pair…
 1	line	tab prepare mbp --pause	Run the checklist…
@@ -102,7 +113,8 @@ menu 6 symbol=wrench.and.screwdriver
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 7 symbol=wrench.and.screwdriver
-0	line	none	MacBook Pro · Needs setting up
+0	title	none	MacBook Pro
+0	line	page mbp	Needs setting up
 1	line	none	Run: macmosh prepare mbp --fix
 1	line	tab prepare mbp --fix --pause	Finish setting up…
 1	line	tab prepare mbp --pause	Run the checklist…
@@ -110,7 +122,8 @@ menu 7 symbol=wrench.and.screwdriver
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 8 symbol=ellipsis.circle
-0	line	none	MacBook Pro · Still checking…
+0	title	none	MacBook Pro
+0	line	page mbp	Still checking…
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
 0	line	tab pair	Add a Mac…
@@ -119,35 +132,42 @@ menu 9 symbol=plus.circle
 0	line	none	No workhorses yet
 0	line	tab pair	Add a Mac…
 menu 10 symbol=exclamationmark.triangle
-0	line	none	MacBook Pro · Can't verify it
+0	title	none	MacBook Pro
+0	line	page mbp	Can't verify it
 1	line	none	Something answers at its address with a different key. Stop. Don't type a password. Check or unlock at the Mac.
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
-0	line	none	MacBook Pro · Locked after a restart
+0	title	none	MacBook Pro
+0	line	page mbp	Locked after a restart
 1	line	none	The disk is locked until someone types the Mac's password.
 1	line	tab unlock mbp	Unlock disk…  (you type the Mac's password)
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
-0	line	none	MacBook Pro · Waiting for login
+0	title	none	MacBook Pro
+0	line	page mbp	Waiting for login
 1	line	none	It is on and unlocked, but nobody has logged in.
 1	line	run screen mbp	Log in…  (opens Screen Sharing)
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
-0	line	none	MacBook Pro · Can't reach it
+0	title	none	MacBook Pro
+0	line	page mbp	Can't reach it
 1	line	none	Tailscale is off on this Mac.
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
-0	line	none	MacBook Pro · Not paired
+0	title	none	MacBook Pro
+0	line	page mbp	Not paired
 1	line	none	Run: macmosh pair mbp
 1	line	tab pair mbp	Pair…
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
-0	line	none	MacBook Pro · Needs setting up
+0	title	none	MacBook Pro
+0	line	page mbp	Needs setting up
 1	line	none	Run: macmosh prepare mbp --fix
 1	line	tab prepare mbp --fix --pause	Finish setting up…
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
-0	submenu	none	MacBook Pro · Ready, sign-ins off
+0	title	none	MacBook Pro
+0	submenu	page mbp	Ready, sign-ins off
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab power mbp lid on	Turn on lid-closed mode…
 1	sub-line	tab restart mbp	Restart…
@@ -169,7 +189,8 @@ menu 10 symbol=exclamationmark.triangle
 2	sub-line	tab desk remove mbp website --ask	Remove website…
 1	line	tab desk new mbp	New desk…
 0	separator	none	
-0	submenu	none	MacBook Pro · Ready
+0	title	none	MacBook Pro
+0	submenu	page mbp	Ready
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab power mbp lid on	Turn on lid-closed mode…
 1	sub-line	tab restart mbp	Restart…
@@ -192,14 +213,16 @@ menu 10 symbol=exclamationmark.triangle
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 11 symbol=ellipsis.circle
-0	line	none	MacBook Pro · Waiting for the desk server
+0	title	none	MacBook Pro
+0	line	page mbp	Waiting for the desk server
 1	line	none	Someone has logged in and the desk server isn't running yet. MacMosh's login agent starts it after a login; if it still isn't running in a minute, this menu says so.
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 12 symbol=wrench.and.screwdriver
-0	line	none	MacBook Pro · Desk server is off
+0	title	none	MacBook Pro
+0	line	page mbp	Desk server is off
 1	line	none	Run: macmosh prepare mbp --fix
 1	line	tab prepare mbp --fix --pause	Finish setting up…
 1	line	tab prepare mbp --pause	Run the checklist…
@@ -207,7 +230,8 @@ menu 12 symbol=wrench.and.screwdriver
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 13 symbol=checkmark.circle
-0	submenu	none	MacBook Pro · Ready
+0	title	none	MacBook Pro
+0	submenu	page mbp	Ready
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab power mbp lid off	Turn off lid-closed mode…
 1	sub-line	tab restart mbp	Restart…
@@ -241,7 +265,8 @@ menu 13 symbol=checkmark.circle
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 14 symbol=checkmark.circle
-0	submenu	none	MacBook Pro · Ready
+0	title	none	MacBook Pro
+0	submenu	page mbp	Ready
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab restart mbp	Restart…
 1	sub-separator	none	
@@ -261,21 +286,24 @@ menu 14 symbol=checkmark.circle
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 15 symbol=wifi.slash
-0	line	none	MacBook Pro · Can't reach it
+0	title	none	MacBook Pro
+0	line	page mbp	Can't reach it
 1	line	none	Last seen 14:02. Nothing answers at either address: it is off, asleep or disconnected. If it just restarted, its home address may have changed.
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 16 symbol=lock.circle
-0	line	none	MacBook Pro · Locked after a restart
+0	title	none	MacBook Pro
+0	line	page mbp	Locked after a restart
 1	line	none	The disk is locked until someone types the Mac's password. Unlock it at the Mac.
 1	line	tab prepare mbp --pause	Run the checklist…
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 17 symbol=checkmark.circle
-0	submenu	none	Workhorse · Ready
+0	title	none	Workhorse
+0	submenu	page workhorse	Ready
 1	sub-line	run screen workhorse	Share screen
 1	sub-line	tab power workhorse lid on	Turn on lid-closed mode…
 1	sub-line	tab restart workhorse	Restart…
@@ -295,7 +323,8 @@ menu 17 symbol=checkmark.circle
 2	sub-line	tab desk remove workhorse website --ask	Remove website…
 1	line	tab desk new workhorse	New desk…
 0	separator	none	
-0	submenu	none	Daily Mac · Ready
+0	title	none	Daily Mac
+0	submenu	page daily-mac	Ready
 1	sub-line	run screen daily-mac	Share screen
 1	sub-line	tab power daily-mac lid on	Turn on lid-closed mode…
 1	sub-line	tab restart daily-mac	Restart…
@@ -315,10 +344,12 @@ menu 17 symbol=checkmark.circle
 2	sub-line	tab desk remove daily-mac website --ask	Remove website…
 1	line	tab desk new daily-mac	New desk…
 0	separator	none	
-0	line	none	Attic · Still checking…
+0	title	none	Attic
+0	line	page attic	Still checking…
 1	line	tab prepare attic --pause	Run the checklist…
 0	separator	none	
-0	line	none	Spare · Waiting for the desk server
+0	title	none	Spare
+0	line	page spare	Waiting for the desk server
 1	line	none	Someone has logged in and the desk server isn't running yet. MacMosh's login agent starts it after a login; if it still isn't running in a minute, this menu says so.
 1	line	tab prepare spare --pause	Run the checklist…
 0	separator	none	

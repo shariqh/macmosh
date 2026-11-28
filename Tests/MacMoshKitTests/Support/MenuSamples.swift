@@ -131,7 +131,13 @@ func macName(_ g: Gathered) -> String {
     }
 }
 
-/// Each Mac's headline in menu order: each top-level entry whose id starts "wh:", its title.
+/// Each Mac's headline in menu order, as the window words it: since look step 7 (issue 200), each top-level entry
+/// whose id starts "wh:" (its state line) joined to the title entry before it (its Mac's name) with " · ".
 func headlines(_ menu: MenuLines) -> [String] {
-    menu.entries.filter { $0.id.hasPrefix("wh:") }.map(\.title)
+    var name = ""
+    var out: [String] = []
+    for e in menu.entries {
+        if e.isSectionTitle { name = e.title } else if e.id.hasPrefix("wh:") { out.append("\(name) · \(e.title)") }
+    }
+    return out
 }

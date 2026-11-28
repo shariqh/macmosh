@@ -43,15 +43,18 @@ public struct MenuItem: Sendable, Equatable {
     public var opensSubmenu: Bool
     /// This line is inside a submenu, not at the menu's top level.
     public var inSubmenu: Bool
+    /// This line is a Mac's name above its lines (look step 7, issue 200).
+    public var isSectionTitle: Bool
 
     public init(title: String, action: MenuAction, indent: Int, isSeparator: Bool,
-                opensSubmenu: Bool = false, inSubmenu: Bool = false) {
+                opensSubmenu: Bool = false, inSubmenu: Bool = false, isSectionTitle: Bool = false) {
         self.title = title
         self.action = action
         self.indent = indent
         self.isSeparator = isSeparator
         self.opensSubmenu = opensSubmenu
         self.inSubmenu = inSubmenu
+        self.isSectionTitle = isSectionTitle
     }
 
     static func line(_ title: String, _ action: MenuAction = .none, indent: Int = 1) -> MenuItem {
@@ -148,9 +151,11 @@ public enum MenuModel {
                 let block = WorkhorseBlock.of(result, waitingForDeskServer: waitingForDeskServer, now: now,
                                               timeZone: timeZone, tabs: tabs)
                 if block.kind != .waitingForDeskServer { states.append(result.state) }
-                entries.append(self.entry(for: block, workhorse: result.workhorse.id))
+                entries.append(.sectionTitle(id: "title:\(result.workhorse.id)", title: result.workhorse.name))
+                entries.append(self.entry(for: block, state: result.state, workhorse: result.workhorse.id))
             case .stillChecking(let w):
-                entries.append(self.entry(for: .stillChecking(w), workhorse: w.id))
+                entries.append(.sectionTitle(id: "title:\(w.id)", title: w.name))
+                entries.append(self.entry(for: .stillChecking(w), state: nil, workhorse: w.id))
             }
         }
         separator()
@@ -188,26 +193,31 @@ public enum MenuModel {
     /// Under "Waiting for the desk server". Every clause is true when it is shown (issue #88).
     static let waitingForDeskServerHint = WorkhorseBlock.waitingForDeskServerHint
 
-    /// One workhorse's block (`WorkhorseBlock` decides what is in it): the headline, and under it the
+    /// One workhorse's block (`WorkhorseBlock` decides what is in it): the state line, and under it the
     /// hint (a Ready workhorse with sign-ins working has none) and the state's own button. Every block
     /// but a Ready one then has the checklist under it, flat.
     ///
-    /// A Ready headline opens a submenu of the lines used rarely (issue #107), and has its desks and
+    /// Since look step 7 (issue 200) the state line holds the state's words alone, the window's pill
+    /// (`StatePill.word`), under the Mac's name as a section title, and a click on it shows that Mac's page; joined
+    /// with " · " after the name it is still the block's headline, which the window shows.
+    ///
+    /// A Ready state line opens a submenu of the lines used rarely (issue #107), and has its desks and
     /// New desk… under it at the top level, after the hint and Fix…: a problem is never in a submenu.
-    private static func entry(for block: WorkhorseBlock, workhorse: String) -> MenuEntry {
+    private static func entry(for block: WorkhorseBlock, state: WorkhorseState?, workhorse: String) -> MenuEntry {
         let id = "wh:\(workhorse)"
         var children: [MenuEntry] = []
         if let hint = block.hint {
             children.append(MenuEntry(id: "\(id):hint", title: hint))
         }
         children += block.stateButtons.map { .button($0, under: id) }
+        let title = StatePill.of(block, state: state).word, page = MenuAction.showPage(workhorse: workhorse)
         guard block.kind == .ready else {
             children.append(.button(block.checklist, under: id))
-            return MenuEntry(id: id, title: block.headline, children: children)
+            return MenuEntry(id: id, title: title, action: page, children: children)
         }
         children += block.desks.map { deskEntry(workhorse: workhorse, $0) }
         children += block.newDesk.map { [.button($0, under: id)] } ?? []
-        return MenuEntry(id: id, title: block.headline, submenu: headlineSubmenu(block, under: id),
+        return MenuEntry(id: id, title: title, action: page, submenu: headlineSubmenu(block, under: id),
                          children: children)
     }
 

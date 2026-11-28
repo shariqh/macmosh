@@ -230,7 +230,9 @@ import Testing
             let menu = input.menu
             let board = boardFor(input)
             // The lines outside every workhorse, which the window puts in its sidebar and header.
-            let outside = menu.entries.filter { !$0.id.hasPrefix("wh:") && !$0.isSeparator }.map(\.title)
+            // Changed for look step 7 (issue 200): each Mac's name is a title line of its own, not outside the Macs.
+            let outside = menu.entries.filter { !$0.id.hasPrefix("wh:") && !$0.isSeparator && !$0.isSectionTitle }
+                .map(\.title)
             #expect(outside == (input.gathered.isEmpty ? ["No workhorses yet", "Add a Mac…"] : ["Add a Mac…", "Check now"]),
                     "case \(i)")
             // A saved list edited by hand can repeat an id: the board shows it once, from its first block.
@@ -248,7 +250,11 @@ import Testing
                 let saved = input.gathered.firstIndex { macID($0) == w.id }!
                 let block = states[order.firstIndex(of: saved)!]
                 #expect(block.id == "wh:\(w.id)" || block.id.hasPrefix("wh:\(w.id)#"), "case \(i)")
-                #expect(block.title == w.headline, "case \(i)")
+                // Changed for look step 7 (issue 200): the Mac's name is the title entry before the state line, which
+                // holds the state's words alone; joined they are the board's headline.
+                let at = menu.entries.firstIndex { $0.id == block.id }!
+                #expect(at > 0 && menu.entries[at - 1].isSectionTitle, "case \(i)")
+                #expect("\(menu.entries[at - 1].title) · \(block.title)" == w.headline, "case \(i)")
                 // The text lines the two faces share: the hint, and the headline submenu's summary and home line.
                 // A block that is not its id's first in the menu (case 10, since look step 7) has its lines' ids
                 // numbered too, so they are found by the id without its number.

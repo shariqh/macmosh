@@ -11,8 +11,10 @@ import Foundation
 ///   that is not Ready is drawn.
 /// The Ready headline has both: its own submenu, and its desks drawn under it at the top level.
 /// An entry with no lines and no action is a line of text. Submenus go one level deep only.
+/// A section title (look step 7, issue 200) is a Mac's name at the top level, with no action and no lines: the lines
+/// after it, up to the next top-level separator, are that Mac's (`MenuLines.groups`).
 ///
-/// `id` is the same every time the tree is built from the same input: `wh:<workhorse id>`,
+/// `id` is the same every time the tree is built from the same input: `title:<workhorse id>`, `wh:<workhorse id>`,
 /// `wh:<workhorse id>:hint`, `desk:<workhorse id>:<desk name>`, `desk:<workhorse id>:<desk name>:rename`,
 /// `top:add`, and `<parent id>:sep<n>` for separators. The ids are SwiftUI's identity for the menu's
 /// rows, so `MenuLines` makes them unique for any input: a saved list edited by hand can repeat a
@@ -27,15 +29,18 @@ public struct MenuEntry: Sendable, Equatable, Identifiable {
     public var submenu: [MenuEntry]
     /// The lines drawn under this one in the same menu, one level in.
     public var children: [MenuEntry]
+    /// A Mac's name above its lines (look step 7, issue 200): drawn as a section's title, and does nothing.
+    public var isSectionTitle: Bool
 
     public init(id: String, title: String, action: MenuAction = .none, isSeparator: Bool = false,
-                submenu: [MenuEntry] = [], children: [MenuEntry] = []) {
+                submenu: [MenuEntry] = [], children: [MenuEntry] = [], isSectionTitle: Bool = false) {
         self.id = id
         self.title = title
         self.action = action
         self.isSeparator = isSeparator
         self.submenu = submenu
         self.children = children
+        self.isSectionTitle = isSectionTitle
     }
 
     /// True when this line is drawn as a row that opens a submenu.
@@ -50,6 +55,11 @@ public struct MenuEntry: Sendable, Equatable, Identifiable {
         MenuEntry(id: id, title: "", isSeparator: true)
     }
 
+    /// A Mac's name as the title of its section: no action, no lines.
+    static func sectionTitle(id: String, title: String) -> MenuEntry {
+        MenuEntry(id: id, title: title, isSectionTitle: true)
+    }
+
     /// The tree as lines, depth first: each entry's own line at its depth, then the lines of the
     /// submenu it opens one level deeper (marked `inSubmenu`), then the lines under it one level
     /// deeper. A top-level entry is at depth 0. The log's line count and the plain-words check read these.
@@ -60,7 +70,7 @@ public struct MenuEntry: Sendable, Equatable, Identifiable {
     private static func flatten(_ entries: [MenuEntry], depth: Int, inSubmenu: Bool) -> [MenuItem] {
         entries.flatMap { entry in
             [MenuItem(title: entry.title, action: entry.action, indent: depth, isSeparator: entry.isSeparator,
-                      opensSubmenu: entry.opensSubmenu, inSubmenu: inSubmenu)]
+                      opensSubmenu: entry.opensSubmenu, inSubmenu: inSubmenu, isSectionTitle: entry.isSectionTitle)]
                 + flatten(entry.submenu, depth: depth + 1, inSubmenu: true)
                 + flatten(entry.children, depth: depth + 1, inSubmenu: inSubmenu)
         }
