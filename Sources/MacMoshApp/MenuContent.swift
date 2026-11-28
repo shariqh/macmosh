@@ -154,8 +154,14 @@ struct MenuRowView: View {
         }
     }
 
+    /// TRIAL ONLY: with MACMOSH_TRIAL_PLAIN_LABEL set, a marked row keeps the menu's default label style, so a run
+    /// can show what macOS does to the picture when the app does not ask to keep it.
+    private static let plainLabel = ProcessInfo.processInfo.environment["MACMOSH_TRIAL_PLAIN_LABEL"] != nil
+
     @ViewBuilder private var label: some View {
-        if let mark {
+        if let mark, Self.plainLabel {
+            Label { Text(verbatim: row.label) } icon: { Image(nsImage: TrialMarks.image(mark)) }
+        } else if let mark {
             Label { Text(verbatim: row.label) } icon: { Image(nsImage: TrialMarks.image(mark)) }
                 .labelStyle(.titleAndIcon)
         } else {

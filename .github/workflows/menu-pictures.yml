@@ -56,6 +56,7 @@ concurrency:
 
 jobs:
   pictures:
+    if: ${{ false }} # trial run 3 runs only stamped-as-sdk-27; runs 1 and 2 have these jobs' pictures
     name: pictures (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 36
@@ -139,6 +140,7 @@ jobs:
 
   # Every window sample again in dark (look step 1, issue 170). The menu is not driven here.
   window-dark:
+    if: ${{ false }} # trial run 3 runs only stamped-as-sdk-27; runs 1 and 2 have these jobs' pictures
     name: window-dark (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -223,6 +225,7 @@ jobs:
 
   # TRIAL ONLY, decision 7 (b): the app built on macos-15, as releases are, drawn on xcode-27 (a tar keeps its modes).
   build-on-macos-15:
+    if: ${{ false }} # trial run 3 runs only stamped-as-sdk-27; runs 1 and 2 have these jobs' pictures
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -237,6 +240,7 @@ jobs:
         with: { path: "${{ runner.temp }}/macmosh-built-on-macos-15.tar", archive: false, retention-days: 3 }
 
   built-on-15-drawn-on-27:
+    if: ${{ false }} # trial run 3 runs only stamped-as-sdk-27; runs 1 and 2 have these jobs' pictures
     needs: build-on-macos-15
     runs-on: xcode-27
     timeout-minutes: 25
@@ -260,3 +264,59 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: menu-pictures-built-on-macos-15-drawn-on-xcode-27, path: "${{ runner.temp }}/built-on-15-drawn-on-27" }
+
+  # Trial run 3: the case runs 1 and 2 could not show. `swift build` under Xcode 27 records "sdk 15.0" in the
+  # program it links (the deployment target, not the SDK it used), so AppKit's rule for apps "linked on the
+  # macOS 27 SDK" never applied to any build so far. Here a copy of the built app has its two programs stamped as
+  # sdk 27.0 with vtool and is signed again, and the menu is drawn three ways on macOS 27:
+  #   the stamped copy with the Label's titleAndIcon style (does asking keep the picture?),
+  #   the stamped copy with the default style (does the stamp change anything at all?),
+  #   the app as built with the default style (what an earlier-SDK app gets without asking).
+  stamped-as-sdk-27:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build, then stamp a copy as linked on the macOS 27 SDK
+        run: |
+          set -euo pipefail
+          sw_vers; xcodebuild -version; echo "macOS SDK: $(xcrun --sdk macosx --show-sdk-version)"
+          scripts/build-app.sh --debug
+          mkdir -p dist/stamped
+          cp -R dist/debug/MacMosh.app dist/stamped/MacMosh.app
+          for program in Contents/Helpers/macmosh Contents/MacOS/MacMosh; do
+              vtool -set-build-version macos 15.0 27.0 -replace -output "$RUNNER_TEMP/stamped-program" "dist/stamped/MacMosh.app/$program"
+              mv "$RUNNER_TEMP/stamped-program" "dist/stamped/MacMosh.app/$program"
+              chmod 755 "dist/stamped/MacMosh.app/$program"
+          done
+          codesign --force --options runtime --entitlements App/MacMosh.entitlements --sign - dist/stamped/MacMosh.app/Contents/Helpers/macmosh
+          codesign --force --options runtime --entitlements App/MacMosh.entitlements --sign - dist/stamped/MacMosh.app
+          codesign --verify --deep --strict dist/stamped/MacMosh.app
+          echo "as built:"; otool -l dist/debug/MacMosh.app/Contents/MacOS/MacMosh | grep -A4 LC_BUILD_VERSION
+          echo "stamped:"; otool -l dist/stamped/MacMosh.app/Contents/MacOS/MacMosh | grep -A4 LC_BUILD_VERSION
+          swiftc -O -o dist/debug/menutool scripts/ci/menutool.swift
+          codesign --force --sign - dist/debug/menutool
+      - name: Drive the menu (stamped sdk 27.0, titleAndIcon)
+        timeout-minutes: 10
+        env:
+          MENU_OUT: ${{ runner.temp }}/sdk-trial/sdk27-title-and-icon
+          MENU_APP: ${{ github.workspace }}/dist/stamped/MacMosh.app
+        run: scripts/ci/drive-menu.sh
+      - name: Drive the menu (stamped sdk 27.0, default style)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MENU_OUT: ${{ runner.temp }}/sdk-trial/sdk27-default-style
+          MENU_APP: ${{ github.workspace }}/dist/stamped/MacMosh.app
+          MACMOSH_TRIAL_PLAIN_LABEL: "1"
+        run: scripts/ci/drive-menu.sh
+      - name: Drive the menu (as built, sdk 15.0, default style)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MENU_OUT: ${{ runner.temp }}/sdk-trial/sdk15-default-style
+          MACMOSH_TRIAL_PLAIN_LABEL: "1"
+        run: scripts/ci/drive-menu.sh
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: menu-pictures-sdk-trial-on-xcode-27, path: "${{ runner.temp }}/sdk-trial" }
