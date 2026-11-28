@@ -1,12 +1,15 @@
 import MacMoshKit
 import SwiftUI
 
-/// The menu: the notice line, the rows `MenuLines.rows` gives, Open MacMosh and Quit. It observes only
+/// The menu: the notice line, the groups `MenuLines.groups` gives (look step 7: each Mac's lines under its name),
+/// Open MacMosh and Quit. It observes only
 /// `MenuOnScreen`, which changes when `HoldStill` lets a different menu through (issue #107). Every
 /// choice about a row is made in `MenuRow`, where it is tested; this only draws it.
 struct MenuContent: View {
     @ObservedObject var screen: MenuOnScreen
     let actions: MenuActionRunner
+    /// Asks the window for that Mac's page (`BoardOnScreen.ask`), for a state line's click (look step 7).
+    let showPage: @MainActor (String) -> Void
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -16,7 +19,7 @@ struct MenuContent: View {
                 Text(verbatim: notice)
                 Divider()
             }
-            MenuRows(rows: screen.shown.menu.rows, run: run)
+            MenuGroups(groups: screen.shown.menu.groups, run: run)
             Divider()
             // A plain button like Quit, not a line of the menu's model, so the menu's lines and the log's
             // "lines=" count do not change (main window design 7.2).
@@ -40,13 +43,44 @@ struct MenuContent: View {
         NSApp.activate()
     }
 
-    /// Does what a line or a row asks, then checks again. `click` says which, for the log.
+    /// Does what a line or a row asks, then checks again. `click` says which, for the log. A state line's action
+    /// asks the window for its Mac's page first, then opens the window (look step 7).
     private func run(_ action: MenuAction, _ row: MenuRow, _ click: MenuClick) {
         #if DEBUG
         SampleMenu.rowRan(row.id)   // a sample menu's log line for CI (issue #113); nothing otherwise
         #endif
+        if let id = action.shownPage {
+            showPage(id)
+            openMacMosh()
+        }
         let refresher = screen.refresher, actions = actions, title = row.title
         Task { await refresher.perform(action, title: title, from: click, using: actions) }
+    }
+}
+
+/// The menu's top level as `MenuLines.groups` gives it (look step 7, issue 200): a lone row as `MenuRows` draws it, and
+/// each Mac's rows in a `Section` with its name as the header. Apple, Section `init(content:header:)` (macOS 10.15,
+/// https://developer.apple.com/documentation/swiftui/section/init(content:header:)): "Creates a section with a header
+/// and the provided section content." Apple's page does not say what a Section becomes in a `MenuBarExtra` menu; on
+/// GitHub's macOS 15, 26 and 27 runners (the trial on look/7-trial, runs 46167870382 and 46172380877) the header
+/// was a small grey caption with the Mac's name.
+struct MenuGroups: View {
+    let groups: [MenuGroup]
+    let run: @MainActor (MenuAction, MenuRow, MenuClick) -> Void
+
+    var body: some View {
+        ForEach(groups) { group in
+            switch group {
+            case .row(let row):
+                MenuRows(rows: [row], run: run)
+            case .section(let title, let rows):
+                Section {
+                    MenuRows(rows: rows, run: run)
+                } header: {
+                    Text(verbatim: title.label)
+                }
+            }
+        }
     }
 }
 

@@ -198,7 +198,11 @@ public final class BoardOnScreen: ObservableObject {
 /// CurrentValueSubject, a PassthroughSubject doesn't have an initial value or a buffer of the most recently-published
 /// element. A PassthroughSubject drops values if there are no subscribers", so the page asked while nobody watches is
 /// held here, and the watchers are counted with Apple's handleEvents (https://developer.apple.com/documentation/combine/publisher/handleevents(receivesubscription:receiveoutput:receivecompletion:receivecancel:receiverequest:)):
-/// "Performs the specified closures when publisher events occur." Every watcher subscribes on the main actor, as the
+/// "Performs the specified closures when publisher events occur." The held page is taken when a watcher subscribes,
+/// with Apple's Deferred (https://developer.apple.com/documentation/combine/deferred): "A publisher that awaits
+/// subscription before running the supplied closure to create a publisher for the new subscriber", and sent first with
+/// prepend(_:) (https://developer.apple.com/documentation/combine/publisher/prepend(_:)-v9sb): "Prefixes a publisher's
+/// output with the specified sequence." Every watcher subscribes on the main actor, as the
 /// window's views do; `MainActor.assumeIsolated` "will crash" if that is ever not so.
 @MainActor
 private final class PageAsks {

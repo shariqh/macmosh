@@ -33,15 +33,7 @@ struct MainWindow: View {
     var body: some View {
         let selection = WindowSelection.resolve(chosen, board: screen.board, listUnreadable: screen.listProblem != nil)
         HStack(spacing: 0) {
-            Sidebar(items: SidebarItem.list(screen.board), selection: selection) { next in
-                // A Settings field being typed in ends its editing first, so it sends what it holds while it is still
-                // on screen (`endTextEditing`); the page changes one turn later. Otherwise the change is at once.
-                if endTextEditing() {
-                    Task { chosen = next }
-                } else {
-                    chosen = next
-                }
-            }
+            Sidebar(items: SidebarItem.list(screen.board), selection: selection) { next in choose(next) }
             .frame(width: LookSize.sidebarWidth)
             Rectangle()
                 .fill(LookColor.mark(.hairline))
@@ -103,6 +95,11 @@ struct MainWindow: View {
         } message: { confirmation in
             Text(verbatim: confirmation.message)
         }
+        // Look step 7 (issue 200): a page the menu asks for (a state line's click) is chosen as a sidebar click is, from
+        // the value delivered alone (`BoardOnScreen.pagesAsked`). Apple, onReceive(_:perform:) (macOS 10.15,
+        // https://developer.apple.com/documentation/swiftui/view/onreceive(_:perform:)): "Adds an action to perform when
+        // this view detects data emitted by the given publisher."
+        .onReceive(screen.pagesAsked) { page in choose(page) }
         // The one check the window adds, when it opens (design 7.2). Started as a task of its own rather
         // than with `.task`, which Apple says is cancelled "If the task doesn't finish before SwiftUI
         // removes the view" (https://developer.apple.com/documentation/swiftui/view/task(name:priority:file:line:_:)):
@@ -116,6 +113,17 @@ struct MainWindow: View {
             // Paste, copy, cut, select all, undo, redo and Command-W in the window (issue #147).
             let forms = forms
             WindowKeysMonitor.shared.start(making: { !forms.making.isEmpty })
+        }
+    }
+
+    /// Shows `next`, as a click in the sidebar does. A Settings field being typed in ends its editing first, so it sends
+    /// what it holds while it is still on screen (`endTextEditing`); the page changes one turn later. Otherwise the
+    /// change is at once.
+    private func choose(_ next: WindowSelection) {
+        if endTextEditing() {
+            Task { chosen = next }
+        } else {
+            chosen = next
         }
     }
 
