@@ -1,6 +1,6 @@
 # "Workhorse" becomes "remote Mac": every sentence, before and after
 
-Status: draft for the owner's yes. Written: 2026-11-27. Nothing in the app changes until he approves this document; then one pull request makes exactly these changes, checked through CI's pictures.
+Status: approved by the owner on 2026-11-28 ("Approve as recommended"): the rule, every row, and the recommended answer to each of the seven choices. Written: 2026-11-27. One pull request makes exactly these changes, checked through CI's pictures (issue #204). The coordinator's decisions on section 8's open points, also 2026-11-28: each as recommended there. Points 1, 2 and 3 are done in this change; point 4 on the guides' own branch; points 5, 7 and 8 are left as they are; point 6 goes to the owner separately.
 
 On 27 November 2026 the owner decided to stop calling the spare Mac "the workhorse", and asked for the change "Everywhere, the app too". The README already says "the remote Mac". This document lists every sentence a person reads that holds the word, says what it becomes, and names the few places where he has a choice.
 
