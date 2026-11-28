@@ -388,7 +388,7 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
 
     @Test func noWorkhorsesOffersAddAMac() {
         let m = MenuModel.build([])
-        #expect(titles(m) == ["No workhorses yet", "Add a Mac…"])
+        #expect(titles(m) == ["No remote Macs yet", "Add a Mac…"])
         #expect(m.items[1].action == .tab(["pair"]))
         #expect(m.symbol == "plus.circle")
     }

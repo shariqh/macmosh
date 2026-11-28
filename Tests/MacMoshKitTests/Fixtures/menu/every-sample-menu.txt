@@ -114,7 +114,7 @@ menu 8 symbol=ellipsis.circle
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 9 symbol=plus.circle
-0	line	none	No workhorses yet
+0	line	none	No remote Macs yet
 0	line	tab pair	Add a Mac…
 menu 10 symbol=exclamationmark.triangle
 0	submenu	none	MacBook Pro · Ready

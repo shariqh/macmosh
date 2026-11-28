@@ -120,7 +120,7 @@ public enum MenuModel {
                              now: Date = Date(), timeZone: TimeZone = .current) -> MenuLines {
         if gathered.isEmpty {
             return MenuLines(symbol: noWorkhorsesSymbol, entries: [
-                MenuEntry(id: "top:none", title: "No workhorses yet"),
+                MenuEntry(id: "top:none", title: "No remote Macs yet"),
                 .button(ButtonRules.addAMac, under: "top"),
             ])
         }
