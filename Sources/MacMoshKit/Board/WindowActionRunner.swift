@@ -280,7 +280,7 @@ public final class WindowActionRunner: ObservableObject {
         }
         let version = check.status?.scriptVersion ?? ""
         if keepIt, case .ready = check.state, !HostInstaller.isAtLeast(version, WorkhorsePage.keepClosedNeeds) {
-            return .failed("Start again and keep it needs the workhorse script \(WorkhorsePage.keepClosedNeeds) or newer, "
+            return .failed("Start again and keep it needs the MacMosh script \(WorkhorsePage.keepClosedNeeds) or newer, "
                            + "and \(w.name) has \(version.isEmpty ? "an older one" : version).")
         }
         busy[id, default: [:]][desk] = .startAgain

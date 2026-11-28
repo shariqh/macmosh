@@ -171,7 +171,7 @@ public enum DeskFormat {
     /// don't name a command.
     public static func nameWindowNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
         let has = version.isEmpty ? "an older one" : version
-        let first = "Naming a window needs the workhorse script \(DeskFlow.nameWindowNeeds) or newer, and \(w.name) has \(has)."
+        let first = "Naming a window needs the MacMosh script \(DeskFlow.nameWindowNeeds) or newer, and \(w.name) has \(has)."
         return wording == .window ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
     }
 
@@ -179,7 +179,7 @@ public enum DeskFormat {
     /// it; the window's name no `macmosh` command.
     public static func firstWindowNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
         let has = version.isEmpty ? "an older one" : version
-        let first = "Naming a new desk's first window needs the workhorse script \(DeskFlow.firstWindowNameNeeds) or newer, and \(w.name) has \(has)."
+        let first = "Naming a new desk's first window needs the MacMosh script \(DeskFlow.firstWindowNameNeeds) or newer, and \(w.name) has \(has)."
         return wording == .window ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
     }
 

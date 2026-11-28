@@ -201,9 +201,9 @@ private func form(_ version: String = "0.12.0", name: String = "web") -> NewDesk
             let request = NewDeskRequest(name: "web", folder: "/a", firstWindow: first)
             let terminal = await flow(runner).newDesk(checked("0.11.0"), request: request, ui: ScriptedInteraction())
             #expect(terminal.code == 1)
-            #expect(terminal.reason == "Naming a new desk's first window needs the workhorse script 0.12.0 or newer, and Attic has 0.11.0. Update it with: macmosh prepare attic --fix")
+            #expect(terminal.reason == "Naming a new desk's first window needs the MacMosh script 0.12.0 or newer, and Attic has 0.11.0. Update it with: macmosh prepare attic --fix")
             let window = await flow(runner, .window).newDesk(checked("0.11.0"), request: request, ui: QuietInteraction())
-            #expect(window.reason == "Naming a new desk's first window needs the workhorse script 0.12.0 or newer, and Attic has 0.11.0.")
+            #expect(window.reason == "Naming a new desk's first window needs the MacMosh script 0.12.0 or newer, and Attic has 0.11.0.")
             #expect(runner.calls.isEmpty)
         }
         // Leaving it to tmux needs nothing.

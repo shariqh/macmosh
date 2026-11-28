@@ -570,11 +570,11 @@ public struct AddMacPage: Sendable, Equatable {
 
     public static let standard = AddMacPage(
         heading: "Add a Mac",
-        intro: "At the other Mac, turn on these two in System Settings > General > Sharing:",
+        intro: "At the remote Mac, turn on these two in System Settings > General > Sharing:",
         steps: [
             AddMacStep(number: 1, name: "Remote Login", rest: ", so MacMosh can reach it."),
             AddMacStep(number: 2, name: "Screen Sharing", rest: ", so you can log in to it after a restart."),
         ],
-        closing: "The button below opens a terminal tab, where the first connection asks for the other Mac's password. MacMosh never sees it.",
+        closing: "The button below opens a terminal tab, where the first connection asks for the remote Mac's password. MacMosh never sees it.",
         button: BoardButton(ButtonRules.addAMac))
 }
