@@ -160,6 +160,58 @@ extension HostScriptTests {
             #expect(lastLine(out.stdout) == "release-checks.sh: signed: \(name) passed")
             #expect(signedSteps(h) == signedCalls[name]!, "\(name)") }
 
+        // MARK: notarized and download
+
+        @Test func notarizedAsksWhetherGatekeeperIsOnFirst() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["notarized", "--app", app, "--out", "dist/c/checks"], script: checks)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(h.calls.filter { $0.hasPrefix("spctl ") } == ["spctl --status", "spctl --assess --type execute -vv \(app)"])
+            // Log line 5 of the approval script (plan Task 10).
+            #expect(out.stdout == "release-checks.sh: notarized: Gatekeeper accepted \(app) (source=Notarized Developer ID)\n") }
+
+        @Test(arguments: [
+            ("gatekeeper-off", "Gatekeeper is off on this Mac (spctl --status: assessments disabled), so its answer would prove nothing."),
+            ("gatekeeper-rejects", "Gatekeeper did not accept \(app) (source=Unnotarized Developer ID); its whole answer is in dist/c/checks/gatekeeper.txt.")])
+        func notarizedStops(_ fault: String, _ sentence: String) throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["notarized", "--app", app, "--out", "dist/c/checks"], script: checks, fault: fault)
+            #expect(out.exitCode == 1 && out.stderr == "release-checks.sh: FAILED: " + sentence + "\n", "\(out.stderr)")
+            if fault == "gatekeeper-off" { #expect(!h.calls.contains { $0.hasPrefix("spctl --assess") }) } }
+
+        @Test func downloadMakesTheZipFromTheStappledAppAndChecksTheCopy() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            #expect(h.standIn("xcrun", ["stapler", "staple", app]).exitCode == 0)
+            let before = h.calls.count
+            let out = h.run(["download", "--app", app, "--version", "0.1.0", "--out", "dist/c/final"], script: checks)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            let copy = "\(h.runnerTemp.path)/macmosh-download."
+            let expected = ["ditto -c -k --keepParent \(app) dist/c/final/MacMosh-0.1.0.zip", "ditto -x -k dist/c/final/MacMosh-0.1.0.zip \(copy)",
+                            "codesign --verify --deep --strict --verbose=2 \(copy)", "xcrun stapler validate \(copy)",
+                            "spctl --assess --type execute -vv \(copy)"]
+            let made = h.calls.dropFirst(before).filter { !$0.hasPrefix("git ") }
+            #expect(made.count == expected.count && zip(made, expected).allSatisfy { $0.hasPrefix($1) }, "\(made)")
+            let final = h.repo.appendingPathComponent("dist/c/final")
+            let hex = try sha256Hex(final.appendingPathComponent("MacMosh-0.1.0.zip"))
+            #expect(try String(contentsOf: final.appendingPathComponent("MacMosh-0.1.0.zip.sha256"), encoding: .utf8) == "\(hex)  MacMosh-0.1.0.zip\n")
+            // Log line 6 of the approval script (plan Task 10).
+            #expect(lastLine(out.stdout) == "release-checks.sh: download: the unpacked copy passed; MacMosh-0.1.0.zip SHA-256 \(hex)")
+            let look = h.root.appendingPathComponent("look")
+            let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            p.arguments = ["-x", "-k", final.appendingPathComponent("MacMosh-0.1.0.zip").path, look.path]; try p.run(); p.waitUntilExit()
+            #expect(FileManager.default.fileExists(atPath: look.appendingPathComponent("MacMosh.app/Contents/stand-in-ticket").path))
+            #expect(try !FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).contains { $0.hasPrefix("macmosh-download.") })
+            #expect(try FileManager.default.contentsOfDirectory(atPath: h.home.appendingPathComponent(".Trash").path).contains { $0.hasPrefix("macmosh-download.") }) }
+
+        @Test func downloadRenamesAZipWhoseCopyFails() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            #expect(h.standIn("xcrun", ["stapler", "staple", app]).exitCode == 0)
+            let out = h.run(["download", "--app", app, "--version", "0.1.0", "--out", "dist/c/final"], script: checks, fault: "copy-gatekeeper-rejects")
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the copy unpacked from MacMosh-0.1.0.zip was not accepted by Gatekeeper (source=Unnotarized Developer ID), so the zip is renamed NOT-FOR-RELEASE-MacMosh-0.1.0.zip and has no checksum.")
+            let names = try FileManager.default.contentsOfDirectory(atPath: h.repo.appendingPathComponent("dist/c/final").path)
+            #expect(names.contains("NOT-FOR-RELEASE-MacMosh-0.1.0.zip") && !names.contains("MacMosh-0.1.0.zip") && !names.contains { $0.hasSuffix(".sha256") }) }
+
         @Test func refusesAMissingApp() throws {
             let h = try harness(); defer { h.cleanUp() }
             let out = h.run(["built", "--app", "dist/none/MacMosh.app", "--version", "0.1.0", "--sdk", "15.5"], script: checks)

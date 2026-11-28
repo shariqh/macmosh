@@ -308,8 +308,62 @@ run_signed() {
     echo "release-checks.sh: signed: $passed"
 }
 
+# Gatekeeper, the check a Mac makes when a downloaded app first opens. Its answer names the certificate's owner, so
+# it goes to a file; only its source= line is printed. On a Mac where assessments are off its answer proves nothing.
+run_notarized() {
+    local status source
+    mkdir -p "$out"
+    status=$(spctl --status 2>&1 || true)
+    if ! grep -qx 'assessments enabled' <<< "$status"; then
+        fail "Gatekeeper is off on this Mac (spctl --status: $(tr '\n' ' ' <<< "$status" | sed 's/ *$//')), so its answer would prove nothing."
+    fi
+    if ! spctl --assess --type execute -vv "$app" > "$out/gatekeeper.txt" 2>&1; then
+        source=$(grep -m 1 '^source=' "$out/gatekeeper.txt" || true)
+        fail "Gatekeeper did not accept $app ($source); its whole answer is in $out/gatekeeper.txt."
+    fi
+    source=$(grep -m 1 '^source=' "$out/gatekeeper.txt" || true)
+    echo "release-checks.sh: notarized: Gatekeeper accepted $app ($source)"
+}
+
+# The folder the download is unpacked into goes to the Trash at the end, as scripts/release.sh's does.
+check=""
+tidy() {
+    if [ -n "$check" ] && [ -d "$check" ]; then
+        mkdir -p "$HOME/.Trash" || true
+        mv "$check" "$HOME/.Trash/" || true
+    fi
+}
+
+# The zip people download, made from the stapled app, and the same checks on a copy unpacked from it.
+run_download() {
+    local zip_name="MacMosh-$version.zip" base copy verdict="" sha
+    mkdir -p "$out"
+    ditto -c -k --keepParent "$app" "$out/$zip_name"
+    # The template is given in full: mktemp -t would use the per-user temporary folder before TMPDIR.
+    base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
+    check=$(mktemp -d "${base%/}/macmosh-download.XXXXXXXX")
+    trap tidy EXIT
+    copy="$check/MacMosh.app"
+    if ! ditto -x -k "$out/$zip_name" "$check" || ! codesign --verify --deep --strict --verbose=2 "$copy"; then
+        verdict="did not verify"
+    elif ! xcrun stapler validate "$copy"; then
+        verdict="has no valid ticket"
+    elif ! spctl --assess --type execute -vv "$copy" > "$out/gatekeeper-download.txt" 2>&1; then
+        verdict="was not accepted by Gatekeeper ($(grep -m 1 '^source=' "$out/gatekeeper-download.txt" || true))"
+    fi
+    if [ -n "$verdict" ]; then
+        mv "$out/$zip_name" "$out/NOT-FOR-RELEASE-$zip_name"
+        fail "the copy unpacked from $zip_name $verdict, so the zip is renamed NOT-FOR-RELEASE-$zip_name and has no checksum."
+    fi
+    # The checksum, in shasum's own format, as the cask's sha256 wants it.
+    (cd "$out" && shasum -a 256 "$zip_name") > "$out/$zip_name.sha256"
+    sha=$(sed 's/ .*//' "$out/$zip_name.sha256")
+    echo "release-checks.sh: download: the unpacked copy passed; $zip_name SHA-256 $sha"
+}
+
 case "$stage" in
     built) run_built ;;
     signed) run_signed ;;
-    *) fail "the $stage stage is not written yet." ;;
+    notarized) run_notarized ;;
+    download) run_download ;;
 esac
