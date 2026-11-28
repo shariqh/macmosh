@@ -92,7 +92,7 @@ Still open with him: the words (section 7), the one behaviour change (section 7)
 **What CI needs.** CI's pictures job (the GitHub job that drives the debug app on macOS 15 and 26 and photographs it) finds elements by **accessibility identifier**, a fixed name such as `desk.website.open` that the app attaches to each element, and clicks the element's centre. So:
 
 - every identifier listed in `WindowMarks`, `FormMarks` and `SettingsMarks` stays on the element a click lands on, and no element grows to cover another's centre;
-- `page.headline` reads exactly the menu's headline, "name · state" (the driver checks "Attic · Ready" and "Spare · Locked after a restart"), and `page.addMac` stays on the Add a Mac page's title, which the driver reads to know that page is shown;
+- `page.headline` reads "name · state" (the driver checks "Attic · Ready" and "Spare · Locked after a restart"). Until look step 7 that was exactly the menu's headline; from step 7 the menu shows the Mac's name as a title and the state on the line under it, and `page.headline` is the two joined with " · " (amended 2026-11-28). `page.addMac` stays on the Add a Mac page's title, which the driver reads to know that page is shown;
 - a desk row stays one button (role AXButton) whose spoken label starts "name, window names, " (today `recipes, build logs, ~/Development/recipes`);
 - the static texts CI reads keep their words ("Starts with", "Desks before the restart", "This removes the desk website", "Name a window of", "Name for window"), and the window's title stays "MacMosh";
 - the radio groups stay real radio buttons and "Same name as the desk" a real checkbox, because the CI tool reads their role and value.
