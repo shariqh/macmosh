@@ -246,9 +246,14 @@ enum WindowMarks {
 /// NSWindow.fieldEditor(_:for:) (https://developer.apple.com/documentation/appkit/nswindow/fieldeditor(_:for:)): "The
 /// field editor is a single NSTextView object that is shared among all the controls in a window". Apple,
 /// NSApplication.keyWindow (https://developer.apple.com/documentation/appkit/nsapplication/keywindow): "The window that
-/// currently receives keyboard events."
+/// currently receives keyboard events." and "The property might be nil because the app's storyboard file has not yet
+/// finished loading or when the receiver is not active." A state line clicked in the menu (look step 7) asks for a page
+/// while MacMosh may be behind another app, so with no key window the field is looked for in every window. Apple,
+/// NSApplication.windows (https://developer.apple.com/documentation/appkit/nsapplication/windows): "The array includes
+/// all onscreen and offscreen windows, whether or not they are visible on any space."
 @MainActor private func endTextEditing() -> Bool {
-    guard let window = NSApp.keyWindow, window.firstResponder is NSTextView else { return false }
+    guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.firstResponder is NSTextView }),
+          window.firstResponder is NSTextView else { return false }
     return window.makeFirstResponder(nil)
 }
 
