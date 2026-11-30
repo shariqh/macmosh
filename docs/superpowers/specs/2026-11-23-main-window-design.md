@@ -565,6 +565,8 @@ Buttons: **Cancel** and **Make desk**; Return presses Make desk. While the desk 
 
 The menu's `New desk…` keeps its terminal form; only the window uses this sheet.
 
+Note (2026-11-30, issue #218): a second button, New desk from a repository…, sits after New desk… on a Ready remote Mac's page; its form and rules are in docs/superpowers/specs/2026-11-30-desk-from-repository-design.md.
+
 ### 7.6 How it relates to the menu
 
 The menu stays. It is still the quick glance and the one-click actions, and it is how the window is opened. It gains the **Open MacMosh** line above **Quit MacMosh**, and it no longer keeps every other line word for word: it gets a submenu per desk (issue #107) and a line per window of a desk (issue #105), as the menu spec (`docs/superpowers/specs/2026-11-23-menu-submenus-design.md`) sets out. The first PR still proves with the existing tests that the menu is unchanged before those steps start. (Amended 2026-11-23; it read: "Its only change is the **Open MacMosh** line above **Quit MacMosh**. Every other line stays word for word, which the first PR proves with the existing tests.")
