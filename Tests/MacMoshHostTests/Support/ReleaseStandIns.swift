@@ -64,16 +64,30 @@ extension ReleaseHarness {
                     cat App/MacMosh.entitlements
                     exit 0
                     ;;
-                *" --extract-certificates "*)
-                    prefix=""
-                    previous=""
+                *" --extract-certificates"*)
+                    # As the real tool (macOS 27, trial 2 on macOS 15): the prefix comes only after "=". Without it the
+                    # prefix is "codesign", and every other word that is not an option is a path, which must exist.
+                    prefix=codesign
+                    paths=()
                     for word in "$@"; do
-                        [ "$previous" = --extract-certificates ] && prefix=$word
-                        previous=$word
+                        case "$word" in
+                            --extract-certificates=*) prefix=${word#--extract-certificates=} ;;
+                            -*) ;;
+                            *) paths+=("$word") ;;
+                        esac
                     done
-                    [ -n "$prefix" ] || exit 97
+                    for word in "${paths[@]}"; do
+                        if [ ! -e "$word" ]; then
+                            echo "$word: No such file or directory" >&2
+                            exit 1
+                        fi
+                    done
+                    echo "Executable=$path" >&2
                     has no-certificate && exit 0
+                    # Certificate 0 is the leaf, then the CA and the root, as the real tool writes them.
                     echo "stand-in leaf" > "${prefix}0"
+                    echo "stand-in ca" > "${prefix}1"
+                    echo "stand-in root" > "${prefix}2"
                     exit 0
                     ;;
                 *" --verbose=2 "* | *" --verbose=4 "*)
@@ -192,16 +206,28 @@ extension ReleaseHarness {
                         has log-other-sha && sha=0000000000000000000000000000000000000000000000000000000000000000
                         job=${3:-}
                         has log-other-job && job=2efe2717-0000-4000-8000-0000000000ff
+                        # Apple's documented log shows the submission ID in upper case.
+                        has log-upper-job && job=$(tr 'a-f' 'A-F' <<< "$job")
                         name=$(basename "$zip")
                         has log-other-name && name=other.zip
                         status=Accepted
                         code=0
+                        summary="Ready for distribution"
+                        tickets="[{\"path\":\"$name/MacMosh.app\",\"digestAlgorithm\":\"SHA-256\",\"cdhash\":\"0\",\"arch\":\"arm64\"}]"
                         if has log-not-accepted || has json-notary-invalid; then
                             status=Invalid
                             code=2
+                            summary="Archive contains critical validation errors"
+                            tickets=null
                         fi
-                        printf '{"jobId":"%s","status":"%s","statusCode":%s,"archiveFilename":"%s","sha256":"%s","issues":[{"severity":"warning","path":"MacMosh.app/Contents/Helpers/macmosh","message":"stand-in warning"}]}\n' \
-                            "$job" "$status" "$code" "$name" "$sha" > "$out"
+                        # Shaped like Apple's documented log (developer.apple.com/documentation/security/
+                        # customizing-the-notarization-workflow): it holds JSON null, and an accepted app's issues
+                        # are usually null.
+                        issues=null
+                        has log-issues && issues='[{"severity":"warning","path":"MacMosh.app/Contents/Helpers/macmosh","message":"stand-in warning"}]'
+                        has log-no-issues && issues='[]'
+                        printf '{"logFormatVersion":1,"jobId":"%s","status":"%s","statusSummary":"%s","statusCode":%s,"archiveFilename":"%s","uploadDate":"2026-11-30T10:00:00.000Z","sha256":"%s","ticketContents":%s,"issues":%s}\n' \
+                            "$job" "$status" "$summary" "$code" "$name" "$sha" "$tickets" "$issues" > "$out"
                         exit 0
                     fi
                     if has notary-invalid; then
@@ -296,7 +322,7 @@ extension ReleaseHarness {
                 esac
             }
             api() {
-                local method=GET path="" expression="" include=0 input="" fields=()
+                local method=GET path="" expression="" include=0 input="" fields=() escapes=0
                 while [ "$#" -gt 0 ]; do
                     case "$1" in
                         --method | -X) method=$2; shift ;;
@@ -306,6 +332,7 @@ extension ReleaseHarness {
                         -H | --header | --repo | -R) shift ;;
                         --paginate | --silent | --verbose) ;;
                         --include | -i) include=1 ;;
+                        --allow-escape-sequences) escapes=1 ;;
                         -*) exit 97 ;;
                         *)
                             [ -z "$path" ] || exit 97
@@ -317,6 +344,24 @@ extension ReleaseHarness {
                 [ -n "$path" ] || exit 97
                 local short
                 short=$(sed -E 's#\?.*##; s#^/?repos/[^/]+/[^/]+/##; s#/#_#g' <<< "$path")
+                # A job's log, from $STANDIN_REPLIES/logs/<job>.txt, as the real endpoint answers even while the run
+                # waits: a byte order mark, then "<time> <text>" lines. Real logs colour their step headers, and gh
+                # 2.105.0 refuses to print escape sequences without --allow-escape-sequences.
+                if [[ "$method $short" =~ ^GET\ actions_jobs_([0-9]+)_logs$ ]]; then
+                    local log="$replies/logs/${BASH_REMATCH[1]}.txt"
+                    if [ ! -f "$log" ]; then
+                        echo "gh: Not Found (HTTP 404)" >&2
+                        exit 1
+                    fi
+                    if [ "$escapes" -eq 0 ]; then
+                        echo "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2
+                        exit 1
+                    fi
+                    echo "logs/${BASH_REMATCH[1]}.txt" >> "$replies/read.txt"
+                    printf '\357\273\277'
+                    cat "$log"
+                    exit 0
+                fi
                 local name="${method}_$short.json" file
                 file="$replies/$name"
                 if [ "${#fields[@]}" -gt 0 ] || [ -n "$input" ]; then
@@ -409,6 +454,19 @@ extension ReleaseHarness {
                     shift
                 done
                 [ -n "$job" ] && [ "$log" -eq 1 ] || exit 97
+                # As gh 2.105.0 (pkg/cmd/run/view/view.go): no job's log while its run is not completed, as a run
+                # waiting for an approval is not.
+                local jobs run status
+                for jobs in "$replies"/GET_actions_runs_*_jobs.json; do
+                    [ -f "$jobs" ] && "$jq" -e --argjson j "$job" 'any(.jobs[]; .id == $j)' "$jobs" > /dev/null 2>&1 || continue
+                    run=${jobs#"$replies"/GET_actions_runs_}
+                    run=${run%_jobs.json}
+                    status=$("$jq" -r '.status // ""' "$replies/GET_actions_runs_$run.json" 2> /dev/null || true)
+                    if [ "$status" != completed ]; then
+                        echo "run $run is still in progress; logs will be available when it is complete" >&2
+                        exit 1
+                    fi
+                done
                 if [ ! -f "$replies/logs/$job.txt" ]; then
                     echo "gh: Not Found (HTTP 404)" >&2
                     exit 1
@@ -566,6 +624,16 @@ extension ReleaseHarness {
                     echo "Could not open file or uri for loading certificate from $file" >&2
                     exit 1
                 fi
+                # Only a certificate the codesign stand-in wrote decodes; the CA and the root have their own hashes.
+                certificate=$(cat "$file")
+                case "$certificate" in
+                    "stand-in leaf") ;;
+                    "stand-in ca" | "stand-in root") ;;
+                    *)
+                        echo "Could not find or decode certificate" >&2
+                        exit 1
+                        ;;
+                esac
             else
                 cat > /dev/null
             fi
@@ -586,6 +654,9 @@ extension ReleaseHarness {
                     hash=AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01
                     if [ "$der" -eq 1 ] && has other-certificate; then
                         hash=99:88:77:66:55:44:33:22:11:00:99:88:77:66:55:44:33:22:11:00
+                    fi
+                    if [ "$der" -eq 1 ] && [ "$certificate" != "stand-in leaf" ]; then
+                        hash=11:22:33:44:55:66:77:88:99:00:11:22:33:44:55:66:77:88:99:00
                     fi
                     label="sha1 Fingerprint"
                     if has old-openssl || has spaced-openssl; then

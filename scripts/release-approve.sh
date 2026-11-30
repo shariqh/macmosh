@@ -6,7 +6,7 @@
 #
 # The agent runs it before each of the three approvals, from a clean checkout of main at the run's workflow commit
 # (the commit authorize recorded; check 9 below names it when the checkout is elsewhere). It never approves: it makes
-# only GET requests (gh api, gh run download, gh run view --log), compares named fields, and prints either the approval
+# only GET requests (gh api, a job's log included, and gh run download), compares named fields, and prints either the approval
 # comment, one line on stdout, or the one check that failed, one line on stderr ("release-approve.sh: refused: ...").
 #
 # The checks, every stage: the run is of .github/workflows/macos-release-protected.yml, started by workflow_run, titled
@@ -160,12 +160,15 @@ download() {
     gh run download "$1" -n "$2" -D "$work/$2" --repo "$repo" > /dev/null 2>&1
 }
 
-# log_text <job name>: the text of that job's log lines (after "<job><TAB><step><TAB><time> "), or nothing.
+# log_text <job name>: the text of that job's log lines (after the byte order mark and "<time> "), or nothing. The
+# job-logs endpoint answers for a finished job while its run waits; gh run view --log refuses until the whole run is
+# complete. Real logs colour their step headers, so gh prints them only with --allow-escape-sequences.
 log_text() {
     local id
     id=$(awk -F'\t' -v name="$1" '$1 == "job" && $3 == name { print $2; exit }' "$work/jobs.txt")
     [ -n "$id" ] || return 0
-    gh run view --job "$id" --log --repo "$repo" 2> /dev/null | tr -d '\r' | sed -E $'s/^[^\t]*\t[^\t]*\t[^ ]* //' || true
+    gh api "repos/$repo/actions/jobs/$id/logs" --allow-escape-sequences 2> /dev/null | tr -d '\r' |
+        LC_ALL=C sed -E $'s/^(\xef\xbb\xbf)?[^ ]* //' || true
 }
 
 short() {

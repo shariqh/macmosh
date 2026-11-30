@@ -34,6 +34,24 @@ extension HostScriptTests {
             #expect(h.standIn("codesign", ["--force", "--sign", "-", "x"]).exitCode == 0)
             #expect(h.standIn("codesign", ["--force", "--sign", "ABCDEF0123456789ABCDEF0123456789ABCDEF01", "x"]).exitCode == 0) }
 
+        /// As the real codesign (macOS 27, and trial 2's Sign job on macOS 15): the prefix comes only after "=". After a
+        /// space it is a second path, which does not exist, so the call fails and writes nothing. Certificate 0 is the
+        /// leaf; only the leaf has the imported certificate's hash.
+        @Test func theStandInCodesignTakesThePrefixOnlyAfterAnEqualsSign() throws {
+            let h = try ReleaseHarness(); defer { h.cleanUp() }
+            try FileManager.default.createDirectory(at: h.repo.appendingPathComponent("dist/x/MacMosh.app"), withIntermediateDirectories: true)
+            let spaced = h.standIn("codesign", ["--display", "--extract-certificates", "dist/x/c-", "dist/x/MacMosh.app"])
+            #expect(spaced.exitCode == 1 && spaced.stderr.contains("dist/x/c-: No such file or directory"), "\(spaced.stderr)")
+            #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/x/c-0").path))
+            let joined = h.standIn("codesign", ["--display", "--extract-certificates=dist/x/c-", "dist/x/MacMosh.app"])
+            #expect(joined.exitCode == 0, "\(joined.stderr)")
+            let leaf = h.standIn("openssl", ["x509", "-inform", "DER", "-in", "dist/x/c-0", "-noout", "-fingerprint", "-sha1"])
+            let ca = h.standIn("openssl", ["x509", "-inform", "DER", "-in", "dist/x/c-1", "-noout", "-fingerprint", "-sha1"])
+            #expect(leaf.stdout == "sha1 Fingerprint=AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01\n")
+            #expect(ca.exitCode == 0 && ca.stdout != leaf.stdout)
+            try "not DER\n".write(to: h.repo.appendingPathComponent("dist/x/text"), atomically: true, encoding: .utf8)
+            #expect(h.standIn("openssl", ["x509", "-inform", "DER", "-in", "dist/x/text", "-noout", "-fingerprint", "-sha1"]).exitCode == 1) }
+
         /// Several faults at once, each found as a word of STANDIN_FAULT.
         @Test func theStandInsReadEveryFaultWord() throws {
             let h = try ReleaseHarness(); defer { h.cleanUp() }

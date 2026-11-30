@@ -75,8 +75,10 @@ extension HostScriptTests {
                     guard matches(code, #"(^|[\s;|&(!])gh "#) else { continue }
                     #expect(name == "release-approve.sh", "\(name): \(line)")
                     let allowed = code.contains("gh api \"repos/$repo/") || code.contains("gh api --paginate \"repos/$repo/")
-                        || code.contains("gh run download ") || code.contains("gh run view ")
+                        || code.contains("gh run download ")
                     #expect(allowed, "\(name): \(line)")
+                    // gh run view --log refuses while the run waits for an approval (gh 2.105.0), so it is never used.
+                    #expect(!code.contains("gh run view "), "\(name): \(line)")
                     for write in ["--method", "-X ", " -f ", " -F ", "--input", "--field", "--raw-field"] { #expect(!code.contains(write), "\(name): \(line)") } } } }
 
         @Test func checkLintsEveryReleaseScript() throws {
