@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MacMosh — Desks that keep running on a remote Mac</title>
+  <meta name="description" content="MacMosh turns a spare Mac into a remote machine that stays on, stays reachable and runs long jobs, driven from a menu-bar icon on your daily Mac. Open source under the MIT licence.">
+  <link rel="icon" type="image/png" href="images/icon-64.png">
+  <script>
+    (() => {
+      const param = new URLSearchParams(window.location.search).get("scoutTheme");
+      const theme = param === "dark" || param === "light"
+        ? param
+        : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      document.documentElement.setAttribute("data-theme", theme);
+    })();
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --cp-bg: #f0efed;
+      --cp-bg-elevated: #f7f6f4;
+      --cp-surface: #ffffff;
+      --cp-surface-soft: #f7f6f4;
+      --cp-border: #e0deda;
+      --cp-border-strong: #a9a49d;
+      --cp-text: #1d1c1a;
+      --cp-text-muted: #55524e;
+      --cp-text-soft: #6b6762;
+      --cp-accent: #b93f12;
+      --cp-accent-hover: #9a3410;
+      --cp-accent-soft: rgba(228, 87, 46, 0.08);
+      --cp-accent-fg: #ffffff;
+      --cp-success: #2a7230;
+      --cp-danger: #b3261e;
+      --cp-warning: #8a5300;
+      --cp-link: #b93f12;
+      --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.12);
+      --cp-overlay: rgba(255, 255, 255, 0.8);
+      --cp-panel: rgba(255, 255, 255, 0.86);
+      --cp-panel-strong: rgba(255, 255, 255, 0.96);
+      --cp-sheen: rgba(255, 255, 255, 0.55);
+      --cp-highlight: rgba(228, 87, 46, 0.16);
+    }
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --cp-bg: #1b1a19;
+      --cp-bg-elevated: #222120;
+      --cp-surface: #2a2928;
+      --cp-surface-soft: #222120;
+      --cp-border: #3a3836;
+      --cp-border-strong: #8a867f;
+      --cp-text: #f3f1ee;
+      --cp-text-muted: #b9b5ae;
+      --cp-text-soft: #9d9992;
+      --cp-accent: #ff7a4d;
+      --cp-accent-hover: #ff8f69;
+      --cp-accent-soft: rgba(255, 122, 77, 0.14);
+      --cp-accent-fg: #1b1a19;
+      --cp-success: #7bc67e;
+      --cp-danger: #ff8a7a;
+      --cp-warning: #f0b44c;
+      --cp-link: #ff7a4d;
+      --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
+      --cp-overlay: rgba(42, 41, 40, 0.88);
+      --cp-panel: rgba(42, 41, 40, 0.72);
+      --cp-panel-strong: rgba(42, 41, 40, 0.96);
+      --cp-sheen: rgba(255, 255, 255, 0.04);
+      --cp-highlight: rgba(255, 122, 77, 0.16);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 100px; }
+    body { margin: 0; background: var(--cp-surface); color: var(--cp-text); font-family: "Segoe UI", Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 1rem; line-height: 1.6; -webkit-font-smoothing: antialiased; }
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; cursor: pointer; }
+    p, h1, h2, h3, h4, dl, dd, figure { margin: 0; }
+    h1, h2, h3 { text-wrap: balance; }
+    p { text-wrap: pretty; }
+    img { display: block; max-width: 100%; height: auto; }
+    svg { display: inline-block; width: 20px; height: 20px; flex: none; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 3px solid var(--cp-accent); outline-offset: 5px; }
+    ::selection { color: var(--cp-text); background: var(--cp-highlight); }
+    button, a { -webkit-tap-highlight-color: var(--cp-highlight); }
+    .skip-link { position: fixed; top: 12px; left: 12px; z-index: 100; transform: translateY(-160%); padding: 12px 20px; color: var(--cp-accent-fg); background: var(--cp-accent); border-radius: 10px; }
+    .skip-link:focus { transform: translateY(0); }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+    .svg-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+    html[data-theme="dark"] .when-light, html[data-theme="light"] .when-dark { display: none; }
+
+    .wrap { width: min(1280px, calc(100% - 96px)); margin-inline: auto; }
+    .page-frame { border-inline: 1px solid var(--cp-border); }
+    .site-header { position: sticky; top: 0; z-index: 20; background: var(--cp-surface); border-bottom: 1px solid var(--cp-border); }
+    .header-inner { position: relative; min-height: 84px; display: flex; align-items: center; gap: 40px; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 1.3rem; font-weight: 700; letter-spacing: -.035em; white-space: nowrap; }
+    .brand-mark { width: 34px; height: 34px; }
+    .site-nav { display: flex; align-items: center; gap: 28px; margin-left: 20px; font-size: .875rem; font-weight: 500; }
+    .site-nav a { padding-block: 12px; }
+    .site-nav a:hover, .text-link:hover, .footer-links a:hover, .release-line a:hover { color: var(--cp-accent); }
+    .header-actions { margin-left: auto; display: flex; align-items: center; gap: 20px; }
+    .icon-link { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; }
+    .github-icon { fill: currentColor; stroke: none; width: 24px; height: 24px; }
+    .menu-toggle { display: none; width: 44px; height: 44px; align-items: center; justify-content: center; border: 1px solid var(--cp-border); border-radius: 10px; background: var(--cp-surface); color: var(--cp-text); }
+
+    .button { display: inline-flex; align-items: center; justify-content: center; gap: 16px; min-height: 50px; padding: 12px 22px; border: 1px solid var(--cp-text); border-radius: 10px; font-size: .9375rem; font-weight: 600; line-height: 1.4; }
+    .button-dark { background: var(--cp-text); color: var(--cp-surface); }
+    .button-dark:hover { background: var(--cp-accent); border-color: var(--cp-accent); color: var(--cp-accent-fg); }
+    .button-small { min-height: 40px; padding: 9px 16px; font-size: .8125rem; gap: 12px; }
+    .button-small svg { width: 16px; height: 16px; }
+    .text-link { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: .875rem; font-weight: 600; }
+    .text-link svg { width: 16px; height: 16px; }
+    .ui { font-weight: 600; color: var(--cp-text); white-space: nowrap; }
+
+    .release-line { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; border-bottom: 1px solid var(--cp-border); background: var(--cp-bg-elevated); font-size: .8125rem; color: var(--cp-text-muted); }
+    .release-line a { display: inline-flex; align-items: center; gap: 8px; }
+    .release-line svg { width: 14px; height: 14px; }
+    .version { color: var(--cp-accent); font-weight: 600; }
+
+    h1 { font-size: clamp(3.25rem, 5.35vw, 4.75rem); font-weight: 600; line-height: 1.06; letter-spacing: -.04em; }
+    h1 span { color: var(--cp-accent); }
+    h2.display { font-size: clamp(2.25rem, 3.7vw, 3.25rem); font-weight: 600; line-height: 1.12; letter-spacing: -.04em; }
+    .hero { display: grid; grid-template-columns: 1.35fr 1fr; min-height: 366px; border-bottom: 1px solid var(--cp-border); }
+    .hero-heading { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 28px; padding: 64px 48px; background: var(--cp-bg-elevated); }
+    .hero-icon { width: 88px; height: 88px; }
+    .hero-copy { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 52px 40px; border-left: 1px solid var(--cp-border); }
+    .hero-copy > p { max-width: 36ch; font-size: 1.125rem; line-height: 1.65; color: var(--cp-text-muted); }
+    .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; margin-top: 28px; }
+    .hero-fine { margin-top: 16px; color: var(--cp-text-soft); font-size: .75rem; }
+
+    .shot-stage { padding: 36px 40px 28px; background: var(--cp-bg); border-bottom: 1px solid var(--cp-border); }
+    .shot-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
+    .shot-head h2 { font-size: 1.125rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.45; }
+    .sample-label { flex: none; padding: 4px 10px; border: 1px solid var(--cp-border-strong); border-radius: 6px; color: var(--cp-text-muted); font-size: .6875rem; font-weight: 600; }
+    .shot { margin-inline: auto; width: fit-content; max-width: 100%; }
+    .shot img, .scene img { border-radius: 2.05% / 2.67%; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.12)); }
+    .shot figcaption, .scene figcaption { margin-top: 18px; color: var(--cp-text-soft); font-size: .75rem; text-align: center; }
+
+    .section { padding: 100px 48px; }
+    .words-section { padding: 72px 48px; border-bottom: 1px solid var(--cp-border); background: var(--cp-bg-elevated); }
+    .problem-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 42px; border-top: 1px solid var(--cp-border); }
+    .problem { padding: 28px 24px 0 0; }
+    .problem + .problem { padding-left: 24px; border-left: 1px solid var(--cp-border); }
+    .problem h3 { font-size: 1rem; font-weight: 600; letter-spacing: -.02em; }
+    .problem p { margin-top: 8px; color: var(--cp-text-muted); font-size: .875rem; line-height: 1.6; max-width: 38ch; }
+
+    .section-heading { display: grid; grid-template-columns: 1.2fr 1fr; gap: 72px; align-items: end; margin-bottom: 52px; }
+    .section-heading > p { max-width: 41ch; font-size: 1rem; color: var(--cp-text-muted); }
+    .feature-layout { display: grid; grid-template-columns: 1.12fr 1fr; gap: 64px; }
+    .scene { padding: 32px 28px 22px; border: 1px solid var(--cp-border); border-radius: 16px; background: var(--cp-bg); }
+    .scene img { margin-inline: auto; }
+    .feature-copy { padding-top: 28px; }
+    .feature-copy h3, .feature-aside h3 { font-size: 1.375rem; letter-spacing: -.03em; line-height: 1.35; font-weight: 600; }
+    .feature-copy p, .feature-aside p { margin-top: 12px; color: var(--cp-text-muted); font-size: .9375rem; line-height: 1.7; max-width: 48ch; }
+    .feature-aside .text-link { margin-top: 8px; color: var(--cp-accent); }
+    .feature-aside + .feature-aside, .feature-copy + .feature-aside { margin-top: 34px; border-top: 1px solid var(--cp-border); padding-top: 32px; }
+
+    .how-section { background: var(--cp-bg-elevated); border-block: 1px solid var(--cp-border); display: grid; grid-template-columns: 1fr 1.15fr; gap: 80px; }
+    .how-intro > p { margin-top: 24px; color: var(--cp-text-muted); font-size: .9375rem; max-width: 35ch; }
+    .how-intro .text-link { margin-top: 14px; color: var(--cp-accent); }
+    .steps { list-style: none; margin: 0; padding: 0; counter-reset: steps; }
+    .steps li { position: relative; padding: 0 0 38px 58px; counter-increment: steps; }
+    .steps li:last-child { padding-bottom: 0; }
+    .steps li::before { content: counter(steps); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--cp-border-strong); border-radius: 50%; background: var(--cp-bg-elevated); font-size: .75rem; font-weight: 600; z-index: 1; }
+    .steps li:not(:last-child)::after { content: ""; position: absolute; top: 32px; bottom: 0; left: 16px; width: 1px; background: var(--cp-border); }
+    .steps h3 { font-size: 1.125rem; font-weight: 600; line-height: 1.45; letter-spacing: -.02em; padding-top: 2px; }
+    .steps p { margin-top: 8px; font-size: .875rem; color: var(--cp-text-muted); max-width: 44ch; }
+
+    .needs-section { display: grid; grid-template-columns: 1fr 1fr; gap: 80px; }
+    .needs-intro > p { margin-top: 24px; font-size: .9375rem; color: var(--cp-text-muted); max-width: 41ch; }
+    .needs-list > div { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 24px; padding-block: 20px; border-bottom: 1px solid var(--cp-border); }
+    .needs-list > div:first-child { border-top: 1px solid var(--cp-border); }
+    .needs-list dt { font-size: .9375rem; font-weight: 600; letter-spacing: -.01em; }
+    .needs-list dt small { display: block; color: var(--cp-text-soft); font-size: .75rem; font-weight: 500; }
+    .needs-list dd { font-size: .875rem; color: var(--cp-text-muted); line-height: 1.7; }
+
+    .get-started { border-top: 1px solid var(--cp-border); background: var(--cp-bg); }
+    .get-started > h2, .get-started > p { text-align: center; }
+    .get-started > p { margin-top: 16px; color: var(--cp-text-muted); }
+    .install-grid { display: grid; grid-template-columns: .95fr 1.05fr; margin-top: 44px; border: 1px solid var(--cp-border); border-radius: 16px; overflow: clip; background: var(--cp-surface); }
+    .desktop-install { padding: 34px; }
+    .desktop-install > svg { width: 28px; height: 28px; margin-bottom: 18px; color: var(--cp-accent); }
+    .desktop-install h3, .source-install h3 { font-size: 1.25rem; line-height: 1.4; font-weight: 600; letter-spacing: -.025em; }
+    .desktop-install > p { margin-top: 10px; font-size: .875rem; color: var(--cp-text-muted); max-width: 40ch; }
+    .desktop-install .button { margin-top: 25px; }
+    .desktop-install > .text-link { display: flex; width: fit-content; margin-top: 10px; font-size: .75rem; color: var(--cp-text-muted); }
+    .install-footnote { display: flex; align-items: center; gap: 6px; margin-top: 18px; color: var(--cp-text-soft); font-size: .6875rem; }
+    .install-footnote svg { width: 13px; height: 13px; }
+    .source-install { min-width: 0; padding: 34px; border-left: 1px solid var(--cp-border); }
+    .source-install > p { font-size: .8125rem; color: var(--cp-text-muted); margin-top: 8px; max-width: 52ch; }
+    .source-install > .text-link { color: var(--cp-accent); font-size: .75rem; }
+    .code-block { margin-top: 24px; border: 1px solid var(--cp-border); border-radius: 8px; background: var(--cp-bg-elevated); overflow: hidden; }
+    .code-top { display: flex; align-items: center; justify-content: space-between; min-height: 36px; padding: 0 12px; border-bottom: 1px solid var(--cp-border); font-size: .625rem; color: var(--cp-text-soft); }
+    .copy-button { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 4px 6px; border: 0; background: var(--cp-bg-elevated); color: var(--cp-text-muted); font-size: .625rem; }
+    .copy-button svg { width: 13px; height: 13px; }
+    .copy-button:hover { color: var(--cp-accent); }
+    pre { margin: 0; padding: 18px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: .75rem/1.85 Consolas, "Courier New", Courier, monospace; color: var(--cp-text); }
+    .copy-status { min-height: 20px; margin-top: 8px; font-size: .6875rem; color: var(--cp-text-muted); }
+
+    .faq-section { display: grid; grid-template-columns: .8fr 1.2fr; gap: 70px; border-top: 1px solid var(--cp-border); }
+    .faq-intro p { margin-top: 20px; color: var(--cp-text-muted); font-size: .875rem; max-width: 34ch; }
+    .faq-intro p a { color: var(--cp-accent); text-decoration: underline; text-underline-offset: 3px; }
+    .faq-intro .text-link { margin-top: 14px; color: var(--cp-accent); }
+    .faq-item { border-bottom: 1px solid var(--cp-border); }
+    .faq-item:first-child { border-top: 1px solid var(--cp-border); }
+    .faq-item summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding-block: 23px; cursor: pointer; list-style: none; font-size: .9375rem; font-weight: 500; line-height: 1.5; }
+    .faq-item summary::-webkit-details-marker { display: none; }
+    .faq-item summary::after { content: "+"; font-size: 1.125rem; font-weight: 400; color: var(--cp-text-soft); }
+    .faq-item[open] summary::after { content: "−"; }
+    .faq-item summary:hover { color: var(--cp-accent); }
+    .faq-item p { padding: 0 26px 24px 0; font-size: .875rem; color: var(--cp-text-muted); line-height: 1.7; }
+    .faq-item p a { color: var(--cp-accent); text-decoration: underline; text-underline-offset: 3px; }
+
+    .site-footer { padding: 36px 0 28px; border-top: 1px solid var(--cp-border); }
+    .footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+    .footer-brand .brand { font-size: 1rem; }
+    .footer-brand .brand-mark { width: 26px; height: 26px; }
+    .footer-brand p { font-size: .6875rem; color: var(--cp-text-soft); margin-top: 8px; }
+    .footer-links { display: flex; align-items: center; flex-wrap: wrap; gap: 24px; color: var(--cp-text-muted); font-size: .75rem; }
+    .theme-toggle { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; background: var(--cp-surface); color: var(--cp-text-muted); border: 1px solid var(--cp-border); border-radius: 10px; }
+    .theme-toggle svg { width: 16px; height: 16px; }
+    html[data-theme="light"] .sun-icon, html[data-theme="dark"] .moon-icon { display: none; }
+    .footer-bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; margin-top: 30px; padding-top: 20px; border-top: 1px solid var(--cp-border); font-size: .625rem; color: var(--cp-text-soft); }
+    .footer-bottom a { text-decoration: underline; text-underline-offset: 3px; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .button, .copy-button, .theme-toggle { transition: background-color 160ms ease-out, border-color 160ms ease-out, color 160ms ease-out; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    @media (max-width: 1100px) {
+      .wrap { width: calc(100% - 48px); }
+      .header-inner { gap: 24px; }
+      .site-nav { margin-left: 0; gap: 20px; }
+      .hero-heading { padding: 48px 32px; }
+      .hero-copy { padding: 40px 28px; }
+      .hero-copy > p { font-size: 1rem; }
+      .hero-actions { gap: 12px; }
+      .hero-actions .button { padding-inline: 16px; font-size: .875rem; }
+      .section { padding: 80px 32px; }
+      .words-section { padding-inline: 32px; }
+      .section-heading, .feature-layout { gap: 40px; }
+      .how-section, .needs-section { gap: 48px; }
+      .needs-list > div { grid-template-columns: 9rem minmax(0, 1fr); }
+      .desktop-install, .source-install { padding: 28px; }
+      .faq-section { gap: 40px; }
+    }
+    @media (max-width: 800px) {
+      .header-inner { min-height: 72px; }
+      .header-actions { gap: 10px; }
+      .header-actions .icon-link { display: none; }
+      .menu-toggle { display: inline-flex; }
+      .site-nav { display: none; position: absolute; top: 100%; left: 0; right: 0; margin: 0; padding: 18px 24px; background: var(--cp-surface); border-bottom: 1px solid var(--cp-border); }
+      .site-nav.is-open { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+      .site-nav a { padding: 12px 16px; }
+      .hero { grid-template-columns: 1fr; }
+      .hero-heading { padding: 46px 32px 26px; }
+      h1 { font-size: clamp(3.25rem, 7.5vw, 4rem); }
+      .hero-copy { border-left: 0; padding: 0 32px 40px; background: var(--cp-bg-elevated); }
+      .hero-copy > p { max-width: 56ch; }
+      .hero-actions { gap: 24px; margin-top: 22px; }
+      .section-heading { grid-template-columns: 1fr; gap: 24px; }
+      .section-heading > p { max-width: 55ch; }
+      .feature-layout { grid-template-columns: 1fr; gap: 32px; }
+      .how-section { grid-template-columns: .9fr 1.1fr; gap: 36px; }
+      .steps li { padding-left: 44px; }
+      .steps h3 { font-size: 1rem; }
+      .needs-section { grid-template-columns: 1fr; gap: 36px; }
+      .install-grid { grid-template-columns: 1fr; }
+      .source-install { border-left: 0; border-top: 1px solid var(--cp-border); }
+      .desktop-install > p { max-width: 56ch; }
+      .faq-section { grid-template-columns: 1fr; gap: 36px; }
+      .faq-intro p { max-width: 50ch; }
+      .footer-inner { align-items: flex-start; }
+      .footer-links { gap: 16px; }
+    }
+    @media (max-width: 640px) {
+      html { scroll-padding-top: 86px; }
+      .wrap { width: calc(100% - 32px); }
+      .header-inner { gap: 10px; }
+      .brand { font-size: 1.0625rem; gap: 7px; }
+      .brand-mark { width: 30px; height: 30px; }
+      .header-actions .button { font-size: .6875rem; padding: 9px 10px; min-height: 40px; gap: 7px; }
+      .header-actions .button svg { display: none; }
+      .header-actions { gap: 8px; }
+      .menu-toggle { width: 40px; height: 40px; }
+      .release-line { padding: 11px 14px; font-size: .6875rem; gap: 7px; min-height: 44px; flex-wrap: wrap; text-align: center; }
+      .hero-heading { padding: 36px 24px 24px; gap: 22px; }
+      .hero-icon { width: 64px; height: 64px; }
+      h1 { font-size: clamp(2.5rem, 9.8vw, 3.75rem); line-height: 1.08; }
+      .hero-copy { padding: 0 24px 32px; }
+      .hero-copy > p { font-size: .9375rem; line-height: 1.65; }
+      .hero-actions { gap: 16px; }
+      .hero-actions .button { min-height: 46px; padding: 12px 15px; font-size: .8125rem; gap: 12px; }
+      .hero-actions .text-link { font-size: .75rem; gap: 6px; }
+      .hero-fine { font-size: .6875rem; }
+      .shot-stage { padding: 28px 16px 22px; }
+      .shot-head { align-items: flex-start; }
+      .shot-head h2 { font-size: 1rem; }
+      .words-section { padding: 56px 24px; }
+      .problem-grid { grid-template-columns: 1fr; margin-top: 34px; }
+      .problem, .problem + .problem { padding: 24px 0 0; border-left: 0; }
+      .section { padding: 64px 24px; }
+      h2.display { font-size: 2.25rem; line-height: 1.14; }
+      .section-heading { gap: 20px; margin-bottom: 32px; }
+      .section-heading > p { font-size: .9375rem; }
+      .scene { padding: 16px 12px 14px; border-radius: 12px; }
+      .feature-copy, .feature-aside + .feature-aside, .feature-copy + .feature-aside { padding-top: 24px; }
+      .feature-copy h3, .feature-aside h3 { font-size: 1.25rem; }
+      .feature-copy p, .feature-aside p { font-size: .875rem; }
+      .feature-aside:first-child { border-top: 1px solid var(--cp-border); padding-top: 28px; }
+      .feature-aside + .feature-aside, .feature-copy + .feature-aside { margin-top: 28px; }
+      .how-section { grid-template-columns: 1fr; gap: 36px; }
+      .how-intro > p { max-width: 46ch; margin-top: 20px; }
+      .steps li { padding-left: 48px; padding-bottom: 32px; }
+      .steps h3 { font-size: 1.0625rem; }
+      .needs-list > div { grid-template-columns: 1fr; gap: 6px; padding-block: 18px; }
+      .needs-intro > p { font-size: .875rem; margin-top: 20px; }
+      .get-started > h2, .get-started > p { text-align: left; }
+      .get-started > p { font-size: .875rem; }
+      .install-grid { margin-top: 32px; }
+      .desktop-install, .source-install { padding: 26px 22px; }
+      .desktop-install h3, .source-install h3 { font-size: 1.125rem; }
+      .desktop-install > p { font-size: .8125rem; }
+      .desktop-install .button { font-size: .8125rem; padding-inline: 14px; gap: 10px; }
+      .faq-item summary { font-size: .875rem; padding-block: 20px; }
+      .faq-item p { font-size: .8125rem; }
+      .footer-inner { flex-direction: column; }
+      .footer-links { width: 100%; }
+      .footer-bottom { flex-direction: column; }
+    }
+    @media (max-width: 360px) {
+      .wrap { width: calc(100% - 24px); }
+      .header-actions .button { display: none; }
+      .section { padding-inline: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <svg class="svg-defs" aria-hidden="true" focusable="false">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="arrow-up" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/></symbol>
+    <symbol id="menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.8 13A9 9 0 0 1 11 3.2 9 9 0 1 0 20.8 13Z"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.77-.24.77-.54v-2.09c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.03-.7.08-.69.08-.69 1.14.08 1.74 1.17 1.74 1.17 1.01 1.73 2.65 1.23 3.29.94.1-.73.4-1.23.72-1.51-2.5-.28-5.12-1.25-5.12-5.57 0-1.23.44-2.24 1.16-3.03-.12-.28-.5-1.43.11-2.99 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0c2.14-1.45 3.08-1.15 3.08-1.15.61 1.56.23 2.71.11 2.99.72.79 1.16 1.8 1.16 3.03 0 4.33-2.63 5.29-5.13 5.57.4.35.76 1.04.76 2.09v3.07c0 .3.2.65.77.54A11.2 11.2 0 0 0 12 .8Z"/></symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="header-inner wrap">
+      <a class="brand" href="#main" aria-label="MacMosh home"><img class="brand-mark" src="images/icon-64.png" width="34" height="34" alt="">MacMosh</a>
+      <nav class="site-nav" id="site-nav" aria-label="Main navigation">
+        <a href="#features">What it does</a>
+        <a href="#how-it-works">First use</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <div class="header-actions">
+        <a class="icon-link" href="https://github.com/shariqh/macmosh" aria-label="MacMosh on GitHub"><svg class="github-icon" aria-hidden="true"><use href="#github"/></svg></a>
+        <a class="button button-dark button-small" href="#get-started">Get MacMosh<svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="site-nav"><svg aria-hidden="true"><use href="#menu"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="wrap page-frame">
+    <div class="release-line">
+      <a href="https://github.com/shariqh/macmosh/releases"><span class="version">v0.1.0</span><span>For Macs with Apple silicon and macOS 15 or later</span><svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </div>
+
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-heading">
+        <img class="hero-icon" src="images/icon-256.png" width="88" height="88" alt="The MacMosh icon: a letter M made of orange squares on a light tile">
+        <h1 id="hero-title">Desks that keep running <span>on a remote Mac.</span></h1>
+      </div>
+      <div class="hero-copy">
+        <p>MacMosh turns a spare Mac into a remote machine that stays on, stays reachable and runs long jobs. You drive it from your daily Mac using a menu-bar icon instead of memorised commands.</p>
+        <div class="hero-actions">
+          <a class="button button-dark" href="#get-started">Get MacMosh<svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="text-link" href="#window">See the window<svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+        <p class="hero-fine">Open source under the MIT licence.</p>
+      </div>
+    </section>
+
+    <section class="shot-stage" id="window" aria-labelledby="window-title">
+      <div class="shot-head">
+        <h2 id="window-title">The window: each remote Mac, its state and its desks.</h2>
+        <span class="sample-label">Sample data</span>
+      </div>
+      <figure class="shot">
+        <img class="when-light" src="images/window-light.png" width="880" height="674" alt="The MacMosh window in light appearance. The sidebar lists sample Macs in different states, among them Ready, Locked after a restart, Can't reach it and Checking. The selected one is Ready and lists six desks, each with an Open button.">
+        <img class="when-dark" src="images/window-dark.png" width="880" height="674" loading="lazy" alt="The MacMosh window in dark appearance. The sidebar lists sample Macs in different states, among them Ready, Locked after a restart, Can't reach it and Checking. The selected one is Ready and lists six desks, each with an Open button.">
+        <figcaption>The pictures show made-up sample data. The menu under the M in the menu bar shows the same states and desks.</figcaption>
+      </figure>
+    </section>
+
+    <section class="words-section" aria-labelledby="words-title">
+      <h2 class="display" id="words-title">Words used here.</h2>
+      <div class="problem-grid">
+        <div class="problem"><h3>The remote Mac</h3><p>The spare Mac that stays on and runs your work.</p></div>
+        <div class="problem"><h3>The daily Mac</h3><p>The Mac you sit at. MacMosh runs here.</p></div>
+        <div class="problem"><h3>A desk</h3><p>One named terminal session on the remote Mac that keeps running when you disconnect.</p></div>
+      </div>
+    </section>
+
+    <section class="section" id="features" aria-labelledby="features-title">
+      <div class="section-heading">
+        <h2 class="display" id="features-title">What it does.</h2>
+        <p>MacMosh opens each desk in a terminal tab on the daily Mac. In Apple's Terminal, each tab opens as a window.</p>
+      </div>
+      <div class="feature-layout">
+        <div>
+          <figure class="scene">
+            <img class="when-light" src="images/settings-light.png" width="880" height="674" loading="lazy" alt="MacMosh's Settings page in light appearance. The sample Mac called Attic has Connection set to Mosh, with the app's line about it underneath.">
+            <img class="when-dark" src="images/settings-dark.png" width="880" height="674" loading="lazy" alt="MacMosh's Settings page in dark appearance. The sample Mac called Attic has Connection set to Mosh, with the app's line about it underneath.">
+            <figcaption>Settings, with made-up sample data.</figcaption>
+          </figure>
+          <div class="feature-copy">
+            <h3>Three ways to connect.</h3>
+            <p>Choose Mosh, Tabs or Plain ssh for each remote Mac in Settings, under Connection. Mosh is the default: one terminal tab per desk that picks up by itself when the network returns. Tabs shows every window of a desk as a real tab in iTerm2. Plain ssh needs nothing extra; when the connection drops, the tab ends and the work keeps running.</p>
+          </div>
+          <article class="feature-aside">
+            <h3>Adding a Mac, and a checklist that sets it up.</h3>
+            <p><span class="ui">Add a Mac…</span> pairs the daily Mac with the remote Mac. <span class="ui">Finish setting up…</span> installs what the remote Mac needs, and <span class="ui">Run the checklist…</span> checks both Macs again at any time.</p>
+          </article>
+        </div>
+        <div>
+          <article class="feature-aside">
+            <h3>Desks that keep running.</h3>
+            <p>mosh carries the connection and survives Wi-Fi drops and a closed lid. tmux keeps each desk alive on the remote Mac while nobody is connected. A desk can come back by itself after the remote Mac restarts and someone logs in.</p>
+          </article>
+          <article class="feature-aside">
+            <h3>The remote Mac's state in plain words.</h3>
+            <p>The menu and the window show states such as <span class="ui">Ready</span>, <span class="ui">Waiting for login</span>, <span class="ui">Locked after a restart</span> and <span class="ui">Can't reach it</span>.</p>
+          </article>
+          <article class="feature-aside">
+            <h3>Getting back in after a restart, on your home network.</h3>
+            <p>With FileVault (macOS disk encryption) on, a restarted Mac waits at a locked disk. <span class="ui">Unlock disk…</span> opens a terminal tab where you type the Mac's password into ssh; MacMosh never sees it. <span class="ui">Log in…</span> then opens Screen Sharing at the login window. Away from home, a restarted remote Mac is out of reach until someone logs in at it.</p>
+          </article>
+          <article class="feature-aside">
+            <h3>Lid-closed mode, for a remote Mac that is a laptop.</h3>
+            <p>It changes a power setting Apple doesn't document. The setting was tested by hand on one MacBook Pro: with the lid closed, on power and with no display, it stayed awake and reachable for 43 minutes. The menu button itself was not part of that test.</p>
+            <a class="text-link" href="https://github.com/shariqh/macmosh/blob/main/docs/lid-closed.md">Read the lid-closed guide<svg aria-hidden="true"><use href="#arrow-up"/></svg></a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section how-section" id="how-it-works" aria-labelledby="how-title">
+      <div class="how-intro">
+        <h2 class="display" id="how-title">First use.</h2>
+        <p>macOS asks once per terminal app and once the first time MacMosh reaches the remote Mac on your home network. Choose Allow.</p>
+        <a class="text-link" href="https://github.com/shariqh/macmosh#first-use">Every step in the README<svg aria-hidden="true"><use href="#arrow-up"/></svg></a>
+      </div>
+      <ol class="steps">
+        <li><h3>Turn on sharing at the remote Mac.</h3><p>In System Settings &gt; General &gt; Sharing, turn on Remote Login and Screen Sharing.</p></li>
+        <li><h3>Choose Add a Mac… on the daily Mac.</h3><p>A terminal tab opens. Type the remote Mac's address and user name, compare the key fingerprint, then type the remote Mac's password into ssh.</p></li>
+        <li><h3>Finish setting up the remote Mac.</h3><p>Choose <span class="ui">Finish setting up…</span> while it shows <span class="ui">Needs setting up</span>. Its tab installs mosh and tmux with Homebrew and puts MacMosh's small script and its login agent on the remote Mac.</p></li>
+        <li><h3>Make your first desk.</h3><p>When the remote Mac shows <span class="ui">Ready</span>, <span class="ui">New desk…</span> makes your first desk.</p></li>
+      </ol>
+    </section>
+
+    <section class="section needs-section" id="needs" aria-labelledby="needs-title">
+      <div class="needs-intro">
+        <h2 class="display" id="needs-title">What you need.</h2>
+        <p>Two Macs: the daily Mac and the remote Mac.</p>
+      </div>
+      <dl class="needs-list">
+        <div><dt>The daily Mac</dt><dd>macOS 15 or later on Apple silicon.</dd></div>
+        <div><dt>The remote Mac</dt><dd>macOS 15 or later on Apple silicon. Unlocking its disk over ssh after a restart also needs macOS 26 or later; on an older macOS, MacMosh says so and you unlock it at the Mac.</dd></div>
+        <div><dt>Homebrew</dt><dd>The package manager mosh and tmux come from. MacMosh uses it to install mosh on both Macs and tmux on the remote Mac. On the daily Mac you install it yourself; for the remote Mac, the checklist names a command that runs its installer.</dd></div>
+        <div><dt>A terminal</dt><dd>Apple's Terminal works. iTerm2 is optional.</dd></div>
+        <div><dt>Tailscale<small>Optional</small></dt><dd>A private network between your own devices. It lets you reach the remote Mac away from home. At home, MacMosh uses the home network.</dd></div>
+      </dl>
+    </section>
+
+    <section class="section get-started" id="get-started" aria-labelledby="install-title">
+      <h2 class="display" id="install-title">Get MacMosh.</h2>
+      <p>We publish each release on GitHub. Download it, or build MacMosh from source.</p>
+      <div class="install-grid">
+        <div class="desktop-install">
+          <svg aria-hidden="true"><use href="#download"/></svg>
+          <h3>Download the release</h3>
+          <p>The release is a zip of the signed app, notarized by Apple, with a SHA-256 checksum file beside it.</p>
+          <p>Download the zip, open it and move MacMosh.app to Applications. No window opens: look for the M in the menu bar.</p>
+          <a class="button button-dark" href="https://github.com/shariqh/macmosh/releases/latest">Download from GitHub<svg aria-hidden="true"><use href="#download"/></svg></a>
+          <a class="text-link" href="https://github.com/shariqh/macmosh/releases">All releases<svg aria-hidden="true"><use href="#arrow-up"/></svg></a>
+          <span class="install-footnote"><svg aria-hidden="true"><use href="#check"/></svg>Macs with Apple silicon · macOS 15 or later</span>
+        </div>
+        <div class="source-install">
+          <h3>Build it from source</h3>
+          <p>You need Xcode. These commands install the two tools the checks use, run the checks and build the app. The build is signed ad hoc, with no developer certificate.</p>
+          <div class="code-block">
+            <div class="code-top"><span>Terminal</span><button class="copy-button" id="copy-command" type="button" aria-label="Copy the build commands"><svg aria-hidden="true"><use href="#copy"/></svg>Copy</button></div>
+            <pre tabindex="0" aria-label="Build commands"><code id="install-command">brew install tmux shellcheck
+git clone https://github.com/shariqh/macmosh.git
+cd macmosh
+scripts/check.sh
+scripts/build-app.sh --adhoc</code></pre>
+          </div>
+          <div class="copy-status" id="copy-status" role="status" aria-live="polite">Then move dist/MacMosh.app to Applications and open it.</div>
+          <a class="text-link" href="https://github.com/shariqh/macmosh#build-it-from-source">Read the full steps<svg aria-hidden="true"><use href="#arrow-up"/></svg></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section faq-section" id="faq" aria-labelledby="faq-title">
+      <div class="faq-intro">
+        <h2 class="display" id="faq-title">Common questions</h2>
+        <p>The answers come from the README and the guides. For anything else, write to us at <a href="mailto:admin@bundleapps.io">admin@bundleapps.io</a>.</p>
+        <a class="text-link" href="https://github.com/shariqh/macmosh#readme">Read the README<svg aria-hidden="true"><use href="#arrow-up"/></svg></a>
+      </div>
+      <div class="faq-list">
+        <details class="faq-item"><summary>Does MacMosh see the remote Mac's password?</summary><p>No. Where a password is needed, as when you pair a Mac or unlock its disk, you type it into ssh in a terminal tab. MacMosh never sees it.</p></details>
+        <details class="faq-item"><summary>Can I reach the remote Mac away from home?</summary><p>Tailscale, which is optional, lets you reach the remote Mac away from home. At home, MacMosh uses the home network. Away from home, a restarted remote Mac is out of reach until someone logs in at it.</p></details>
+        <details class="faq-item"><summary>Which terminal does it use?</summary><p>Apple's Terminal works, and iTerm2 is optional. In Settings you choose Pick for me, iTerm2 or Terminal. In Apple's Terminal, each tab opens as a window.</p></details>
+        <details class="faq-item"><summary>What happens to my work when the Wi-Fi drops?</summary><p>It keeps running on the remote Mac: tmux keeps each desk alive while nobody is connected. With Mosh, the tab picks up by itself when the network returns. With Plain ssh, the tab ends.</p></details>
+        <details class="faq-item"><summary>Can a remote Mac that is a laptop run with its lid closed?</summary><p>Lid-closed mode keeps it running with its lid closed. It must stay plugged in, on a hard, flat surface: the setting also stops sleep on battery, and a closed Mac runs hotter. Read the <a href="https://github.com/shariqh/macmosh/blob/main/docs/lid-closed.md">lid-closed guide</a> before you depend on it.</p></details>
+        <details class="faq-item"><summary>Is MacMosh made by Apple or by the mosh project?</summary><p>No. MacMosh is an independent project, not affiliated with Apple or with the mosh project.</p></details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-inner">
+        <div class="footer-brand">
+          <a class="brand" href="#main" aria-label="MacMosh home"><img class="brand-mark" src="images/icon-64.png" width="26" height="26" alt="">MacMosh</a>
+          <p>Open source under the MIT licence.</p>
+        </div>
+        <nav class="footer-links" aria-label="Project links">
+          <a href="https://github.com/shariqh/macmosh">GitHub</a>
+          <a href="https://github.com/shariqh/macmosh#readme">README</a>
+          <a href="https://github.com/shariqh/macmosh/releases">Releases</a>
+          <a href="mailto:admin@bundleapps.io">admin@bundleapps.io</a>
+          <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark mode"><svg class="moon-icon" aria-hidden="true"><use href="#moon"/></svg><svg class="sun-icon" aria-hidden="true"><use href="#sun"/></svg></button>
+        </nav>
+      </div>
+      <div class="footer-bottom">
+        <span>Made available under the <a href="https://github.com/shariqh/macmosh/blob/main/LICENSE">MIT licence</a>.</span>
+        <span>Mac and macOS are trademarks of Apple Inc., registered in the U.S. and other countries and regions.</span>
+        <span>MacMosh is an independent project, not affiliated with Apple or with the mosh project.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      const menuButton = document.getElementById('menu-toggle');
+      const siteNav = document.getElementById('site-nav');
+      const themeButton = document.getElementById('theme-toggle');
+
+      document.getElementById('copy-command').addEventListener('click', async () => {
+        const status = document.getElementById('copy-status');
+        try {
+          await navigator.clipboard.writeText(document.getElementById('install-command').textContent);
+          status.textContent = 'Copied. Paste the commands into Terminal.';
+        } catch {
+          status.textContent = 'Clipboard unavailable. Select and copy the commands above.';
+        }
+      });
+      function closeMenu(restoreFocus = false) {
+        menuButton.setAttribute('aria-expanded', 'false');
+        siteNav.classList.remove('is-open');
+        if (restoreFocus) menuButton.focus();
+      }
+      menuButton.addEventListener('click', () => {
+        const open = menuButton.getAttribute('aria-expanded') !== 'true';
+        menuButton.setAttribute('aria-expanded', String(open));
+        siteNav.classList.toggle('is-open', open);
+      });
+      siteNav.addEventListener('click', event => {
+        if (event.target.closest('a')) closeMenu();
+      });
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && menuButton.getAttribute('aria-expanded') === 'true') {
+          closeMenu(true);
+        }
+      });
+      document.addEventListener('pointerdown', event => {
+        if (!event.target.closest('.site-header')) closeMenu();
+      });
+      document.addEventListener('focusin', event => {
+        if (!event.target.closest('.site-header')) closeMenu();
+      });
+      window.matchMedia('(max-width: 800px)').addEventListener('change', () => closeMenu());
+      function updateThemeLabel() {
+        const dark = document.documentElement.dataset.theme === 'dark';
+        themeButton.setAttribute('aria-label', `Switch to ${dark ? 'light' : 'dark'} mode`);
+      }
+      themeButton.addEventListener('click', () => {
+        const dark = document.documentElement.dataset.theme === 'dark';
+        document.documentElement.dataset.theme = dark ? 'light' : 'dark';
+        updateThemeLabel();
+      });
+      updateThemeLabel();
+    })();
+  </script>
+</body>
+</html>
