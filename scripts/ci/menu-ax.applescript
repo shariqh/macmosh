@@ -10,12 +10,15 @@
 --                                                          the role description (look step 6)
 --   osascript menu-ax.applescript dump <place>             every row of a menu, one per line
 --   osascript menu-ax.applescript names <place>            only the rows' names, one per line
+--   osascript menu-ax.applescript spoken <place>           each row's name, a tab, and its AXDescription (empty when
+--                                                          missing), one per line (look step 7: the words VoiceOver
+--                                                          is given for a mark)
 --   osascript menu-ax.applescript selected <place>         the highlighted (AXSelected) row of a menu
 --   osascript menu-ax.applescript find <place> <prefix>    index, centre x and y, and name of the first
 --                                                          row whose name starts with <prefix>
 --
 -- <place> is "top" for the menu itself, or the start of the name of the top-level row whose submenu
--- is meant (desk rows start with three spaces).
+-- is meant (desk rows start with three spaces before look step 7's marks, with the desk's name since).
 
 on run argv
 	set cmd to item 1 of argv
@@ -50,6 +53,21 @@ on run argv
 			return my dumpMenu(my menuAt(item 2 of argv), item 2 of argv, false)
 		else if cmd is "names" then
 			return my dumpMenu(my menuAt(item 2 of argv), item 2 of argv, true)
+		else if cmd is "spoken" then
+			set m to my menuAt(item 2 of argv)
+			set out to ""
+			tell application "System Events"
+				set n to count of menu items of m
+				repeat with i from 1 to n
+					set mi to menu item i of m
+					set d to ""
+					try
+						set d to my txt(value of attribute "AXDescription" of mi)
+					end try
+					set out to out & my nm(mi) & tab & d & linefeed
+				end repeat
+			end tell
+			return out
 		else if cmd is "selected" then
 			set m to my menuAt(item 2 of argv)
 			tell application "System Events"

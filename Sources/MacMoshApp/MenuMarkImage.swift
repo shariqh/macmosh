@@ -8,33 +8,31 @@ import MacMoshKit
 /// https://developer.apple.com/documentation/appkit/nsimage/istemplate), which would turn the green and the yellow
 /// into the words' colour, as the trial's template marks were.
 ///
-/// One image for each mark and appearance, because an image drawn from a block keeps what it drew while "the
-/// configuration of the destination graphics context does not change in a significant way" (Apple, below), and an
-/// appearance is not named among those changes; the menu's colour scheme picks the image.
+/// The dot's green depends on the appearance AppKit draws the menu with. An image drawn from a block keeps what it
+/// drew while "the configuration of the destination graphics context does not change in a significant way" (Apple,
+/// below), and an appearance is not named among those changes, so these images are never cached: Apple, NSImage
+/// cacheMode (https://developer.apple.com/documentation/appkit/nsimage/cachemode-swift.property), `.never`: "Never
+/// cache; always draw direct." The first run picked the green by SwiftUI's colour scheme, and the dark menu on the
+/// macOS 15 runner drew the light menu's green (Menu pictures run 46490171119).
 @MainActor enum MenuMarkImage {
-    private struct Key: Hashable {
-        let mark: MenuMark
-        let dark: Bool
-    }
+    private static var drawn: [MenuMark: NSImage] = [:]
 
-    private static var drawn: [Key: NSImage] = [:]
-
-    static func image(for mark: MenuMark, dark: Bool) -> NSImage {
-        let key = Key(mark: mark, dark: dark)
-        if let image = drawn[key] { return image }
+    static func image(for mark: MenuMark) -> NSImage {
+        if let image = drawn[mark] { return image }
         // "Use this method to generate an image that is correct at any resolution." and "As long as the configuration
         // of the destination graphics context does not change in a significant way, subsequent attempts to draw the
         // image reuse the cached results whenever possible. If the pixel density or color space of the destination
         // graphics context changes, though, the image representation throws away any caches and executes the block
         // again" (https://developer.apple.com/documentation/appkit/nsimage/init(size:flipped:drawinghandler:)).
         let image = NSImage(size: NSSize(width: MenuMarkArt.box, height: MenuMarkArt.box), flipped: true) { _ in
-            MarkPainter.draw(mark, dark: dark)
+            MarkPainter.draw(mark, dark: MarkPainter.isDark())
             return true
         }
+        image.cacheMode = .never
         image.isTemplate = false
         // The line's words say what the mark means (`MenuRow.spoken`); the picture adds none of its own.
         image.accessibilityDescription = nil
-        drawn[key] = image
+        drawn[mark] = image
         return image
     }
 }

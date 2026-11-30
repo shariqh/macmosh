@@ -82,15 +82,12 @@ struct MenuRows: View {
                 MenuRowLabel(row: row)
             case .button(let action):
                 Button { run(action, row, .line) } label: { MenuRowLabel(row: row) }
-                    .modifier(SpokenWords(row: row))
             case .submenu(let lines, nil):
                 Menu { MenuRows(rows: lines, run: run) } label: { MenuRowLabel(row: row) }
-                    .modifier(SpokenWords(row: row))
             case .submenu(let lines, let primary?):
                 Menu { MenuRows(rows: lines, run: run) } label: { MenuRowLabel(row: row) } primaryAction: {
                     run(primary, row, .row)
                 }
-                .modifier(SpokenWords(row: row))
             }
         }
     }
@@ -108,13 +105,10 @@ struct MenuRows: View {
 /// so macOS draws their own colours; whether it does in this menu is what CI's pictures show.
 struct MenuRowLabel: View {
     let row: MenuRow
-    /// Apple, EnvironmentValues.colorScheme (https://developer.apple.com/documentation/swiftui/environmentvalues/colorscheme):
-    /// "The color scheme of this environment." It picks the dot's green for a light or a dark menu.
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         if let mark = row.mark {
-            Label { words } icon: { Image(nsImage: MenuMarkImage.image(for: mark, dark: scheme == .dark)) }
+            Label { words } icon: { Image(nsImage: MenuMarkImage.image(for: mark)) }
                 .labelStyle(.titleAndIcon)
         } else {
             words
@@ -133,18 +127,17 @@ struct MenuRowLabel: View {
     }
 }
 
-/// The words VoiceOver says for a row, when they say more than its label (look step 7): a mark's meaning, or that a
-/// grey desk is closed. Apple, accessibilityLabel(_:) (macOS 11.0,
-/// https://developer.apple.com/documentation/swiftui/view/accessibilitylabel(_:)-1d7jv): "Adds a label to the view
-/// that describes its contents." Whether a menu line takes it is what CI's accessibility readings show.
-struct SpokenWords: ViewModifier {
-    let row: MenuRow
-
-    func body(content: Content) -> some View {
-        if row.spoken != row.label {
-            content.accessibilityLabel(Text(verbatim: row.spoken))
-        } else {
-            content
+/// The words VoiceOver says for the menu's lines (look step 7 after the owner's look, issue 200), set on AppKit's
+/// items each time the menu opens, because SwiftUI's `accessibilityLabel(_:)` on a line did not change what CI's
+/// runners read for it (Menu pictures run 46490171119). Which item gets which words is `MenuLines.spokenWords`.
+/// Apple, NSMenuItem (https://developer.apple.com/documentation/appkit/nsmenuitem) conforms to NSAccessibilityProtocol;
+/// setAccessibilityLabel(_:) (macOS 10.10, https://developer.apple.com/documentation/appkit/nsaccessibilityprotocol/setaccessibilitylabel(_:)):
+/// "Sets a short description of the accessibility element."
+@MainActor enum MenuSpokenWords {
+    static func apply(_ lines: MenuLines, to menu: NSMenu) {
+        let items = menu.items
+        for (index, words) in lines.spokenWords(forItemTitles: items.map(\.title)) {
+            items[index].setAccessibilityLabel(words)
         }
     }
 }

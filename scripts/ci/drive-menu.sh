@@ -427,7 +427,8 @@ windows_sample() {
 # Look step 7 (issue 200), after the owner's look (30 November 2026): two Macs, Workhorse Ready and Spare Locked,
 # saved in that order. The Mac that needs you comes first, each on one line: Spare's with the yellow triangle and its
 # state's words, Workhorse's its name alone, then its desks by name, each with the green dot or the dot's room. The
-# accessibility names are the words VoiceOver says (`MenuRow.spoken`): the triangle's and the dot's meaning in words. A
+# rows' names (AXTitle) are their words; each Mac's and desk's AXDescription is what VoiceOver is given for it
+# (`MenuLines.spokenWords`, set by the app when the menu opens): the triangle's and the dot's meaning in words. A
 # click on Spare's line runs its row and opens the window.
 two_workhorses() {
     local since base idx x y name
@@ -437,14 +438,14 @@ two_workhorses() {
     base=$(printf '%s-%s' "$os" "$sample")
     ax names top > "$OUT/ax/$base-names.txt"
     cat > "$OUT/ax/$base-names-wanted.txt" <<'NAMES'
-Spare, Locked after a restart, needs attention
+Spare · Locked after a restart
 Workhorse
-website, open in a tab
+website
 api
-notes, open in a tab
+notes
 blog
-shop, open in a tab
-garden, closed
+shop
+garden
 New desk…
 <no name>
 Add a Mac…
@@ -454,9 +455,18 @@ Open MacMosh
 Quit MacMosh
 NAMES
     if diff "$OUT/ax/$base-names-wanted.txt" "$OUT/ax/$base-names.txt" >> "$LOG" 2>&1; then
-        result PASS "the Mac that needs you comes first, one line each, the marks in words" "ax/$base-names.txt is the wanted list, line for line"
+        result PASS "the Mac that needs you comes first, one line each" "ax/$base-names.txt is the wanted list, line for line"
     else
-        result FAIL "the Mac that needs you comes first, one line each, the marks in words" "ax/$base-names.txt differs from ax/$base-names-wanted.txt (the diff is in driver.log)"
+        result FAIL "the Mac that needs you comes first, one line each" "ax/$base-names.txt differs from ax/$base-names-wanted.txt (the diff is in driver.log)"
+    fi
+    ax spoken top | grep -v '^ *$' > "$OUT/ax/$base-spoken.txt"
+    printf '%s\n' "Spare · Locked after a restart	Spare, Locked after a restart, needs attention" "Workhorse	Workhorse" \
+        "website	website, open in a tab" "api	api" "notes	notes, open in a tab" "blog	blog" "shop	shop, open in a tab" \
+        "garden	garden, closed" "New desk…	New desk…" > "$OUT/ax/$base-spoken-wanted.txt"
+    if [ "$(head -n 9 "$OUT/ax/$base-spoken.txt")" = "$(cat "$OUT/ax/$base-spoken-wanted.txt")" ]; then
+        result PASS "the marks' words reach the accessibility tree" "each row's AXDescription in ax/$base-spoken.txt is the wanted one"
+    else
+        result FAIL "the marks' words reach the accessibility tree" "ax/$base-spoken.txt (name, tab, AXDescription) differs from ax/$base-spoken-wanted.txt"
     fi
     ax dump top > "$OUT/ax/$base-dump-top.txt"
     rest_on "website" website-submenu
@@ -497,7 +507,7 @@ about_line() {
 
 changing() {
     local since open_since hold_since click_since n idx x y name watch fewest changes lines row_at shown_at base
-    local watch_from watch_to gap
+    local watch_from watch_to gap shown_change api_change
     local sel_before sel_after quick ms before
     start_app changing || return
     open_since=$(moment)
@@ -519,6 +529,8 @@ changing() {
         sel_before=$(ax selected top | grep '^selected' | tail -n 1)
         snap submenu-open-before-the-wait
         hold_since=$(moment)
+        # The last change the app had made when the wait began; the menu on screen shows it or an older one.
+        shown_change=$(applog "$open_since" | sed -n 's/.*sample changed: change=\([0-9]*\).*/\1/p' | tail -n 1)
         watch_from=$(stamp_ms)
         watch=$(tool watch 7.5 hold)
         watch_to=$(stamp_ms)
@@ -590,10 +602,19 @@ changing() {
         # Opened again, the menu shows what changed.
         if opened_or_fail "again after the held change"; then
             snap reopened-shows-the-change
-            if cmp -s "$OUT/ax/$base-hold-before-top.txt" "$OUT/ax/$(printf '%s-%02d' "$base" "$shotn")-reopened-shows-the-change.txt"; then
-                result FAIL "the reopened menu shows the change" "the rows read the same as before the wait"
-            else
+            if ! cmp -s "$OUT/ax/$base-hold-before-top.txt" "$OUT/ax/$(printf '%s-%02d' "$base" "$shotn")-reopened-shows-the-change.txt"; then
                 result PASS "the reopened menu shows the change" "the rows differ from before the wait"
+            else
+                # Since look step 7 after the owner's look a desk's row is its name alone, so the top rows differ only
+                # while scratch comes and goes (every other change). api's second window is named after each change,
+                # and its submenu's first line says so: there the reopened menu must show a later change.
+                rest_on "api" reopened-api-submenu
+                api_change=$(ax names "api" | sed -n 1p | sed -n 's/.*tests \([0-9]*\).*/\1/p')
+                if [ -n "$api_change" ] && [ -n "$shown_change" ] && [ "$api_change" -gt "$shown_change" ]; then
+                    result PASS "the reopened menu shows the change" "the top rows read the same; api's submenu names change $api_change, after change $shown_change before the wait"
+                else
+                    result FAIL "the reopened menu shows the change" "the top rows read the same, and api's submenu names change ${api_change:-none}, change ${shown_change:-none} before the wait"
+                fi
             fi
             close_menu
         fi

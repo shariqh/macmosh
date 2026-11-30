@@ -162,6 +162,34 @@ import Testing
     }
     #endif
 
+    #if DEBUG
+    /// The words VoiceOver says reach the menu's items through AppKit: SwiftUI's accessibility label did not change
+    /// what the runners read for a menu line (Menu pictures run 46490171119). Each row is matched, in order, to the
+    /// next item with its label as title, so an item the view adds (the notice, a divider, Open MacMosh) is passed
+    /// over and two desks of one name under two Macs each get their own words.
+    @Test func theSpokenWordsGoToTheItemsInOrder() {
+        let m = MenuModel.build(SampleMenu.twoWorkhorses.gathered(change: 0))
+        let titles = ["a notice", "Spare · Locked after a restart", "Workhorse", "website", "api", "notes", "blog", "shop",
+                      "garden", "New desk…", "", "Add a Mac…", "Check now", "", "Open MacMosh", "Quit MacMosh"]
+        let words = m.spokenWords(forItemTitles: titles)
+        #expect(words == [1: "Spare, Locked after a restart, needs attention", 2: "Workhorse", 3: "website, open in a tab",
+                          4: "api", 5: "notes, open in a tab", 6: "blog", 7: "shop, open in a tab", 8: "garden, closed",
+                          9: "New desk…", 11: "Add a Mac…", 12: "Check now"])
+        // A row with no item of its title is passed over; the rows after it still find theirs.
+        let missing = m.spokenWords(forItemTitles: ["Spare · Locked after a restart", "website", "garden"])
+        #expect(missing == [0: "Spare, Locked after a restart, needs attention", 1: "website, open in a tab",
+                            2: "garden, closed"])
+        // Two desks called website, one open in a tab under Workhorse, one not under Daily Mac.
+        var other = HostStatus.sampleWithDesk
+        other.desks[0].attached = 0
+        let two = MenuModel.build([.checked(.sampleReady(id: "workhorse", name: "Workhorse")),
+                                   .checked(.sample(.ready(signIns: true), workhorse: .sample(id: "daily", name: "Daily"),
+                                                    status: other))])
+        #expect(two.spokenWords(forItemTitles: ["Workhorse", "website", "New desk…", "Daily", "website", "New desk…"])
+                == [0: "Workhorse", 1: "website, open in a tab", 2: "New desk…", 3: "Daily", 4: "website", 5: "New desk…"])
+    }
+    #endif
+
     /// Everything 7a showed under a Mac that this menu no longer shows is on that Mac's page in the window: the
     /// explanation, the state's own buttons ("Unlock disk…", "Fix…", "Finish setting up…") and the checklist.
     @Test func everyLineTheMenuNoLongerShowsIsOnTheMacsPage() {
