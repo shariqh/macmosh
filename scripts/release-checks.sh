@@ -278,7 +278,8 @@ check_identity() {
         path=$(item_path "$item")
         name=$(item_name "$item")
         found=""
-        if codesign --display --extract-certificates "$out/certificate-$item-" "$path" > "$out/certificates-$item.txt" 2>&1; then
+        # The prefix only after "=": the real codesign takes a prefix after a space for a second path (trial 2).
+        if codesign --display --extract-certificates="$out/certificate-$item-" "$path" > "$out/certificates-$item.txt" 2>&1; then
             found=$(openssl x509 -inform DER -in "$out/certificate-$item-0" -noout -fingerprint -sha1 2> /dev/null || true)
             found=$(fingerprint "$found")
         fi

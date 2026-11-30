@@ -64,16 +64,30 @@ extension ReleaseHarness {
                     cat App/MacMosh.entitlements
                     exit 0
                     ;;
-                *" --extract-certificates "*)
-                    prefix=""
-                    previous=""
+                *" --extract-certificates"*)
+                    # As the real tool (macOS 27, trial 2 on macOS 15): the prefix comes only after "=". Without it the
+                    # prefix is "codesign", and every other word that is not an option is a path, which must exist.
+                    prefix=codesign
+                    paths=()
                     for word in "$@"; do
-                        [ "$previous" = --extract-certificates ] && prefix=$word
-                        previous=$word
+                        case "$word" in
+                            --extract-certificates=*) prefix=${word#--extract-certificates=} ;;
+                            -*) ;;
+                            *) paths+=("$word") ;;
+                        esac
                     done
-                    [ -n "$prefix" ] || exit 97
+                    for word in "${paths[@]}"; do
+                        if [ ! -e "$word" ]; then
+                            echo "$word: No such file or directory" >&2
+                            exit 1
+                        fi
+                    done
+                    echo "Executable=$path" >&2
                     has no-certificate && exit 0
+                    # Certificate 0 is the leaf, then the CA and the root, as the real tool writes them.
                     echo "stand-in leaf" > "${prefix}0"
+                    echo "stand-in ca" > "${prefix}1"
+                    echo "stand-in root" > "${prefix}2"
                     exit 0
                     ;;
                 *" --verbose=2 "* | *" --verbose=4 "*)
@@ -566,6 +580,16 @@ extension ReleaseHarness {
                     echo "Could not open file or uri for loading certificate from $file" >&2
                     exit 1
                 fi
+                # Only a certificate the codesign stand-in wrote decodes; the CA and the root have their own hashes.
+                certificate=$(cat "$file")
+                case "$certificate" in
+                    "stand-in leaf") ;;
+                    "stand-in ca" | "stand-in root") ;;
+                    *)
+                        echo "Could not find or decode certificate" >&2
+                        exit 1
+                        ;;
+                esac
             else
                 cat > /dev/null
             fi
@@ -586,6 +610,9 @@ extension ReleaseHarness {
                     hash=AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01
                     if [ "$der" -eq 1 ] && has other-certificate; then
                         hash=99:88:77:66:55:44:33:22:11:00:99:88:77:66:55:44:33:22:11:00
+                    fi
+                    if [ "$der" -eq 1 ] && [ "$certificate" != "stand-in leaf" ]; then
+                        hash=11:22:33:44:55:66:77:88:99:00:11:22:33:44:55:66:77:88:99:00
                     fi
                     label="sha1 Fingerprint"
                     if has old-openssl || has spaced-openssl; then

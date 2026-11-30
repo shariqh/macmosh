@@ -37,9 +37,9 @@ private let signedCalls: [String: [String]] = [
     "timestamp": ["codesign --display --verbose=4 \(app)", "codesign --display --verbose=4 \(command)"],
     "arm64": ["lipo -archs \(app)/Contents/MacOS/MacMosh", "lipo -archs \(command)"],
     "build-paths": [], "sample-menu": [], "version": [],
-    "identity": ["codesign --display --extract-certificates dist/c/checks/certificate-app- \(app)",
+    "identity": ["codesign --display --extract-certificates=dist/c/checks/certificate-app- \(app)",
                  "openssl x509 -inform DER -in dist/c/checks/certificate-app-0 -noout -fingerprint -sha1",
-                 "codesign --display --extract-certificates dist/c/checks/certificate-command- \(command)",
+                 "codesign --display --extract-certificates=dist/c/checks/certificate-command- \(command)",
                  "openssl x509 -inform DER -in dist/c/checks/certificate-command-0 -noout -fingerprint -sha1"],
     "team": ["codesign --display --verbose=4 \(app)", "codesign --display --verbose=4 \(command)"],
 ]
