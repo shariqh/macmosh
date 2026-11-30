@@ -72,6 +72,7 @@ extension ReleaseHarness {
                         previous=$word
                     done
                     [ -n "$prefix" ] || exit 97
+                    has no-certificate && exit 0
                     echo "stand-in leaf" > "${prefix}0"
                     exit 0
                     ;;
@@ -187,6 +188,10 @@ extension ReleaseHarness {
                         zip=$(cat "$root/last-submitted")
                         sha=$(shasum -a 256 "$zip" | awk '{ print $1 }')
                         has log-other-sha && sha=0000000000000000000000000000000000000000000000000000000000000000
+                        job=${3:-}
+                        has log-other-job && job=2efe2717-0000-4000-8000-0000000000ff
+                        name=$(basename "$zip")
+                        has log-other-name && name=other.zip
                         status=Accepted
                         code=0
                         if has log-not-accepted || has json-notary-invalid; then
@@ -194,7 +199,7 @@ extension ReleaseHarness {
                             code=2
                         fi
                         printf '{"jobId":"%s","status":"%s","statusCode":%s,"archiveFilename":"%s","sha256":"%s","issues":[{"severity":"warning","path":"MacMosh.app/Contents/Helpers/macmosh","message":"stand-in warning"}]}\n' \
-                            "${3:-}" "$status" "$code" "$(basename "$zip")" "$sha" > "$out"
+                            "$job" "$status" "$code" "$name" "$sha" > "$out"
                         exit 0
                     fi
                     if has notary-invalid; then
@@ -497,7 +502,9 @@ extension ReleaseHarness {
                         echo "     0 valid identities found"
                         exit 0
                     fi
-                    echo "  1) ABCDEF0123456789ABCDEF0123456789ABCDEF01 \"$APPLE_DEVELOPER_IDENTITY\""
+                    listed=ABCDEF0123456789ABCDEF0123456789ABCDEF01
+                    has identity-other-hash && listed=FEDCBA9876543210FEDCBA9876543210FEDCBA98
+                    echo "  1) $listed \"$APPLE_DEVELOPER_IDENTITY\""
                     if has two-identities; then
                         echo "  2) 0123456789ABCDEF0123456789ABCDEF01234567 \"$APPLE_DEVELOPER_IDENTITY\""
                         echo "     2 valid identities found"
@@ -511,6 +518,7 @@ extension ReleaseHarness {
                     exit 0
                     ;;
                 delete-keychain)
+                    has delete-keychain-fails && exit 50
                     [ -f "${2:-}" ] || exit 50
                     mkdir -p "$root/trash"
                     mv "$2" "$root/trash/"
@@ -573,6 +581,10 @@ extension ReleaseHarness {
                     label="sha1 Fingerprint"
                     if has old-openssl || has spaced-openssl; then
                         label="SHA1 Fingerprint"
+                    fi
+                    if [ "$der" -eq 0 ] && has fingerprint-unreadable; then
+                        echo "$label="
+                        exit 0
                     fi
                     echo "$label=$hash"
                     exit 0

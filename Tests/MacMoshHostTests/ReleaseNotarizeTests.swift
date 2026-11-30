@@ -40,6 +40,8 @@ private let stops: [(String, String)] = [
     ("json-notary-unfinished", "Apple had not finished after 30 minutes; submission \(id) goes on without this run."),
     ("log-fails", "could not download Apple's notary log for submission \(id), so nothing was stapled."),
     ("log-other-sha", "Apple's notary log is not for submission \(id) of for-notary.zip (job ID, file name or SHA-256 differ), so nothing was stapled."),
+    ("log-other-job", "Apple's notary log is not for submission \(id) of for-notary.zip (job ID, file name or SHA-256 differ), so nothing was stapled."),
+    ("log-other-name", "Apple's notary log is not for submission \(id) of for-notary.zip (job ID, file name or SHA-256 differ), so nothing was stapled."),
     ("json-notary-invalid", "Apple's answer is Invalid, not Accepted, so nothing was stapled; the whole log is in dist/c/notary/notary-log.json."),
     ("log-not-accepted", "Apple's notary log for submission \(id) says Invalid (status code 2), not Accepted, so nothing was stapled; the whole log is in dist/c/notary/notary-log.json."),
 ]

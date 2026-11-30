@@ -142,6 +142,7 @@ extension HostScriptTests {
             ("helper-no-timestamp", "Contents/Helpers/macmosh has no secure timestamp."),
             ("other-team", "the signature on MacMosh.app is not from the team in APPLE_TEAM_ID."),
             ("other-certificate", "the certificate that signed MacMosh.app is not the one import-signing.sh imported."),
+            ("no-certificate", "could not read the certificate that signed MacMosh.app."),
             ("intel", "Contents/MacOS/MacMosh is built for x86_64 arm64; the first release is for Apple silicon (arm64) only."),
             ("home-path", "Contents/Helpers/macmosh contains a folder path from the Mac that built it (the text /Users/)."),
             ("sample-menu", "Contents/MacOS/MacMosh contains MACMOSH_SAMPLE_MENU, so it is not a release build."),
@@ -228,12 +229,19 @@ extension HostScriptTests {
             #expect(try !FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).contains { $0.hasPrefix("macmosh-download.") })
             #expect(try FileManager.default.contentsOfDirectory(atPath: h.home.appendingPathComponent(".Trash").path).contains { $0.hasPrefix("macmosh-download.") }) }
 
-        @Test func downloadRenamesAZipWhoseCopyFails() throws {
+        /// Each of the three checks of the copy: its signature, its ticket (an app never stapled has none) and
+        /// Gatekeeper.
+        @Test(arguments: [
+            (true, "verify-fails", "did not verify"),
+            (false, nil, "has no valid ticket"),
+            (true, "copy-gatekeeper-rejects", "was not accepted by Gatekeeper (source=Unnotarized Developer ID)")] as [(Bool, String?, String)])
+        func downloadRenamesAZipWhoseCopyFails(_ stapled: Bool, _ fault: String?, _ verdict: String) throws {
             let h = try harness(); defer { h.cleanUp() }
-            #expect(h.standIn("xcrun", ["stapler", "staple", app]).exitCode == 0)
-            let out = h.run(["download", "--app", app, "--version", "0.1.0", "--out", "dist/c/final"], script: checks, fault: "copy-gatekeeper-rejects")
+            if stapled { #expect(h.standIn("xcrun", ["stapler", "staple", app]).exitCode == 0) }
+            let out = h.run(["download", "--app", app, "--version", "0.1.0", "--out", "dist/c/final"], script: checks, fault: fault)
             #expect(out.exitCode == 1)
-            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the copy unpacked from MacMosh-0.1.0.zip was not accepted by Gatekeeper (source=Unnotarized Developer ID), so the zip is renamed NOT-FOR-RELEASE-MacMosh-0.1.0.zip and has no checksum.")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the copy unpacked from MacMosh-0.1.0.zip \(verdict), so the zip is renamed NOT-FOR-RELEASE-MacMosh-0.1.0.zip and has no checksum.",
+                    "\(out.stderr)")
             let names = try FileManager.default.contentsOfDirectory(atPath: h.repo.appendingPathComponent("dist/c/final").path)
             #expect(names.contains("NOT-FOR-RELEASE-MacMosh-0.1.0.zip") && !names.contains("MacMosh-0.1.0.zip") && !names.contains { $0.hasSuffix(".sha256") }) }
 

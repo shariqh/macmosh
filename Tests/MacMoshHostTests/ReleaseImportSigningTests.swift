@@ -32,6 +32,8 @@ private let refusals: [(fault: String?, environment: [String: String?], sentence
     ("two-identities", [:], "the keychain holds 2 identities named in APPLE_DEVELOPER_IDENTITY, not exactly one.", true, true),
     ("no-identity", [:], "the keychain holds 0 identities named in APPLE_DEVELOPER_IDENTITY, not exactly one.", true, true),
     ("other-team-certificate", [:], "the certificate is not from the team in APPLE_TEAM_ID.", true, true),
+    ("fingerprint-unreadable", [:], "could not read the certificate's SHA-1.", true, true),
+    ("identity-other-hash", [:], "the certificate's SHA-1 is not the identity the keychain lists.", true, true),
 ]
 
 extension HostScriptTests {
@@ -119,6 +121,15 @@ extension HostScriptTests {
             let nothing = fresh.run(["cleanup"], script: script)
             #expect(nothing.exitCode == 0 && nothing.stdout.isEmpty && nothing.stderr.isEmpty, "\(nothing.stderr)")
             #expect(!fresh.calls.contains { $0.hasPrefix("security delete-keychain") }) }
+
+        /// A keychain that cannot be removed is a failure of the job's last step, in one line.
+        @Test func cleanupSaysWhenTheKeychainCannotBeRemoved() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            #expect(h.run(["import"], script: script, environment: values()).exitCode == 0)
+            let out = h.run(["cleanup"], script: script, fault: "delete-keychain-fails")
+            let k = h.runnerTemp.appendingPathComponent("macmosh-signing/signing.keychain-db").path
+            #expect(out.exitCode == 1 && out.stderr == "import-signing.sh: FAILED: could not remove the signing keychain \(k).\n", "\(out.stderr)")
+            #expect(out.stdout.isEmpty) }
 
         @Test func refusesAWrongShape() throws {
             let h = try harness(); defer { h.cleanUp() }
