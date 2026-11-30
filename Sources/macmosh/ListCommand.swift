@@ -5,7 +5,7 @@ import MacMoshKit
 struct ListCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "list",
-        abstract: "List the workhorses MacMosh knows, without checking them."
+        abstract: "List the remote Macs MacMosh knows, without checking them."
     )
 
     @Flag(help: "Print JSON for programs instead of words for a person.")

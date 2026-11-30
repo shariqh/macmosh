@@ -5,10 +5,10 @@ import MacMoshKit
 struct ScreenCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "screen",
-        abstract: "Open Screen Sharing at the address where the workhorse answers."
+        abstract: "Open Screen Sharing at the address where the remote Mac answers."
     )
 
-    @Argument(help: "The workhorse's id or name.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
     var workhorse: String
 
     func run() async throws {

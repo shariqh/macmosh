@@ -61,10 +61,10 @@ public struct ConnectRunner: Sendable {
         let name = tool.map { ($0 as NSString).lastPathComponent } ?? "The connection"
         var sentence = "\(name) ended with exit code \(code)."
         if code == connectionLost {
-            sentence += " It couldn't connect, or the connection dropped. Your work keeps running on the workhorse."
+            sentence += " It couldn't connect, or the connection dropped. Your work keeps running on the remote Mac."
         } else if code == noSuchDesk, name == "ssh" {
             // A tab keeps the desk's name it was opened with, and tries it again after a drop.
-            sentence += " The workhorse has no desk named \(desk) now. If it was renamed or removed, open it again from the menu."
+            sentence += " The remote Mac has no desk named \(desk) now. If it was renamed or removed, open it again from the menu."
         }
         return sentence
     }
@@ -158,7 +158,7 @@ public struct ConnectRunner: Sendable {
 
     /// A result to take words from, for a state seen by a fresh check that only gave the state.
     private static func result(_ state: WorkhorseState, _ workhorse: Workhorse?) -> CheckResult {
-        let w = workhorse ?? Workhorse(id: "", name: "The workhorse", user: "", mainAddress: "", hostKey: "")
+        let w = workhorse ?? Workhorse(id: "", name: "The remote Mac", user: "", mainAddress: "", hostKey: "")
         return CheckResult(workhorse: w, state: state, status: nil, probes: ProbeSet(), answeredAt: nil,
                            homeReachable: nil, checkedAt: Date())
     }

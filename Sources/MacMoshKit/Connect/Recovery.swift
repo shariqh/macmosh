@@ -24,7 +24,7 @@ public struct Recovery: Sendable {
 
     // The words, as the plan gives them.
     static let alreadyUnlocked = "The disk is already unlocked."
-    static let olderMac = "This Mac can't be unlocked over the network: that needs Apple silicon and macOS 26 or later. Unlock it at the Mac."
+    static let olderMac = "The remote Mac can't be unlocked over the network: that needs Apple silicon and macOS 26 or later. Unlock it at the Mac."
     static let typingIntoSSH = "You are about to type the Mac's password into ssh. MacMosh can't see it."
     static let closesByItself = "When the unlock works, the connection closes by itself."
     static let noDesks = "No desks are open."

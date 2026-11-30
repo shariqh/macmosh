@@ -257,6 +257,6 @@ private final class Lines: @unchecked Sendable {
         let r = MenuRefresher(load: { [] }, gather: { _ in [] }, save: { _ in }, log: { lines.add($0) })
         await r.menuOpened()
         #expect(lines.all == ["menu opened", "menu refreshed: symbol=plus.circle workhorses=0 lines=2"])
-        #expect(r.menu.items.map(\.title) == ["No workhorses yet", "Add a Mac…"])
+        #expect(r.menu.items.map(\.title) == ["No remote Macs yet", "Add a Mac…"])
     }
 }

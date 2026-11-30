@@ -5,13 +5,13 @@ import MacMoshKit
 struct RemoveCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "remove",
-        abstract: "Take MacMosh off a workhorse and off this Mac's list. It lists what goes and asks first."
+        abstract: "Take MacMosh off a remote Mac and off this Mac's list. It lists what goes and asks first."
     )
 
-    @Argument(help: "The workhorse's id or name.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
     var workhorse: String
 
-    @Flag(name: .customLong("forget-only"), help: "Only remove it from this Mac's list. Nothing on the workhorse changes and no ssh call is made.")
+    @Flag(name: .customLong("forget-only"), help: "Only remove it from this Mac's list. Nothing on the remote Mac changes and no ssh call is made.")
     var forgetOnly = false
 
     @Flag(help: "Don't ask. For a program that started this command.")

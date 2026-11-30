@@ -231,7 +231,7 @@ import Testing
             let board = boardFor(input)
             // The lines outside every workhorse, which the window puts in its sidebar and header.
             let outside = menu.entries.filter { !$0.id.hasPrefix("wh:") && !$0.isSeparator }.map(\.title)
-            #expect(outside == (input.gathered.isEmpty ? ["No workhorses yet", "Add a Mac…"] : ["Add a Mac…", "Check now"]),
+            #expect(outside == (input.gathered.isEmpty ? ["No remote Macs yet", "Add a Mac…"] : ["Add a Mac…", "Check now"]),
                     "case \(i)")
             // A saved list edited by hand can repeat an id: the board shows it once, from its first block.
             let blocks = menu.entries.filter { $0.id.hasPrefix("wh:") && !$0.id.contains("#") }

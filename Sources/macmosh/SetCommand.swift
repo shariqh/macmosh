@@ -5,10 +5,10 @@ import MacMoshKit
 struct SetCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "set",
-        abstract: "Change a workhorse's setting: name, mode, prediction, projects-folder or identity."
+        abstract: "Change a remote Mac's setting: name, mode, prediction, projects-folder or identity."
     )
 
-    @Argument(help: "The workhorse's id or name.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
     var workhorse: String
 
     @Argument(help: "name, mode (mosh, tabs, ssh), prediction (adaptive, always, never, experimental), projects-folder (empty clears it) or identity (a key file, or default).")

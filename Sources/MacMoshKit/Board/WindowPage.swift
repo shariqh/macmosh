@@ -472,7 +472,7 @@ public enum WindowSelection: Sendable, Hashable {
     /// The chosen page while it is still there; otherwise the first workhorse, or Add a Mac when there
     /// is none (main window design, section 7.1 A). When the list can't be read and none was read
     /// before, the store's sentence in place of either. Settings, once chosen, stays chosen in every case: with no
-    /// workhorse it shows This Mac's terminal and "No workhorses yet…", and with a list that can't be read, the
+    /// workhorse it shows This Mac's terminal and "No remote Macs yet…", and with a list that can't be read, the
     /// terminal and the store's sentence (`SettingsPage.none`).
     public static func resolve(_ chosen: WindowSelection?, board: Board, listUnreadable: Bool = false) -> WindowSelection {
         if chosen == .settings { return .settings }
@@ -570,11 +570,11 @@ public struct AddMacPage: Sendable, Equatable {
 
     public static let standard = AddMacPage(
         heading: "Add a Mac",
-        intro: "At the other Mac, turn on these two in System Settings > General > Sharing:",
+        intro: "At the remote Mac, turn on these two in System Settings > General > Sharing:",
         steps: [
             AddMacStep(number: 1, name: "Remote Login", rest: ", so MacMosh can reach it."),
             AddMacStep(number: 2, name: "Screen Sharing", rest: ", so you can log in to it after a restart."),
         ],
-        closing: "The button below opens a terminal tab, where the first connection asks for the other Mac's password. MacMosh never sees it.",
+        closing: "The button below opens a terminal tab, where the first connection asks for the remote Mac's password. MacMosh never sees it.",
         button: BoardButton(ButtonRules.addAMac))
 }

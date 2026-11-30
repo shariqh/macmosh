@@ -129,7 +129,7 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         let script = check(.hostScriptCurrent, outcomes)
         #expect(script.passed == false)
         #expect(script.action == nil)
-        #expect(script.detail == "This MacMosh is older than the script on the workhorse. Update MacMosh.")
+        #expect(script.detail == "This MacMosh is older than the script on the remote Mac. Update MacMosh.")
     }
 
     @Test func restartDeskServerListsDesksAndNeedsTheWord() async {
@@ -548,7 +548,7 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
                          detail: "Missing.", action: .automatic),
         ]
         let text = ChecklistFormat.text(outcomes)
-        #expect(text.contains("   Fix, at the workhorse:\n     1. Open System Settings.\n     2. Turn on Remote Login."))
+        #expect(text.contains("   Fix, at the remote Mac:\n     1. Open System Settings.\n     2. Turn on Remote Login."))
         #expect(text.contains("   Fix: macmosh prepare --fix does this."))
     }
 

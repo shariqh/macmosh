@@ -5,7 +5,7 @@
 enum HostScriptSource {
     static let text = #"""
 #!/bin/bash
-# macmosh-host: the script MacMosh keeps on a workhorse (a Mac you reach from another Mac).
+# macmosh-host: the script MacMosh keeps on a remote Mac (a Mac you reach from another Mac).
 # It starts the desk server, prints the status report, manages desks and installs the login agent.
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u

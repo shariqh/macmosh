@@ -5,10 +5,10 @@ import MacMoshKit
 struct RestartCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "restart",
-        abstract: "Restart a workhorse. It lists the desks that will close and asks first."
+        abstract: "Restart a remote Mac. It lists the desks that will close and asks first."
     )
 
-    @Argument(help: "The workhorse's id or name.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
     var workhorse: String
 
     @Flag(help: "A full restart: the disk is locked afterwards, so the unlock is tried too.")
