@@ -370,10 +370,14 @@ fileprivate struct YAMLParser {
         if ["&", "*", "{", "[", "'", "!", "%", "@", "`"].contains(where: { value.hasPrefix($0) }) {
             throw WorkflowFileError.unsupported(line: line)
         }
+        var plain = value
+        var comment: String?
         if let hash = value.range(of: " #") {
-            let comment = value[hash.upperBound...].trimmingCharacters(in: .whitespaces)
-            return .scalar(value[..<hash.lowerBound].trimmingCharacters(in: .whitespaces), line: line, comment: comment)
+            comment = value[hash.upperBound...].trimmingCharacters(in: .whitespaces)
+            plain = value[..<hash.lowerBound].trimmingCharacters(in: .whitespaces)
         }
-        return .scalar(value, line: line, comment: nil)
+        // YAML reads ": " in a plain scalar as a second key, so GitHub would not load it.
+        if plain.contains(": ") || plain.hasSuffix(":") { throw WorkflowFileError.unsupported(line: line) }
+        return .scalar(plain, line: line, comment: comment)
     }
 }
