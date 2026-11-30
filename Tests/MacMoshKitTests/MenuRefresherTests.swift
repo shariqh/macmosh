@@ -431,10 +431,12 @@ private final class Saved: @unchecked Sendable {
     @Test func whereTabsOpenDecidesTheGateInTabsMode() async throws {
         let inITerm = withTabs(Self.windowsGathered(mode: .tabs), store: try windowsStore(), terminal: .iterm2)
         await inITerm.refresh()
-        #expect(entry(inITerm.menu.entries, "desk:attic:website")?.title == "website (3 windows: claude, zsh, vim, kept running, permanent)")
+        // Changed on purpose after the owner's look (look step 7, issue 200): what the row said after the name is its
+        // submenu's first line.
+        #expect(entry(inITerm.menu.entries, "desk:attic:website:about")?.title == "3 windows: claude, zsh, vim, kept running, permanent")
         let inTerminal = withTabs(Self.windowsGathered(mode: .tabs), store: try windowsStore(), terminal: .appleTerminal)
         await inTerminal.refresh()
-        #expect(entry(inTerminal.menu.entries, "desk:attic:website")?.title == "website · 3 windows, 2 in tabs")
+        #expect(entry(inTerminal.menu.entries, "desk:attic:website:about")?.title == "3 windows, 2 in tabs")
     }
 
     /// With no record store, the menu still has a line per window, with no tab this Mac can find.
@@ -455,7 +457,9 @@ private final class Saved: @unchecked Sendable {
         #expect(r.menu.symbol == "ellipsis.circle")
         #expect(!r.menu.items.contains { $0.title == "Finish setting up…" })
         #expect(!r.menu.items.contains { $0.title.hasPrefix("Run: macmosh prepare") })
-        #expect(r.menu.items.contains { $0.title == "Run the checklist…" })
+        // Changed on purpose after the owner's look (look step 7, issue 200): the checklist is on the Mac's page, and
+        // the wait's line has no triangle: it needs nothing from the person.
+        #expect(!r.menu.items.contains { $0.title == "Run the checklist…" } && r.menu.entries[0].mark == nil)
         await r.refresh()
         #expect(headlines(r.menu).first == "MacBook Pro · Ready")
     }
@@ -467,7 +471,9 @@ private final class Saved: @unchecked Sendable {
                               gather: { _ in script.next() }, save: { _ in }, log: { lines.add($0) })
         await r.refresh()
         await r.refresh()
-        #expect(lines.all.last == "menu refreshed: symbol=ellipsis.circle workhorses=1 lines=7")   // look step 7: one more line, the Mac's name
+        // Look step 7: 7 in 7a, with the Mac's name as a line of its own; 4 after the owner's look (its line, a
+        // separator, Add a Mac…, Check now); 6 before look step 7.
+        #expect(lines.all.last == "menu refreshed: symbol=ellipsis.circle workhorses=1 lines=4")
     }
 
     private final class LockedLines: @unchecked Sendable {
@@ -490,7 +496,9 @@ private final class Saved: @unchecked Sendable {
         #expect(headlines(r.menu).first == "MacBook Pro · Waiting for the desk server")
         await r.refresh()
         #expect(headlines(r.menu).first == "MacBook Pro · Desk server is off")
-        #expect(r.menu.items.contains { $0.title == "Finish setting up…" })
+        // Changed on purpose after the owner's look (look step 7, issue 200): the line carries the triangle; the fix,
+        // Finish setting up…, is on the Mac's page.
+        #expect(r.menu.entries[0].mark == .attention && r.menu.icon.showsTriangle)
     }
 
     @Test func aServerThatStopsWhileReadyShowsTheFixAtOnce() async {
@@ -501,7 +509,8 @@ private final class Saved: @unchecked Sendable {
         await r.refresh()
         await r.refresh()
         #expect(headlines(r.menu).first == "MacBook Pro · Desk server is off")
-        #expect(r.menu.items.contains { $0.title == "Finish setting up…" })
+        // Changed on purpose after the owner's look (look step 7, issue 200): the triangle at once; the fix is on the page.
+        #expect(r.menu.entries[0].mark == .attention && r.menu.icon.showsTriangle)
     }
 
     @Test func noLoginAgentMeansNoWait() async {

@@ -230,9 +230,7 @@ import Testing
             let menu = input.menu
             let board = boardFor(input)
             // The lines outside every workhorse, which the window puts in its sidebar and header.
-            // Changed for look step 7 (issue 200): each Mac's name is a title line of its own, not outside the Macs.
-            let outside = menu.entries.filter { !$0.id.hasPrefix("wh:") && !$0.isSeparator && !$0.isSectionTitle }
-                .map(\.title)
+            let outside = menu.entries.filter { !$0.id.hasPrefix("wh:") && !$0.isSeparator }.map(\.title)
             #expect(outside == (input.gathered.isEmpty ? ["No remote Macs yet", "Add a Mac…"] : ["Add a Mac…", "Check now"]),
                     "case \(i)")
             // A saved list edited by hand can repeat an id: the board shows it once, from its first block.
@@ -250,16 +248,15 @@ import Testing
                 let saved = input.gathered.firstIndex { macID($0) == w.id }!
                 let block = states[order.firstIndex(of: saved)!]
                 #expect(block.id == "wh:\(w.id)" || block.id.hasPrefix("wh:\(w.id)#"), "case \(i)")
-                // Changed for look step 7 (issue 200): the Mac's name is the title entry before the state line, which
-                // holds the state's words alone; joined they are the board's headline.
-                let at = menu.entries.firstIndex { $0.id == block.id }!
-                #expect(at > 0 && menu.entries[at - 1].isSectionTitle, "case \(i)")
-                #expect("\(menu.entries[at - 1].title) · \(block.title)" == w.headline, "case \(i)")
-                // The text lines the two faces share: the hint, and the headline submenu's summary and home line.
-                // A block that is not its id's first in the menu (case 10, since look step 7) has its lines' ids
-                // numbered too, so they are found by the id without its number.
+                // Changed on purpose after the owner's look (look step 7, issue 200): the Mac's line stands for the
+                // board's headline as `headlines` reads it (a plainly Ready Mac's line is its name alone).
+                #expect(headlines(MenuLines(symbol: menu.symbol, entries: [block])) == [w.headline], "case \(i)")
+                // The text lines the two faces share: the headline submenu's summary and home line. Changed on purpose
+                // after the owner's look: the hint is on the page only (`MenuMarkTests`). A block that is not its id's
+                // first in the menu (case 10, since look step 7) has its lines' ids numbered too, so they are found by
+                // the id without its number.
                 let base = "wh:\(w.id)"
-                #expect(block.children.first { unnumbered($0.id) == "\(base):hint" }?.title == w.hint, "case \(i)")
+                #expect(!block.children.contains { unnumbered($0.id) == "\(base):hint" }, "case \(i)")
                 // The menu draws the summary one fact per line (issue #124); the board keeps the joined line.
                 let facts = block.submenu.filter { unnumbered($0.id).hasPrefix("\(base):summary:") }.map(\.title)
                 #expect((facts.isEmpty ? nil : facts.joined(separator: " · ")) == w.summary, "case \(i)")
@@ -268,9 +265,14 @@ import Testing
                 let menuSide = actionLines(block.children.filter { !$0.id.hasPrefix("desk:") } + block.submenu)
                 let boardSide = w.buttons.filter { !isWindowOnly($0.action) }
                 windowOnly += w.buttons.count - boardSide.count
-                #expect(menuSide.map(\.title) == boardSide.map(\.title), "case \(i), \(w.id)")
-                #expect(menuSide.map { windowSide($0.action) } == boardSide.map(\.action), "case \(i), \(w.id)")
-                compared += boardSide.count
+                // Changed on purpose after the owner's look (look step 7, issue 200): the state's own buttons, which
+                // come first on the board, are on the page only, and so is the checklist of a Mac that is not Ready
+                // (a line with no submenu); every button the menu still has is the board's, in the board's order.
+                let kept = Array(boardSide.suffix(menuSide.count))
+                #expect(menuSide.map(\.title) == kept.map(\.title), "case \(i), \(w.id)")
+                #expect(menuSide.map { windowSide($0.action) } == kept.map(\.action), "case \(i), \(w.id)")
+                #expect(block.opensSubmenu || menuSide.isEmpty, "case \(i), \(w.id)")
+                compared += menuSide.count
 
                 let rows = block.children.filter { $0.id.hasPrefix("desk:") }
                 #expect(rows.count == w.desks.count, "case \(i), \(w.id)")
@@ -452,7 +454,7 @@ private func deskName(_ row: MenuEntry, workhorse id: String) -> String? {
 /// The board from the same checks as a sample menu: each answer is `latest` (the first one, for a
 /// repeated id), each workhorse not answered yet is in `checking`, every workhorse has one ended desk, and
 /// the tabs and time are the ones the menu was built with.
-private func boardFor(_ input: SampleMenuInput) -> Board {
+func boardFor(_ input: SampleMenuInput) -> Board {
     var latest: [String: CheckResult] = [:]
     var order: [Workhorse] = []
     var checking: Set<String> = []

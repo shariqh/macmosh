@@ -7,46 +7,38 @@ private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "sp
 
 /// The rows the menu's view draws, one for one (issue #107): every decision the view makes is here.
 @Suite struct MenuRowsTests {
-    /// Look step 7 (issue 200): each Mac's lines are a section under its name; the view draws `groups`.
-    @Test func eachMacsLinesAreGroupedUnderItsTitle() {
+    /// Look step 7 (issue 200) after the owner's look: one row per Mac, no sections; the view draws `rows`.
+    /// Changed on purpose from 7a's `eachMacsLinesAreGroupedUnderItsTitle` and `withNoMacEveryGroupIsARow`.
+    @Test func eachMacIsOneRowAndTheMacThatNeedsYouComesFirst() {
         let m = MenuModel.build([.checked(.sampleReady(id: "workhorse", name: "Workhorse")), .checked(lockedSpare)])
-        #expect(m.groups.map(\.id) == ["title:spare", "top:sep1", "title:workhorse", "top:sep2", "top:add", "top:check"])
-        guard case .section(let title, let rows) = m.groups[0], case .section(_, let ready) = m.groups[2],
-              case .submenu(_, let primary) = ready[0].kind else { Issue.record("two sections"); return }
-        #expect(title.label == "Spare" && title.kind == .sectionTitle)
-        #expect(rows.map(\.label) == ["Locked after a restart", "   The disk is locked until someone types the Mac's password.",
-                                      "   Unlock disk…  (you type the Mac's password)", "   Run the checklist…"])
-        #expect(rows[0].kind == .button(.showPage(workhorse: "spare")) && primary == .showPage(workhorse: "workhorse"))
-        #expect(ready.last?.id == "wh:workhorse:newDesk" && m.rows.count == m.items.filter { !$0.inSubmenu }.count)
+        let rows = m.rows
+        #expect(rows.map(\.id) == ["wh:spare", "wh:workhorse", "desk:workhorse:website", "wh:workhorse:newDesk",
+                                   "top:sep1", "top:add", "top:check"])
+        #expect(rows[0].label == "Spare · Locked after a restart" && rows[0].kind == .button(.showPage(workhorse: "spare")))
+        #expect(rows[0].mark == .attention && rows[0].spoken == "Spare, Locked after a restart, needs attention")
+        guard case .submenu(_, let primary) = rows[1].kind else { Issue.record("the Ready row opens a submenu"); return }
+        #expect(rows[1].label == "Workhorse" && rows[1].mark == nil && primary == .showPage(workhorse: "workhorse"))
+        #expect(m.rows.count == m.items.filter { !$0.inSubmenu }.count)
     }
 
-    /// With no Mac there is no title, so every top-level entry is a row of its own, as `rows` gives it.
-    @Test func withNoMacEveryGroupIsARow() {
-        let m = MenuModel.build([])
-        #expect(m.groups == m.rows.map(MenuGroup.row))
-        #expect(m.groups.map(\.id) == ["top:none", "top:add"])
-    }
-
-    @Test func aReadyMenuIsTheHeadlineItsDesksNewDeskAndTheLastLines() {
+    @Test func aReadyMenuIsTheMacsNameItsDesksNewDeskAndTheLastLines() {
         let m = MenuModel.build([.checked(.sampleReady(id: "mbp", name: "MacBook Pro"))])
         let rows = m.rows
-        // Changed on purpose for look step 7 (issue 200): the Mac's name is a title row first; the state line says
-        // the state's words alone and its row shows the Mac's page.
-        #expect(rows.map(\.id) == ["title:mbp", "wh:mbp", "desk:mbp:website", "wh:mbp:newDesk", "top:sep1", "top:add",
-                                   "top:check"])
-        #expect(rows.map(\.label) == ["MacBook Pro", "Ready", "   website (2 windows: zsh, vim, open in 1 tab)",
-                                      "   New desk…", "", "Add a Mac…", "Check now"])
-        #expect(rows[0].kind == .sectionTitle)
-        guard case .submenu(let head, let primary) = rows[1].kind,
-              case .submenu(let desk, let open) = rows[2].kind else {
-            Issue.record("the state line and the desk should open submenus"); return
+        // Changed on purpose for look step 7 (issue 200): the Mac's line shows its page; after the owner's look it
+        // is the Mac's name alone, and a desk's row its name, with the dot and no spaces in front.
+        #expect(rows.map(\.id) == ["wh:mbp", "desk:mbp:website", "wh:mbp:newDesk", "top:sep1", "top:add", "top:check"])
+        #expect(rows.map(\.label) == ["MacBook Pro", "website", "New desk…", "", "Add a Mac…", "Check now"])
+        #expect(rows.map(\.mark) == [nil, .openInTab, .room, nil, nil, nil])
+        guard case .submenu(let head, let primary) = rows[0].kind,
+              case .submenu(let desk, let open) = rows[1].kind else {
+            Issue.record("the Mac's line and the desk should open submenus"); return
         }
-        #expect(primary == .showPage(workhorse: "mbp"))   // the state line's row shows the Mac's page
+        #expect(primary == .showPage(workhorse: "mbp"))   // the Mac's row shows the Mac's page
         #expect(open == .tab(["connect", "mbp", "website"]))
-        #expect(rows[2].title == "website (2 windows: zsh, vim, open in 1 tab)")
-        #expect(rows[3].kind == .button(.tab(["desk", "new", "mbp"])))
-        #expect(rows[4].kind == .separator)
-        #expect(rows[6].kind == .button(.refresh))
+        #expect(rows[1].title == "website")
+        #expect(rows[2].kind == .button(.tab(["desk", "new", "mbp"])))
+        #expect(rows[3].kind == .separator)
+        #expect(rows[5].kind == .button(.refresh))
 
         // Inside a submenu nothing is indented.
         // Changed on purpose for issue #124: the summary is one fact per line, each grey text.
@@ -57,8 +49,10 @@ private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "sp
             .button(.run(["screen", "mbp"])), .button(.tab(["power", "mbp", "lid", "on"])), .button(.tab(["restart", "mbp"])),
             .separator, .text, .text, .text, .text, .text, .separator, .button(.tab(["prepare", "mbp", "--pause"])),
         ])
-        #expect(desk.map(\.label) == ["Open website", "New window", "", "Rename website…", "Remove website…"])
-        #expect(desk.first?.kind == .button(.tab(["connect", "mbp", "website"])))
+        // Changed on purpose after the owner's look: what the desk's row said after its name comes first, as text.
+        #expect(desk.map(\.label) == ["2 windows: zsh, vim, open in 1 tab", "", "Open website", "New window", "",
+                                      "Rename website…", "Remove website…"])
+        #expect(desk.first?.kind == .text && desk[2].kind == .button(.tab(["connect", "mbp", "website"])))
     }
 
     /// The two tab actions of issue #120 are drawn as any other action: a line that does one is a button, and a
@@ -72,24 +66,25 @@ private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "sp
                       submenu: [MenuEntry(id: "desk:mbp:website:open", title: "Open website in 2 tabs", action: tabs)]),
         ])
         #expect(menu.rows.map(\.kind) == [.submenu([MenuRow(id: "desk:mbp:website:open", label: "Open website in 2 tabs",
-                                                           title: "Open website in 2 tabs", kind: .button(tabs))],
+                                                           title: "Open website in 2 tabs", kind: .button(tabs),
+                                                           spoken: "Open website in 2 tabs")],
                                                    primaryAction: focus)])
         #expect(menu.items.map(\.action) == [focus, tabs])
     }
 
-    /// A menu with no submenu is drawn as before: each line at its indent, three spaces a level; a line
-    /// with no action is text, a separator a divider, anything else a button.
+    /// A menu with no submenu is drawn as before: each line at its indent, three spaces a level, unless it has a mark
+    /// (look step 7 after the owner's look: the mark's room is its indent); a line with no action is text, a separator
+    /// a divider, anything else a button.
     @Test func aMenuWithNoSubmenuIsDrawnLineForLineAsBefore() {
         let flat = (everySampleMenu() + moreSampleMenus()).filter { !$0.hasSubmenu }
         #expect(flat.count >= 9)
         for menu in flat {
             let rows = menu.rows
-            #expect(rows.map(\.label) == menu.items.map { String(repeating: "   ", count: $0.indent) + $0.title })
+            #expect(rows.map(\.label) == menu.items.map {
+                ($0.mark == nil ? String(repeating: "   ", count: $0.indent) : "") + $0.title })
             #expect(rows.map(\.title) == menu.items.map(\.title))
             for (row, item) in zip(rows, menu.items) {
-                // Changed for look step 7 (issue 200): a Mac's name is drawn as its section's title.
-                let want: MenuRow.Kind = item.isSeparator ? .separator : item.isSectionTitle ? .sectionTitle
-                    : item.action == .none ? .text : .button(item.action)
+                let want: MenuRow.Kind = item.isSeparator ? .separator : item.action == .none ? .text : .button(item.action)
                 #expect(row.kind == want, "\(item.title)")
             }
         }
@@ -109,14 +104,13 @@ private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "sp
         }
     }
 
-    /// Sign-ins off: the hint is text and Fix… a button, both at the top level under the headline.
-    @Test func withSignInsOffTheHintAndFixAreTopLevelRows() {
+    /// Sign-ins off: changed on purpose after the owner's look (look step 7, issue 200), from
+    /// `withSignInsOffTheHintAndFixAreTopLevelRows`: the hint and Fix… are on the Mac's page; the Mac's row says
+    /// "Sign-ins off" with the triangle, and its desks follow.
+    @Test func withSignInsOffTheMacsRowSaysSoAndItsDesksFollow() {
         let m = MenuModel.build([.checked(.sample(.ready(signIns: false), status: .sampleWithDesk))])
         let rows = m.rows
-        // Changed for look step 7 (issue 200): row 0 is the Mac's name, so each row moves by one.
-        #expect(rows[2].label == "   Tools that keep logins in the keychain look signed out here.")
-        #expect(rows[2].kind == .text)
-        #expect(rows[3].label == "   Fix…")
-        #expect(rows[3].kind == .button(.tab(["prepare", "mbp", "--restart-desk-server", "--pause"])))
+        #expect(rows.map(\.label).prefix(3) == ["MacBook Pro · Sign-ins off", "website", "New desk…"])
+        #expect(rows[0].mark == .attention && !rows.contains { $0.id.hasSuffix(":hint") || $0.id.hasSuffix(":fix") })
     }
 }

@@ -43,18 +43,21 @@ public struct MenuItem: Sendable, Equatable {
     public var opensSubmenu: Bool
     /// This line is inside a submenu, not at the menu's top level.
     public var inSubmenu: Bool
-    /// This line is a Mac's name above its lines (look step 7, issue 200).
-    public var isSectionTitle: Bool
+    /// The picture in front of the words (look step 7, issue 200).
+    public var mark: MenuMark?
+    /// Drawn in the secondary text colour (look step 7).
+    public var isDimmed: Bool
 
     public init(title: String, action: MenuAction, indent: Int, isSeparator: Bool,
-                opensSubmenu: Bool = false, inSubmenu: Bool = false, isSectionTitle: Bool = false) {
+                opensSubmenu: Bool = false, inSubmenu: Bool = false, mark: MenuMark? = nil, isDimmed: Bool = false) {
         self.title = title
         self.action = action
         self.indent = indent
         self.isSeparator = isSeparator
         self.opensSubmenu = opensSubmenu
         self.inSubmenu = inSubmenu
-        self.isSectionTitle = isSectionTitle
+        self.mark = mark
+        self.isDimmed = isDimmed
     }
 
     static func line(_ title: String, _ action: MenuAction = .none, indent: Int = 1) -> MenuItem {
@@ -137,28 +140,22 @@ public enum MenuModel {
             ])
         }
 
+        // One line per Mac, one after the other with no separator between them (look step 7, the sketch the owner
+        // approved on 30 November 2026): a Mac's name has no mark's room in front, its desks have.
         var entries: [MenuEntry] = []
         var states: [WorkhorseState] = []
-        var separators = 0
-        func separator() {
-            separators += 1
-            entries.append(.separator(id: "top:sep\(separators)"))
-        }
-        for (i, index) in menuOrder(gathered, waitingForDeskServer: waitingForDeskServer).enumerated() {
-            if i > 0 { separator() }
+        for index in menuOrder(gathered, waitingForDeskServer: waitingForDeskServer) {
             switch gathered[index] {
             case .checked(let result):
                 let block = WorkhorseBlock.of(result, waitingForDeskServer: waitingForDeskServer, now: now,
                                               timeZone: timeZone, tabs: tabs)
                 if block.kind != .waitingForDeskServer { states.append(result.state) }
-                entries.append(.sectionTitle(id: "title:\(result.workhorse.id)", title: result.workhorse.name))
-                entries.append(self.entry(for: block, state: result.state, workhorse: result.workhorse.id))
+                entries.append(self.entry(for: block, state: result.state, workhorse: result.workhorse))
             case .stillChecking(let w):
-                entries.append(.sectionTitle(id: "title:\(w.id)", title: w.name))
-                entries.append(self.entry(for: .stillChecking(w), state: nil, workhorse: w.id))
+                entries.append(self.entry(for: .stillChecking(w), state: nil, workhorse: w))
             }
         }
-        separator()
+        entries.append(.separator(id: "top:sep1"))
         entries.append(.button(ButtonRules.addAMac, under: "top"))
         entries.append(.button(ButtonRules.checkNow, under: "top"))
         return MenuLines(symbol: symbol(forAll: states), entries: entries)
@@ -193,32 +190,25 @@ public enum MenuModel {
     /// Under "Waiting for the desk server". Every clause is true when it is shown (issue #88).
     static let waitingForDeskServerHint = WorkhorseBlock.waitingForDeskServerHint
 
-    /// One workhorse's block (`WorkhorseBlock` decides what is in it): the state line, and under it the
-    /// hint (a Ready workhorse with sign-ins working has none) and the state's own button. Every block
-    /// but a Ready one then has the checklist under it, flat.
-    ///
-    /// Since look step 7 (issue 200) the state line holds the state's words alone, the window's pill
-    /// (`StatePill.word`), under the Mac's name as a section title, and a click on it shows that Mac's page; joined
-    /// with " · " after the name it is still the block's headline, which the window shows.
-    ///
-    /// A Ready state line opens a submenu of the lines used rarely (issue #107), and has its desks and
-    /// New desk… under it at the top level, after the hint and Fix…: a problem is never in a submenu.
-    private static func entry(for block: WorkhorseBlock, state: WorkhorseState?, workhorse: String) -> MenuEntry {
-        let id = "wh:\(workhorse)"
-        var children: [MenuEntry] = []
-        if let hint = block.hint {
-            children.append(MenuEntry(id: "\(id):hint", title: hint))
-        }
-        children += block.stateButtons.map { .button($0, under: id) }
-        let title = StatePill.of(block, state: state).word, page = MenuAction.showPage(workhorse: workhorse)
+    /// One Mac's line (look step 7 after the owner's look, 30 November 2026, issue 200): its words and mark are
+    /// `macLine`'s, and a click on it shows that Mac's page in the window. A Ready Mac's line, sign-ins on or off,
+    /// opens a submenu of the lines used rarely (issue #107) and has its desks and New desk… under it at the top
+    /// level. Every other line is that one line: its explanation, its own buttons and the checklist are on the Mac's
+    /// page (`WorkhorsePage`), not in the menu.
+    private static func entry(for block: WorkhorseBlock, state: WorkhorseState?, workhorse: Workhorse) -> MenuEntry {
+        let id = "wh:\(workhorse.id)", page = MenuAction.showPage(workhorse: workhorse.id)
+        let line = macLine(name: workhorse.name, block: block, state: state)
         guard block.kind == .ready else {
-            children.append(.button(block.checklist, under: id))
-            return MenuEntry(id: id, title: title, action: page, children: children)
+            return MenuEntry(id: id, title: line.title, action: page, mark: line.mark, spoken: line.spoken)
         }
-        children += block.desks.map { deskEntry(workhorse: workhorse, $0) }
-        children += block.newDesk.map { [.button($0, under: id)] } ?? []
-        return MenuEntry(id: id, title: title, action: page, submenu: headlineSubmenu(block, under: id),
-                         children: children)
+        var children = block.desks.map { deskEntry(workhorse: workhorse.id, $0) }
+        if let newDesk = block.newDesk {
+            var entry = MenuEntry.button(newDesk, under: id)
+            entry.mark = .room
+            children.append(entry)
+        }
+        return MenuEntry(id: id, title: line.title, action: page, submenu: headlineSubmenu(block, under: id),
+                         children: children, mark: line.mark, spoken: line.spoken)
     }
 
     /// Share screen, a laptop's lid-closed switch, Restart…; then the summary, one fact per line (issue #124:
@@ -247,35 +237,50 @@ public enum MenuModel {
     }
 
     /// A desk's row (`ButtonRules.desks` says which desks have one) opens it when clicked (its primary
-    /// action), and opens its submenu when the pointer rests on it: Open <desk>, New window, then
-    /// Rename… and Remove….
+    /// action), and opens its submenu when the pointer rests on it. Since look step 7 (issue 200) the row says the
+    /// desk's name alone, with the green dot while it is open in a tab and its name grey while it is closed
+    /// (`deskLine`); the words its row said after the name are its submenu's first line, which does nothing, then a
+    /// separator; then Open <desk>, New window, and Rename… and Remove….
     private static func deskEntry(workhorse id: String, _ desk: DeskLine) -> MenuEntry {
         let deskID = "desk:\(id):\(desk.name)"
         if let windows = desk.windows { return deskEntry(deskID, desk, windows) }
-        let title = desk.session.map { deskTitle($0, kept: desk.isKept, permanent: desk.isPermanent) }
-            ?? "\(desk.name) (closed)"
+        let about = desk.session.map { deskAbout($0, kept: desk.isKept, permanent: desk.isPermanent) } ?? "closed"
         let asksFirst: Set = ["rename", "remove"]
-        let groups = [desk.buttons.filter { !asksFirst.contains($0.key) }, desk.buttons.filter { asksFirst.contains($0.key) }]
-        return MenuEntry(id: deskID, title: title, action: ButtonRules.connect(workhorse: id, desk: desk.name),
-                         submenu: joined(groups.map { $0.map { .button($0, under: deskID) } }, under: deskID))
+        let groups = [[MenuEntry(id: "\(deskID):about", title: about)],
+                      desk.buttons.filter { !asksFirst.contains($0.key) }.map { .button($0, under: deskID) },
+                      desk.buttons.filter { asksFirst.contains($0.key) }.map { .button($0, under: deskID) }]
+        return deskLine(deskID, desk, open: (desk.session?.attached ?? 0) > 0,
+                        action: ButtonRules.connect(workhorse: id, desk: desk.name), submenu: joined(groups, under: deskID))
     }
 
-    /// A desk past `WindowLinesGate` (issue #124): its row (`DeskWindows.title`) does what its submenu's first
-    /// line does, and the submenu is that first line, the window lines, New window in a tab of its own and
-    /// Name a window… when there is one (issue 144), Rename… and Remove…, then the flags as grey text. A separator
-    /// between each group that has lines.
+    /// A desk past `WindowLinesGate` (issue #124): its row does what its submenu's first line does, and the submenu is
+    /// what its row said after the name (look step 7), that first line, the window lines, New window in a tab of its
+    /// own and Name a window… when there is one (issue 144), Rename… and Remove…, then the flags as grey text. A
+    /// separator between each group that has lines.
     private static func deskEntry(_ deskID: String, _ desk: DeskLine, _ windows: DeskWindows) -> MenuEntry {
         func lines(_ buttons: [ActionButton]) -> [MenuEntry] { buttons.map { .button($0, under: deskID) } }
         var last = lines(desk.buttons.filter { ["rename", "remove"].contains($0.key) })
         if let flags = windows.flags { last.append(MenuEntry(id: "\(deskID):flags", title: flags)) }
         let adding = (windows.newWindow.map { [$0] } ?? []) + desk.buttons.filter { $0.key == ButtonRules.nameWindowKey }
-        let groups = [lines([windows.first]), lines(windows.windows), lines(adding), last]
-        return MenuEntry(id: deskID, title: windows.title, action: windows.first.action,
-                         submenu: joined(groups.filter { !$0.isEmpty }, under: deskID))
+        let about = desk.isOpen ? String(windows.title.dropFirst(desk.name.count + 3)) : "closed"
+        let groups = [[MenuEntry(id: "\(deskID):about", title: about)], lines([windows.first]), lines(windows.windows),
+                      lines(adding), last]
+        return deskLine(deskID, desk, open: windows.tabs > 0, action: windows.first.action,
+                        submenu: joined(groups.filter { !$0.isEmpty }, under: deskID))
     }
 
-    /// `website (2 windows: zsh, vim, kept running, permanent, open in 1 tab)`
-    private static func deskTitle(_ desk: HostStatus.Desk, kept: Bool, permanent: Bool) -> String {
+    /// A desk's row: its name, the green dot while it is open in at least one tab (`open`) and the dot's room
+    /// otherwise, its name grey while it is closed, and what VoiceOver says for it.
+    private static func deskLine(_ deskID: String, _ desk: DeskLine, open: Bool, action: MenuAction,
+                                 submenu: [MenuEntry]) -> MenuEntry {
+        let mark: MenuMark = open ? .openInTab : .room
+        return MenuEntry(id: deskID, title: desk.name, action: action, submenu: submenu, mark: mark,
+                         isDimmed: !desk.isOpen, spoken: deskSpoken(desk.name, mark: mark, closed: !desk.isOpen))
+    }
+
+    /// What an open desk's row said in its brackets before look step 7, now its submenu's first line:
+    /// `2 windows: zsh, vim, kept running, permanent, open in 1 tab`.
+    private static func deskAbout(_ desk: HostStatus.Desk, kept: Bool, permanent: Bool) -> String {
         var inside = desk.windowCount == 1 ? "1 window" : "\(desk.windowCount) windows"
         let names = desk.windows.map(\.name).filter { !$0.isEmpty }
         if !names.isEmpty { inside += ": " + names.joined(separator: ", ") }
@@ -284,6 +289,6 @@ public enum MenuModel {
         if desk.attached > 0 {
             inside += ", open in " + (desk.attached == 1 ? "1 tab" : "\(desk.attached) tabs")
         }
-        return "\(desk.name.value) (\(inside))"
+        return inside
     }
 }

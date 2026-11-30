@@ -12,16 +12,21 @@
 # action is what a click on the row does), and sub-line or sub-separator inside a submenu. A submenu's
 # lines come right after its row, one level in; the lines after them at the row's own level are back in
 # the top level.
-# A title line (kind title) is a Mac's name above its lines, at the top level (look step 7).
 # The action is none, refresh, "tab <arguments>" or "run <arguments>" (and, in windows-menu.txt, "tabs" and "focus").
 # Since look step 7 the action can also be "page <id>": the window shows that Mac's page.
 # Changed on purpose for look step 7 (issue 200): the Macs that need you come first (case 10);
 # before-step-7-menu.txt keeps the copy from before, and a test compares.
 # Changed on purpose for look step 7 (issue 200): each Mac's name is a title line; its state line holds the
 # state's words and shows its page (page <id>).
+# Changed on purpose again for look step 7 after the owner's look (30 November 2026): no title lines. Each Mac is
+# one line that shows its page: a plainly Ready Mac's name alone; "<name> · <state>" otherwise, with the triangle
+# when it needs the person ("Ready, sign-ins off" reads "Sign-ins off"); nothing under a line that is not Ready
+# (its hint, buttons and checklist are on the Mac's page); no separator between two Macs. A desk's row is its name;
+# what its row said after the name is its submenu's first line, then a separator.
+# Since then a line can have a fifth field, after a tab: its mark (dot: open in a tab; room: no mark, the dot's room;
+# triangle: needs the person) and "grey" (a closed desk), separated by a space.
 menu 0 symbol=checkmark.circle
-0	title	none	MacBook Pro
-0	submenu	page mbp	Ready
+0	submenu	page mbp	MacBook Pro
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab power mbp lid on	Turn on lid-closed mode…
 1	sub-line	tab restart mbp	Restart…
@@ -33,19 +38,20 @@ menu 0 symbol=checkmark.circle
 1	sub-line	none	Home address reachable from here: yes
 1	sub-separator	none	
 1	sub-line	tab prepare mbp --pause	Run the checklist…
-1	submenu	tab connect mbp website	website (2 windows: zsh, vim, open in 1 tab)
+1	submenu	tab connect mbp website	website	dot
+2	sub-line	none	2 windows: zsh, vim, open in 1 tab
+2	sub-separator	none	
 2	sub-line	tab connect mbp website	Open website
 2	sub-line	run desk window mbp website	New window
 2	sub-separator	none	
 2	sub-line	tab desk rename mbp website	Rename website…
 2	sub-line	tab desk remove mbp website --ask	Remove website…
-1	line	tab desk new mbp	New desk…
+1	line	tab desk new mbp	New desk…	room
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 1 symbol=exclamationmark.circle
-0	title	none	MacBook Pro
-0	submenu	page mbp	Ready, sign-ins off
+0	submenu	page mbp	MacBook Pro · Sign-ins off	triangle
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab power mbp lid on	Turn on lid-closed mode…
 1	sub-line	tab restart mbp	Restart…
@@ -57,74 +63,50 @@ menu 1 symbol=exclamationmark.circle
 1	sub-line	none	Home address reachable from here: no
 1	sub-separator	none	
 1	sub-line	tab prepare mbp --pause	Run the checklist…
-1	line	none	Tools that keep logins in the keychain look signed out here.
-1	line	tab prepare mbp --restart-desk-server --pause	Fix…
-1	submenu	tab connect mbp website	website (2 windows: zsh, vim, open in 1 tab)
+1	submenu	tab connect mbp website	website	dot
+2	sub-line	none	2 windows: zsh, vim, open in 1 tab
+2	sub-separator	none	
 2	sub-line	tab connect mbp website	Open website
 2	sub-line	run desk window mbp website	New window
 2	sub-separator	none	
 2	sub-line	tab desk rename mbp website	Rename website…
 2	sub-line	tab desk remove mbp website --ask	Remove website…
-1	line	tab desk new mbp	New desk…
+1	line	tab desk new mbp	New desk…	room
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 2 symbol=person.crop.circle.badge.questionmark
-0	title	none	MacBook Pro
-0	line	page mbp	Waiting for login
-1	line	none	It is on and unlocked, but nobody has logged in.
-1	line	run screen mbp	Log in…  (opens Screen Sharing)
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Waiting for login	triangle
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 3 symbol=lock.circle
-0	title	none	MacBook Pro
-0	line	page mbp	Locked after a restart
-1	line	none	The disk is locked until someone types the Mac's password.
-1	line	tab unlock mbp	Unlock disk…  (you type the Mac's password)
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Locked after a restart	triangle
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 4 symbol=exclamationmark.triangle
-0	title	none	MacBook Pro
-0	line	page mbp	Can't verify it
-1	line	none	Something answers at its address with a different key. Stop. Don't type a password. Check or unlock at the Mac.
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Can't verify it	triangle
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 5 symbol=wifi.slash
-0	title	none	MacBook Pro
-0	line	page mbp	Can't reach it
-1	line	none	Tailscale is off on this Mac.
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Can't reach it	triangle
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 6 symbol=wrench.and.screwdriver
-0	title	none	MacBook Pro
-0	line	page mbp	Not paired
-1	line	none	Run: macmosh pair mbp
-1	line	tab pair mbp	Pair…
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Not paired	triangle
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 7 symbol=wrench.and.screwdriver
-0	title	none	MacBook Pro
-0	line	page mbp	Needs setting up
-1	line	none	Run: macmosh prepare mbp --fix
-1	line	tab prepare mbp --fix --pause	Finish setting up…
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Needs setting up	triangle
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 8 symbol=ellipsis.circle
-0	title	none	MacBook Pro
-0	line	page mbp	Still checking…
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Still checking…
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
@@ -132,42 +114,13 @@ menu 9 symbol=plus.circle
 0	line	none	No remote Macs yet
 0	line	tab pair	Add a Mac…
 menu 10 symbol=exclamationmark.triangle
-0	title	none	MacBook Pro
-0	line	page mbp	Can't verify it
-1	line	none	Something answers at its address with a different key. Stop. Don't type a password. Check or unlock at the Mac.
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	title	none	MacBook Pro
-0	line	page mbp	Locked after a restart
-1	line	none	The disk is locked until someone types the Mac's password.
-1	line	tab unlock mbp	Unlock disk…  (you type the Mac's password)
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	title	none	MacBook Pro
-0	line	page mbp	Waiting for login
-1	line	none	It is on and unlocked, but nobody has logged in.
-1	line	run screen mbp	Log in…  (opens Screen Sharing)
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	title	none	MacBook Pro
-0	line	page mbp	Can't reach it
-1	line	none	Tailscale is off on this Mac.
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	title	none	MacBook Pro
-0	line	page mbp	Not paired
-1	line	none	Run: macmosh pair mbp
-1	line	tab pair mbp	Pair…
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	title	none	MacBook Pro
-0	line	page mbp	Needs setting up
-1	line	none	Run: macmosh prepare mbp --fix
-1	line	tab prepare mbp --fix --pause	Finish setting up…
-1	line	tab prepare mbp --pause	Run the checklist…
-0	separator	none	
-0	title	none	MacBook Pro
-0	submenu	page mbp	Ready, sign-ins off
+0	line	page mbp	MacBook Pro · Can't verify it	triangle
+0	line	page mbp	MacBook Pro · Locked after a restart	triangle
+0	line	page mbp	MacBook Pro · Waiting for login	triangle
+0	line	page mbp	MacBook Pro · Can't reach it	triangle
+0	line	page mbp	MacBook Pro · Not paired	triangle
+0	line	page mbp	MacBook Pro · Needs setting up	triangle
+0	submenu	page mbp	MacBook Pro · Sign-ins off	triangle
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab power mbp lid on	Turn on lid-closed mode…
 1	sub-line	tab restart mbp	Restart…
@@ -179,18 +132,16 @@ menu 10 symbol=exclamationmark.triangle
 1	sub-line	none	Home address reachable from here: no
 1	sub-separator	none	
 1	sub-line	tab prepare mbp --pause	Run the checklist…
-1	line	none	Tools that keep logins in the keychain look signed out here.
-1	line	tab prepare mbp --restart-desk-server --pause	Fix…
-1	submenu	tab connect mbp website	website (2 windows: zsh, vim, open in 1 tab)
+1	submenu	tab connect mbp website	website	dot
+2	sub-line	none	2 windows: zsh, vim, open in 1 tab
+2	sub-separator	none	
 2	sub-line	tab connect mbp website	Open website
 2	sub-line	run desk window mbp website	New window
 2	sub-separator	none	
 2	sub-line	tab desk rename mbp website	Rename website…
 2	sub-line	tab desk remove mbp website --ask	Remove website…
-1	line	tab desk new mbp	New desk…
-0	separator	none	
-0	title	none	MacBook Pro
-0	submenu	page mbp	Ready
+1	line	tab desk new mbp	New desk…	room
+0	submenu	page mbp	MacBook Pro
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab power mbp lid on	Turn on lid-closed mode…
 1	sub-line	tab restart mbp	Restart…
@@ -202,36 +153,30 @@ menu 10 symbol=exclamationmark.triangle
 1	sub-line	none	Home address reachable from here: yes
 1	sub-separator	none	
 1	sub-line	tab prepare mbp --pause	Run the checklist…
-1	submenu	tab connect mbp website	website (2 windows: zsh, vim, open in 1 tab)
+1	submenu	tab connect mbp website	website	dot
+2	sub-line	none	2 windows: zsh, vim, open in 1 tab
+2	sub-separator	none	
 2	sub-line	tab connect mbp website	Open website
 2	sub-line	run desk window mbp website	New window
 2	sub-separator	none	
 2	sub-line	tab desk rename mbp website	Rename website…
 2	sub-line	tab desk remove mbp website --ask	Remove website…
-1	line	tab desk new mbp	New desk…
+1	line	tab desk new mbp	New desk…	room
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 11 symbol=ellipsis.circle
-0	title	none	MacBook Pro
-0	line	page mbp	Waiting for the desk server
-1	line	none	Someone has logged in and the desk server isn't running yet. MacMosh's login agent starts it after a login; if it still isn't running in a minute, this menu says so.
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Waiting for the desk server
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 12 symbol=wrench.and.screwdriver
-0	title	none	MacBook Pro
-0	line	page mbp	Desk server is off
-1	line	none	Run: macmosh prepare mbp --fix
-1	line	tab prepare mbp --fix --pause	Finish setting up…
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Desk server is off	triangle
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 13 symbol=checkmark.circle
-0	title	none	MacBook Pro
-0	submenu	page mbp	Ready
+0	submenu	page mbp	MacBook Pro
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab power mbp lid off	Turn off lid-closed mode…
 1	sub-line	tab restart mbp	Restart…
@@ -243,30 +188,35 @@ menu 13 symbol=checkmark.circle
 1	sub-line	none	Home address reachable from here: yes
 1	sub-separator	none	
 1	sub-line	tab prepare mbp --pause	Run the checklist…
-1	submenu	tab connect mbp website	website (2 windows: zsh, vim, kept running, permanent, open in 1 tab)
+1	submenu	tab connect mbp website	website	dot
+2	sub-line	none	2 windows: zsh, vim, kept running, permanent, open in 1 tab
+2	sub-separator	none	
 2	sub-line	tab connect mbp website	Open website
 2	sub-line	run desk window mbp website	New window
 2	sub-separator	none	
 2	sub-line	tab desk rename mbp website	Rename website…
 2	sub-line	tab desk remove mbp website --ask	Remove website…
-1	submenu	tab connect mbp notes	notes (1 window: zsh)
+1	submenu	tab connect mbp notes	notes	room
+2	sub-line	none	1 window: zsh
+2	sub-separator	none	
 2	sub-line	tab connect mbp notes	Open notes
 2	sub-line	run desk window mbp notes	New window
 2	sub-separator	none	
 2	sub-line	tab desk rename mbp notes	Rename notes…
 2	sub-line	tab desk remove mbp notes --ask	Remove notes…
-1	submenu	tab connect mbp api	api (closed)
+1	submenu	tab connect mbp api	api	room grey
+2	sub-line	none	closed
+2	sub-separator	none	
 2	sub-line	tab connect mbp api	Open api
 2	sub-separator	none	
 2	sub-line	tab desk rename mbp api	Rename api…
 2	sub-line	tab desk remove mbp api --ask	Remove api…
-1	line	tab desk new mbp	New desk…
+1	line	tab desk new mbp	New desk…	room
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 14 symbol=checkmark.circle
-0	title	none	MacBook Pro
-0	submenu	page mbp	Ready
+0	submenu	page mbp	MacBook Pro
 1	sub-line	run screen mbp	Share screen
 1	sub-line	tab restart mbp	Restart…
 1	sub-separator	none	
@@ -275,35 +225,30 @@ menu 14 symbol=checkmark.circle
 1	sub-line	none	On power
 1	sub-separator	none	
 1	sub-line	tab prepare mbp --pause	Run the checklist…
-1	submenu	tab connect mbp website	website (2 windows: zsh, vim, open in 1 tab)
+1	submenu	tab connect mbp website	website	dot
+2	sub-line	none	2 windows: zsh, vim, open in 1 tab
+2	sub-separator	none	
 2	sub-line	tab connect mbp website	Open website
 2	sub-line	run desk window mbp website	New window
 2	sub-separator	none	
 2	sub-line	tab desk rename mbp website	Rename website…
 2	sub-line	tab desk remove mbp website --ask	Remove website…
-1	line	tab desk new mbp	New desk…
+1	line	tab desk new mbp	New desk…	room
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 15 symbol=wifi.slash
-0	title	none	MacBook Pro
-0	line	page mbp	Can't reach it
-1	line	none	Last seen 14:02. Nothing answers at either address: it is off, asleep or disconnected. If it just restarted, its home address may have changed.
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Can't reach it	triangle
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 16 symbol=lock.circle
-0	title	none	MacBook Pro
-0	line	page mbp	Locked after a restart
-1	line	none	The disk is locked until someone types the Mac's password. Unlock it at the Mac.
-1	line	tab prepare mbp --pause	Run the checklist…
+0	line	page mbp	MacBook Pro · Locked after a restart	triangle
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now
 menu 17 symbol=checkmark.circle
-0	title	none	Workhorse
-0	submenu	page workhorse	Ready
+0	submenu	page workhorse	Workhorse
 1	sub-line	run screen workhorse	Share screen
 1	sub-line	tab power workhorse lid on	Turn on lid-closed mode…
 1	sub-line	tab restart workhorse	Restart…
@@ -315,16 +260,16 @@ menu 17 symbol=checkmark.circle
 1	sub-line	none	Home address reachable from here: yes
 1	sub-separator	none	
 1	sub-line	tab prepare workhorse --pause	Run the checklist…
-1	submenu	tab connect workhorse website	website (2 windows: zsh, vim, open in 1 tab)
+1	submenu	tab connect workhorse website	website	dot
+2	sub-line	none	2 windows: zsh, vim, open in 1 tab
+2	sub-separator	none	
 2	sub-line	tab connect workhorse website	Open website
 2	sub-line	run desk window workhorse website	New window
 2	sub-separator	none	
 2	sub-line	tab desk rename workhorse website	Rename website…
 2	sub-line	tab desk remove workhorse website --ask	Remove website…
-1	line	tab desk new workhorse	New desk…
-0	separator	none	
-0	title	none	Daily Mac
-0	submenu	page daily-mac	Ready
+1	line	tab desk new workhorse	New desk…	room
+0	submenu	page daily-mac	Daily Mac
 1	sub-line	run screen daily-mac	Share screen
 1	sub-line	tab power daily-mac lid on	Turn on lid-closed mode…
 1	sub-line	tab restart daily-mac	Restart…
@@ -336,22 +281,17 @@ menu 17 symbol=checkmark.circle
 1	sub-line	none	Home address reachable from here: yes
 1	sub-separator	none	
 1	sub-line	tab prepare daily-mac --pause	Run the checklist…
-1	submenu	tab connect daily-mac website	website (2 windows: zsh, vim, open in 1 tab)
+1	submenu	tab connect daily-mac website	website	dot
+2	sub-line	none	2 windows: zsh, vim, open in 1 tab
+2	sub-separator	none	
 2	sub-line	tab connect daily-mac website	Open website
 2	sub-line	run desk window daily-mac website	New window
 2	sub-separator	none	
 2	sub-line	tab desk rename daily-mac website	Rename website…
 2	sub-line	tab desk remove daily-mac website --ask	Remove website…
-1	line	tab desk new daily-mac	New desk…
-0	separator	none	
-0	title	none	Attic
-0	line	page attic	Still checking…
-1	line	tab prepare attic --pause	Run the checklist…
-0	separator	none	
-0	title	none	Spare
-0	line	page spare	Waiting for the desk server
-1	line	none	Someone has logged in and the desk server isn't running yet. MacMosh's login agent starts it after a login; if it still isn't running in a minute, this menu says so.
-1	line	tab prepare spare --pause	Run the checklist…
+1	line	tab desk new daily-mac	New desk…	room
+0	line	page attic	Attic · Still checking…
+0	line	page spare	Spare · Waiting for the desk server
 0	separator	none	
 0	line	tab pair	Add a Mac…
 0	line	refresh	Check now

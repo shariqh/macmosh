@@ -131,13 +131,20 @@ func macName(_ g: Gathered) -> String {
     }
 }
 
-/// Each Mac's headline in menu order, as the window words it: since look step 7 (issue 200), each top-level entry
-/// whose id starts "wh:" (its state line) joined to the title entry before it (its Mac's name) with " · ".
+/// Each Mac's headline in menu order, as the window words it (`StatusFormat.headline`), from the Mac's line: since
+/// look step 7 after the owner's look (issue 200) a plainly Ready Mac's line is its name alone and stands for
+/// "<name> · Ready", and a Ready Mac's "<name> · Sign-ins off" stands for "<name> · Ready, sign-ins off"; every other
+/// line is the headline's words. A Ready line is the one that opens a submenu.
 func headlines(_ menu: MenuLines) -> [String] {
-    var name = ""
-    var out: [String] = []
-    for e in menu.entries {
-        if e.isSectionTitle { name = e.title } else if e.id.hasPrefix("wh:") { out.append("\(name) · \(e.title)") }
+    menu.entries.filter { $0.id.hasPrefix("wh:") }.map { e in
+        guard e.opensSubmenu else { return e.title }
+        if e.mark == nil { return "\(e.title) · Ready" }
+        let off = " · " + MenuModel.signInsOffWords
+        return e.title.hasSuffix(off) ? String(e.title.dropLast(off.count)) + " · Ready, sign-ins off" : e.title
     }
-    return out
+}
+
+/// The titles of the Macs' lines, in menu order: what the menu itself says for each.
+func macLines(_ menu: MenuLines) -> [String] {
+    menu.entries.filter { $0.id.hasPrefix("wh:") }.map(\.title)
 }
