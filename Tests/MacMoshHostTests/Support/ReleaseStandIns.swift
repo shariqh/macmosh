@@ -206,16 +206,28 @@ extension ReleaseHarness {
                         has log-other-sha && sha=0000000000000000000000000000000000000000000000000000000000000000
                         job=${3:-}
                         has log-other-job && job=2efe2717-0000-4000-8000-0000000000ff
+                        # Apple's documented log shows the submission ID in upper case.
+                        has log-upper-job && job=$(tr 'a-f' 'A-F' <<< "$job")
                         name=$(basename "$zip")
                         has log-other-name && name=other.zip
                         status=Accepted
                         code=0
+                        summary="Ready for distribution"
+                        tickets="[{\"path\":\"$name/MacMosh.app\",\"digestAlgorithm\":\"SHA-256\",\"cdhash\":\"0\",\"arch\":\"arm64\"}]"
                         if has log-not-accepted || has json-notary-invalid; then
                             status=Invalid
                             code=2
+                            summary="Archive contains critical validation errors"
+                            tickets=null
                         fi
-                        printf '{"jobId":"%s","status":"%s","statusCode":%s,"archiveFilename":"%s","sha256":"%s","issues":[{"severity":"warning","path":"MacMosh.app/Contents/Helpers/macmosh","message":"stand-in warning"}]}\n' \
-                            "$job" "$status" "$code" "$name" "$sha" > "$out"
+                        # Shaped like Apple's documented log (developer.apple.com/documentation/security/
+                        # customizing-the-notarization-workflow): it holds JSON null, and an accepted app's issues
+                        # are usually null.
+                        issues=null
+                        has log-issues && issues='[{"severity":"warning","path":"MacMosh.app/Contents/Helpers/macmosh","message":"stand-in warning"}]'
+                        has log-no-issues && issues='[]'
+                        printf '{"logFormatVersion":1,"jobId":"%s","status":"%s","statusSummary":"%s","statusCode":%s,"archiveFilename":"%s","uploadDate":"2026-11-30T10:00:00.000Z","sha256":"%s","ticketContents":%s,"issues":%s}\n' \
+                            "$job" "$status" "$summary" "$code" "$name" "$sha" "$tickets" "$issues" > "$out"
                         exit 0
                     fi
                     if has notary-invalid; then
