@@ -284,5 +284,177 @@ extension HostScriptTests {
         #expect(r.exitCode == 7 && r.stderr == "macmosh-host: the desk garden already exists\n")
         #expect(!exists(h, "Development/garden") && !exists(h, "Development"))
     }
+
+    // MARK: - Task 4: the first window's program, and a desk whose folder is missing
+
+    private func screen(_ h: HostHarness, _ desk: String) -> String {
+        h.tmux(["capture-pane", "-p", "-J", "-S", "-200", "-t", "=\(desk):"]).stdout
+    }
+
+    private func paneField(_ h: HostHarness, _ desk: String, _ format: String) -> String {
+        h.tmux(["display-message", "-p", "-t", "=\(desk):", format]).stdout.trimmingCharacters(in: .newlines)
+    }
+
+    /// True when the desk's pane is in `path`. tmux reads the pane's folder from the process, which names the real
+    /// folder (/private/var/... for the temporary home), so both sides are resolved with realpath(3).
+    private func paneIsIn(_ h: HostHarness, _ desk: String, _ path: String) -> Bool {
+        func real(_ p: String) -> String {
+            guard let r = realpath(p, nil) else { return p }
+            defer { free(r) }
+            return String(cString: r)
+        }
+        return real(paneField(h, desk, "#{pane_current_path}")) == real(path)
+    }
+
+    /// A stand-in git, found first because MACMOSH_GIT_PLACES names only its folder.
+    private func fakeGit(_ h: HostHarness, _ body: String) throws {
+        let git = h.home.appendingPathComponent("fake-bin/git")
+        try makeExecutable(git, body)
+        h.setEnvironment("MACMOSH_GIT_PLACES", git.deletingLastPathComponent().path)
+    }
+
+    /// Makes the desk garden from the test's repository and waits for the clone to finish.
+    private func clonedDesk(_ h: HostHarness) throws {
+        try Self.makeRepository(h)
+        _ = h.run(["start"])
+        let r = h.run(["desk-new", "garden", "~/Development/garden", "--reopen", "--window-name", "garden", "--clone", repositoryAddress(h)])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        let readme = h.home.appendingPathComponent("Development/garden/README")
+        try waitFor(seconds: 30) { (try? String(contentsOf: readme, encoding: .utf8)) == "garden\n" }
+        try waitFor(seconds: 30) { screen(h, "garden").contains("MacMosh: done. This desk is in ~/Development/garden") }
+    }
+
+    @Test func theCloneRunsInTheFirstWindowAndLeavesAPromptInTheFolder() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try clonedDesk(h)
+        let folder = h.home.path + "/Development/garden"
+        #expect(screen(h, "garden").contains("MacMosh: cloning \(repositoryAddress(h)) into ~/Development/garden"))
+        try waitFor(seconds: 30) {
+            paneIsIn(h, "garden", folder) && paneField(h, "garden", "#{pane_current_command}") != "bash"
+        }
+        #expect(paneField(h, "garden", "#{window_name}") == "garden")
+        #expect(desksFile(h) == "garden\t1\t0\t0\t\(folder)\t\n")
+        try waitFor(seconds: 10) { hostLog(h).contains("first-window\tclone finished") }
+        #expect(!hostLog(h).contains("src/garden"))
+    }
+
+    @Test func theCloneIsNotRunAgainAfterARestart() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try clonedDesk(h)
+        _ = h.tmux(["kill-server"])
+        _ = h.run(["start"])
+        try waitFor(seconds: 30) { hasSession(h, "garden") }
+        Thread.sleep(forTimeInterval: 1)
+        #expect(!screen(h, "garden").contains("MacMosh: cloning"))
+        #expect(paneIsIn(h, "garden", h.home.path + "/Development/garden"))
+        let p = Process()
+        let out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = ["-C", h.home.path + "/Development/garden", "rev-list", "--count", "HEAD"]
+        p.environment = ["HOME": h.home.path, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"]
+        p.standardOutput = out
+        try p.run(); p.waitUntilExit()
+        #expect(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) == "1\n")
+    }
+
+    /// A clone of a repository that is not there: git's words, MacMosh's two lines, and a shell in the parent.
+    private func failedDesk(_ h: HostHarness) throws {
+        _ = h.run(["start"])
+        let missing = "file://" + h.home.appendingPathComponent("src/missing").path
+        #expect(h.run(["desk-new", "garden", "~/Development/garden", "--clone", missing]).exitCode == 0)
+        try waitFor(seconds: 30) {
+            screen(h, "garden").contains("MacMosh: the clone didn't finish (git ended with exit code 128). git's own words are above.")
+        }
+        #expect(screen(h, "garden").contains("MacMosh: this window is in ~/Development. To try again, run: git clone \(missing) garden"))
+    }
+
+    @Test func aFailedCloneLeavesAShellInTheParentWithGitsWords() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try failedDesk(h)
+        Thread.sleep(forTimeInterval: 2)
+        #expect(hasSession(h, "garden"))
+        try waitFor(seconds: 10) { paneIsIn(h, "garden", h.home.path + "/Development") }
+        #expect(hostLog(h).contains("clone failed: exit 128") && !hostLog(h).contains("src/missing"))
+    }
+
+    @Test func aDeskWhoseFolderIsMissingOpensInTheNearestFolderAndSaysSo() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try failedDesk(h)
+        _ = h.tmux(["kill-server"])
+        _ = h.run(["start"])
+        try waitFor(seconds: 30) {
+            screen(h, "garden").contains("MacMosh: the folder ~/Development/garden is missing, so this desk opened in ~/Development.")
+        }
+        try waitFor(seconds: 10) { paneIsIn(h, "garden", h.home.path + "/Development") }
+        #expect(hostLog(h).contains("folder is gone, using the nearest folder that is there"))
+        #expect(hostLog(h).contains("first-window\tfolder missing"))
+    }
+
+    @Test func aDeskWithACommandAndAMissingFolderKeepsTodaysWayApartFromTheFolder() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        let x = h.home.appendingPathComponent("w/x")
+        try FileManager.default.createDirectory(at: x, withIntermediateDirectories: true)
+        _ = h.run(["start"])
+        #expect(h.run(["desk-new", "typed", x.path, "--command", "echo hi > typed.txt"]).exitCode == 0)
+        try waitFor(seconds: 10) { FileManager.default.fileExists(atPath: x.appendingPathComponent("typed.txt").path) }
+        try FileManager.default.moveItem(at: x, to: h.home.appendingPathComponent("gone-x"))
+        _ = h.tmux(["kill-server"])
+        _ = h.run(["start"])
+        try waitFor(seconds: 30) { exists(h, "w/typed.txt") }
+        #expect(!screen(h, "typed").contains("MacMosh: the folder"))
+    }
+
+    @Test func ctrlCDuringTheCloneLeavesAShellInTheParent() throws {   // Review Focus 3
+        let h = try harness(); defer { h.cleanUp() }
+        try fakeGit(h, "trap 'exit 130' INT; echo stand-in clone; sleep 30")
+        _ = h.run(["start"])
+        #expect(h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)]).exitCode == 0)
+        try waitFor(seconds: 30) { screen(h, "garden").contains("stand-in clone") }
+        _ = h.tmux(["send-keys", "-t", "=garden:", "C-c"])
+        try waitFor(seconds: 30) { screen(h, "garden").contains("git ended with exit code 130") }
+        #expect(hasSession(h, "garden"))
+        try waitFor(seconds: 10) { paneIsIn(h, "garden", h.home.path + "/Development") }
+    }
+
+    @Test func gitOnlyGetsTheAllowedTransports() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try fakeGit(h, "echo \"allow=$GIT_ALLOW_PROTOCOL args=$*\"; exit 1")
+        _ = h.run(["start"])
+        #expect(h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)]).exitCode == 0)
+        try waitFor(seconds: 30) {
+            screen(h, "garden").contains("allow=https:ssh:file args=clone -- \(repositoryAddress(h)) \(h.home.path)/Development/garden")
+        }
+    }
+
+    /// tmux's respawn-pane runs the program and its arguments with no shell (design section 14): an address with
+    /// characters a shell would read reaches git exactly as sent.
+    @Test func theAddressReachesGitWithNoShellInBetween() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try fakeGit(h, "printf 'arg=[%s]\\n' \"$3\"; exit 1")
+        _ = h.run(["start"])
+        let odd = "file://" + h.home.path + "/src/g$HOME;'x\"`id`$(id)"
+        #expect(h.run(["desk-new", "garden", "~/Development/garden", "--clone", odd]).exitCode == 0)
+        try waitFor(seconds: 30) { screen(h, "garden").contains("arg=[\(odd)]") }
+        #expect(screen(h, "garden").contains("To try again, run: git clone '\(odd.replacingOccurrences(of: "'", with: "'\\''"))' garden"))
+    }
+
+    @Test func firstWindowChecksTheAddressItself() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        _ = h.tmux(["new-session", "-d", "-s", "byhand", "-c", h.home.path, h.scriptURL.path, "first-window", "clone", "\(h.home.path)/x", "fd::3"])
+        try waitFor(seconds: 30) {
+            screen(h, "byhand").contains("MacMosh: that address can't be cloned: must start with https://, ssh:// or file://, or be user@host:path.")
+        }
+        Thread.sleep(forTimeInterval: 1)
+        #expect(hasSession(h, "byhand") && !exists(h, "x"))
+    }
+
+    @Test func firstWindowWithAnotherShapeIsAUsageError() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        #expect(h.run(["first-window"]).exitCode == 2)
+        let r = h.run(["first-window", "clone", "/x"])
+        #expect(r.exitCode == 2 && r.stderr == "macmosh-host: usage: first-window clone <folder> <address> | missing <folder>\n")
+        #expect(!h.run([]).stderr.contains("first-window"))
+    }
 }
 }

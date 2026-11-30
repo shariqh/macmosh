@@ -316,11 +316,26 @@ mm_shell_quote() {
 # automatic-rename off ("automatically disabled for an individual window when a name is specified ...
 # later with rename-window"), so the name stays while the program in the window changes. When the name
 # doesn't take, the call fails, and desk-new ends the session made here.
+#
+# A clone (desk-new --clone, issue #218, 0.14.0) gives the first window a program of the script's own,
+# "first-window clone <folder> <address>", with respawn-pane: new-session can't take it, because of "-n and
+# shell-command are invalid if -t is used." man tmux (3.8): "the new-window, new-session, split-window,
+# respawn-window, respawn-pane and display-popup commands allow shell-command to be given as multiple arguments
+# and executed directly (without 'sh -c')", and respawn-pane's "-k is given, in which case any existing command is
+# killed". So the address is one argument, never quoted and never typed. If that program then can't start (say the
+# script file was moved in between), the pane ends, and the desk ends with it under the last-shell rule; the call
+# can't see this, and the program is the same file that runs the call, so it is accepted.
+#
+# A desk whose folder has gone (from 0.14.0) opens in the nearest folder above it that is there, inside the home
+# folder, else in the home folder. A desk with no startup command also gets "first-window missing <folder>", which
+# says so on screen; one with a command keeps today's way apart from the folder, because keys typed while another
+# program owns the window could be lost.
 MM_GROUP_COUNT=0
 mm_create_session() {
     # $1 name, $2 folder, $3 startup command (may be empty), $4 keep: 1 or 0 (optional),
-    # $5 the first window's name (optional; checked by the caller)
-    local folder="$2" typed="$3" window_name="${5:-}" sid next group wid now
+    # $5 the first window's name (optional; checked by the caller), $6 a repository's address to clone
+    # (optional), $7 the folder to clone into (with $6)
+    local folder="$2" typed="$3" window_name="${5:-}" clone="${6:-}" into="${7:-}" missing="" sid next group wid now pane
     MM_NEW_SID=""
     MM_GROUP_COUNT=$((MM_GROUP_COUNT + 1))
     next=$(mm_tmux display-message -p '#{next_session_id}' 2>/dev/null)
@@ -328,8 +343,9 @@ mm_create_session() {
     if [ -z "$next" ] || mm_name_in_use "$group"; then group="macmosh+g$$-$(date +%s)-$MM_GROUP_COUNT"; fi
     if mm_name_in_use "$group"; then return 1; fi
     if [ ! -d "$folder" ]; then
-        mm_log "create-desk" "$1: folder is gone, using the home folder"
-        folder="$HOME"
+        mm_log "create-desk" "$1: folder is gone, using the nearest folder that is there"
+        missing="$folder"
+        folder=$(mm_nearest_folder "$folder")
     fi
     if [ "${4:-0}" = 1 ] && [ -n "$typed" ]; then
         typed="$(mm_shell_quote "$(mm_self_path)") keep $1"
@@ -345,11 +361,54 @@ mm_create_session() {
             awk -F '\t' -v w="$wid" '($1 "") == (w "") { sub(/^[^\t]*\t/, ""); print; exit }')
         [ "$now" = "$window_name" ] || return 1
     fi
+    if [ -n "$clone" ] || { [ -n "$missing" ] && [ -z "$typed" ]; }; then
+        pane=$(mm_tmux list-panes -t "$sid:" -F '#{pane_id}' 2>/dev/null | head -n 1)
+        [ -n "$pane" ] || return 1
+        if [ -n "$clone" ]; then
+            mm_tmux respawn-pane -k -t "$pane" -c "$folder" -- "$(mm_self_path)" first-window clone "$into" "$clone" \
+                >/dev/null 2>&1 || return 1
+        else
+            mm_tmux respawn-pane -k -t "$pane" -c "$folder" -- "$(mm_self_path)" first-window missing "$missing" \
+                >/dev/null 2>&1 || return 1
+        fi
+    fi
     if [ -n "$typed" ]; then
         mm_tmux send-keys -t "$sid:" -l -- "$typed" || return 1
         mm_tmux send-keys -t "$sid:" Enter || return 1
     fi
     return 0
+}
+
+# The nearest folder above $1 that is there, when it is the home folder or inside it; else the home folder.
+mm_nearest_folder() {
+    local d="$1"
+    while :; do
+        d=$(dirname -- "$d")
+        case "$d" in
+            "$HOME" | "$HOME"/*) ;;
+            *) printf '%s' "$HOME"; return 0 ;;
+        esac
+        if [ -d "$d" ]; then printf '%s' "$d"; return 0; fi
+    done
+}
+
+# A folder as a person reads it: the home folder as ~.
+mm_tilde_path() {
+    case "$1" in
+        "$HOME") printf '%s' '~' ;;
+        "$HOME"/*) printf '%s/%s' '~' "${1#"$HOME"/}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# A word for the retry line: bare when it holds only letters, digits and @%+=:,./_-, else quoted for a shell. ~
+# is not in the bare set, so a part that starts with ~ is not expanded by the person's shell.
+mm_retry_word() {
+    if ( LC_ALL=C; case "$1" in '' | *[!A-Za-z0-9@%+=:,./_-]*) exit 1 ;; esac; exit 0 ); then
+        printf '%s' "$1"
+    else
+        mm_shell_quote "$1"
+    fi
 }
 
 # Recreates the desks marked reopen. Called by start, only when it has just started the server.
@@ -1597,6 +1656,74 @@ cmd_attach() {
     exec tmux -L "$MACMOSH_SOCKET" "$@"
 }
 
+# first-window clone <folder> <address> | missing <folder>: the program in a desk's first window, put there by
+# mm_create_session (issue #218, 0.14.0); left out of the usage text, because only this script runs it. It never
+# trusts its caller, prints its lines on the window, and then replaces itself with the person's login shell.
+cmd_first_window() {
+    local mode="${1:-}" folder parent address reason git code
+    case "$mode:$#" in
+        clone:3 | missing:2) ;;
+        *) mm_usage_error first-window "usage: first-window clone <folder> <address> | missing <folder>" ;;
+    esac
+    folder="$2"
+    if [ "$mode" = missing ]; then
+        echo "MacMosh: the folder $(mm_tilde_path "$folder") is missing, so this desk opened in $(mm_tilde_path "$(mm_nearest_folder "$folder")")."
+        mm_log first-window "folder missing"
+        mm_first_window_shell "$(mm_nearest_folder "$folder")"
+    fi
+    address="$3"
+    parent=$(dirname -- "$folder")
+    # Ctrl-C stops git but not this program, so the window stays. A handler, never trap '' INT: man execve, "Signals
+    # set to be ignored in the calling process are set to be ignored in the new process. Signals which are set to be
+    # caught in the calling process image are set to default action in the new process image." So the login shell
+    # started at the end gets normal Ctrl-C.
+    trap ':' INT
+    if ! reason=$(mm_valid_clone_address "$address"); then
+        echo "MacMosh: that address can't be cloned: $reason."
+        mm_first_window_shell "$parent"
+    fi
+    if [ -e "$folder" ] || [ -L "$folder" ]; then
+        echo "MacMosh: $(mm_tilde_path "$folder") is already there, so nothing was cloned."
+        mm_first_window_shell "$parent"
+    fi
+    if ! git=$(mm_find_git); then
+        echo "MacMosh: git isn't installed on this Mac, so nothing was cloned."
+        mm_first_window_shell "$parent"
+    fi
+    echo "MacMosh: cloning $address into $(mm_tilde_path "$folder")"
+    # man git, GIT_ALLOW_PROTOCOL: "If set to a colon-separated list of protocols, behave as if protocol.allow is set
+    # to never, and each of the listed protocols has protocol.<name>.allow set to always". https is its own name, ssh
+    # covers user@host:path and ssh://, file covers file://; no <transport>:: helper runs.
+    GIT_ALLOW_PROTOCOL=https:ssh:file "$git" clone -- "$address" "$folder"
+    code=$?
+    if [ "$code" = 0 ]; then
+        echo "MacMosh: done. This desk is in $(mm_tilde_path "$folder")"
+        mm_log first-window "clone finished"
+        mm_first_window_shell "$folder"
+    fi
+    echo "MacMosh: the clone didn't finish (git ended with exit code $code). git's own words are above."
+    echo "MacMosh: this window is in $(mm_tilde_path "$parent"). To try again, run: git clone $(mm_retry_word "$address") $(mm_retry_word "${folder##*/}")"
+    mm_log first-window "clone failed: exit $code"
+    mm_first_window_shell "$parent"
+}
+
+# Replaces this program with the person's login shell, in $1 (or the home folder when $1 can't be entered): the desk
+# server's default-shell, else $SHELL, else /bin/zsh. man tmux, default-command: "The default is an empty string,
+# which instructs tmux to create a login shell using the value of the default-shell option." man bash, exec: "If the
+# -l option is supplied, the shell places a dash at the beginning of the zeroth arg passed to command. This is what
+# login(1) does." The shell inherits what this script exports (MACMOSH_HOME, MACMOSH_SOCKET, and a PATH with
+# Homebrew's folders at its end), and this one pane skips a default-command from the person's ~/.tmux.conf; both
+# are harmless.
+mm_first_window_shell() {
+    local shell
+    if ! cd -- "$1" 2>/dev/null; then cd -- "$HOME" 2>/dev/null || :; fi
+    shell=$(mm_tmux show-options -gv default-shell 2>/dev/null)
+    if [ -z "$shell" ] || [ ! -x "$shell" ]; then shell="${SHELL:-}"; fi
+    if [ -z "$shell" ] || [ ! -x "$shell" ]; then shell=/bin/zsh; fi
+    trap - INT
+    exec -l "$shell"
+}
+
 # Runs the desk's startup command, and again each time it ends. It runs inside the desk's own shell
 # (the desk types "<this script> keep <desk>"), so it reads the definition and starts nothing else:
 # it never needs the desk server and never starts one.
@@ -2351,6 +2478,10 @@ main() {
         keep)
             shift
             cmd_keep "$@"
+            ;;
+        first-window)
+            shift
+            cmd_first_window "$@"
             ;;
         folders)
             shift
