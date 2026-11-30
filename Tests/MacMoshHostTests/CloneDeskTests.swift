@@ -1,0 +1,288 @@
+import Foundation
+import Testing
+
+/// `desk-new --clone` (issue #218, design sections 6 to 8), against a real git and no network: every repository is a
+/// small one made inside the test's temporary home and cloned with a `file://` address. git reads no settings of the
+/// test Mac: every `GIT_*` variable is dropped, `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null` are set, and
+/// HOME is the test's own.
+extension HostScriptTests {
+@Suite struct CloneDeskTests {
+    /// A harness whose git is cut off from the test Mac's settings; the login agent stand-in starts the server.
+    private func harness() throws -> HostHarness {
+        let h = try HostHarness()
+        h.removeEnvironment(prefix: "GIT_")
+        h.setEnvironment("GIT_CONFIG_NOSYSTEM", "1")
+        h.setEnvironment("GIT_CONFIG_GLOBAL", "/dev/null")
+        try loginAgentStub(h)
+        return h
+    }
+
+    private func loginAgentStub(_ h: HostHarness) throws {
+        try h.stub("launchctl", script: """
+            echo "$*" >> "$HOME/launchctl.log"
+            if [ "$1" = "kickstart" ]; then "\(h.scriptURL.path)" start; fi
+            exit 0
+            """)
+    }
+
+    private func desksFile(_ h: HostHarness) -> String? {
+        try? String(contentsOf: h.home.appendingPathComponent(".macmosh/desks.tsv"), encoding: .utf8)
+    }
+
+    private func hostLog(_ h: HostHarness) -> String {
+        (try? String(contentsOf: h.home.appendingPathComponent(".macmosh/host.log"), encoding: .utf8)) ?? ""
+    }
+
+    private func exists(_ h: HostHarness, _ relative: String) -> Bool {
+        FileManager.default.fileExists(atPath: h.home.appendingPathComponent(relative).path)
+    }
+
+    private func hasSession(_ h: HostHarness, _ name: String) -> Bool {
+        h.tmux(["list-sessions", "-F", "#{session_name}"]).stdout.split(separator: "\n").contains { $0 == name }
+    }
+
+    private func makeExecutable(_ url: URL, _ body: String) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try ("#!/bin/bash\n" + body + "\n").write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+    }
+
+    /// No git anywhere the script looks.
+    private func noGit(_ h: HostHarness) throws {
+        let empty = h.home.appendingPathComponent("empty-bin")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        h.setEnvironment("MACMOSH_GIT_PLACES", empty.path)
+    }
+
+    /// A stand-in for Apple's /usr/bin/git that only notes it ran, and a stand-in `xcode-select` with `body`.
+    private func placeholder(_ h: HostHarness, xcodeSelect body: String, places: String? = nil) throws {
+        let git = h.home.appendingPathComponent("fake-usr-bin/git")
+        try makeExecutable(git, "echo ran >> \"$HOME/placeholder.log\"")
+        h.setEnvironment("MACMOSH_GIT_PLACES", places ?? git.deletingLastPathComponent().path)
+        h.setEnvironment("MACMOSH_GIT_PLACEHOLDER", git.path)
+        try h.stub("xcode-select", script: body)
+    }
+
+    /// `<home>/src/garden`, a repository with one commit (a README holding "garden\n"), made with the test's own git
+    /// settings only.
+    @discardableResult
+    static func makeRepository(_ h: HostHarness) throws -> URL {
+        let repo = h.home.appendingPathComponent("src/garden")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try "garden\n".write(to: repo.appendingPathComponent("README"), atomically: true, encoding: .utf8)
+        let base = ["-c", "init.defaultBranch=main", "-c", "user.name=alex", "-c", "user.email=alex@example.com", "-C", repo.path]
+        for args in [["init", "-q"], ["add", "README"], ["commit", "-q", "-m", "garden"]] {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = base + args
+            p.environment = ["HOME": h.home.path, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
+                             "GIT_CONFIG_GLOBAL": "/dev/null"]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            p.waitUntilExit()
+            guard p.terminationStatus == 0 else { throw HarnessError.timedOut }
+        }
+        return repo
+    }
+
+    private func repositoryAddress(_ h: HostHarness) -> String { "file://" + h.home.appendingPathComponent("src/garden").path }
+
+    // MARK: - Task 3: the checks, the exit codes, the parent folder and git
+
+    @Test(arguments: ["", "https://example.com/alex/my garden.git", "--upload-pack=x", "ext::sh", "fd::3",
+                      "http://example.com/a/garden.git", "example.com:alex/garden.git", "ssh://-oProxyCommand=x/garden",
+                      "/Users/alex/src/garden.git", "file://example.com/srv/garden.git"])
+    func everyRefusedAddressIsBadInputAndMakesNothing(_ address: String) throws {
+        let h = try harness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", address])
+        #expect(r.exitCode == 6, "\(r.stderr)")
+        #expect(r.stderr.hasPrefix("macmosh-host: a repository address "), "\(r.stderr)")
+        if !address.isEmpty { #expect(!r.stderr.contains(address)) }
+        #expect(!(desksFile(h) ?? "").contains("garden\t"))
+        #expect(!exists(h, "Development/garden") && !exists(h, "Development"))
+        #expect(hostLog(h).contains("refused: bad address"))
+    }
+
+    @Test func aTokenAddressIsRefusedAndWrittenNowhere() throws {   // Review Focus 2
+        let h = try harness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", "https://alex:tok3n@example.com/alex/garden.git"])
+        #expect(r.exitCode == 6)
+        #expect(r.stderr == "macmosh-host: a repository address can't hold a user name or a password\n")
+        for text in [r.stderr, r.stdout, desksFile(h) ?? "", hostLog(h)] { #expect(!text.contains("tok3n")) }
+        let ssh = h.run(["desk-new", "garden", "~/Development/garden", "--clone", "ssh://alex:secr3t@example.com/garden.git"])
+        #expect(ssh.exitCode == 6 && ssh.stderr == "macmosh-host: a repository address can't hold a user name or a password\n")
+        #expect(!hostLog(h).contains("secr3t"))
+    }
+
+    @Test func theScriptRefusesWhatTheFormWouldHaveTrimmed() throws {   // Review Focus 1
+        let h = try harness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        for address in ["git@example.com:alex/garden.git\n", " git@example.com:alex/garden.git", "git@example.com:alex/gar\u{7F}den.git"] {
+            let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", address])
+            #expect(r.exitCode == 6)
+            #expect(r.stderr == "macmosh-host: a repository address can't contain a space or a control character\n")
+        }
+    }
+
+    @Test func theScriptsAddressRuleMatchesTheDesign() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try noGit(h)   // a good address then stops at git (exit 9), after the address rule passed
+        _ = h.run(["start"])
+        let reasons: [(String, String?)] = [
+            ("https://example.com/alex/garden.git", nil), ("https://example.com:8443/alex/garden", nil),
+            ("ssh://git@example.com/alex/garden.git", nil), ("ssh://example.com:2222/srv/garden.git/", nil),
+            ("git@example.com:alex/garden.git", nil), ("alex@den.local:projects/My.Garden.git", nil),
+            ("file:///Users/alex/src/garden.git", nil), ("https://example.com/alex/gärden.git", nil),
+            ("alex@-x:garden", "can't have a user or host that starts with -"),
+            ("ssh://-x@example.com/garden", "can't have a user or host that starts with -"),
+            ("alex@example.com::garden", "must start with https://, ssh:// or file://, or be user@host:path"),
+            ("HTTPS://example.com/alex/garden.git", "must start with https://, ssh:// or file://, or be user@host:path"),
+            ("https://example.com", "must start with https://, ssh:// or file://, or be user@host:path"),
+            ("https://example.com/", "must start with https://, ssh:// or file://, or be user@host:path"),
+            ("ssh://example.com:22x/garden", "must start with https://, ssh:// or file://, or be user@host:path"),
+            ("https://alex@example.com/alex/garden.git", "can't hold a user name or a password"),
+            ("--upload-pack=touch x", "can't start with -"),
+        ]
+        for (address, reason) in reasons {
+            let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", address])
+            if let reason {
+                #expect(r.exitCode == 6 && r.stderr == "macmosh-host: a repository address \(reason)\n", "\(address): \(r.stderr)")
+            } else {
+                #expect(r.exitCode == 9, "\(address): \(r.stderr)")
+            }
+        }
+    }
+
+    @Test func cloneCantGoWithACommandOrKeep() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        let command = h.run(["desk-new", "garden", "~/Development/garden", "--clone", "git@example.com:alex/garden.git", "--command", "ls"])
+        #expect(command.exitCode == 2 && command.stderr == "macmosh-host: --clone can't be used with --command or --keep\n")
+        let keep = h.run(["desk-new", "garden", "~/Development/garden", "--keep", "--clone", "git@example.com:alex/garden.git"])
+        #expect(keep.exitCode == 2 && keep.stderr == "macmosh-host: --clone can't be used with --command or --keep\n")
+        let last = h.run(["desk-new", "garden", "~/Development/garden", "--clone"])
+        #expect(last.exitCode == 2 && last.stderr == "macmosh-host: --clone needs a value\n")
+    }
+
+    @Test func aFolderThatIsThereIsExitEight() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        let target = h.home.appendingPathComponent("Development/garden")
+        let line = "macmosh-host: the folder \(h.home.path)/Development/garden is already there; a clone needs a new folder\n"
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        let folder = h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)])
+        #expect(folder.exitCode == 8 && folder.stderr == line, "\(folder.stderr)")
+        try FileManager.default.removeItem(at: target)
+        try "x".write(to: target, atomically: true, encoding: .utf8)
+        let file = h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)])
+        #expect(file.exitCode == 8 && file.stderr == line)
+        try FileManager.default.removeItem(at: target)
+        try FileManager.default.createSymbolicLink(atPath: target.path, withDestinationPath: h.home.appendingPathComponent("nowhere").path)
+        let link = h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)])
+        #expect(link.exitCode == 8 && link.stderr == line)
+        #expect(desksFile(h) == nil && !hasSession(h, "garden"))
+        #expect(hostLog(h).contains("refused: folder is already there"))
+    }
+
+    @Test func noGitIsExitNineBeforeAnythingIsMade() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try noGit(h)
+        _ = h.run(["start"])
+        let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)])
+        #expect(r.exitCode == 9 && r.stderr == "macmosh-host: git isn't installed\n")
+        #expect(!exists(h, "Development") && desksFile(h) == nil && !hasSession(h, "garden"))
+        #expect(hostLog(h).contains("refused: no git"))
+    }
+
+    @Test func thePlaceholderGitDoesNotCount() throws {   // Review Focus 5
+        let failing = try harness(); defer { failing.cleanUp() }
+        try placeholder(failing, xcodeSelect: "exit 2")
+        _ = failing.run(["start"])
+        #expect(failing.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(failing)]).exitCode == 9)
+        #expect(!exists(failing, "placeholder.log"))
+
+        let missing = try harness(); defer { missing.cleanUp() }
+        try placeholder(missing, xcodeSelect: "echo \"$HOME/fake-dev\"")
+        _ = missing.run(["start"])
+        #expect(missing.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(missing)]).exitCode == 9)
+        #expect(!exists(missing, "placeholder.log"))
+
+        let real = try harness(); defer { real.cleanUp() }
+        try FileManager.default.createDirectory(at: real.home.appendingPathComponent("dev"), withIntermediateDirectories: true)
+        try placeholder(real, xcodeSelect: "echo \"$HOME/dev\"")
+        _ = real.run(["start"])
+        let made = real.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(real)])
+        #expect(made.exitCode == 0, "\(made.stderr)")
+    }
+
+    @Test func aHomebrewGitCountsWhenThePlaceholderDoesNot() throws {   // Review Focus 5
+        let h = try harness(); defer { h.cleanUp() }
+        let brew = h.home.appendingPathComponent("fake-brew-bin/git")
+        try makeExecutable(brew, "exit 1")
+        try placeholder(h, xcodeSelect: "exit 2",
+                        places: h.home.appendingPathComponent("fake-usr-bin").path + " " + brew.deletingLastPathComponent().path)
+        _ = h.run(["start"])
+        let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        #expect(!exists(h, "placeholder.log"))
+    }
+
+    @Test func theParentFolderIsMadeWhenMissing() throws {   // Review Focus 4
+        let h = try harness(); defer { h.cleanUp() }
+        try Self.makeRepository(h)
+        _ = h.run(["start"])
+        #expect(!exists(h, "Development"))
+        let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        var isFolder: ObjCBool = false
+        #expect(FileManager.default.fileExists(atPath: h.home.appendingPathComponent("Development").path, isDirectory: &isFolder) && isFolder.boolValue)
+        #expect(desksFile(h) == "garden\t1\t0\t0\t\(h.home.path)/Development/garden\t\n")
+        let path = h.tmux(["display-message", "-p", "-t", "=garden:", "#{session_path}"]).stdout
+        #expect(path.trimmingCharacters(in: .newlines) == h.home.path + "/Development")
+        #expect(hostLog(h).contains("created garden with a clone") && !hostLog(h).contains("file://"))
+    }
+
+    @Test func aParentThatCantBeMadeIsExitOne() throws {   // Planner's choice: the one failure of mkdir a test can cause
+        let h = try harness(); defer { h.cleanUp() }
+        try Self.makeRepository(h)
+        try "x".write(to: h.home.appendingPathComponent("plain"), atomically: true, encoding: .utf8)
+        _ = h.run(["start"])
+        let r = h.run(["desk-new", "garden", "~/plain/sub/garden", "--clone", repositoryAddress(h)])
+        #expect(r.exitCode == 1)
+        #expect(r.stderr == "macmosh-host: could not make the folder \(h.home.path)/plain/sub\n")
+        #expect(!(desksFile(h) ?? "").contains("garden\t") && !hasSession(h, "garden"))
+    }
+
+    @Test func theFolderLosesTrailingSlashesAndRefusesDotParts() throws {   // Planner's choice
+        let h = try harness(); defer { h.cleanUp() }
+        try Self.makeRepository(h)
+        _ = h.run(["start"])
+        #expect(h.run(["desk-new", "garden", "~/Development/garden/", "--clone", repositoryAddress(h)]).exitCode == 0)
+        #expect(desksFile(h) == "garden\t1\t0\t0\t\(h.home.path)/Development/garden\t\n")
+
+        let fresh = try harness(); defer { fresh.cleanUp() }
+        try Self.makeRepository(fresh)
+        _ = fresh.run(["start"])
+        for folder in ["~/Development/../garden", "~/Development/./garden", "~/Development/.."] {
+            let r = fresh.run(["desk-new", "garden", folder, "--clone", repositoryAddress(fresh)])
+            #expect(r.exitCode == 6 && r.stderr == "macmosh-host: the folder can't have . or .. as one of its parts\n", "\(folder)")
+        }
+        #expect(!exists(fresh, "Development") && !exists(fresh, "garden") && desksFile(fresh) == nil)
+        #expect(hostLog(fresh).contains("refused: dot in folder"))
+    }
+
+    @Test func aTakenNameIsStillSeven() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try Self.makeRepository(h)
+        let elsewhere = h.home.appendingPathComponent("elsewhere")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        _ = h.run(["start"])
+        #expect(h.run(["desk-new", "garden", elsewhere.path]).exitCode == 0)
+        let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)])
+        #expect(r.exitCode == 7 && r.stderr == "macmosh-host: the desk garden already exists\n")
+        #expect(!exists(h, "Development/garden") && !exists(h, "Development"))
+    }
+}
+}

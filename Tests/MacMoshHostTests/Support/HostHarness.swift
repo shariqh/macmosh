@@ -63,6 +63,12 @@ final class HostHarness {
         baseEnvironment[name] = value
     }
 
+    /// Removes every variable whose name starts with `prefix`, for every later call (set before `start`, as above).
+    /// The clone tests drop `GIT_`, so the desk's git reads nothing of the test Mac's own git settings.
+    func removeEnvironment(prefix: String) {
+        for name in baseEnvironment.keys where name.hasPrefix(prefix) { baseEnvironment.removeValue(forKey: name) }
+    }
+
     var scriptURL: URL { Self.repoRoot().appendingPathComponent("host/macmosh-host") }
 
     /// The `MACMOSH_HOST_VERSION=` line of the script.

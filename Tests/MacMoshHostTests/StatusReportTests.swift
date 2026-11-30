@@ -384,7 +384,7 @@ extension HostScriptTests {
         let version = h.run(["version"])
         #expect(version.exitCode == 0)
         #expect(version.stdout == h.scriptVersion + "\n")
-        #expect(version.stdout == "0.13.0\n")
+        #expect(version.stdout == "0.14.0\n")
         let usage = h.run([])
         #expect(usage.exitCode == 2)
         #expect(usage.stderr.contains("attach [--cc] [--window @<id> | --new-window] [--label <word>] [--dry-run] <desk>"))
@@ -392,6 +392,7 @@ extension HostScriptTests {
         #expect(usage.stderr.contains("Without --cc, the tab's title is the"))
         #expect(usage.stderr.contains("name of the window it shows, or the desk's name when the window has no name"))
         #expect(usage.stderr.contains("[--window-name <name>]"))
+        #expect(usage.stderr.contains("desk-new <name> <folder> --clone <address> [--no-reopen] [--permanent] [--window-name <name>]"))
         #expect(h.run(["nonsense"]).exitCode == 2)
     }
 
