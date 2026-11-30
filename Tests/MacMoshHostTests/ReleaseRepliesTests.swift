@@ -88,6 +88,9 @@ enum ApprovalReplies {
                 text = text.replacingOccurrences(of: "\"kind\": \"release\"", with: "\"kind\": \"trial\"")
                     .replacingOccurrences(of: "\"tag\": \"v0.1.0\",\n  \"version\"", with: "\"tag\": \"\",\n  \"version\"")
                     .replacingOccurrences(of: "\"tag_object\": \"\(c.tagObject)\"", with: "\"tag_object\": \"\"")
+                if name == "logs/5002.txt" {
+                    // release-tag-gate.sh's context line for a trial.
+                    text = text.replacingOccurrences(of: "release-tag-gate.sh: release v0.1.0 at ", with: "release-tag-gate.sh: trial main at ") }
                 if name == "GET_actions_runs_2001.json" {
                     text = text.replacingOccurrences(of: "\"event\": \"push\"", with: "\"event\": \"workflow_dispatch\"")
                         .replacingOccurrences(of: "\"head_branch\": \"v0.1.0\"", with: "\"head_branch\": \"main\"") }

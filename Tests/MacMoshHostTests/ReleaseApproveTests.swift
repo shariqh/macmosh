@@ -113,6 +113,15 @@ private func setJob(_ h: ReleaseHarness, _ job: String, conclusion: String? = ni
     }
 }
 
+/// Sets `total_count` in one list reply (issue #207: GitHub's count of the whole list, beside the page it sends).
+private func setTotal(_ h: ReleaseHarness, _ name: String, _ value: Any) throws {
+    try setJSON(h, name) { object in
+        guard var reply = object as? [String: Any] else { return }
+        reply["total_count"] = value
+        object = reply
+    }
+}
+
 private func git(_ h: ReleaseHarness, _ arguments: [String]) throws {
     try #require(h.git(arguments).exitCode == 0, "git \(arguments)")
 }
@@ -162,6 +171,10 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "this account cannot approve run 1001." }),
     Mismatch(name: "5 another stage waits", stage: .notarize, change: { h, c in try ApprovalReplies.write(h, c, stage: .sign, kind: .release) },
              sentence: { _ in "run 1001 waits at Sign, not at Notarize." }),
+    Mismatch(name: "5 more jobs than a page", stage: .sign, change: { h, _ in try setTotal(h, "GET_actions_runs_1001_jobs.json", 101) },
+             sentence: { _ in "run 1001 has 101 jobs and GitHub's reply lists 7; this script reads only one page of 100." }),
+    Mismatch(name: "5 a job count that is not a number", stage: .sign, change: { h, _ in try setTotal(h, "GET_actions_runs_1001_jobs.json", "7") },
+             sentence: { _ in "GitHub's reply to actions/runs/1001/jobs has no total_count." }),
     Mismatch(name: "6 producer path", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_2001.json", "macos-release.yml", "other.yml") },
              sentence: { _ in "producer run 2001 is not a run of .github/workflows/macos-release.yml." }),
     Mismatch(name: "6 producer repository", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_2001.json", "\"sample/macmosh\"", "\"fork/macmosh\"") },
@@ -188,6 +201,10 @@ private let mismatches: [Mismatch] = [
         try replace(h, "artifacts/2001/release-context/release-context.json", "\"tag\": \"v0.1.0\",\n  \"version\": \"0.1.0\"",
                     "\"tag\": \"v0.1.1\",\n  \"version\": \"0.1.1\"") },
              sentence: { _ in "producer run 2001's release context names v0.1.1, not v0.1.0." }),
+    Mismatch(name: "9 more artifacts than a page", stage: .sign, change: { h, _ in try setTotal(h, "GET_actions_runs_1001_artifacts.json", 101) },
+             sentence: { _ in "run 1001 has 101 artifacts and GitHub's reply lists 5; this script reads only one page of 100." }),
+    Mismatch(name: "9 one artifact more than listed", stage: .sign, change: { h, _ in try setTotal(h, "GET_actions_runs_1001_artifacts.json", 6) },
+             sentence: { _ in "run 1001 has 6 artifacts and GitHub's reply lists 5; this script reads only one page of 100." }),
     Mismatch(name: "9 no record", stage: .sign, change: { h, _ in try remove(h, "artifacts/1001/evidence-authorize"); try remove(h, "logs/5001.txt") },
              sentence: { _ in "authorize left no record of its workflow commit." }),
     Mismatch(name: "9 another workflow commit", stage: .sign, change: { h, c in
@@ -231,6 +248,18 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "11 the newest macos-15 failed", stage: .sign, change: { h, c in
         try replace(h, "GET_commits_\(c.commit)_check-runs.json", "\"id\": 5999", "\"id\": 6999") },
              sentence: { c in "check (macos-15) did not succeed on \(c.commit.prefix(8))." }),
+    Mismatch(name: "11 macos-26 only from another app", stage: .sign, change: { h, c in
+        try replace(h, "GET_commits_\(c.commit)_check-runs.json",
+                    "\"id\": 6002, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\",\n      \"app\": { \"id\": 15368, \"slug\": \"github-actions\" }",
+                    "\"id\": 6002, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\",\n      \"app\": { \"id\": 99, \"slug\": \"other-checks\" }") },
+             sentence: { c in "check (macos-26) did not succeed on \(c.commit.prefix(8))." }),
+    Mismatch(name: "11 a check run of no app", stage: .sign, change: { h, c in
+        try setJSON(h, "GET_commits_\(c.commit)_check-runs.json") { object in
+            guard var reply = object as? [String: Any], var runs = reply["check_runs"] as? [[String: Any]], !runs.isEmpty else { return }
+            runs[runs.count - 1]["app"] = NSNull(); reply["check_runs"] = runs; object = reply } },
+             sentence: { c in "GitHub's reply to commits/\(c.commit)/check-runs has no check_runs[].app.slug." }),
+    Mismatch(name: "11 more check runs than a page", stage: .sign, change: { h, c in try setTotal(h, "GET_commits_\(c.commit)_check-runs.json", 101) },
+             sentence: { c in "\(c.commit.prefix(8)) has 101 check runs and GitHub's reply lists 4; this script reads only one page of 100." }),
     Mismatch(name: "11 commit not here", stage: .sign, change: { h, c in try replaceEverywhere(h, c.commit, "0123456789abcdef0123456789abcdef01234567") },
              sentence: { _ in "the commit 01234567 is not in this checkout's history." }),
     Mismatch(name: "12 tagged commit not on main", stage: .sign, change: { h, c in
@@ -269,6 +298,8 @@ private let mismatches: [Mismatch] = [
         try replace(h, "GET_commits_\(c.between)_check-runs.json", "\"id\": 6012, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\"",
                     "\"id\": 6012, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"cancelled\"") },
              sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
+    Mismatch(name: "13 one check run more than listed", stage: .sign, change: { h, c in try setTotal(h, "GET_commits_\(c.between)_check-runs.json", 3) },
+             sentence: { c in "\(c.between.prefix(8)) has 3 check runs and GitHub's reply lists 2; this script reads only one page of 100." }),
     Mismatch(name: "14 job failed", stage: .sign, change: { h, _ in try setJob(h, "Verify handoff", conclusion: "failure") },
              sentence: { _ in "Verify handoff ended failure." }),
     Mismatch(name: "14 check step failed", stage: .sign, change: { h, _ in try setJob(h, "Verify handoff", step: "Check the handoff", stepConclusion: "failure") },
@@ -280,6 +311,31 @@ private let mismatches: [Mismatch] = [
              sentence: { c in "the zip verify-handoff checked is not the producer's (\(other64.prefix(8)) against \(c.zipSHA256.prefix(8)))." }),
     Mismatch(name: "sign: another version", stage: .sign, change: { h, _ in
         try replace(h, "artifacts/1001/protected-handoff/release-context.json", "\"version\": \"0.1.0\"", "\"version\": \"0.1.1\"") },
+             sentence: { _ in "verify-handoff's context says version 0.1.1, not 0.1.0." }),
+    // Issue #207: on the log path, the gate's line "release <tag> at <commit> (version <version>)" names this run's.
+    Mismatch(name: "sign: another version in the log", stage: .sign, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5002.txt", "(version 0.1.0)", "(version 0.1.1)") },
+             sentence: { _ in "verify-handoff's context says version 0.1.1, not 0.1.0." }),
+    Mismatch(name: "sign: another commit in the log", stage: .sign, change: { h, c in
+        try noArtifacts(h); try replace(h, "logs/5002.txt", "at \(c.commit) (version", "at \(c.between) (version") },
+             sentence: { c in "verify-handoff's context names \(c.between), not \(c.commit)." }),
+    Mismatch(name: "sign: another tag in the log", stage: .sign, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5002.txt", "release v0.1.0 at ", "release v0.1.1 at ") },
+             sentence: { _ in "verify-handoff's context names release v0.1.1, not release v0.1.0." }),
+    Mismatch(name: "sign: a trial's line in a release's log", stage: .sign, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5002.txt", "release v0.1.0 at ", "trial main at ") },
+             sentence: { _ in "verify-handoff's context names trial main, not release v0.1.0." }),
+    Mismatch(name: "sign: a release's line in a trial's log", stage: .sign, kind: .trial, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5002.txt", "trial main at ", "release v0.1.0 at ") },
+             sentence: { _ in "verify-handoff's context names release v0.1.0, not trial main." }),
+    Mismatch(name: "sign: no context in the log", stage: .sign, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5002.txt", "release-tag-gate.sh: release v0.1.0 at ", "release-tag-gate.sh: read v0.1.0 at ") },
+             sentence: { _ in "verify-handoff's log shows no release context." }),
+    Mismatch(name: "sign: a later line in the log names another version", stage: .sign, change: { h, c in
+        try noArtifacts(h)
+        let url = reply(h, "logs/5002.txt")
+        let later = "Verify handoff\tUNKNOWN STEP\t2026-11-28T10:00:01.000000Z release-tag-gate.sh: release v0.1.0 at \(c.commit) (version 0.1.1)\n"
+        try (try String(contentsOf: url, encoding: .utf8) + later).write(to: url, atomically: true, encoding: .utf8) },
              sentence: { _ in "verify-handoff's context says version 0.1.1, not 0.1.0." }),
     Mismatch(name: "notarize: a step missing", stage: .notarize, change: { h, _ in try setJob(h, "Sign", dropStep: "Check team") },
              sentence: { _ in "Sign's step \"Check team\" is missing." }),
@@ -360,22 +416,23 @@ private let lackingFields: [Lacking] = {
     add(.sign, { _ in "GET_actions_runs_1001_pending_deployments.json" }, { _ in "actions/runs/1001/pending_deployments" },
         [(["0", "environment", "name"], "environment.name"), (["0", "current_user_can_approve"], "current_user_can_approve")])
     add(.sign, { _ in "GET_actions_runs_1001_jobs.json" }, { _ in "actions/runs/1001/jobs" },
-        [(["jobs"], "jobs"), (["jobs", "0", "id"], "jobs[].id"), (["jobs", "0", "name"], "jobs[].name"), (["jobs", "0", "status"], "jobs[].status"),
+        [(["total_count"], "total_count"), (["jobs"], "jobs"), (["jobs", "0", "id"], "jobs[].id"), (["jobs", "0", "name"], "jobs[].name"), (["jobs", "0", "status"], "jobs[].status"),
          (["jobs", "0", "conclusion"], "jobs[].conclusion"), (["jobs", "0", "steps"], "jobs[].steps"),
          (["jobs", "0", "steps", "0", "name"], "jobs[].steps[].name"), (["jobs", "0", "steps", "0", "conclusion"], "jobs[].steps[].conclusion")])
     add(.sign, { _ in "GET_actions_runs_2001.json" }, { _ in "actions/runs/2001" },
         [(["path"], "path"), (["head_repository", "full_name"], "head_repository.full_name"), (["conclusion"], "conclusion"),
          (["run_attempt"], "run_attempt"), (["event"], "event"), (["head_branch"], "head_branch"), (["head_sha"], "head_sha")])
     add(.sign, { _ in "GET_actions_runs_1001_artifacts.json" }, { _ in "actions/runs/1001/artifacts" },
-        [(["artifacts"], "artifacts"), (["artifacts", "0", "name"], "artifacts[].name")])
+        [(["total_count"], "total_count"), (["artifacts"], "artifacts"), (["artifacts", "0", "name"], "artifacts[].name")])
     add(.sign, { _ in "GET_git_ref_tags_v0.1.0.json" }, { _ in "git/ref/tags/v0.1.0" },
         [(["object", "type"], "object.type"), (["object", "sha"], "object.sha")])
     add(.sign, { c in "GET_git_tags_\(c.tagObject).json" }, { c in "git/tags/\(c.tagObject)" },
         [(["object", "type"], "object.type"), (["object", "sha"], "object.sha"), (["message"], "message")])
     add(.sign, { _ in "GET_pulls_7.json" }, { _ in "pulls/7" }, [(["merged_at"], "merged_at"), (["merge_commit_sha"], "merge_commit_sha")])
     add(.sign, { c in "GET_commits_\(c.commit)_check-runs.json" }, { c in "commits/\(c.commit)/check-runs" },
-        [(["check_runs"], "check_runs"), (["check_runs", "0", "id"], "check_runs[].id"), (["check_runs", "0", "name"], "check_runs[].name"),
-         (["check_runs", "0", "conclusion"], "check_runs[].conclusion")])
+        [(["total_count"], "total_count"), (["check_runs"], "check_runs"), (["check_runs", "0", "id"], "check_runs[].id"),
+         (["check_runs", "0", "name"], "check_runs[].name"), (["check_runs", "0", "app"], "check_runs[].app.slug"),
+         (["check_runs", "0", "app", "slug"], "check_runs[].app.slug"), (["check_runs", "0", "conclusion"], "check_runs[].conclusion")])
     add(.sign, { c in "GET_commits_\(c.between)_pulls.json" }, { c in "commits/\(c.between)/pulls" },
         [(["0", "merged_at"], "merged_at"), (["0", "merge_commit_sha"], "merge_commit_sha")])
     return list
@@ -464,6 +521,31 @@ extension HostScriptTests {
                 #expect(!h.calls.contains { $0.hasPrefix("gh run download 1001 ") })
                 if stage == .sign { #expect(out.stderr.contains("read protected-handoff from the job log")) }
                 if stage == .publish { #expect(out.stderr.contains("read evidence-notarize from the job log") && out.stderr.contains("read verified-publish-handoff from the job log")) } } }
+
+        /// Issue #207: a trial's Verify handoff log names "trial main at <commit> (version <version>)", and that is
+        /// accepted on the log path.
+        @Test func readsATrialsContextFromTheLog() throws {
+            let (h, c) = try approval(.sign, .trial); defer { h.cleanUp() }
+            try noArtifacts(h)
+            let out = approve(h, .sign)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout == comment(.sign, c, kind: .trial))
+            #expect(out.stderr.contains("release-approve.sh: read protected-handoff from the job log\n"), "\(out.stderr)") }
+
+        /// Issue #207: a check run of that name from another app neither passes a commit nor fails one. Here a newer
+        /// failed "check (macos-15)" of another app is ignored.
+        @Test func ignoresACheckRunOfAnotherApp() throws {
+            let (h, c) = try approval(.sign); defer { h.cleanUp() }
+            try setJSON(h, "GET_commits_\(c.commit)_check-runs.json") { object in
+                guard var reply = object as? [String: Any], var runs = reply["check_runs"] as? [[String: Any]] else { return }
+                runs.append(["id": 7001, "name": "check (macos-15)", "status": "completed", "conclusion": "failure",
+                             "app": ["id": 99, "slug": "other-checks"]])
+                reply["check_runs"] = runs
+                reply["total_count"] = runs.count
+                object = reply }
+            let out = approve(h, .sign)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout == comment(.sign, c)) }
 
         @Test func everyRecordedReplyIsRead() throws {
             var reached: Set<String> = []
