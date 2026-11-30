@@ -199,5 +199,69 @@ extension HostScriptTests {
                             #expect(!run.contains(banned), "\(where_): \(banned)") }
                         for line in run.split(separator: "\n").map(String.init) {
                             #expect(!ReleaseWorkflows.matches(line, #"(^\s*|[;|&(]\s*|\b(then|do|else|if|!)\s+)jq(\s|$)"#), "\(where_): \(line)") } } } } }
+
+        // MARK: Task 13: the producer, "Release inputs"
+
+        /// Until the first real release (the coordinator's step 14 flips this test to forbid any hand start).
+        @Test func theProducerStartsFromATagOrAHandStartOnly() throws {
+            let file = try ReleaseWorkflows.producer()
+            #expect(file.scalar("name") == "Release inputs")
+            #expect(file.keys("on") == ["push", "workflow_dispatch"])
+            #expect(file.keys("on.push") == ["tags"] && file.list("on.push.tags") == ["v*.*.*"])
+            #expect(file.keys("on.workflow_dispatch").isEmpty && file.scalar("on.workflow_dispatch") == nil)
+            for banned in ["branches", "pull_request", "pull_request_target", "workflow_run", "schedule", "inputs"] {
+                #expect(!file.text.contains(banned + ":"), "\(banned)") } }
+
+        @Test func theProducerHasNoSecretsAndReadsOnly() throws {
+            let file = try ReleaseWorkflows.producer()
+            #expect(file.keys("permissions") == ["contents"] && file.scalar("permissions.contents") == "read")
+            for job in file.jobs { #expect(job.permissions.isEmpty && job.environment == nil, "\(job.id)") }
+            for banned in ["secrets.", "vars.", "github.token", "environment:"] { #expect(!file.text.contains(banned), "\(banned)") } }
+
+        @Test func theProducerRunsOneRefAtATime() throws {
+            let file = try ReleaseWorkflows.producer()
+            #expect(file.scalar("concurrency.group") == "release-inputs-${{ github.ref }}")
+            #expect(file.scalar("concurrency.cancel-in-progress") == "false") }
+
+        /// Decisions 11 and 13: only the build runs on macos-26, and its check accepts any 26.x the runner records.
+        @Test func theBuildIsCheckedAgainstTheRunnersSdk() throws {
+            let file = try ReleaseWorkflows.producer()
+            #expect(file.jobs.map(\.id) == ["validate-tag", "build"])
+            let build = file.jobs.first { $0.id == "build" }
+            #expect(build?.runsOn == "macos-26" && build?.needs == ["validate-tag"] && build?.name == "Build")
+            #expect(file.jobs.first { $0.id == "validate-tag" }?.runsOn == "ubuntu-latest")
+            let check = ReleaseWorkflows.step(file, job: "build", named: "Check the built app")?.run ?? ""
+            #expect(check.split(separator: "\n").contains { $0.hasSuffix("--sdk 26") }, "\(check)")
+            #expect(check.contains("scripts/release-checks.sh built --app \"dist/release/$version/MacMosh.app\" --version \"$version\" --sdk 26"))
+            let protectedURL = HostHarness.repoRoot().appendingPathComponent(ReleaseWorkflows.protectedPath)
+            if FileManager.default.fileExists(atPath: protectedURL.path) {
+                for job in try ReleaseWorkflows.protected().jobs { #expect(job.runsOn != "macos-26", "\(job.id)") } } }
+
+        @Test func theBuildStepsComeInOrder() throws {
+            let file = try ReleaseWorkflows.producer()
+            let validate = try #require(file.jobs.first { $0.id == "validate-tag" })
+            #expect(validate.steps.map(ReleaseWorkflows.label) == ["uses:actions/checkout", "Require a release tag or main"])
+            let gate = "scripts/release-tag-gate.sh context --ref \"$GITHUB_REF\" --sha \"$GITHUB_SHA\" --output \"$RUNNER_TEMP/release-context.json\"\n"
+            #expect(validate.steps[1].run == gate)
+            let build = try #require(file.jobs.first { $0.id == "build" })
+            #expect(build.steps.map(ReleaseWorkflows.label) == [
+                "uses:actions/checkout", "Require a release tag or main", "Use only the versions in Package.resolved",
+                "Run the release scripts' tests", "Build the app ad hoc", "Check the built app",
+                "Zip the app and bind it to the context", "uses:actions/upload-artifact", "uses:actions/upload-artifact"])
+            for job in [validate, build] {
+                #expect(job.steps[0].with == ["fetch-depth": "0", "persist-credentials": "false", "ref": "${{ github.ref }}"], "\(job.id)") }
+            #expect(build.steps[1].run == gate)
+            #expect(build.steps[2].run == "swift package --force-resolved-versions resolve\n")
+            #expect(build.steps[3].run == "swift test --filter Release\n")
+            #expect(build.steps[4].run?.contains("scripts/build-app.sh --adhoc --into \"dist/release/$version\"\n") == true)
+            let zip = build.steps[6].run ?? ""
+            #expect(zip.contains("ditto -c -k --norsrc --noextattr --noacl --keepParent \"dist/release/$version/MacMosh.app\" dist/release-unsigned/MacMosh-unsigned.zip"))
+            #expect(zip.contains("--zip dist/release-unsigned/MacMosh-unsigned.zip --output dist/release-context/release-context.json"))
+            for (step, name, path) in [(build.steps[7], "release-context", "dist/release-context/release-context.json"),
+                                       (build.steps[8], "release-unsigned", "dist/release-unsigned/MacMosh-unsigned.zip")] {
+                #expect(step.with == ["name": name, "path": path, "if-no-files-found": "error", "retention-days": "7"], "\(name)") }
+            for step in build.steps where step.run != nil {
+                for line in (step.run ?? "").split(separator: "\n") where line.contains("version=$(") {
+                    #expect(line == #"version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$RUNNER_TEMP/release-context.json")"#, "\(line)") } } }
     }
 }
