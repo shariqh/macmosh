@@ -363,7 +363,7 @@ The menu picture in section 10 still shows the 3 by 3 cell mark; it was drawn be
 - A remote Mac in any other state is one line: a yellow warning triangle, then "<name> · <state>" in the window's words ("Ready, sign-ins off" reads "Sign-ins off"). A click opens its page, where its explanation, its own buttons and the checklist are; they are no longer in the menu. A Mac still being checked, or waiting for its desk server, is one line in the same words with no triangle. The Macs that need the person come first, as in 7a. No title lines, and no divider between two Macs.
 - A desk's line is its name: a small green dot in front while it is open in a tab on this Mac, the dot's room otherwise, and the name grey while the desk is closed. What the line said in brackets is the first line of its submenu, which does nothing, then a divider.
 - The menu-bar picture is today's until a line shows the triangle; then it is the M with a yellow triangle at its bottom right.
-- VoiceOver hears the marks in words: "Spare, Locked after a restart, needs attention", "website, open in a tab", "garden, closed", and the menu-bar item "A Mac needs attention".
+- The menu-bar item tells VoiceOver "A Mac needs attention". A menu line tells it its words only: on CI's macOS 15 and 26 runners a line's accessibility is its title, and nothing tried gave it more, so "website, open in a tab" and "garden, closed" are written in MacMoshKit but not yet heard; the desk's submenu's first line says the same.
 
 The marks are pictures drawn in code that are not template images, so macOS draws their own green and yellow; the step 7 plan's section "After the owner's look, 30 November" says what CI's pictures showed on macOS 15 and 26.
 
