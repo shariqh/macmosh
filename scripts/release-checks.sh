@@ -1,9 +1,10 @@
 #!/bin/bash
 # The checks of each release stage, on MacMosh.app (issue #36; design section 7, the checks of scripts/release.sh).
 #
-#   scripts/release-checks.sh built --app <MacMosh.app> --version <X.Y.Z> --sdk <X.Y|record> [--check <name>]
+#   scripts/release-checks.sh built --app <MacMosh.app> --version <X.Y.Z> --sdk <X|X.Y|record> [--check <name>]
 #       the producer's build: arm64 only, no build paths (/Users/), no sample menu, the version, and the SDK version
-#       both programs record (issue #203; with --sdk record it is printed and not checked)
+#       both programs record (issue #203): --sdk 26 accepts any 26.x, so a point update of the runner's Xcode does
+#       not stop a release; --sdk 15.5 accepts exactly 15.5; with --sdk record it is printed and not checked
 #   scripts/release-checks.sh signed --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--team]
 #                                    [--identity-sha1-file <file>] [--check <name>]
 #       after signing: the signature, the entitlements, the hardened runtime, the secure timestamp, the built checks
@@ -28,7 +29,7 @@ set -euo pipefail
 
 usage() {
     printf '%s\n' \
-        "usage: scripts/release-checks.sh built --app <MacMosh.app> --version <X.Y.Z> --sdk <X.Y|record> [--check <name>]" \
+        "usage: scripts/release-checks.sh built --app <MacMosh.app> --version <X.Y.Z> --sdk <X|X.Y|record> [--check <name>]" \
         "       scripts/release-checks.sh signed --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--team] [--identity-sha1-file <file>] [--check <name>]" \
         "       scripts/release-checks.sh notarized --app <MacMosh.app> --out <folder>" \
         "       scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>" >&2
@@ -85,7 +86,7 @@ case "$stage" in
         [ -n "$version" ] && [ -n "$sdk" ] || usage
         case "$sdk" in
             record) ;;
-            *) grep -Eq '^[0-9]+\.[0-9]+$' <<< "$sdk" || usage ;;
+            *) grep -Eq '^[0-9]+(\.[0-9]+)?$' <<< "$sdk" || usage ;;
         esac
         names="arm64 build-paths sample-menu version sdk"
         ;;
@@ -141,17 +142,20 @@ check_version() {
 }
 
 # The SDK each program records: the second word of the first line whose first word is sdk, after the line naming
-# LC_BUILD_VERSION in otool -l.
+# LC_BUILD_VERSION in otool -l. --sdk X.Y must be exactly that; --sdk X (a major version alone, issue #203) any X.y.
 check_sdk() {
-    local name load found
+    local name load found wanted=$sdk
+    case "$sdk" in record | *.*) ;; *) wanted="$sdk.x" ;; esac
     for name in $programs; do
         load=$(otool -l "$app/$name" 2> /dev/null || true)
         found=$(awk '/cmd LC_BUILD_VERSION/ { seen = 1; next } seen && $1 == "sdk" { print $2; exit }' <<< "$load")
         [ -n "$found" ] || fail "could not read the SDK version $name records (otool -l, LC_BUILD_VERSION)."
         echo "release-checks.sh: $name records sdk $found"
-        if [ "$sdk" != record ] && [ "$found" != "$sdk" ]; then
-            fail "$name records sdk $found, not $sdk; a change of the release's SDK is a decision (issue #203)."
-        fi
+        case "$sdk" in
+            record) ;;
+            *.*) [ "$found" = "$sdk" ] || fail "$name records sdk $found, not $wanted; a change of the release's SDK is a decision (issue #203)." ;;
+            *) [ "${found%%.*}" = "$sdk" ] || fail "$name records sdk $found, not $wanted; a change of the release's SDK is a decision (issue #203)." ;;
+        esac
     done
 }
 
@@ -171,6 +175,7 @@ run_built() {
     elif [ "$sdk" = record ]; then
         echo "release-checks.sh: built: arm64 only, no build paths, no sample menu, version $version, sdk recorded, not checked"
     else
+        case "$sdk" in *.*) ;; *) sdk="$sdk.x" ;; esac
         echo "release-checks.sh: built: arm64 only, no build paths, no sample menu, version $version, sdk $sdk"
     fi
 }

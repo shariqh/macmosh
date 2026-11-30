@@ -592,7 +592,12 @@ extension ReleaseHarness {
             fi
             sdk=15.5
             case "$path" in
-                */Contents/MacOS/MacMosh) has sdk-26 && sdk=26.5 ;;
+                */Contents/MacOS/MacMosh)
+                    has sdk-26 && sdk=26.5
+                    has sdk-26-both && sdk=26.5
+                    has sdk-27 && sdk=27.0
+                    ;;
+                */Contents/Helpers/macmosh) has sdk-26-both && sdk=26.0 ;;
             esac
             printf '%s\n' "$path:" "Load command 9" "      cmd LC_BUILD_VERSION" "  cmdsize 32" " platform 1" \
                 "    minos 15.0" "      sdk $sdk" "   ntools 1"

@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 private let usage = """
-    usage: scripts/release-checks.sh built --app <MacMosh.app> --version <X.Y.Z> --sdk <X.Y|record> [--check <name>]
+    usage: scripts/release-checks.sh built --app <MacMosh.app> --version <X.Y.Z> --sdk <X|X.Y|record> [--check <name>]
            scripts/release-checks.sh signed --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--team] [--identity-sha1-file <file>] [--check <name>]
            scripts/release-checks.sh notarized --app <MacMosh.app> --out <folder>
            scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>
@@ -92,6 +92,31 @@ extension HostScriptTests {
             #expect(out.exitCode == 0, "\(out.stderr)")
             #expect(out.stdout.contains("release-checks.sh: Contents/MacOS/MacMosh records sdk 26.5\n"))
             #expect(out.stdout.hasSuffix("release-checks.sh: built: arm64 only, no build paths, no sample menu, version 0.1.0, sdk recorded, not checked\n")) }
+
+        /// Issue #203, decided on 28 November 2026: a major version alone passes for any minor of it, so a point
+        /// update of the runner's Xcode does not stop a release (here 26.5 and 26.0).
+        @Test func builtAcceptsAnyMinorOfAMajorVersion() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["built", "--app", app, "--version", "0.1.0", "--sdk", "26"], script: checks, fault: "sdk-26-both")
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout == "release-checks.sh: Contents/MacOS/MacMosh records sdk 26.5\n"
+                    + "release-checks.sh: Contents/Helpers/macmosh records sdk 26.0\n"
+                    + "release-checks.sh: built: arm64 only, no build paths, no sample menu, version 0.1.0, sdk 26.x\n") }
+
+        /// A major version alone fails for another major (15.x, 27.x, or a 2 that only starts 26), and each program
+        /// is checked; an exact version stays exact.
+        @Test(arguments: [
+            ("26", nil, "Contents/MacOS/MacMosh records sdk 15.5, not 26.x; a change of the release's SDK is a decision (issue #203)."),
+            ("26", "sdk-27", "Contents/MacOS/MacMosh records sdk 27.0, not 26.x; a change of the release's SDK is a decision (issue #203)."),
+            ("26", "sdk-26", "Contents/Helpers/macmosh records sdk 15.5, not 26.x; a change of the release's SDK is a decision (issue #203)."),
+            ("2", "sdk-26-both", "Contents/MacOS/MacMosh records sdk 26.5, not 2.x; a change of the release's SDK is a decision (issue #203)."),
+            ("26.5", "sdk-26-both", "Contents/Helpers/macmosh records sdk 26.0, not 26.5; a change of the release's SDK is a decision (issue #203).")]
+            as [(String, String?, String)])
+        func builtStopsOnAnotherSdk(_ sdk: String, _ fault: String?, _ sentence: String) throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["built", "--app", app, "--version", "0.1.0", "--sdk", sdk], script: checks, fault: fault)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: " + sentence, "\(out.stderr)") }
 
         @Test func builtRunsOneCheckWhenAsked() throws {
             let h = try harness(); defer { h.cleanUp() }
@@ -223,6 +248,10 @@ extension HostScriptTests {
                               ["built", "--app", app, "--version", "0.1.0", "--sdk", "15.5", "--check", "team"],
                               ["built", "--app", app, "--version", "0.1.0", "--sdk", "15.5", "--out", "x"],
                               ["built", "--app", app, "--version", "0.1.0", "--sdk"],
+                              ["built", "--app", app, "--version", "0.1.0", "--sdk", "26.x"],
+                              ["built", "--app", app, "--version", "0.1.0", "--sdk", "26."],
+                              ["built", "--app", app, "--version", "0.1.0", "--sdk", "26.5.1"],
+                              ["built", "--app", app, "--version", "0.1.0", "--sdk", "v26"],
                               ["signed", "--app", app, "--version", "0.1.0", "--out", "dist/c/checks", "--check", "identity"],
                               ["signed", "--app", app, "--version", "0.1.0", "--out", "dist/c/checks", "--check", "team"],
                               ["notarized", "--app", app], ["download", "--app", app, "--out", "x"]] {
