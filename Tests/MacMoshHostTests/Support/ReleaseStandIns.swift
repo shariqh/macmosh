@@ -322,7 +322,7 @@ extension ReleaseHarness {
                 esac
             }
             api() {
-                local method=GET path="" expression="" include=0 input="" fields=()
+                local method=GET path="" expression="" include=0 input="" fields=() escapes=0
                 while [ "$#" -gt 0 ]; do
                     case "$1" in
                         --method | -X) method=$2; shift ;;
@@ -332,6 +332,7 @@ extension ReleaseHarness {
                         -H | --header | --repo | -R) shift ;;
                         --paginate | --silent | --verbose) ;;
                         --include | -i) include=1 ;;
+                        --allow-escape-sequences) escapes=1 ;;
                         -*) exit 97 ;;
                         *)
                             [ -z "$path" ] || exit 97
@@ -343,6 +344,24 @@ extension ReleaseHarness {
                 [ -n "$path" ] || exit 97
                 local short
                 short=$(sed -E 's#\?.*##; s#^/?repos/[^/]+/[^/]+/##; s#/#_#g' <<< "$path")
+                # A job's log, from $STANDIN_REPLIES/logs/<job>.txt, as the real endpoint answers even while the run
+                # waits: a byte order mark, then "<time> <text>" lines. Real logs colour their step headers, and gh
+                # 2.105.0 refuses to print escape sequences without --allow-escape-sequences.
+                if [[ "$method $short" =~ ^GET\ actions_jobs_([0-9]+)_logs$ ]]; then
+                    local log="$replies/logs/${BASH_REMATCH[1]}.txt"
+                    if [ ! -f "$log" ]; then
+                        echo "gh: Not Found (HTTP 404)" >&2
+                        exit 1
+                    fi
+                    if [ "$escapes" -eq 0 ]; then
+                        echo "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2
+                        exit 1
+                    fi
+                    echo "logs/${BASH_REMATCH[1]}.txt" >> "$replies/read.txt"
+                    printf '\357\273\277'
+                    cat "$log"
+                    exit 0
+                fi
                 local name="${method}_$short.json" file
                 file="$replies/$name"
                 if [ "${#fields[@]}" -gt 0 ] || [ -n "$input" ]; then
@@ -435,6 +454,19 @@ extension ReleaseHarness {
                     shift
                 done
                 [ -n "$job" ] && [ "$log" -eq 1 ] || exit 97
+                # As gh 2.105.0 (pkg/cmd/run/view/view.go): no job's log while its run is not completed, as a run
+                # waiting for an approval is not.
+                local jobs run status
+                for jobs in "$replies"/GET_actions_runs_*_jobs.json; do
+                    [ -f "$jobs" ] && "$jq" -e --argjson j "$job" 'any(.jobs[]; .id == $j)' "$jobs" > /dev/null 2>&1 || continue
+                    run=${jobs#"$replies"/GET_actions_runs_}
+                    run=${run%_jobs.json}
+                    status=$("$jq" -r '.status // ""' "$replies/GET_actions_runs_$run.json" 2> /dev/null || true)
+                    if [ "$status" != completed ]; then
+                        echo "run $run is still in progress; logs will be available when it is complete" >&2
+                        exit 1
+                    fi
+                done
                 if [ ! -f "$replies/logs/$job.txt" ]; then
                     echo "gh: Not Found (HTTP 404)" >&2
                     exit 1
