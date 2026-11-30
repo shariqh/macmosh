@@ -15,17 +15,10 @@ import MacMoshKit
 /// cache; always draw direct." The first run picked the green by SwiftUI's colour scheme, and the dark menu on the
 /// macOS 15 runner drew the light menu's green (Menu pictures run 46490171119).
 @MainActor enum MenuMarkImage {
-    private struct Key: Hashable {
-        let mark: MenuMark
-        let words: String?
-    }
+    private static var drawn: [MenuMark: NSImage] = [:]
 
-    private static var drawn: [Key: NSImage] = [:]
-
-    /// The mark's picture, carrying `words` (`MenuRow.markWords`) as its accessibility description.
-    static func image(for mark: MenuMark, words: String?) -> NSImage {
-        let key = Key(mark: mark, words: words)
-        if let image = drawn[key] { return image }
+    static func image(for mark: MenuMark) -> NSImage {
+        if let image = drawn[mark] { return image }
         // "Use this method to generate an image that is correct at any resolution." and "As long as the configuration
         // of the destination graphics context does not change in a significant way, subsequent attempts to draw the
         // image reuse the cached results whenever possible. If the pixel density or color space of the destination
@@ -37,12 +30,10 @@ import MacMoshKit
         }
         image.cacheMode = .never
         image.isTemplate = false
-        // "This description is used automatically by interface elements that display images."
-        // (https://developer.apple.com/documentation/appkit/nsimage/accessibilitydescription). The menu-bar item's
-        // picture gives the item its words this way (look step 6); whether a menu line's picture does is what CI's
-        // accessibility readings show.
-        image.accessibilityDescription = words
-        drawn[key] = image
+        // No words of its own: on CI's runners a menu line's accessibility element has its title and no description,
+        // with or without one on its picture (Menu pictures run 46502842917).
+        image.accessibilityDescription = nil
+        drawn[mark] = image
         return image
     }
 }

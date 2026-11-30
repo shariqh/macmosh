@@ -108,7 +108,7 @@ struct MenuRowLabel: View {
 
     var body: some View {
         if let mark = row.mark {
-            Label { words } icon: { Image(nsImage: MenuMarkImage.image(for: mark, words: row.markWords)) }
+            Label { words } icon: { Image(nsImage: MenuMarkImage.image(for: mark)) }
                 .labelStyle(.titleAndIcon)
         } else {
             words
@@ -124,25 +124,5 @@ struct MenuRowLabel: View {
         } else {
             Text(verbatim: row.label)
         }
-    }
-}
-
-/// The words VoiceOver says for the menu's lines (look step 7 after the owner's look, issue 200), set on AppKit's
-/// items each time the menu opens, because SwiftUI's `accessibilityLabel(_:)` on a line did not change what CI's
-/// runners read for it (Menu pictures run 46490171119). Which item gets which words is `MenuLines.spokenWords`.
-/// Apple, NSMenuItem (https://developer.apple.com/documentation/appkit/nsmenuitem) conforms to NSAccessibilityProtocol;
-/// setAccessibilityLabel(_:) (macOS 10.10, https://developer.apple.com/documentation/appkit/nsaccessibilityprotocol/setaccessibilitylabel(_:)):
-/// "Sets a short description of the accessibility element."
-@MainActor enum MenuSpokenWords {
-    static func apply(_ lines: MenuLines, to menu: NSMenu) {
-        let items = menu.items
-        let words = lines.spokenWords(forItemTitles: items.map(\.title))
-        for (index, spoken) in words {
-            items[index].setAccessibilityLabel(spoken)
-        }
-        #if DEBUG
-        // For CI's reading (look step 7): whether the words found their items.
-        MenuLog.write("menu spoken words: \(words.count) of \(items.count) items")
-        #endif
     }
 }

@@ -135,11 +135,6 @@ struct MacMoshApp: App {
                 // On the trial's runners one begin came per opening and none when a submenu opened.
                 .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { note in
                     MenuLog.write(MenuLog.tracking(.of(note.object as AnyObject?, mainMenu: NSApp.mainMenu)))
-                    // Look step 7: the marks' words for VoiceOver, on this menu's items. On the runners the object is
-                    // not the main menu ("object=other"), so it is taken to be this item's menu.
-                    if let menu = note.object as? NSMenu, menu !== NSApp.mainMenu {
-                        MenuSpokenWords.apply(screen.shown.menu, to: menu)
-                    }
                     screen.menuBegan()
                     Task { await screen.refresher.menuOpened() }
                 }

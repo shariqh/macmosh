@@ -57,6 +57,11 @@ struct MenuBarLabel: View {
         // "Images you mark as template images should consist of only black and clear colors."
         // (https://developer.apple.com/documentation/appkit/nsimage/istemplate)
         image.isTemplate = !triangle
+        // The picture with the triangle picks the M's black or white each time it is drawn, so a cached drawing never
+        // keeps an appearance the bar no longer has. Apple, NSImage cacheMode
+        // (https://developer.apple.com/documentation/appkit/nsimage/cachemode-swift.property), `.never`: "Never cache;
+        // always draw direct."
+        if triangle { image.cacheMode = .never }
         // "This description is used automatically by interface elements that display images."
         // (https://developer.apple.com/documentation/appkit/nsimage/accessibilitydescription)
         image.accessibilityDescription = key.spoken

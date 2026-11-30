@@ -50,7 +50,7 @@ public enum MenuMarkArt {
 extension MenuModel {
     /// The words after a Ready Mac's name when sign-ins are off: the window's pill keeps "Ready, sign-ins off".
     static let signInsOffWords = "Sign-ins off"
-    /// What the triangle, the dot and a closed desk's grey say in words.
+    /// What the triangle, the dot and a closed desk's grey say in words (`MenuRow.spoken`).
     static let attentionWords = "needs attention", inATabWords = "open in a tab", closedWords = "closed"
 
     /// One Mac's line in the menu: its title, its mark and what VoiceOver says for it.

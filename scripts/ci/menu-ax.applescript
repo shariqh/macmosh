@@ -10,9 +10,6 @@
 --                                                          the role description (look step 6)
 --   osascript menu-ax.applescript dump <place>             every row of a menu, one per line
 --   osascript menu-ax.applescript names <place>            only the rows' names, one per line
---   osascript menu-ax.applescript spoken <place>           each row's name, a tab, and its AXDescription (empty when
---                                                          missing), one per line (look step 7: the words VoiceOver
---                                                          is given for a mark)
 --   osascript menu-ax.applescript attrs <place> <n>        every attribute of row n of a menu, name=value, one per
 --                                                          line, and the same for each element inside the row
 --   osascript menu-ax.applescript selected <place>         the highlighted (AXSelected) row of a menu
@@ -66,21 +63,6 @@ on run argv
 						set out to out & my attrLines(e, "  ")
 					end repeat
 				end try
-			end tell
-			return out
-		else if cmd is "spoken" then
-			set m to my menuAt(item 2 of argv)
-			set out to ""
-			tell application "System Events"
-				set n to count of menu items of m
-				repeat with i from 1 to n
-					set mi to menu item i of m
-					set d to ""
-					try
-						set d to my txt(value of attribute "AXDescription" of mi)
-					end try
-					set out to out & my nm(mi) & tab & d & linefeed
-				end repeat
 			end tell
 			return out
 		else if cmd is "selected" then
