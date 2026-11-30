@@ -15,9 +15,9 @@
 # succeeded, at that attempt; its event makes a release (a pushed vX.Y.Z) or a trial (a hand-started run on main), and
 # its release context agrees; authorize's record of the workflow commit is this checkout; a release's annotated tag is
 # unchanged, and its message names a merged pull request whose merge commit is the tagged commit, which changed the
-# version and passed both CI checks; the commit and the workflow commit are on main's first-parent history, and every
-# commit between them that touches .github/ or scripts/ came from a merged pull request whose two checks passed (this
-# assumes squash merges); every earlier job and every "Check ..." step succeeded. Then by stage: sign, the zip
+# version and passed both CI checks; the commit and the workflow commit are on main's first-parent history, in that order, and every
+# commit between them that touches .github/ or scripts/ (a trial's own commit too) came from a merged pull request
+# whose two checks passed (this assumes squash merges); every earlier job and every "Check ..." step succeeded. Then by stage: sign, the zip
 # verify-handoff checked is the producer's; notarize, Sign's named check steps and the keychain's removal succeeded;
 # publish, Notarize's evidence (Accepted, stapled, Gatekeeper, the download) and verify-publication's checksum agree,
 # no release or draft has the tag, and no higher version is published. The evidence comes from the run's artifact when
@@ -177,7 +177,7 @@ attempt=$(sed -nE 's/^release run ([0-9]+)\.([0-9]+)$/\2/p' <<< "$title")
 
 # 4: exactly one waiting environment, macos-release, which this account may approve.
 ask "actions/runs/$run_id/pending_deployments" "$work/pending.txt" \
-    'if type != "array" then "missing\tthe list of waiting environments" else "count\t\(length)", (.[] | field("environment.name"; ["environment", "name"]; ["string"]), field("current_user_can_approve"; ["current_user_can_approve"]; ["boolean"])) end'
+    'if type != "array" then "missing\tlist of waiting environments" else "count\t\(length)", (.[] | field("environment.name"; ["environment", "name"]; ["string"]), field("current_user_can_approve"; ["current_user_can_approve"]; ["boolean"])) end'
 count=$(value "$work/pending.txt" count)
 names=$(awk -F'\t' '$1 == "environment.name" { printf "%s%s", sep, $2; sep = ", " }' "$work/pending.txt")
 if [ "$count" != 1 ] || [ "$names" != macos-release ]; then
@@ -239,6 +239,8 @@ ctx_kind=$(read_key kind "$context")
 [ "$ctx_kind" = "$kind" ] || refuse "producer run $producer's release context says $ctx_kind."
 commit=$(read_key commit "$context")
 [ "$commit" = "$producer_sha" ] || refuse "producer run $producer's release context names $commit, not $producer_sha."
+[ "$kind" != release ] || [ "$(read_key tag "$context")" = "$tag" ] ||
+    refuse "producer run $producer's release context names $(read_key tag "$context"), not $tag."
 version=$(read_key version "$context")
 tag_object=$(read_key tag_object "$context")
 producer_zip=$(read_key zip_sha256 "$context")
@@ -267,6 +269,8 @@ is_hex "$workflow_sha" 40 || refuse "authorize's record names no workflow commit
 head=$(git rev-parse HEAD)
 [ "$head" = "$workflow_sha" ] ||
     refuse "this checkout is at $head, not the run's workflow commit $workflow_sha; check out main at $workflow_sha first."
+changed=$(git status --porcelain --untracked-files=no) || refuse "could not read this checkout's status."
+[ -z "$changed" ] || refuse "this checkout has changes that are not committed; run it from a clean checkout of main at $workflow_sha."
 
 # checks_passed <commit>: the newest check (macos-15) and check (macos-26) on it succeeded; prints the first that did not.
 checks_passed() {
@@ -325,14 +329,19 @@ git fetch --quiet origin main > /dev/null 2>&1 || refuse "could not fetch main f
 first_parent=$(git rev-list --first-parent refs/remotes/origin/main 2> /dev/null || true)
 grep -qxF -- "$commit" <<< "$first_parent" || refuse "$(short "$commit") is not on main's first-parent history."
 grep -qxF -- "$workflow_sha" <<< "$first_parent" || refuse "$(short "$workflow_sha") is not on main's first-parent history."
+git merge-base --is-ancestor "$commit" "$workflow_sha" 2> /dev/null ||
+    refuse "the workflow commit $(short "$workflow_sha") is not $(short "$commit") or a commit after it on main."
 
 # 13: every commit between them that touches .github/ or scripts/ came from a merged pull request whose two checks
-# passed. Each commit on main is one squash-merged pull request's merge_commit_sha.
-between=$(git rev-list --first-parent "$commit..$workflow_sha" -- .github scripts) ||
+# passed. Each commit on main is one squash-merged pull request's merge_commit_sha. A trial's own commit is one of
+# them: no tag ties it to a checked pull request, as check 11 does for a release.
+oldest=$commit
+[ "$kind" = release ] || oldest="$commit^1"
+between=$(git rev-list --first-parent "$oldest..$workflow_sha" -- .github scripts) ||
     refuse "could not list the commits between $(short "$commit") and $(short "$workflow_sha")."
 for sha in $between; do
     ask "commits/$sha/pulls" "$work/pulls-$sha.txt" '
-if type != "array" then "missing\tthe list of pull requests" else .[] |
+if type != "array" then "missing\tlist of pull requests" else .[] |
   if has_type(["merged_at"]; ["string", "null"]) | not then "missing\tmerged_at"
   elif has_type(["merge_commit_sha"]; ["string", "null"]) | not then "missing\tmerge_commit_sha"
   else "pull\t\(text(["merged_at"]))\t\(text(["merge_commit_sha"]))" end
@@ -412,7 +421,8 @@ if [ "$stage" = publish ]; then
         final_sha=$(read_key zip_sha256 "$evidence")
         note "read evidence-notarize from the artifact"
     else
-        log_text Notarize > "$work/notarize-log.txt"
+        # Only the two scripts' own lines are kept: the step headers show the team and the key's IDs.
+        log_text Notarize | grep -E '^(notarize|release-checks)\.sh: ' > "$work/notarize-log.txt" || true
         grep -Eqx "notarize\.sh: Apple accepted submission $uuid" "$work/notarize-log.txt" ||
             refuse "Notarize shows no Accepted answer with a submission ID."
         grep -q '^notarize\.sh: stapled and validated ' "$work/notarize-log.txt" || refuse "Notarize shows no validated staple."
@@ -439,7 +449,7 @@ if [ "$stage" = publish ]; then
     # Every release and draft (drafts are listed to an account with push access); releases/tags/<tag> would show
     # only a published one.
     if ! gh api --paginate "repos/$repo/releases?per_page=100" --jq "$jq_defs"'
-if type != "array" then "missing\tthe list of releases" else .[] |
+if type != "array" then "missing\tlist of releases" else .[] |
   if has_type(["tag_name"]; ["string"]) | not then "missing\t[].tag_name"
   elif has_type(["draft"]; ["boolean"]) | not then "missing\t[].draft"
   else "release\t\(text(["tag_name"]))\t\(text(["draft"]))" end

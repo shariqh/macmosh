@@ -148,6 +148,9 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "4 nothing waits", stage: .sign, change: { h, _ in
         try "[]\n".write(to: reply(h, "GET_actions_runs_1001_pending_deployments.json"), atomically: true, encoding: .utf8) },
              sentence: { _ in "run 1001 waits on 0 environment(s) (none), not exactly macos-release." }),
+    Mismatch(name: "4 not a list", stage: .sign, change: { h, _ in
+        try "{}\n".write(to: reply(h, "GET_actions_runs_1001_pending_deployments.json"), atomically: true, encoding: .utf8) },
+             sentence: { _ in "GitHub's reply to actions/runs/1001/pending_deployments has no list of waiting environments." }),
     Mismatch(name: "4 another environment", stage: .sign, change: { h, _ in
         try replace(h, "GET_actions_runs_1001_pending_deployments.json", "\"name\": \"macos-release\"", "\"name\": \"other\"") },
              sentence: { _ in "run 1001 waits on 1 environment(s) (other), not exactly macos-release." }),
@@ -181,6 +184,10 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "producer run 2001's release context says trial." }),
     Mismatch(name: "8 context commit", stage: .sign, change: { h, c in try replace(h, "GET_actions_runs_2001.json", c.commit, c.between) },
              sentence: { c in "producer run 2001's release context names \(c.commit), not \(c.between)." }),
+    Mismatch(name: "8 context tag", stage: .sign, change: { h, _ in
+        try replace(h, "artifacts/2001/release-context/release-context.json", "\"tag\": \"v0.1.0\",\n  \"version\": \"0.1.0\"",
+                    "\"tag\": \"v0.1.1\",\n  \"version\": \"0.1.1\"") },
+             sentence: { _ in "producer run 2001's release context names v0.1.1, not v0.1.0." }),
     Mismatch(name: "9 no record", stage: .sign, change: { h, _ in try remove(h, "artifacts/1001/evidence-authorize"); try remove(h, "logs/5001.txt") },
              sentence: { _ in "authorize left no record of its workflow commit." }),
     Mismatch(name: "9 another workflow commit", stage: .sign, change: { h, c in
@@ -200,6 +207,9 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "authorize's record names no workflow commit." }),
     Mismatch(name: "9 checkout behind", stage: .sign, change: { h, _ in try git(h, ["checkout", "-q", "HEAD~1"]) },
              sentence: { c in "this checkout is at \(c.between), not the run's workflow commit \(c.workflowSHA); check out main at \(c.workflowSHA) first." }),
+    Mismatch(name: "9 checkout changed", stage: .sign, change: { h, _ in
+        try "notes\nedited here\n".write(to: h.repo.appendingPathComponent("docs/y.md"), atomically: true, encoding: .utf8) },
+             sentence: { c in "this checkout has changes that are not committed; run it from a clean checkout of main at \(c.workflowSHA)." }),
     Mismatch(name: "10 lightweight", stage: .sign, change: { h, _ in try replace(h, "GET_git_ref_tags_v0.1.0.json", "\"tag\"", "\"commit\"") },
              sentence: { _ in "the tag v0.1.0 is not annotated." }),
     Mismatch(name: "10 tag moved", stage: .sign, change: { h, c in try replace(h, "GET_git_ref_tags_v0.1.0.json", c.tagObject, c.between) },
@@ -236,7 +246,19 @@ private let mismatches: [Mismatch] = [
         let head = h.git(["rev-parse", "HEAD"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         try replace(h, "artifacts/1001/evidence-authorize/evidence-authorize.json", c.workflowSHA, head) },
              sentence: { _ in "" }),   // filled in the test: the new commit's first 8 digits
+    Mismatch(name: "12 workflow commit before the commit", stage: .sign, change: { h, c in
+        // authorize's record names the tagged commit's parent, and this checkout is at it: both are on main, in the
+        // wrong order, so no commit lies between them.
+        let parent = h.git(["rev-parse", "\(c.commit)^1"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        try git(h, ["checkout", "-q", parent])
+        try replace(h, "artifacts/1001/evidence-authorize/evidence-authorize.json", c.workflowSHA, parent) },
+             sentence: { _ in "" }),   // filled in the test: the parent's first 8 digits
     Mismatch(name: "13 no pull request", stage: .sign, change: { h, c in try remove(h, "GET_commits_\(c.between)_pulls.json") },
+             sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
+    Mismatch(name: "13 a trial's own commit", stage: .sign, kind: .trial, change: { h, c in
+        // The trial builds the commit that changed scripts/, and that commit came from no checked pull request: no
+        // tag ties it to one, as check 11 does for a release.
+        try replaceEverywhere(h, c.commit, c.between); try remove(h, "GET_commits_\(c.between)_pulls.json") },
              sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
     Mismatch(name: "13 not merged", stage: .sign, change: { h, c in
         try replace(h, "GET_commits_\(c.between)_pulls.json", "\"merged_at\": \"2026-11-28T10:00:00Z\"", "\"merged_at\": null") },
@@ -380,6 +402,16 @@ extension HostScriptTests {
             #expect(out.stdout == comment(stage, c, kind: .trial))
             #expect(!h.calls.contains { $0.contains("/git/ref/tags/") || $0.contains("/pulls/7") }) }
 
+        /// A trial's own commit is checked like the commits after it: here it is the commit that changed scripts/,
+        /// and its pull request and both checks are read.
+        @Test func checksATrialsOwnCommit() throws {
+            let (h, c) = try approval(.sign, .trial); defer { h.cleanUp() }
+            try replaceEverywhere(h, c.commit, c.between)
+            let out = approve(h, .sign)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(h.calls.contains { $0.hasPrefix("gh api repos/sample/macmosh/commits/\(c.between)/pulls ") })
+            #expect(h.calls.contains { $0.hasPrefix("gh api repos/sample/macmosh/commits/\(c.between)/check-runs") }) }
+
         /// The changes to the repository, each in a harness of its own.
         @Test(arguments: mismatches.filter(\.repository))
         fileprivate func refusesEachMismatchOfTheRepository(_ mismatch: Mismatch) throws {
@@ -403,6 +435,10 @@ extension HostScriptTests {
             if mismatch.name == "12 workflow commit not pushed" {
                 let head = h.git(["rev-parse", "HEAD"]).stdout.prefix(8)
                 sentence = "\(head) is not on main's first-parent history."
+            }
+            if mismatch.name == "12 workflow commit before the commit" {
+                let head = h.git(["rev-parse", "HEAD"]).stdout.prefix(8)
+                sentence = "the workflow commit \(head) is not \(c.commit.prefix(8)) or a commit after it on main."
             }
             let out = approve(h, mismatch.stage)
             #expect(out.exitCode == 1, "\(mismatch.name)")
