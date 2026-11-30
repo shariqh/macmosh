@@ -1,0 +1,678 @@
+import Foundation
+
+/// The stand-in tools of `ReleaseHarness`, first on `PATH` in every run (issue #36).
+///
+/// Every stand-in first writes `<name> <arguments>` to `$STANDIN_LOG`, so a test reads the calls in order. A fault is
+/// a word in `STANDIN_FAULT`, which may hold several separated by spaces; each stand-in tests one with the `has`
+/// function below, `case " ${STANDIN_FAULT:-} " in *" <fault> "*)`. A "copy" path is one that does not start with
+/// `dist/`: the folder a script unpacks a download zip into. Every value a stand-in prints is made up.
+extension ReleaseHarness {
+    /// The fault test every stand-in starts with.
+    private static let has = #"has() { case " ${STANDIN_FAULT:-} " in *" $1 "*) return 0 ;; esac; return 1; }"#
+
+    static let stubs: [(String, String)] = [
+        ("codesign", #"""
+            #!/bin/bash
+            echo "codesign $*" >> "$STANDIN_LOG"
+            \#(has)
+            # Signing: only the made-up identities, its hash, or ad hoc.
+            args=("$@")
+            i=0
+            signing=0
+            while [ "$i" -lt "$#" ]; do
+                case "${args[$i]}" in
+                    --sign|-s)
+                        case "${args[$((i + 1))]:-}" in
+                            -|"Stand-in Signer (TEAM000000)"|ABCDEF0123456789ABCDEF0123456789ABCDEF01) signing=1 ;;
+                            *) exit 97 ;;
+                        esac
+                        ;;
+                    --sign=*) exit 97 ;;
+                esac
+                i=$((i + 1))
+            done
+            [ "$signing" -eq 1 ] && exit 0
+            for path in "$@"; do :; done
+            case "${1:-}" in
+                --verify)
+                    if has verify-fails; then
+                        echo "$path: a sealed resource is missing or invalid" >&2
+                        exit 1
+                    fi
+                    echo "$path: valid on disk" >&2
+                    exit 0
+                    ;;
+                --display) ;;
+                *) exit 97 ;;
+            esac
+            case " $* " in
+                *" --entitlements - --xml "*)
+                    case "$path" in
+                        */Contents/Helpers/macmosh) ;;
+                        *)
+                            if has extra-entitlement; then
+                                printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+                                    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+                                    '<plist version="1.0"><dict>' \
+                                    '<key>com.apple.security.automation.apple-events</key><true/>' \
+                                    '<key>com.apple.security.get-task-allow</key><true/>' \
+                                    '</dict></plist>'
+                                exit 0
+                            fi
+                            ;;
+                    esac
+                    cat App/MacMosh.entitlements
+                    exit 0
+                    ;;
+                *" --extract-certificates "*)
+                    prefix=""
+                    previous=""
+                    for word in "$@"; do
+                        [ "$previous" = --extract-certificates ] && prefix=$word
+                        previous=$word
+                    done
+                    [ -n "$prefix" ] || exit 97
+                    has no-certificate && exit 0
+                    echo "stand-in leaf" > "${prefix}0"
+                    exit 0
+                    ;;
+                *" --verbose=2 "* | *" --verbose=4 "*)
+                    flags="0x10000(runtime)"
+                    has no-runtime && flags="0x0(none)"
+                    stamp="Timestamp=Nov 26, 2026 at 09:00:00"
+                    has no-timestamp && stamp="Signed Time=Nov 26, 2026 at 09:00:00"
+                    case "$path" in
+                        */Contents/Helpers/macmosh)
+                            has helper-no-timestamp && stamp="Signed Time=Nov 26, 2026 at 09:00:00" ;;
+                    esac
+                    team=TEAM000000
+                    has other-team && team=TEAM999999
+                    {
+                        echo "Executable=$path"
+                        echo "Authority=$MACMOSH_SIGN_IDENTITY"
+                        echo "CodeDirectory v=20500 size=100 flags=$flags hashes=1+7 location=embedded"
+                        echo "$stamp"
+                        case " $* " in *" --verbose=4 "*) echo "TeamIdentifier=$team" ;; esac
+                    } >&2
+                    exit 0
+                    ;;
+            esac
+            exit 97
+            """#),
+        ("lipo", #"""
+            #!/bin/bash
+            echo "lipo $*" >> "$STANDIN_LOG"
+            \#(has)
+            [ "${1:-}" = -archs ] || exit 97
+            case "${2:-}" in
+                */Contents/MacOS/MacMosh)
+                    if has intel; then
+                        echo "x86_64 arm64"
+                        exit 0
+                    fi
+                    ;;
+            esac
+            echo arm64
+            """#),
+        ("ditto", #"""
+            #!/bin/bash
+            echo "ditto $*" >> "$STANDIN_LOG"
+            \#(has)
+            [ "${1:-}" = -c ] && has zip-fails && exit 1
+            exec /usr/bin/ditto "$@"
+            """#),
+        ("xcrun", #"""
+            #!/bin/bash
+            echo "xcrun $*" >> "$STANDIN_LOG"
+            \#(has)
+            root=$(dirname "$STANDIN_LOG")
+            id=2efe2717-0000-4000-8000-000000000036
+            for last in "$@"; do :; done
+            # The team key's form (--key, JSON) and the keychain profile's form (release.sh) are told apart by --key.
+            keyform=0
+            case " $* " in *" --key "*) keyform=1 ;; esac
+            case "${1:-} ${2:-}" in
+                "notarytool submit")
+                    if [ "$keyform" -eq 1 ]; then
+                        key=""
+                        keyid=""
+                        issuer=""
+                        previous=""
+                        for word in "$@"; do
+                            case "$previous" in
+                                --key) key=$word ;;
+                                --key-id) keyid=$word ;;
+                                --issuer) issuer=$word ;;
+                            esac
+                            previous=$word
+                        done
+                        if [ -f "$key" ]; then
+                            echo "key-file $(stat -f %Lp "$key")" >> "$STANDIN_LOG"
+                        else
+                            echo "key-file missing" >> "$STANDIN_LOG"
+                        fi
+                        printf '%s\n' "${3:-}" > "$root/last-submitted"
+                        if has json-upload-fails; then
+                            echo "Error: stand-in upload failure for key $keyid, issuer $issuer" >&2
+                            exit 1
+                        fi
+                        status=Accepted
+                        has json-notary-invalid && status=Invalid
+                        has json-notary-unfinished && status="In Progress"
+                        printf '{"id":"%s","status":"%s"}\n' "$id" "$status"
+                        exit 0
+                    fi
+                    if has notary-upload-fails; then
+                        echo "Error: stand-in upload failure" >&2
+                        exit 1
+                    fi
+                    echo "Conducting pre-submission checks for for-notary.zip and initiating connection to the Apple notary service..."
+                    echo "Submission ID received"
+                    echo "  id: $id"
+                    echo "Successfully uploaded file."
+                    echo "  id: $id"
+                    echo "  path: $3"
+                    echo "Waiting for processing to complete."
+                    has notary-unfinished && exit 1
+                    status=Accepted
+                    has notary-invalid && status=Invalid
+                    echo "Processing complete"
+                    echo "  createdDate: 2026-11-26T09:00:00.000Z"
+                    echo "  id: $id"
+                    echo "  name: for-notary.zip"
+                    echo "  status: $status"
+                    exit 0
+                    ;;
+                "notarytool log")
+                    if [ "$keyform" -eq 1 ]; then
+                        has log-fails && exit 1
+                        out=${4:-}
+                        zip=$(cat "$root/last-submitted")
+                        sha=$(shasum -a 256 "$zip" | awk '{ print $1 }')
+                        has log-other-sha && sha=0000000000000000000000000000000000000000000000000000000000000000
+                        job=${3:-}
+                        has log-other-job && job=2efe2717-0000-4000-8000-0000000000ff
+                        name=$(basename "$zip")
+                        has log-other-name && name=other.zip
+                        status=Accepted
+                        code=0
+                        if has log-not-accepted || has json-notary-invalid; then
+                            status=Invalid
+                            code=2
+                        fi
+                        printf '{"jobId":"%s","status":"%s","statusCode":%s,"archiveFilename":"%s","sha256":"%s","issues":[{"severity":"warning","path":"MacMosh.app/Contents/Helpers/macmosh","message":"stand-in warning"}]}\n' \
+                            "$job" "$status" "$code" "$name" "$sha" > "$out"
+                        exit 0
+                    fi
+                    if has notary-invalid; then
+                        echo '{"status":"Invalid","issues":[{"severity":"error","path":"MacMosh.app/Contents/MacOS/MacMosh","message":"The signature does not include a secure timestamp."}]}' > "$last"
+                    else
+                        echo '{"status":"Accepted","issues":[{"severity":"warning","path":"MacMosh.app/Contents/Helpers/macmosh","message":"stand-in warning"}]}' > "$last"
+                    fi
+                    exit 0
+                    ;;
+                "stapler staple")
+                    has staple-fails && exit 65
+                    if has staple-passing-always; then
+                        echo "Error: NSURLErrorDomain stand-in"
+                        exit 65
+                    fi
+                    if has staple-passing-once && [ ! -e "$root/staple-tried" ]; then
+                        : > "$root/staple-tried"
+                        echo "Error: NSURLErrorDomain stand-in"
+                        exit 65
+                    fi
+                    touch "$last/Contents/stand-in-ticket"
+                    echo "The staple and validate action worked!"
+                    exit 0
+                    ;;
+                "stapler validate")
+                    if has validate-fails; then
+                        echo "stand-in: the ticket did not validate"
+                        exit 65
+                    fi
+                    [ -f "$last/Contents/stand-in-ticket" ] || exit 65
+                    echo "The validate action worked!"
+                    exit 0
+                    ;;
+            esac
+            exit 97
+            """#),
+        ("spctl", #"""
+            #!/bin/bash
+            echo "spctl $*" >> "$STANDIN_LOG"
+            \#(has)
+            if [ "${1:-}" = --status ]; then
+                if has gatekeeper-off; then
+                    echo "assessments disabled"
+                else
+                    echo "assessments enabled"
+                fi
+                exit 0
+            fi
+            [ "${1:-}" = --assess ] || exit 97
+            for path in "$@"; do :; done
+            reject=0
+            has gatekeeper-rejects && reject=1
+            if has copy-gatekeeper-rejects; then
+                case "$path" in dist/*) ;; *) reject=1 ;; esac
+            fi
+            if [ "$reject" -eq 1 ]; then
+                echo "$path: rejected" >&2
+                echo "source=Unnotarized Developer ID" >&2
+                exit 3
+            fi
+            echo "$path: accepted" >&2
+            echo "source=Notarized Developer ID" >&2
+            exit 0
+            """#),
+        ("git", #"""
+            #!/bin/bash
+            echo "git $*" >> "$STANDIN_LOG"
+            \#(has)
+            if has ls-remote-fails && [ "${1:-}" = ls-remote ]; then
+                exit 128
+            fi
+            exec /usr/bin/git "$@"
+            """#),
+        ("gh", #"""
+            #!/bin/bash
+            # Answers from $STANDIN_REPLIES: GET repos/<o>/<n>/a/b?q from GET_a_b.json, a <file>.status beside it
+            # holding the HTTP status. It never reaches GitHub.
+            echo "gh $*" >> "$STANDIN_LOG"
+            \#(has)
+            jq=@@JQ@@
+            replies=$STANDIN_REPLIES
+            mkdir -p "$replies"
+            reason() {
+                case "$1" in
+                    200) echo OK ;;
+                    201) echo Created ;;
+                    204) echo "No Content" ;;
+                    404) echo "Not Found" ;;
+                    422) echo "Unprocessable Entity" ;;
+                    500) echo "Internal Server Error" ;;
+                    *) echo "Status $1" ;;
+                esac
+            }
+            api() {
+                local method=GET path="" expression="" include=0 input="" fields=()
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --method | -X) method=$2; shift ;;
+                        --jq | -q) expression=$2; shift ;;
+                        -f | --raw-field | -F | --field) fields+=("$1" "$2"); shift ;;
+                        --input) input=$2; shift ;;
+                        -H | --header | --repo | -R) shift ;;
+                        --paginate | --silent | --verbose) ;;
+                        --include | -i) include=1 ;;
+                        -*) exit 97 ;;
+                        *)
+                            [ -z "$path" ] || exit 97
+                            path=$1
+                            ;;
+                    esac
+                    shift
+                done
+                [ -n "$path" ] || exit 97
+                local short
+                short=$(sed -E 's#\?.*##; s#^/?repos/[^/]+/[^/]+/##; s#/#_#g' <<< "$path")
+                local name="${method}_$short.json" file
+                file="$replies/$name"
+                if [ "${#fields[@]}" -gt 0 ] || [ -n "$input" ]; then
+                    mkdir -p "$replies/requests"
+                    local n i=0 value
+                    n=$(( $(find "$replies/requests" -type f | wc -l) + 1 ))
+                    : > "$replies/requests/$n-$method-$short.txt"
+                    while [ "$i" -lt "${#fields[@]}" ]; do
+                        value=${fields[$((i + 1))]}
+                        case "${fields[$i]}:$value" in
+                            -F:*=@* | --field:*=@*) value="${value%%=*}=$(cat "${value#*=@}")" ;;
+                        esac
+                        printf '%s\n' "$value" >> "$replies/requests/$n-$method-$short.txt"
+                        i=$((i + 2))
+                    done
+                    [ -z "$input" ] || cat "$input" >> "$replies/requests/$n-$method-$short.txt"
+                fi
+                if [ "$method" = PATCH ] && has patch-fails; then
+                    echo "gh: Internal Server Error (HTTP 500)" >&2
+                    exit 1
+                fi
+                case "$name" in
+                    GET_git_ref_tags_*)
+                        if [ -e "$replies/.tag-moved" ] && [ -f "${file%.json}.moved.json" ]; then
+                            file="${file%.json}.moved.json"
+                        fi
+                        ;;
+                esac
+                if [ ! -f "$file" ]; then
+                    echo '{"message":"Not Found","status":"404"}'
+                    echo "gh: Not Found (HTTP 404)" >&2
+                    exit 1
+                fi
+                echo "$name" >> "$replies/read.txt"
+                local status=200
+                [ ! -f "$file.status" ] || status=$(tr -d '[:space:]' < "$file.status")
+                if [ "$include" -eq 1 ]; then
+                    printf 'HTTP/2.0 %s %s\n\n' "$status" "$(reason "$status")"
+                fi
+                case "$status" in
+                    2??) ;;
+                    *)
+                        cat "$file"
+                        echo "gh: $(reason "$status") (HTTP $status)" >&2
+                        exit 1
+                        ;;
+                esac
+                [ -s "$file" ] || exit 0
+                if [ -n "$expression" ]; then
+                    "$jq" -r "$expression" "$file"
+                    exit
+                fi
+                cat "$file"
+            }
+            run_download() {
+                local id=$1 name="" dir=.
+                shift
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        -n | --name) name=$2; shift ;;
+                        -D | --dir) dir=$2; shift ;;
+                        --repo | -R) shift ;;
+                        *) exit 97 ;;
+                    esac
+                    shift
+                done
+                local from="$replies/artifacts/$id/$name"
+                if [ -z "$name" ] || [ ! -d "$from" ]; then
+                    echo "no artifact matches any of the names or patterns provided" >&2
+                    exit 1
+                fi
+                mkdir -p "$dir"
+                cp -R "$from/." "$dir/"
+            }
+            run_view() {
+                local job="" log=0
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --job | -j) job=$2; shift ;;
+                        --log) log=1 ;;
+                        --repo | -R) shift ;;
+                        *) exit 97 ;;
+                    esac
+                    shift
+                done
+                [ -n "$job" ] && [ "$log" -eq 1 ] || exit 97
+                if [ ! -f "$replies/logs/$job.txt" ]; then
+                    echo "gh: Not Found (HTTP 404)" >&2
+                    exit 1
+                fi
+                cat "$replies/logs/$job.txt"
+            }
+            release_upload() {
+                local files=()
+                shift   # the tag
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        --repo | -R) shift ;;
+                        --clobber) ;;
+                        -*) exit 97 ;;
+                        *) files+=("$1") ;;
+                    esac
+                    shift
+                done
+                has upload-fails && exit 9
+                mkdir -p "$replies/uploaded"
+                cp "${files[@]}" "$replies/uploaded/"
+                has tag-moves-after-upload && : > "$replies/.tag-moved"
+                return 0
+            }
+            release_download() {
+                local patterns=() dir=. from="$replies/uploaded" pattern file
+                shift   # the tag
+                while [ "$#" -gt 0 ]; do
+                    case "$1" in
+                        -p | --pattern) patterns+=("$2"); shift ;;
+                        -D | --dir) dir=$2; shift ;;
+                        --repo | -R) shift ;;
+                        *) exit 97 ;;
+                    esac
+                    shift
+                done
+                [ ! -d "$replies/published" ] || from="$replies/published"
+                mkdir -p "$dir"
+                for pattern in "${patterns[@]}"; do
+                    for file in "$from"/$pattern; do
+                        [ -f "$file" ] || { echo "no assets match the file pattern" >&2; exit 1; }
+                        cp "$file" "$dir/"
+                        case "$file" in
+                            *.zip) has download-differs && printf 'x' | dd of="$dir/${file##*/}" bs=1 seek=0 conv=notrunc 2> /dev/null ;;
+                        esac
+                    done
+                done
+            }
+            case "${1:-} ${2:-}" in
+                "api "*) shift; api "$@" ;;
+                "run download") shift 2; run_download "$@" ;;
+                "run view") shift 2; run_view "$@" ;;
+                "release upload") shift 2; release_upload "$@" ;;
+                "release download") shift 2; release_download "$@" ;;
+                *) exit 97 ;;
+            esac
+            """#),
+        ("security", #"""
+            #!/bin/bash
+            echo "security $*" >> "$STANDIN_LOG"
+            \#(has)
+            root=$(dirname "$STANDIN_LOG")
+            case "${1:-}" in
+                list-keychains)
+                    case " $* " in *" -s "*) exit 0 ;; esac
+                    echo '    "/Users/sample/Library/Keychains/login.keychain-db"'
+                    exit 0
+                    ;;
+                create-keychain)
+                    [ "${2:-}" = -p ] && [ -n "${4:-}" ] || exit 97
+                    : > "$4"
+                    exit 0
+                    ;;
+                set-keychain-settings | unlock-keychain | set-key-partition-list) exit 0 ;;
+                import)
+                    file=${2:-}
+                    password=""
+                    previous=""
+                    for word in "$@"; do
+                        [ "$previous" = -P ] && password=$word
+                        previous=$word
+                    done
+                    if [ ! -f "$file" ]; then
+                        echo "security: SecKeychainItemImport: stand-in: no such file" >&2
+                        exit 1
+                    fi
+                    mode=$(stat -f %Lp "$file")
+                    echo "p12-mode $mode" >> "$STANDIN_LOG"
+                    if has p12-wrong-password || [ "$password" != stand-in-password ]; then
+                        echo "security: SecKeychainItemImport: MAC verification failed during PKCS12 import (wrong password?)" >&2
+                        exit 1
+                    fi
+                    [ "$mode" = 600 ] || exit 1
+                    echo "1 identity imported."
+                    exit 0
+                    ;;
+                find-identity)
+                    if has no-identity; then
+                        echo "     0 valid identities found"
+                        exit 0
+                    fi
+                    listed=ABCDEF0123456789ABCDEF0123456789ABCDEF01
+                    has identity-other-hash && listed=FEDCBA9876543210FEDCBA9876543210FEDCBA98
+                    echo "  1) $listed \"$APPLE_DEVELOPER_IDENTITY\""
+                    if has two-identities; then
+                        echo "  2) 0123456789ABCDEF0123456789ABCDEF01234567 \"$APPLE_DEVELOPER_IDENTITY\""
+                        echo "     2 valid identities found"
+                        exit 0
+                    fi
+                    echo "     1 valid identities found"
+                    exit 0
+                    ;;
+                find-certificate)
+                    printf '%s\n' "-----BEGIN CERTIFICATE-----" "STANDIN" "-----END CERTIFICATE-----"
+                    exit 0
+                    ;;
+                delete-keychain)
+                    has delete-keychain-fails && exit 50
+                    [ -f "${2:-}" ] || exit 50
+                    mkdir -p "$root/trash"
+                    mv "$2" "$root/trash/"
+                    exit 0
+                    ;;
+            esac
+            exit 97
+            """#),
+        ("openssl", #"""
+            #!/bin/bash
+            echo "openssl $*" >> "$STANDIN_LOG"
+            \#(has)
+            case "${1:-}" in
+                version)
+                    echo "OpenSSL 4.1.0 (stand-in)"
+                    exit 0
+                    ;;
+                rand)
+                    [ "${2:-} ${3:-}" = "-hex 32" ] || exit 97
+                    echo "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                    exit 0
+                    ;;
+                x509) ;;
+                *) exit 97 ;;
+            esac
+            der=0
+            case " $* " in *" -inform DER "*) der=1 ;; esac
+            if [ "$der" -eq 1 ]; then
+                file=""
+                previous=""
+                for word in "$@"; do
+                    [ "$previous" = -in ] && file=$word
+                    previous=$word
+                done
+                if [ ! -f "$file" ]; then
+                    echo "Could not open file or uri for loading certificate from $file" >&2
+                    exit 1
+                fi
+            else
+                cat > /dev/null
+            fi
+            team=TEAM000000
+            has other-team-certificate && team=TEAM999999
+            case " $* " in
+                *" -subject "*)
+                    if has old-openssl; then
+                        echo "subject= /CN=Stand-in Signer (TEAM000000)/OU=$team/O=Sample"
+                    elif has spaced-openssl; then
+                        echo "subject=CN = Stand-in Signer (TEAM000000), OU = $team, O = Sample"
+                    else
+                        echo "subject=CN=Stand-in Signer (TEAM000000), OU=$team, O=Sample"
+                    fi
+                    exit 0
+                    ;;
+                *" -fingerprint "*)
+                    hash=AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01
+                    if [ "$der" -eq 1 ] && has other-certificate; then
+                        hash=99:88:77:66:55:44:33:22:11:00:99:88:77:66:55:44:33:22:11:00
+                    fi
+                    label="sha1 Fingerprint"
+                    if has old-openssl || has spaced-openssl; then
+                        label="SHA1 Fingerprint"
+                    fi
+                    if [ "$der" -eq 0 ] && has fingerprint-unreadable; then
+                        echo "$label="
+                        exit 0
+                    fi
+                    echo "$label=$hash"
+                    exit 0
+                    ;;
+            esac
+            exit 97
+            """#),
+        ("otool", #"""
+            #!/bin/bash
+            echo "otool $*" >> "$STANDIN_LOG"
+            \#(has)
+            [ "${1:-}" = -l ] || exit 97
+            path=${2:-}
+            if has no-build-version; then
+                printf '%s\n' "$path:" "Load command 0" "      cmd LC_SEGMENT_64" "  cmdsize 72"
+                exit 0
+            fi
+            sdk=15.5
+            case "$path" in
+                */Contents/MacOS/MacMosh)
+                    has sdk-26 && sdk=26.5
+                    has sdk-26-both && sdk=26.5
+                    has sdk-27 && sdk=27.0
+                    ;;
+                */Contents/Helpers/macmosh) has sdk-26-both && sdk=26.0 ;;
+            esac
+            printf '%s\n' "$path:" "Load command 9" "      cmd LC_BUILD_VERSION" "  cmdsize 32" " platform 1" \
+                "    minos 15.0" "      sdk $sdk" "   ntools 1"
+            """#),
+        // The real plutil, unlogged (it reads and writes only files). With plutil-errors-on-stdout it answers as the
+        // macos-15 runner's did (seen in CI on pull request #206): an error goes to stdout, and the exit status is kept.
+        ("plutil", #"""
+            #!/bin/bash
+            \#(has)
+            if has plutil-errors-on-stdout; then
+                answer=$(/usr/bin/plutil "$@" 2>&1)
+                status=$?
+                [ -z "$answer" ] || printf '%s\n' "$answer"
+                exit "$status"
+            fi
+            exec /usr/bin/plutil "$@"
+            """#),
+        ("sleep", #"""
+            #!/bin/bash
+            echo "sleep $*" >> "$STANDIN_LOG"
+            exit 0
+            """#),
+        ("curl", #"""
+            #!/bin/bash
+            echo "curl $*" >> "$STANDIN_LOG"
+            exit 97
+            """#),
+    ]
+
+    /// The stand-in for scripts/build-app.sh: it needs `--into F` and makes a two-program app in it.
+    static let buildStandIn = #"""
+        #!/bin/bash
+        echo "build-app.sh $*" >> "$STANDIN_LOG"
+        \#(has)
+        into=""
+        while [ "$#" -gt 0 ]; do
+            case "$1" in
+                --into)
+                    into=${2:-}
+                    shift
+                    ;;
+            esac
+            shift
+        done
+        if [ -z "$into" ]; then
+            echo "stand-in build-app.sh: needs --into" >&2
+            exit 2
+        fi
+        app="$into/MacMosh.app"
+        mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers"
+        echo "stand-in app" > "$app/Contents/MacOS/MacMosh"
+        echo "stand-in command" > "$app/Contents/Helpers/macmosh"
+        version=0.1.0
+        has home-path && echo "/Users/sample/x" >> "$app/Contents/Helpers/macmosh"
+        has sample-menu && echo "MACMOSH_SAMPLE_MENU" >> "$app/Contents/MacOS/MacMosh"
+        has wrong-version && version=0.0.9
+        printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+            '<plist version="1.0"><dict>' \
+            "<key>CFBundleShortVersionString</key><string>$version</string>" \
+            '</dict></plist>' > "$app/Contents/Info.plist"
+        echo "build-app.sh: built $app (stand-in)"
+        """#
+}

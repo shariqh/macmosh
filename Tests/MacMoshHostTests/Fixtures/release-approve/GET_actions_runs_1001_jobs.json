@@ -1,0 +1,363 @@
+{
+  "total_count": 7,
+  "jobs": [
+    {
+      "id": 5001,
+      "name": "Authorize trusted release source",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-28T10:00:00Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Require the producer workflow of this repository",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/download-artifact",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Require the tag on main's first-parent history",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 5002,
+      "name": "Verify handoff",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-28T10:00:00Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/download-artifact",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check the handoff",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 5003,
+      "name": "Sign",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-28T10:00:00Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/download-artifact",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check the handoff",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Import the signing certificate",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Sign the helper, then the app",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Remove the signing keychain",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check signature",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check entitlements",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check hardened runtime",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check timestamp",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check arm64 only",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check no build paths",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check no sample menu",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check version",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check identity",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check team",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Zip the signed app",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Write the evidence",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 5004,
+      "name": "Notarize",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-28T10:00:00Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/download-artifact",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Unpack the signed app",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check the signed app again",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Zip the app for Apple",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Notarize and staple",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check Gatekeeper",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Make and check the download zip",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Write the notes and the cask",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Write the evidence",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 5005,
+      "name": "Verify publication",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-28T10:00:00Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/download-artifact",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check the files for publication",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 5006,
+      "name": "Publish",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-28T10:00:00Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Publish the release",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 5007,
+      "name": "Check the download",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-28T10:00:00Z",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Describe the runner",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ]
+}

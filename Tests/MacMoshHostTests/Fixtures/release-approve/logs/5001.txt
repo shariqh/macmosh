@@ -1,0 +1,4 @@
+Authorize trusted release source	UNKNOWN STEP	2026-11-28T10:00:00.000000Z ##[group]Run scripts/release-tag-gate.sh authorize --context dist/untrusted-context/release-context.json
+Authorize trusted release source	UNKNOWN STEP	2026-11-28T10:00:00.000000Z ##[endgroup]
+Authorize trusted release source	UNKNOWN STEP	2026-11-28T10:00:00.000000Z release-tag-gate.sh: release v0.1.0 at {{COMMIT}} is the annotated tag the producer read, on main's first-parent history
+Authorize trusted release source	UNKNOWN STEP	2026-11-28T10:00:00.000000Z release-tag-gate.sh: workflow commit {{WORKFLOW_SHA}}
