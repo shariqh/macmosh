@@ -38,8 +38,20 @@ shellcheck scripts/embed-host-script.sh scripts/embed-dot-art.sh
 
 echo "check.sh: shellcheck scripts/build-app.sh"
 shellcheck scripts/build-app.sh
+echo "check.sh: shellcheck scripts/sign-app.sh"
+shellcheck scripts/sign-app.sh
 echo "check.sh: shellcheck scripts/release.sh"
 shellcheck scripts/release.sh
+echo "check.sh: shellcheck scripts/release-tag-gate.sh"
+shellcheck scripts/release-tag-gate.sh
+echo "check.sh: shellcheck scripts/release-checks.sh"
+shellcheck scripts/release-checks.sh
+echo "check.sh: shellcheck scripts/import-signing.sh"
+shellcheck scripts/import-signing.sh
+echo "check.sh: shellcheck scripts/notarize.sh"
+shellcheck scripts/notarize.sh
+echo "check.sh: shellcheck scripts/release-approve.sh"
+shellcheck scripts/release-approve.sh
 
 echo "check.sh: shellcheck scripts/make-icon.sh"
 shellcheck scripts/make-icon.sh

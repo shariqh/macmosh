@@ -168,7 +168,7 @@ private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, s
         let sampleCheck = try #require(script.range(of: "sample_variable=MACMOSH_SAMPLE_MENU"))
         let copyCar = try #require(script.range(of: "cp App/Assets.car \"$app/Contents/Resources/\""))
         let copyIcns = try #require(script.range(of: "cp \"$work/AppIcon.icns\" \"$app/Contents/Resources/\""))
-        let firstSign = try #require(script.range(of: "\"${sign[@]}\" \"$app/Contents/Helpers/macmosh\""))
+        let firstSign = try #require(script.range(of: "scripts/sign-app.sh --app \"$app\""))
         #expect(carCheck.lowerBound < makeApp.lowerBound && pack.lowerBound < makeApp.lowerBound)
         #expect(makeApp.lowerBound < sampleCheck.lowerBound)
         for copy in [copyCar, copyIcns] {

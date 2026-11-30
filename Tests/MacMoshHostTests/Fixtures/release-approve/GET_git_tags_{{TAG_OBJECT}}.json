@@ -1,0 +1,8 @@
+{
+  "tag": "v0.1.0",
+  "message": "MacMosh 0.1.0 (#7)\n",
+  "object": {
+    "type": "commit",
+    "sha": "{{COMMIT}}"
+  }
+}

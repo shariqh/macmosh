@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "stage": "notarize",
+  "version": "0.1.0",
+  "commit": "{{COMMIT}}",
+  "submission_id": "2efe2717-0000-4000-8000-000000000036",
+  "status": "Accepted",
+  "stapled": true,
+  "gatekeeper": "accepted",
+  "download": "passed",
+  "zip_sha256": "{{FINAL_SHA256}}"
+}

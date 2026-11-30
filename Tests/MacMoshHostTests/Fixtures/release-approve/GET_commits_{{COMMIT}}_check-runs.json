@@ -1,0 +1,9 @@
+{
+  "total_count": 4,
+  "check_runs": [
+    { "id": 5999, "name": "check (macos-15)", "status": "completed", "conclusion": "failure" },
+    { "id": 6001, "name": "check (macos-15)", "status": "completed", "conclusion": "success" },
+    { "id": 6002, "name": "check (macos-26)", "status": "completed", "conclusion": "success" },
+    { "id": 6003, "name": "menu pictures", "status": "completed", "conclusion": "skipped" }
+  ]
+}
