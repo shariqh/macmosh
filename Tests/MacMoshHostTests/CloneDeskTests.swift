@@ -438,6 +438,30 @@ extension HostScriptTests {
         #expect(screen(h, "garden").contains("To try again, run: git clone '\(odd.replacingOccurrences(of: "'", with: "'\\''"))' garden"))
     }
 
+    /// The design's unchecked fact: git honours GIT_ALLOW_PROTOCOL. The test Mac's own git, with no settings of its own,
+    /// refuses a file:// clone when the list leaves file out, and makes it when the list is the script's.
+    @Test func gitHonoursTheAllowList() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        let repo = try Self.makeRepository(h)
+        func clone(_ allowed: String, into folder: String) throws -> (Int32, String) {
+            let p = Process()
+            let err = Pipe()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["clone", "-q", "--", "file://" + repo.path, h.home.path + "/" + folder]
+            p.environment = ["HOME": h.home.path, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1",
+                             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_ALLOW_PROTOCOL": allowed]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = err
+            try p.run(); p.waitUntilExit()
+            return (p.terminationStatus, String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
+        }
+        let refused = try clone("https:ssh", into: "refused")
+        #expect(refused.0 != 0 && refused.1.contains("transport 'file' not allowed"), "\(refused.1)")
+        #expect(!exists(h, "refused"))
+        let allowed = try clone("https:ssh:file", into: "allowed")
+        #expect(allowed.0 == 0 && exists(h, "allowed/README"), "\(allowed.1)")
+    }
+
     @Test func firstWindowChecksTheAddressItself() throws {
         let h = try harness(); defer { h.cleanUp() }
         _ = h.run(["start"])
