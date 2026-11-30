@@ -62,6 +62,20 @@ private func remove(_ h: ReleaseHarness, _ name: String) throws {
     try FileManager.default.removeItem(at: reply(h, name))
 }
 
+/// Replaces `from` by `to` in every reply file, as if GitHub named another commit everywhere.
+private func replaceEverywhere(_ h: ReleaseHarness, _ from: String, _ to: String) throws {
+    guard let walk = FileManager.default.enumerator(at: h.replies, includingPropertiesForKeys: [.isRegularFileKey]) else { return }
+    for case let url as URL in walk where (try url.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true {
+        let text = try String(contentsOf: url, encoding: .utf8)
+        if text.contains(from) { try text.replacingOccurrences(of: from, with: to).write(to: url, atomically: true, encoding: .utf8) }
+    }
+}
+
+/// GitHub lists no artifact of run 1001, so the script reads the evidence from the job logs.
+private func noArtifacts(_ h: ReleaseHarness) throws {
+    try "{\"total_count\": 0, \"artifacts\": []}\n".write(to: reply(h, "GET_actions_runs_1001_artifacts.json"), atomically: true, encoding: .utf8)
+}
+
 private func setJSON(_ h: ReleaseHarness, _ name: String, _ change: (inout Any) throws -> Void) throws {
     let url = reply(h, name)
     var object = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
@@ -169,6 +183,15 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "9 record kind", stage: .sign, change: { h, _ in
         try replace(h, "artifacts/1001/evidence-authorize/evidence-authorize.json", "\"release\"", "\"trial\"") },
              sentence: { _ in "authorize's record says trial, not release." }),
+    Mismatch(name: "9 record shape", stage: .sign, change: { h, _ in
+        try replace(h, "artifacts/1001/evidence-authorize/evidence-authorize.json", "  \"schema\": 1,\n", "") },
+             sentence: { _ in "authorize's record is not in its shape." }),
+    Mismatch(name: "9 record commit", stage: .sign, change: { h, c in
+        try replace(h, "artifacts/1001/evidence-authorize/evidence-authorize.json", "\"commit\": \"\(c.commit)\"", "\"commit\": \"\(c.between)\"") },
+             sentence: { c in "authorize's record names \(c.between), not \(c.commit)." }),
+    Mismatch(name: "9 record names no commit", stage: .sign, change: { h, c in
+        try replace(h, "artifacts/1001/evidence-authorize/evidence-authorize.json", c.workflowSHA, "main") },
+             sentence: { _ in "authorize's record names no workflow commit." }),
     Mismatch(name: "9 checkout behind", stage: .sign, change: { h, _ in try git(h, ["checkout", "-q", "HEAD~1"]) },
              sentence: { c in "this checkout is at \(c.between), not the run's workflow commit \(c.workflowSHA); check out main at \(c.workflowSHA) first." }),
     Mismatch(name: "10 lightweight", stage: .sign, change: { h, _ in try replace(h, "GET_git_ref_tags_v0.1.0.json", "\"tag\"", "\"commit\"") },
@@ -192,6 +215,13 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "11 the newest macos-15 failed", stage: .sign, change: { h, c in
         try replace(h, "GET_commits_\(c.commit)_check-runs.json", "\"id\": 5999", "\"id\": 6999") },
              sentence: { c in "check (macos-15) did not succeed on \(c.commit.prefix(8))." }),
+    Mismatch(name: "11 commit not here", stage: .sign, change: { h, c in try replaceEverywhere(h, c.commit, "0123456789abcdef0123456789abcdef01234567") },
+             sentence: { _ in "the commit 01234567 is not in this checkout's history." }),
+    Mismatch(name: "12 tagged commit not on main", stage: .sign, change: { h, c in
+        // origin's main moves back to the commit before the tagged one, so the tagged commit is not on it.
+        let parent = h.git(["rev-parse", "\(c.commit)^1"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        try #require(h.git(["update-ref", "refs/heads/main", parent], in: h.root.appendingPathComponent("origin.git")).exitCode == 0) },
+             sentence: { c in "\(c.commit.prefix(8)) is not on main's first-parent history." }),
     Mismatch(name: "12 no origin", stage: .sign, change: { h, _ in
         try FileManager.default.moveItem(at: h.root.appendingPathComponent("origin.git"), to: h.root.appendingPathComponent("origin-gone.git")) },
              sentence: { _ in "could not fetch main from origin." }),
@@ -214,6 +244,12 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "Verify handoff step \"Check the handoff\" ended failure." }),
     Mismatch(name: "sign: another zip", stage: .sign, change: { h, c in try replace(h, "artifacts/1001/protected-handoff/release-context.json", c.zipSHA256, other64) },
              sentence: { c in "the zip verify-handoff checked is not the producer's (\(other64.prefix(8)) against \(c.zipSHA256.prefix(8)))." }),
+    Mismatch(name: "sign: another zip in the log", stage: .sign, change: { h, c in
+        try noArtifacts(h); try replace(h, "logs/5002.txt", c.zipSHA256, other64) },
+             sentence: { c in "the zip verify-handoff checked is not the producer's (\(other64.prefix(8)) against \(c.zipSHA256.prefix(8)))." }),
+    Mismatch(name: "sign: another version", stage: .sign, change: { h, _ in
+        try replace(h, "artifacts/1001/protected-handoff/release-context.json", "\"version\": \"0.1.0\"", "\"version\": \"0.1.1\"") },
+             sentence: { _ in "verify-handoff's context says version 0.1.1, not 0.1.0." }),
     Mismatch(name: "notarize: a step missing", stage: .notarize, change: { h, _ in try setJob(h, "Sign", dropStep: "Check team") },
              sentence: { _ in "Sign's step \"Check team\" is missing." }),
     Mismatch(name: "notarize: keychain kept", stage: .notarize, change: { h, _ in try setJob(h, "Sign", step: "Remove the signing keychain", stepConclusion: "failure") },
@@ -222,6 +258,27 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "Notarize shows no Accepted answer with a submission ID." }),
     Mismatch(name: "publish: not stapled", stage: .publish, change: { h, _ in try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"stapled\": true", "\"stapled\": false") },
              sentence: { _ in "Notarize shows no validated staple." }),
+    Mismatch(name: "publish: no submission ID", stage: .publish, change: { h, _ in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "2efe2717-0000-4000-8000-000000000036", "none") },
+             sentence: { _ in "Notarize shows no Accepted answer with a submission ID." }),
+    Mismatch(name: "publish: no Gatekeeper", stage: .publish, change: { h, _ in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"gatekeeper\": \"accepted\"", "\"gatekeeper\": \"rejected\"") },
+             sentence: { _ in "Notarize shows no Gatekeeper acceptance." }),
+    Mismatch(name: "publish: the copy failed", stage: .publish, change: { h, _ in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"download\": \"passed\"", "\"download\": \"failed\"") },
+             sentence: { _ in "Notarize shows no passed check of the unpacked copy." }),
+    Mismatch(name: "publish: another commit", stage: .publish, change: { h, c in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"commit\": \"\(c.commit)\"", "\"commit\": \"\(c.between)\"") },
+             sentence: { _ in "Notarize shows another commit or version." }),
+    Mismatch(name: "publish: no SHA-256", stage: .publish, change: { h, c in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", c.finalSHA256, "none") },
+             sentence: { _ in "Notarize shows no SHA-256 of the zip." }),
+    Mismatch(name: "publish: the log shows no staple", stage: .publish, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5004.txt", "notarize.sh: stapled and validated ", "notarize.sh: tried ") },
+             sentence: { _ in "Notarize shows no validated staple." }),
+    Mismatch(name: "publish: latest cannot be read", stage: .publish, change: { h, _ in
+        try "500\n".write(to: reply(h, "GET_releases_latest.json.status"), atomically: true, encoding: .utf8) },
+             sentence: { _ in "could not read releases/latest from GitHub." }),
     Mismatch(name: "publish: another checksum", stage: .publish, change: { h, c in
         try replace(h, "artifacts/1001/verified-publish-handoff/MacMosh-0.1.0.zip.sha256", c.finalSHA256, other64) },
              sentence: { _ in "verify-publication's checksum is not Notarize's." }),
