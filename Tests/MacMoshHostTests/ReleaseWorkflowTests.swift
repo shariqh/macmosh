@@ -42,6 +42,9 @@ enum ReleaseWorkflows {
         text.range(of: pattern, options: .regularExpression) != nil
     }
 
+    /// The regular expression the Build job gives `swift test --filter`: one whole suite segment named `Release…Tests`.
+    static let testFilter = "[./]Release[A-Za-z]*Tests/"
+
     // MARK: The rules, as functions, so that a test can also show that each catches a broken copy of the file
 
     /// Design section 5's map: each secret and variable, its kind, and the only steps whose `env:` may name it.
@@ -414,7 +417,7 @@ extension HostScriptTests {
                 #expect(job.steps[0].with == ["fetch-depth": "0", "persist-credentials": "false", "ref": "${{ github.ref }}"], "\(job.id)") }
             #expect(build.steps[1].run == gate)
             #expect(build.steps[2].run == "swift package --force-resolved-versions resolve\n")
-            #expect(build.steps[3].run == "swift test --filter Release\n")
+            #expect(build.steps[3].run == "swift test --filter '\(ReleaseWorkflows.testFilter)'\n")
             #expect(build.steps[4].run?.contains("scripts/build-app.sh --adhoc --into \"dist/release/$version\"\n") == true)
             let zip = build.steps[6].run ?? ""
             #expect(zip.contains("ditto -c -k --norsrc --noextattr --noacl --keepParent \"dist/release/$version/MacMosh.app\" dist/release-unsigned/MacMosh-unsigned.zip"))
@@ -425,6 +428,39 @@ extension HostScriptTests {
             for step in build.steps where step.run != nil {
                 for line in (step.run ?? "").split(separator: "\n") where line.contains("version=$(") {
                     #expect(line == #"version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$RUNNER_TEMP/release-context.json")"#, "\(line)") } } }
+
+        /// The trial of 30 November 2026 failed here: `--filter Release` also selected two desk tests whose own names
+        /// hold "Released" and "Releases", and those need tmux, which the Build job does not install. The filter now
+        /// names a whole suite segment, `Release…Tests/`, so a test's own name can never select it.
+        @Test func theTestFilterSelectsOnlyTheReleaseSuites() throws {
+            let filter = ReleaseWorkflows.testFilter
+            // Test names as `swift test list` prints them: <target>.<suite>/<suite>/<test>().
+            for selected in ["MacMoshHostTests.HostScriptTests/ReleaseApproveTests/acceptsALowerLatestRelease()",
+                             "MacMoshHostTests.HostScriptTests/ReleaseTagGateTests/authorizesARelease()",
+                             "MacMoshHostTests.ReleaseRunbookTests/theRunbookIsTheStandingDirection()"] {
+                #expect(ReleaseWorkflows.matches(selected, filter), "\(selected)") }
+            for other in ["MacMoshHostTests.HostScriptTests/DeskTests/aFailedWriteStillReleasesTheLock()",
+                          "MacMoshHostTests.HostScriptTests/DeskTests/aFreshLockMakesTheWriterWaitAndTheLockIsReleased()",
+                          "MacMoshKitTests.BuildPathsTests/aReleaseBuildIsStrippedBeforeItIsSigned()",
+                          "MacMoshKitTests.ReleaseNotes/aTest()", "MacMoshKitTests.PreReleaseTests/aTest()"] {
+                #expect(!ReleaseWorkflows.matches(other, filter), "\(other)") }
+            // Every suite in the test sources whose name starts with "Release" is one the filter selects, so a new
+            // release suite cannot be left out by its name.
+            var suites: Set<String> = []
+            let tests = HostHarness.repoRoot().appendingPathComponent("Tests")
+            let files = try #require(FileManager.default.enumerator(at: tests, includingPropertiesForKeys: nil))
+            for case let url as URL in files where url.pathExtension == "swift" {
+                var rest = Substring(try String(contentsOf: url, encoding: .utf8))
+                // A declaration at the start of a line, with or without `@Suite` before it.
+                while let range = rest.range(of: #"(?m)^[ \t]*(@Suite(\([^\n]*\))?[ \t]+)?struct Release[A-Za-z0-9_]+"#,
+                                             options: .regularExpression) {
+                    let name = rest[range].split(separator: " ").last.map(String.init) ?? ""
+                    suites.insert(name); rest = rest[range.upperBound...] } }
+            #expect(suites.count >= 13, "\(suites.sorted())")
+            #expect(suites.contains("ReleaseApproveTests") && suites.contains("ReleaseRunbookTests"))
+            for suite in suites.sorted() {
+                #expect(ReleaseWorkflows.matches("MacMoshHostTests.HostScriptTests/\(suite)/aTest()", filter), "\(suite)")
+                #expect(ReleaseWorkflows.matches("MacMoshHostTests.\(suite)/aTest()", filter), "\(suite)") } }
 
         // MARK: Task 14: the protected workflow, "Notarized release"
 

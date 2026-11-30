@@ -46,7 +46,8 @@ jobs:
       - name: Use only the versions in Package.resolved
         run: swift package --force-resolved-versions resolve
       - name: Run the release scripts' tests
-        run: swift test --filter Release
+        # One whole suite segment named Release…Tests: a test's own name cannot select it (the trial of 2026-11-30).
+        run: swift test --filter '[./]Release[A-Za-z]*Tests/'
       - name: Build the app ad hoc
         run: |
           set -euo pipefail
