@@ -1772,7 +1772,12 @@ repository_sample() {
 
     clear_field "form.repository.address"
     tool type "git@example.com:alex/garden.git" > /dev/null
-    clear_field "form.repository.cloneInto"
+    # Clone into follows the address again whenever it is emptied (design section 5), so a field cleared one key at a
+    # time fills again under the keys: the whole text is selected and typed over instead (the first run sent
+    # '~/Develo~/Development/recipes').
+    click_id "form.repository.cloneInto" > /dev/null
+    sleep 0.4
+    tool chord a cmd > /dev/null
     # shellcheck disable=SC2088 # the text typed into the field, a tilde and all
     tool type "~/Development/recipes" > /dev/null
     sleep 0.4
@@ -1783,8 +1788,11 @@ repository_sample() {
         "~/Development/recipes is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder." 10
     snap repository-exists
 
-    # Cleared, Clone into follows the address again.
-    clear_field "form.repository.cloneInto"
+    # Cleared, Clone into follows the address again: all of it selected, then one Delete.
+    click_id "form.repository.cloneInto" > /dev/null
+    sleep 0.4
+    tool chord a cmd > /dev/null
+    tool keys 51 1 100 > /dev/null
     # shellcheck disable=SC2088 # the field's own text, a tilde and all
     expect_value "a cleared Clone into follows the address again" "form.repository.cloneInto" "~/Development/garden" 3
     since=$(moment)

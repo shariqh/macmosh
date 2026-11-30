@@ -55,6 +55,7 @@ struct RepositoryDeskSheet: View {
                                 .accessibilityIdentifier(FormMarks.notChoosable(mac.id))
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 GridRow(alignment: .firstTextBaseline) {
                     label(RepositoryDeskForm.Words.cloneInto)
@@ -127,6 +128,8 @@ struct RepositoryDeskSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier(mark + ".help")
         }
+        // The field column takes the sheet's width, as the sketch draws it (the first pictures had 255-point fields).
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Makes the desk. Started as a task of its own, so closing the window does not cut it short.
