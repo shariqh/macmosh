@@ -344,6 +344,12 @@ extension ReleaseHarness {
                             file="${file%.json}.moved.json"
                         fi
                         ;;
+                    GET_releases_*)
+                        # After draft-changes-after-upload, a release reads as its .moved.json reply.
+                        if [ -e "$replies/.draft-changed" ] && [ -f "${file%.json}.moved.json" ]; then
+                            file="${file%.json}.moved.json"
+                        fi
+                        ;;
                 esac
                 if [ ! -f "$file" ]; then
                     echo '{"message":"Not Found","status":"404"}'
@@ -425,6 +431,7 @@ extension ReleaseHarness {
                 mkdir -p "$replies/uploaded"
                 cp "${files[@]}" "$replies/uploaded/"
                 has tag-moves-after-upload && : > "$replies/.tag-moved"
+                has draft-changes-after-upload && : > "$replies/.draft-changed"
                 return 0
             }
             release_download() {

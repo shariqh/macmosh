@@ -171,15 +171,21 @@ extension HostScriptTests {
             #expect(out.stdout == "publish: v0.1.0 is already published from this run; nothing to do\n")
             #expect(p.changes.isEmpty) }
 
-        enum Case: String, CaseIterable { case draftOtherBody, publicOtherMarker, publicOtherFiles, latestHigher, latestFails, lightweight,
-                                               otherTagObject, fifthFile, zipDiffers, contextOther }
+        enum Case: String, CaseIterable { case draftOtherBody, publicOtherMarker, publicOtherFiles, publicOtherBytes, latestHigher, latestFails,
+                                               lightweight, otherTagObject, fifthFile, zipDiffers, contextOther }
 
         @Test(arguments: Case.allCases) func refusesWithoutChange(_ which: Case) throws {
             let p = try PublishReplies.make(); defer { p.h.cleanUp() }
             let exists = "a release or draft for v0.1.0 already exists and is not this run's; nothing was changed."
             let tag = "the tag v0.1.0 is not the annotated tag on \(p.commit.prefix(8)) that was authorized."
             let sentence: String
+            var fault: String?
             switch which {
+            case .publicOtherBytes:
+                // The same names and sizes, but the zip GitHub serves is not the hand-off's.
+                try p.writePublished()
+                fault = "download-differs"
+                sentence = exists
             case .draftOtherBody:
                 try p.reply("GET_releases.json", [["id": 42, "tag_name": "v0.1.0", "draft": true]])
                 try p.reply("GET_releases_42.json", ["id": 42, "tag_name": "v0.1.0", "name": "MacMosh 0.1.0 staging 2001.1",
@@ -217,7 +223,7 @@ extension HostScriptTests {
                     .write(to: p.handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8)
                 sentence = "the hand-off's context is not this release's."
             }
-            let out = p.run()
+            let out = p.run(fault: fault)
             #expect(out.exitCode == 1)
             #expect(lastLine(out.stderr) == "publish: FAILED: " + sentence, "\(which): \(out.stderr)")
             #expect(p.changes.isEmpty, "\(which): \(p.changes)") }
@@ -239,6 +245,26 @@ extension HostScriptTests {
             #expect(out.exitCode == 1)
             #expect(!p.changes.contains("PATCH releases/42") && !p.changes.contains("DELETE releases/42"), "\(p.changes)")
             #expect(lastLine(out.stderr) == "publish: kept release 42 for v0.1.0; it is not provably this run's draft", "\(out.stderr)") }
+
+        /// A draft renamed, given another body or published by someone else between the upload and the cleanup is not
+        /// provably this run's, so it is kept (plan Task 15 step 10).
+        @Test(arguments: ["name", "body", "draft"])
+        func keepsADraftThatIsNoLongerProvablyItsOwn(change: String) throws {
+            let p = try PublishReplies.make(); defer { p.h.cleanUp() }
+            var release: [String: Any] = ["id": 42, "tag_name": "v0.1.0", "name": "MacMosh 0.1.0 staging 2001.1", "body": p.staging,
+                                          "draft": true, "prerelease": false, "assets": p.assets()]
+            switch change {
+            case "name": release["name"] = "MacMosh 0.1.0 edited"
+            case "body": release["body"] = p.staging + " edited"
+            default: release["draft"] = false
+            }
+            try p.reply("GET_releases_42.moved.json", release)
+            let out = p.run(fault: "draft-changes-after-upload")
+            #expect(out.exitCode == 1)
+            #expect(!p.changes.contains("PATCH releases/42") && !p.changes.contains("DELETE releases/42"), "\(change): \(p.changes)")
+            let lines = out.stderr.split(separator: "\n").map(String.init)
+            #expect(lines.contains("publish: FAILED: the draft's files are not the hand-off's."), "\(change): \(out.stderr)")
+            #expect(lastLine(out.stderr) == "publish: kept release 42 for v0.1.0; it is not provably this run's draft", "\(change): \(out.stderr)") }
 
         @Test func keepsTheReleaseAfterTheBoundary() throws {
             let p = try PublishReplies.make(); defer { p.h.cleanUp() }
@@ -268,8 +294,7 @@ extension HostScriptTests {
             for job in file.jobs {
                 for step in job.steps {
                     let run = step.run ?? ""
-                    for banned in ["set -x", "bash -x", "sed -i", "date -d", "readlink -f", "mapfile"] {
-                        #expect(!run.contains(banned), "\(job.id): \(banned)") }
+                    #expect(ReleaseWorkflows.runProblems(run) == [], "\(job.id)")
                     for line in run.split(separator: "\n").map(String.init) {
                         #expect(!ReleaseWorkflows.matches(line, #"(^\s*|[;|&(]\s*|\b(then|do|else|if|!)\s+)jq(\s|$)"#), "\(job.id): \(line)") } } }
             let run = ReleaseWorkflows.step(file, job: "publish", named: "Publish through a draft this run owns")?.run ?? ""
