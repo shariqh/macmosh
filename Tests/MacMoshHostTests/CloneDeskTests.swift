@@ -306,6 +306,21 @@ extension HostScriptTests {
         return real(paneField(h, desk, "#{pane_current_path}")) == real(path)
     }
 
+    /// True when the pane's own process is a login shell: its command line starts with a dash (`ps -o command=`).
+    private func loginShellRuns(_ h: HostHarness, _ desk: String) -> Bool {
+        let pid = paneField(h, desk, "#{pane_pid}")
+        guard !pid.isEmpty else { return false }
+        let p = Process()
+        let out = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/bin/ps")
+        p.arguments = ["-o", "command=", "-p", pid]
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        p.waitUntilExit()
+        return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).hasPrefix("-")
+    }
+
     /// A stand-in git, found first because MACMOSH_GIT_PLACES names only its folder.
     private func fakeGit(_ h: HostHarness, _ body: String) throws {
         let git = h.home.appendingPathComponent("fake-bin/git")
@@ -320,8 +335,19 @@ extension HostScriptTests {
         let r = h.run(["desk-new", "garden", "~/Development/garden", "--reopen", "--window-name", "garden", "--clone", repositoryAddress(h)])
         #expect(r.exitCode == 0, "\(r.stderr)")
         let readme = h.home.appendingPathComponent("Development/garden/README")
-        try waitFor(seconds: 30) { (try? String(contentsOf: readme, encoding: .utf8)) == "garden\n" }
-        try waitFor(seconds: 30) { screen(h, "garden").contains("MacMosh: done. This desk is in ~/Development/garden") }
+        try waitShowing(h, "garden") { (try? String(contentsOf: readme, encoding: .utf8)) == "garden\n" }
+        try waitShowing(h, "garden") { screen(h, "garden").contains("MacMosh: done. This desk is in ~/Development/garden") }
+    }
+
+    /// Waits up to 90 seconds: the first git a fresh CI runner starts can be slow (one wait of 30 seconds timed out on
+    /// macOS 26 while later clones in the same run took a second). On a timeout the desk's screen goes into the record.
+    private func waitShowing(_ h: HostHarness, _ desk: String, _ condition: () -> Bool) throws {
+        do {
+            try waitFor(seconds: 90, condition)
+        } catch {
+            Issue.record(Comment(rawValue: "timed out; the screen of \(desk):\n\(screen(h, desk))\nhost.log:\n\(hostLog(h))"))
+            throw error
+        }
     }
 
     @Test func theCloneRunsInTheFirstWindowAndLeavesAPromptInTheFolder() throws {
@@ -329,9 +355,9 @@ extension HostScriptTests {
         try clonedDesk(h)
         let folder = h.home.path + "/Development/garden"
         #expect(screen(h, "garden").contains("MacMosh: cloning \(repositoryAddress(h)) into ~/Development/garden"))
-        try waitFor(seconds: 30) {
-            paneIsIn(h, "garden", folder) && paneField(h, "garden", "#{pane_current_command}") != "bash"
-        }
+        // The window's program replaced itself with a login shell: the pane's process is now named with bash's
+        // "exec -l" dash ("-zsh", or "-bash" where SHELL is bash, as on CI's runners), no longer "first-window".
+        try waitFor(seconds: 30) { paneIsIn(h, "garden", folder) && loginShellRuns(h, "garden") }
         #expect(paneField(h, "garden", "#{window_name}") == "garden")
         #expect(desksFile(h) == "garden\t1\t0\t0\t\(folder)\t\n")
         try waitFor(seconds: 10) { hostLog(h).contains("first-window\tclone finished") }
@@ -362,7 +388,7 @@ extension HostScriptTests {
         _ = h.run(["start"])
         let missing = "file://" + h.home.appendingPathComponent("src/missing").path
         #expect(h.run(["desk-new", "garden", "~/Development/garden", "--clone", missing]).exitCode == 0)
-        try waitFor(seconds: 30) {
+        try waitShowing(h, "garden") {
             screen(h, "garden").contains("MacMosh: the clone didn't finish (git ended with exit code 128). git's own words are above.")
         }
         #expect(screen(h, "garden").contains("MacMosh: this window is in ~/Development. To try again, run: git clone \(missing) garden"))
