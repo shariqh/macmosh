@@ -1,2 +1,2 @@
-Verify handoff	UNKNOWN STEP	2026-11-28T10:00:00.000000Z release-tag-gate.sh: release v0.1.0 at {{COMMIT}} (version 0.1.0)
-Verify handoff	UNKNOWN STEP	2026-11-28T10:00:00.000000Z release-tag-gate.sh: zip sha256 {{ZIP_SHA256}}
+2026-11-28T10:00:00.0000000Z release-tag-gate.sh: release v0.1.0 at {{COMMIT}} (version 0.1.0)
+2026-11-28T10:00:00.0000000Z release-tag-gate.sh: zip sha256 {{ZIP_SHA256}}

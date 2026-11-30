@@ -2,5 +2,6 @@
   "path": ".github/workflows/macos-release-protected.yml",
   "event": "workflow_run",
   "display_title": "release run 2001.1",
+  "status": "waiting",
   "head_sha": "{{COMMIT}}"
 }
