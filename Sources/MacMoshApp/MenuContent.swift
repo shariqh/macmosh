@@ -1,7 +1,7 @@
 import MacMoshKit
 import SwiftUI
 
-/// The menu: the notice line, the groups `MenuLines.groups` gives (look step 7: each Mac's lines under its name),
+/// The menu: the notice line, the rows `MenuLines.rows` gives (look step 7: one line per Mac, its desks under it),
 /// Open MacMosh and Quit. It observes only
 /// `MenuOnScreen`, which changes when `HoldStill` lets a different menu through (issue #107). Every
 /// choice about a row is made in `MenuRow`, where it is tested; this only draws it.
@@ -19,7 +19,7 @@ struct MenuContent: View {
                 Text(verbatim: notice)
                 Divider()
             }
-            MenuGroups(groups: screen.shown.menu.groups, run: run)
+            MenuRows(rows: screen.shown.menu.rows, run: run)
             Divider()
             // A plain button like Quit, not a line of the menu's model, so the menu's lines and the log's
             // "lines=" count do not change (main window design 7.2).
@@ -58,32 +58,6 @@ struct MenuContent: View {
     }
 }
 
-/// The menu's top level as `MenuLines.groups` gives it (look step 7, issue 200): a lone row as `MenuRows` draws it, and
-/// each Mac's rows in a `Section` with its name as the header. Apple, Section `init(content:header:)` (macOS 10.15,
-/// https://developer.apple.com/documentation/swiftui/section/init(content:header:)): "Creates a section with a header
-/// and the provided section content." Apple's page does not say what a Section becomes in a `MenuBarExtra` menu; on
-/// GitHub's macOS 15, 26 and 27 runners (the trial on look/7-trial, runs 46167870382 and 46172380877) the header
-/// was a small grey caption with the Mac's name.
-struct MenuGroups: View {
-    let groups: [MenuGroup]
-    let run: @MainActor (MenuAction, MenuRow, MenuClick) -> Void
-
-    var body: some View {
-        ForEach(groups) { group in
-            switch group {
-            case .row(let row):
-                MenuRows(rows: [row], run: run)
-            case .section(let title, let rows):
-                Section {
-                    MenuRows(rows: rows, run: run)
-                } header: {
-                    Text(verbatim: title.label)
-                }
-            }
-        }
-    }
-}
-
 /// A list of rows, keyed by their ids. A row that opens a submenu is a SwiftUI `Menu` inside the menu.
 ///
 /// Apple, Menus and commands (https://developer.apple.com/documentation/swiftui/menus-and-commands):
@@ -104,17 +78,70 @@ struct MenuRows: View {
             switch row.kind {
             case .separator:
                 Divider()
-            case .text, .sectionTitle:
-                Text(verbatim: row.label)
+            case .text:
+                MenuRowLabel(row: row)
             case .button(let action):
-                Button { run(action, row, .line) } label: { Text(verbatim: row.label) }
+                Button { run(action, row, .line) } label: { MenuRowLabel(row: row) }
+                    .modifier(SpokenWords(row: row))
             case .submenu(let lines, nil):
-                Menu { MenuRows(rows: lines, run: run) } label: { Text(verbatim: row.label) }
+                Menu { MenuRows(rows: lines, run: run) } label: { MenuRowLabel(row: row) }
+                    .modifier(SpokenWords(row: row))
             case .submenu(let lines, let primary?):
-                Menu { MenuRows(rows: lines, run: run) } label: { Text(verbatim: row.label) } primaryAction: {
+                Menu { MenuRows(rows: lines, run: run) } label: { MenuRowLabel(row: row) } primaryAction: {
                     run(primary, row, .row)
                 }
+                .modifier(SpokenWords(row: row))
             }
+        }
+    }
+}
+
+/// A row's words, with its mark in front when it has one (look step 7 after the owner's look, issue 200), and grey
+/// when the model says so. Every choice is `MenuRow`'s.
+///
+/// Apple, Label (macOS 11.0, https://developer.apple.com/documentation/swiftui/label): "A standard label for user
+/// interface items, consisting of an icon with a title." The macOS 27 release notes
+/// (https://developer.apple.com/documentation/macos-release-notes/macos-27-release-notes), SwiftUI: "Use the
+/// labelStyle(_:) view modifier with the .titleAndIcon style to indicate that a menu item Label's icon should always
+/// be shown". The trial on look/7-trial showed a `Label`'s picture in this menu on GitHub's macOS 15, 26 and 27 runners,
+/// and that on macOS 27 with the macOS 27 SDK it shows only with `.titleAndIcon`. The marks are not template images,
+/// so macOS draws their own colours; whether it does in this menu is what CI's pictures show.
+struct MenuRowLabel: View {
+    let row: MenuRow
+
+    var body: some View {
+        if let mark = row.mark {
+            Label { words } icon: { Image(nsImage: MenuMarkImage.image(for: mark)) }
+                .labelStyle(.titleAndIcon)
+        } else {
+            words
+        }
+    }
+
+    /// Apple, HierarchicalShapeStyle.secondary (https://developer.apple.com/documentation/swiftui/hierarchicalshapestyle/secondary):
+    /// "A shape style that maps to the second level of the current content style." Whether a menu line keeps it is
+    /// what CI's pictures show.
+    @ViewBuilder private var words: some View {
+        if row.isDimmed {
+            Text(verbatim: row.label).foregroundStyle(.secondary)
+        } else {
+            Text(verbatim: row.label)
+        }
+    }
+}
+
+/// The words VoiceOver says for a row, when they say more than its label (look step 7): a mark's meaning, or that a
+/// grey desk is closed. Apple, accessibilityLabel(_:) (macOS 11.0,
+/// https://developer.apple.com/documentation/swiftui/view/accessibilitylabel(_:)-1d7jv): "Adds a label to the view
+/// that describes its contents." Whether a menu line takes it is what CI's accessibility readings show.
+struct SpokenWords: ViewModifier {
+    let row: MenuRow
+
+    func body(content: Content) -> some View {
+        if row.spoken != row.label {
+            content.accessibilityLabel(Text(verbatim: row.spoken))
+        } else {
+            content
         }
     }
 }
