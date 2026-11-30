@@ -30,7 +30,7 @@
 
 Five inputs that would bite a person and that no test the design lists would otherwise exercise, most likely first. Each is given a test in the task that owns its code.
 
-1. **A pasted address with a new line or spaces at its ends.** Copying from a browser or a terminal often brings a trailing new line; checked as typed, every such paste would be refused with the "invisible character" sentence. The form drops them at both ends first; the script, which gets the trimmed text, still refuses any. Task 2 `aPastedAddressLosesItsEndsAndKeepsItsInside`; Task 3 `theScriptRefusesWhatTheFormWouldHaveTrimmed`.
+1. **A pasted address with a new line or spaces at its ends.** Copying from a browser or a terminal often brings a trailing new line; checked as typed, every such paste would be refused with the "control character" sentence. The form and the command drop every character at or below U+0020, and U+007F, at both ends first (`RepositoryAddress.trimmed`); the script, which gets the trimmed text, still refuses any. Task 1 `trimmingDropsControlCharactersAtTheEndsOnly`; Task 2 `aPastedAddressLosesItsEndsAndKeepsItsInside`; Task 3 `theScriptRefusesWhatTheFormWouldHaveTrimmed`.
 2. **A token in an https address** (`https://alex:token@example.com/alex/garden.git`, the shape hosting services hand out for scripts). It must be refused before any ssh, and, if a caller sends it anyway, refused by the script without the token reaching `desks.tsv`, `host.log`, stderr or the app's log. Task 1 `userNamesPasswordsAndTokensAreRefused`; Task 3 `aTokenAddressIsRefusedAndWrittenNowhere`; Task 6 `theLogNeverHoldsTheAddress`.
 3. **Ctrl-C while a big clone runs.** bash, waiting on git, would die with the signal, the window's only program would end, and the desk would close with it. `first-window` ignores Ctrl-C for itself. Task 4 `ctrlCDuringTheCloneLeavesAShellInTheParent`.
 4. **A fresh remote Mac whose projects folder does not exist yet** (`~/Development` missing). `desk-new` refuses a missing folder today; with `--clone` the parent is made. Task 3 `theParentFolderIsMadeWhenMissing`.
@@ -43,7 +43,24 @@ Five inputs that would bite a person and that no test the design lists would oth
 - `cmd_keep` already ignores Ctrl-C around its command with `trap ':' INT` (`host/macmosh-host:1495-1497`).
 - `mm_self_path` gives the script's own full path (`host/macmosh-host:269-280`); `mm_shell_quote` quotes for a shell (`:283-295`); `mm_expand_tilde` (`:122-130`); `mm_has_tab_or_newline` (`:132-137`).
 - `StatusReportTests.versionAndUsage` pins `0.13.0\n` (`Tests/MacMoshHostTests/StatusReportTests.swift:387`); `FirstWindowNameTests.swift:258` pins `desk-new`'s usage-error line.
-- `HostHarness` (`Tests/MacMoshHostTests/Support/HostHarness.swift`) gives a temporary `HOME`, a throwaway socket, `stub(_:script:)`, `setEnvironment(_:_:)` (before the first `start`), `tmux(_:)`, `run(_:)`, and `waitFor(seconds:_:)` (`:195`); host suites live inside `extension HostScriptTests` (`Tests/MacMoshHostTests/Support/HostScriptTests.swift`). It does not drop `GIT_*` variables.
+- `HostHarness` (`Tests/MacMoshHostTests/Support/HostHarness.swift`) gives a temporary `HOME`, a throwaway socket, `stub(_:script:)`, `setEnvironment(_:_:)` (before the first `start`), `tmux(_:)` and `run(_:)`. The same file has `waitFor(seconds:_:)` (`:195`) as a top-level function, not a `HostHarness` method: call it as `try waitFor(seconds: 30) { … }`. Host suites live inside `extension HostScriptTests` (`Tests/MacMoshHostTests/Support/HostScriptTests.swift`). The harness does not drop `GIT_*` variables.
+- `MainWindow`'s sidebar state is `@State private var chosen: WindowSelection?` (`Sources/MacMoshApp/Window/MainWindow.swift:24`); `selection` is a local worked out from it at `:34`. `NewDeskSheet`'s `close` takes no argument (`Sources/MacMoshApp/Window/DeskForms.swift:19`).
+- `SampleDesks` has one `version` for all the Macs it answers for (`Sources/MacMoshKit/Board/SampleForms.swift:97-103`), and the `makingTakes` sleep is in `SampleSSH.run` for every `desk-new` (`:236`), not in `SampleDesks.run`. `SampleSSH.run` already works out the call's `to` (the word after `--`, `:228-229`).
+- `desk-new` answers any option it does not know with exit 2 `macmosh-host: unknown option <option>` (`host/macmosh-host:501`), and `HostCommands.scriptMessage` turns a script's last line into a sentence (`Sources/MacMoshKit/Host/HostCommands.swift:182-189`), so a 0.13.0 script sent `--clone` would show `Unknown option --clone.` unless the clone path maps it (Task 5).
+- `Sources/MacMoshApp/Window/LookButtons.swift:26` gives a glyph only to `.window(.newDesk)`, and `ButtonKind.of` falls to `.secondary` by default (`Sources/MacMoshKit/Look/ButtonKind.swift:23`): the new button needs no change there.
+- The runner's success path opens the tab through `refresher.perform` inside `follow` (`WindowActionRunner.swift:350-365`), which logs through the refresher's own log, not the runner's `log` closure.
+
+## Answers to the builder's cold read (2026-11-30)
+
+Each is also written where it applies, in the design or in the task named.
+
+- The form is a snapshot from `refresher.latest`; Make desk reads the chosen Mac's check again and `DeskFlow` checks the gate and the floor before ssh (design section 5, "The form is a snapshot"; Task 5 `anOlderScriptIsRefusedBeforeAnySSH`).
+- The radio group cannot change while Make desk runs; `making` is keyed by the chosen Mac (design section 5, Cancel / Make desk row; Task 6).
+- Trailing slashes leave the address before its last part is taken, the scp form too (design section 8, "The desk's name"; Task 1 `alex@den.local:garden/`).
+- Two desks with one name at once: the lock gives the second exit 7 (design section 6, under the checks).
+- A parent that can't be made: exit 1 and the script's own line (design sections 5 and 6; Task 3 `aParentThatCantBeMadeIsExitOne`; Task 5).
+- A login shell that is not zsh, Ctrl-C, the clone never run again, a failed clone then a restart, the program going in by `respawn-pane`, and the address never read as an option: design section 6 and its sources in section 14.
+- An older script: grey in the form, refused before ssh, and a stale check's exit 2 read as the older-script sentence (design sections 5 and 9; Tasks 5 and 9).
 - `ShellQuote.posix` leaves letters, digits and `@%+=:,./-` bare (`Sources/MacMoshKit/Run/ShellQuote.swift:5-23`), so `git@example.com:alex/garden.git` is sent bare and `~/Development/garden` as `'~/Development/garden'`.
 - `WindowPageTests.swift:97` pins a Ready page's desk buttons as `["Open the 2 not in a tab", "New desk…"]`.
 - The window's sheet helpers `plainField`, `sheetTitle`, `formLabel`, `helpLine`, `failureLine` and `lookSheetGround` are `fileprivate` in `Sources/MacMoshApp/Window/DeskForms.swift:409-451`; `FormMarks` is at `:454-480`.
@@ -65,7 +82,7 @@ Five inputs that would bite a person and that no test the design lists would oth
 public enum RepositoryAddress {
     public enum Words {
         public static let pasteFirst = "Paste the repository's address first."
-        public static let invisible = "An address can't contain a space, a tab, a new line or another invisible character."
+        public static let invisible = "An address can't contain a space, a tab, a new line or another control character."
         public static let leadingDash = "An address can't start with -."
         public static let dashedPart = "An address's user and host can't start with -."
         public static let shape = "MacMosh takes an address that starts with https://, ssh:// or file://, or one like git@example.com:alex/garden.git."
@@ -74,10 +91,15 @@ public enum RepositoryAddress {
     }
     /// git's transports the clone may use (GIT_ALLOW_PROTOCOL's value).
     public static let allowedProtocols = "https:ssh:file"
+    /// `text` without the scalars at or below U+0020, and U+007F, at either end (the same set `problem` refuses
+    /// inside). Used by the form's `sentAddress` and by DeskFlow for the command's --clone. Planner's choice
+    /// (design section 8): no Unicode tables, so it matches the script's LC_ALL=C test.
+    public static func trimmed(_ text: String) -> String
     /// Why `address` (exactly as given, no trimming) can't be cloned, or nil when it can.
     public static func problem(_ address: String) -> String?
-    /// The repository's name as a desk name: the last part, trailing slashes dropped, one ".git" taken off, through
-    /// NewDeskForm.name(fromFolder:). Empty when nothing is left. Meaningful only when `problem` is nil.
+    /// The repository's name as a desk name, in this order: trailing slashes dropped from the whole address; the last
+    /// part taken (after the last "/", or after the scp form's colon when its path then has no "/"); one ".git"
+    /// taken off; through NewDeskForm.name(fromFolder:). Empty when nothing is left. Meaningful only when `problem` is nil.
     public static func deskName(of address: String) -> String
 }
 ```
@@ -90,7 +112,8 @@ The checks run in this order, the first that fails giving the sentence: empty �
         ("https://example.com/alex/garden.git", "garden"), ("https://example.com:8443/alex/garden", "garden"),
         ("ssh://git@example.com/alex/garden.git", "garden"), ("ssh://example.com:2222/srv/garden.git/", "garden"),
         ("git@example.com:alex/garden.git", "garden"), ("alex@den.local:projects/My.Garden.git", "My-Garden"),
-        ("alex@den.local:garden", "garden"), ("file:///Users/alex/src/garden.git", "garden"),
+        ("alex@den.local:garden", "garden"), ("alex@den.local:garden/", "garden"),
+        ("file:///Users/alex/src/garden.git", "garden"),
     ])
     func theDesignsAcceptedAddresses(_ address: String, _ name: String) {
         #expect(RepositoryAddress.problem(address) == nil)
@@ -138,6 +161,12 @@ The checks run in this order, the first that fails giving the sentence: empty �
     }
 
     @Test func theAllowListIsGitsNames() { #expect(RepositoryAddress.allowedProtocols == "https:ssh:file") }
+
+    @Test func trimmingDropsControlCharactersAtTheEndsOnly() {   // Review Focus 1
+        #expect(RepositoryAddress.trimmed(" \t git@example.com:alex/garden.git\r\n") == "git@example.com:alex/garden.git")
+        #expect(RepositoryAddress.trimmed("git@example.com:alex/my garden.git") == "git@example.com:alex/my garden.git")
+        #expect(RepositoryAddress.trimmed("\u{00A0}git@example.com:alex/garden.git") == "\u{00A0}git@example.com:alex/garden.git")
+    }
 }
 ```
 - [ ] **Step 2: Run** `swift test --filter RepositoryAddressTests` · Expected: FAIL (no `RepositoryAddress`).
@@ -164,6 +193,8 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
         public static let typeTheFolder = "Type the folder to clone into."
         public static let notTheHomeFolder = "Clone into needs a new folder, not the home folder or /."
         public static let tabOrNewLine = "A path can't contain a tab or a new line."
+        public static let dotParts = "A folder can't have . or .. as one of its parts."
+        public static let giveAName = "Give the desk a name."
         public static func cloneIntoHelp(_ mac: String) -> String   // "A new folder on Attic. It must not exist yet."
         public static func stillChecking(_ mac: String) -> String   // "Loft · Still checking…"
         public static func needsNewerScript(_ mac: String, has: String) -> String
@@ -193,14 +224,21 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
     public mutating func choose(_ id: String)    // ignored for a Mac that can't be chosen
     public mutating func setFolder(_ text: String)
     public mutating func setName(_ text: String)
-    public var sentAddress: String { get }       // `address` without spaces and new lines at either end
+    public var sentAddress: String { get }       // RepositoryAddress.trimmed(address)
+    public var sentFolder: String { get }        // RepositoryDeskForm.cleaned(folder:) of `folder`
+    /// Spaces at either end dropped with `trimmingCharacters(in: .whitespaces)`, as NewDeskForm.folderPath does
+    /// (NewDeskForm.swift:207), then trailing "/" dropped while more than one character is left. Used by DeskFlow
+    /// for --folder too.
+    public static func cleaned(folder: String) -> String
+    /// The folder rule on a cleaned folder (the order is in "Rules" below); nil when it is fine. Used by DeskFlow too.
+    public static func folderRule(_ cleaned: String) -> String?
     public var addressProblem: String? { get }   // RepositoryAddress.problem(sentAddress)
     public var addressLine: String { get }       // repositoryHelp while empty or fine, else the problem
     public var addressLineIsProblem: Bool { get }
-    public var cloneIntoHelp: String { get }     // Words.cloneIntoHelp(<chosen Mac's name>), "" with none chosen
+    public var cloneIntoHelp: String { get }     // Words.cloneIntoHelp(<chosen Mac's name>), "" with none chosen (Planner's choice)
     public var folderProblem: String? { get }
     public var folderLine: String { get }; public var folderLineIsProblem: Bool { get }
-    public var nameProblem: String? { get }      // DeskNameRule.problem against the chosen Mac's takenNames
+    public var nameProblem: String? { get }      // DeskNameRule.problem against the chosen Mac's takenNames (none chosen: an empty set)
     public var nameLine: String { get }; public var nameLineIsProblem: Bool { get }
     public var problems: [String] { get }        // address, Mac, folder, name, in that order
     public var canMake: Bool { get }
@@ -209,7 +247,7 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
     public var request: NewDeskRequest? { get }  // nil unless canMake
 }
 ```
-**Rules the tests pin and the builder needs.** `Mac.whyNot`: no check → `stillChecking(saved.name)`; a check whose state is not `.ready` → `StatusFormat.headline(check)`; Ready with `HostInstaller.isAtLeast(version, DeskFlow.cloneNeeds)` false → `needsNewerScript(check.workhorse.name, has: version)`; otherwise nil. The folder follows (`<projects folder or ~/Development>` joined with `RepositoryAddress.deskName(of: sentAddress)`, by `DeskFlow.join`) until `setFolder` sets text that differs from what it would follow; `setFolder("")` makes it follow again. The name follows `deskName(of:)` the same way. A folder that follows is empty while the derived name is empty. `folderProblem`: empty → `typeTheFolder`; tab or new line → `tabOrNewLine`; not starting with `/` or `~/` and not `~` → `NewDeskForm.Words.typeAFullPath`; exactly `~`, `~/` or `/` → `notTheHomeFolder`. `folderLine` is the problem while `sentAddress` is non-empty and there is one (a following folder is empty only when the address gives no name), else `cloneIntoHelp`; `nameLine` works as `NewDeskForm.nameLine` does, and `addressLine` is `repositoryHelp` while `sentAddress` is empty. `request`: `NewDeskRequest(name: name, folder: folder, reopen: true, keep: false, permanent: false, command: nil, firstWindow: .deskName, firstWindowAfterDesk: false, clone: sentAddress)`.
+**Rules the tests pin and the builder needs.** `Mac.whyNot`: no check → `stillChecking(saved.name)`; a check whose state is not `.ready` → `StatusFormat.headline(check)`; Ready with `HostInstaller.isAtLeast(version, DeskFlow.cloneNeeds)` false → `needsNewerScript(check.workhorse.name, has: version)`; otherwise nil. The folder follows (`<the chosen Mac's projects folder, or ~/Development when it has none or none is chosen>` joined with `RepositoryAddress.deskName(of: sentAddress)`, by `DeskFlow.join`) until `setFolder` sets text that differs from what it would follow; `setFolder("")` makes it follow again. The name follows `deskName(of:)` the same way. A folder that follows is empty while the derived name is empty. `folderProblem` is `folderRule(sentFolder)`: empty → `typeTheFolder`; tab or new line → `tabOrNewLine`; not starting with `/` or `~/` and not `~` → `NewDeskForm.Words.typeAFullPath`; exactly `~` or `/` (a typed `~/` is `~` once cleaned) → `notTheHomeFolder`; a part, between slashes, that is exactly `.` or `..` → `dotParts`. `folderLine` is the problem while `sentAddress` is non-empty and there is one (a following folder is empty only when the address gives no name), else `cloneIntoHelp`. `nameLine` works as `NewDeskForm.nameLine` does (`NewDeskForm.swift:235-236`: the help line while the name is empty), with one difference: while the name is empty, `sentAddress` is non-empty and `addressProblem` is nil (so the address gives no name), `nameLine` is `giveAName` and `nameLineIsProblem` is true (design section 5, Planner's choice). `addressLine` is `repositoryHelp` while `sentAddress` is empty. `request`: `NewDeskRequest(name: name, folder: sentFolder, reopen: true, keep: false, permanent: false, command: nil, firstWindow: .deskName, firstWindowAfterDesk: false, clone: sentAddress)`.
 
 - [ ] **Step 1: Write the failing tests.** Helpers at the top: `attic()` (`Workhorse.sample(id: "attic", name: "Attic", user: "alex", projectsFolder: "~/Development")`), `den()` (no projects folder), `spare()`, `loft()`; `ready(_ w:, version:)` a Ready check from `Fixtures/status/desks-board.txt` (open desks website, api, garden, recipes, blog; notes permanent) with `scriptVersion` set; `locked(_ w:)` a `.locked` check. Then:
 ```swift
@@ -241,6 +279,7 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
         var f = RepositoryDeskForm(macs: try macs(), from: "den")
         f.setAddress("git@example.com:alex/garden.git")
         #expect(f.chosen == nil && f.makeReason == "Choose a remote Mac first." && !f.canMake)
+        #expect(f.folder == "~/Development/garden" && f.cloneIntoHelp == "" && f.nameProblem == nil)   // Planner's choice
         f.choose("spare"); #expect(f.chosen == nil)
     }
 
@@ -280,11 +319,23 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
                       ("~/", "Clone into needs a new folder, not the home folder or /."),
                       ("/", "Clone into needs a new folder, not the home folder or /."),
                       ("Development/garden", "Type a full path, starting with / or with ~."),
-                      ("~/Development/gar\tden", "A path can't contain a tab or a new line.")])
+                      ("~/Development/gar\tden", "A path can't contain a tab or a new line."),
+                      ("~/Development/../garden", "A folder can't have . or .. as one of its parts."),
+                      ("~/Development/./garden", "A folder can't have . or .. as one of its parts."),
+                      ("~/Development/..", "A folder can't have . or .. as one of its parts.")])
     func theFolderRules(_ typed: String, _ sentence: String) throws {
         var f = RepositoryDeskForm(macs: try macs(), from: "attic")
         f.setAddress("https://example.com/alex/orchard.git"); f.setFolder(typed)
         #expect(f.folderProblem == sentence && f.folderLine == sentence && f.folderLineIsProblem && !f.canMake)
+    }
+
+    @Test func theFolderLosesSpacesAndTrailingSlashesBeforeItIsSent() throws {   // Planner's choice
+        var f = RepositoryDeskForm(macs: try macs(), from: "attic")
+        f.setAddress("https://example.com/alex/orchard.git"); f.setFolder("  ~/Development/plot// ")
+        #expect(f.sentFolder == "~/Development/plot" && f.request?.folder == "~/Development/plot")
+        #expect(RepositoryDeskForm.cleaned(folder: "/") == "/" && RepositoryDeskForm.cleaned(folder: "~/") == "~")
+        #expect(RepositoryDeskForm.cleaned(folder: "~/Development/..garden") == "~/Development/..garden")
+        #expect(RepositoryDeskForm.folderRule("~/Development/..garden") == nil)   // only a whole "." or ".." part is refused
     }
 
     @Test func anAddressThatGivesNoNameLeavesTheFolderAndTheNameToType() throws {
@@ -293,7 +344,13 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
         #expect(f.addressProblem == nil && f.folder == "" && f.name == "")
         #expect(f.folderProblem == "Type the folder to clone into." && f.nameProblem == "Give the desk a name.")
         #expect(f.problems == ["Type the folder to clone into.", "Give the desk a name."])
+        #expect(f.nameLine == "Give the desk a name." && f.nameLineIsProblem)   // Planner's choice: Make desk is off, so say why
         f.setFolder("~/Development/plot"); f.setName("plot"); #expect(f.canMake)
+    }
+
+    @Test func anEmptyNameShowsItsHelpLineOtherwise() throws {   // as NewDeskForm.nameLine
+        let f = RepositoryDeskForm(macs: try macs(), from: "attic")
+        #expect(f.nameLine == "Letters, digits, - and _ only." && !f.nameLineIsProblem)
     }
 
     @Test func theFolderLineIsItsHelpUntilThereIsSomethingToSay() throws {
@@ -332,13 +389,14 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
 **Interfaces.** Produces, for Tasks 4 and 5 (the app maps the codes):
 - `desk-new <name> <folder> --clone <address> [--reopen|--no-reopen] [--permanent] [--window-name <name>]`; the usage-error line becomes `usage: desk-new <name> <folder> [--no-reopen] [--permanent] [--keep] [--command <text>] [--window-name <name>] [--clone <address>]`; the usage text adds the two lines of design section 6.
 - Checks in the order of design section 6's table, each with its exit code and line; nothing is made before check 11 passes.
-- `mm_valid_clone_address <text>`: returns 0, or prints the reason after `macmosh-host: a repository address ` and returns 1 (reasons: `can't be empty`, `can't contain a space or a control character`, `can't start with -`, `can't have a user or host that starts with -`, `must start with https://, ssh:// or file://, or be user@host:path`, `can't hold a user name or a password`). The same order of checks as Task 1, in `case` patterns (bash 3.2: no `[[ =~ ]]` captures). A control character is found with `LC_ALL=C` and `case "$text" in *[[:cntrl:]]* | *' '* )`.
-- `mm_find_git`: prints the git to use and returns 0, or returns 1. Places from `${MACMOSH_GIT_PLACES:-/usr/bin /opt/homebrew/bin /usr/local/bin}`; the place whose `git` path equals `${MACMOSH_GIT_PLACEHOLDER:-/usr/bin/git}` counts only when `xcode-select -p` exits 0 and prints an existing folder. It never runs any `git`.
+- After the tilde is expanded and the full-path check passes (check 6): trailing `/` are dropped while the folder is longer than one character, and a part that is exactly `.` or `..` is refused with exit 6 and `macmosh-host: the folder can't have . or .. as one of its parts` (log `refused: dot in folder`). The parent is `dirname` of the cleaned folder.
+- `mm_valid_clone_address <text>`: returns 0, or prints the bare reason (no prefix, no new line at the start) to stdout and returns 1; `desk-new` writes `macmosh-host: a repository address <reason>` to stderr, and `first-window` (Task 4) prints `MacMosh: that address can't be cloned: <reason>.` (reasons: `can't be empty`, `can't contain a space or a control character`, `can't start with -`, `can't have a user or host that starts with -`, `must start with https://, ssh:// or file://, or be user@host:path`, `can't hold a user name or a password`). The same order of checks as Task 1, in `case` patterns (bash 3.2: no `[[ =~ ]]` captures). A control character is found with `LC_ALL=C` and `case "$text" in *[[:cntrl:]]* | *' '* )`.
+- `mm_find_git`: prints the git to use and returns 0, or returns 1. Places from `${MACMOSH_GIT_PLACES:-/usr/bin /opt/homebrew/bin /usr/local/bin}`; the place whose `git` path equals `${MACMOSH_GIT_PLACEHOLDER:-/usr/bin/git}` counts only when `xcode-select -p` exits 0 and prints an existing folder. `xcode-select` is called by its bare name, never `/usr/bin/xcode-select`, or the tests' stand-in never runs. It never runs any `git`.
 - Exit 8 line: `macmosh-host: the folder <folder> is already there; a clone needs a new folder`; exit 9 line: `macmosh-host: git isn't installed`; parent failure: exit 1 `macmosh-host: could not make the folder <parent>`.
 - Log lines (`mm_log desk-new …`): `refused: bad address`, `refused: folder is already there`, `refused: no git`, `created <name> with a clone`.
 - In this task the desk is made with the line written and the session made in the parent folder; the first window's program comes in Task 4 (until then the pane is a plain shell).
 
-- [ ] **Step 1: Write the failing tests** in `CloneDeskTests.swift`. Helpers: `loginAgentStub(h)` as in `DeskTests.swift:18-24`; `desksFile(h)`; `hostLog(h)` (`~/.macmosh/host.log`); `noGit(h)` sets `MACMOSH_GIT_PLACES` to `h.home/empty-bin` (made, empty); `placeholder(h, xcodeSelect:)` makes `h.home/fake-usr-bin/git` (a stand-in that only appends `ran` to `$HOME/placeholder.log`), sets `MACMOSH_GIT_PLACES` and `MACMOSH_GIT_PLACEHOLDER` to it, and stubs `xcode-select` with the body it is given. Every variable is set with `h.setEnvironment` before the first `start`, so the desk server and its windows see it too. Tests that need a real git use the default places: a Mac that builds MacMosh has Apple's developer tools (swift needs them), and so has `/usr/bin/git` working, as CI's macOS images do.
+- [ ] **Step 1: Write the failing tests** in `CloneDeskTests.swift`. Helpers: `loginAgentStub(h)` as in `DeskTests.swift:18-24`; `desksFile(h)`; `hostLog(h)` (`~/.macmosh/host.log`); `noGit(h)` sets `MACMOSH_GIT_PLACES` to `h.home/empty-bin` (made, empty); `placeholder(h, xcodeSelect:)` makes `h.home/fake-usr-bin/git` (a stand-in that only appends `ran` to `$HOME/placeholder.log`), sets `MACMOSH_GIT_PLACES` to the folder `h.home/fake-usr-bin` and `MACMOSH_GIT_PLACEHOLDER` to the file `h.home/fake-usr-bin/git`, and stubs `xcode-select` with the body it is given (`h.stub`, found on `PATH` only because the script calls `xcode-select` by its bare name, design section 7); `makeRepository(h) -> URL`, written here and used again in Task 4 (its description is in Task 4's Step 1). Every variable is set with `h.setEnvironment` before the first `start`, so the desk server and its windows see it too. Tests that need a real git use the default places: a Mac that builds MacMosh has Apple's developer tools (swift needs them), and so has `/usr/bin/git` working, as CI's macOS images do.
 ```swift
 @Test(arguments: ["", "https://example.com/alex/my garden.git", "--upload-pack=x", "ext::sh", "fd::3",
                   "http://example.com/a/garden.git", "example.com:alex/garden.git", "ssh://-oProxyCommand=x/garden",
@@ -377,9 +435,19 @@ func everyRefusedAddressIsBadInputAndMakesNothing(_ address: String) throws {
     // executable fake-brew-bin/git → exit 0, and placeholder.log does not exist
 }
 @Test func theParentFolderIsMadeWhenMissing() throws {   // Review Focus 4
-    // default git places; ~/Development absent; desk-new garden ~/Development/garden --clone file://<home>/src/garden → exit 0;
+    // default git places; makeRepository(h) first, so from Task 4 on the clone in the desk works rather than fails;
+    // ~/Development absent; desk-new garden ~/Development/garden --clone file://<home>/src/garden → exit 0;
     // ~/Development is a folder; desks.tsv == "garden\t1\t0\t0\t\(home)/Development/garden\t\n";
     // the session's #{session_path} is \(home)/Development; host.log has "created garden with a clone" and no "file://"
+}
+@Test func aParentThatCantBeMadeIsExitOne() throws {   // Planner's choice: the one failure of mkdir a test can cause
+    // <home>/plain is a plain file; desk-new garden ~/plain/sub/garden --clone file://<home>/src/garden → exit 1;
+    // stderr == "macmosh-host: could not make the folder \(home)/plain/sub\n"; no desks.tsv line for garden; no session garden
+}
+@Test func theFolderLosesTrailingSlashesAndRefusesDotParts() throws {   // Planner's choice
+    // desk-new garden ~/Development/garden/ --clone file://<home>/src/garden → exit 0; desks.tsv's folder is \(home)/Development/garden
+    // (in a fresh home) desk-new garden ~/Development/../garden --clone … → exit 6,
+    // stderr == "macmosh-host: the folder can't have . or .. as one of its parts\n"; nothing made
 }
 @Test func aTakenNameIsStillSeven() throws { /* an open desk garden first → exit 7, ~/Development/garden not made */ }
 ```
@@ -399,14 +467,15 @@ func everyRefusedAddressIsBadInputAndMakesNothing(_ address: String) throws {
   - `MacMosh: cloning <address> into <folder~>`
   - `MacMosh: done. This desk is in <folder~>`
   - `MacMosh: the clone didn't finish (git ended with exit code <n>). git's own words are above.`
-  - `MacMosh: this window is in <parent~>. To try again, run: git clone <address> <last part>` (each of the two quoted with `mm_shell_quote` when it holds a character outside `A-Za-z0-9@%+=:,./_~-`)
+  - `MacMosh: this window is in <parent~>. To try again, run: git clone <address> <last part>` (each of the two quoted with `mm_shell_quote` when it holds a character outside `A-Za-z0-9@%+=:,./_-`; `~` is left out of the bare set so a part starting with `~` is not expanded by the person's shell, design section 6, Planner's choice)
   - `MacMosh: that address can't be cloned: <reason>.` (the reason words of Task 3)
   - `MacMosh: <folder~> is already there, so nothing was cloned.`
   - `MacMosh: the folder <folder~> is missing, so this desk opened in <here~>.`
-- It runs `trap ':' INT` before git; git is `"$(mm_find_git)"` (none: prints `MacMosh: git isn't installed on this Mac, so nothing was cloned.` and goes to the shell); runs `GIT_ALLOW_PROTOCOL=https:ssh:file "$git" clone -- "$address" "$folder"`; logs `first-window` `clone finished` / `clone failed: exit <n>` / `folder missing`; never logs the address or a path; ends with `exec -l "$shell"` where `shell` is `mm_tmux show-options -gv default-shell`, else `$SHELL`, else `/bin/zsh`, in the folder after success and in the parent otherwise.
+- It runs `trap ':' INT` before git, a handler and never `trap '' INT`: an ignored signal stays ignored across `exec`, a caught one goes back to default (`man execve`, design section 14), so the login shell gets normal Ctrl-C; git is `"$(mm_find_git)"` (none: prints `MacMosh: git isn't installed on this Mac, so nothing was cloned.` and goes to the shell); runs `GIT_ALLOW_PROTOCOL=https:ssh:file "$git" clone -- "$address" "$folder"`; logs `first-window` `clone finished` / `clone failed: exit <n>` / `folder missing`; never logs the address or a path; ends with `exec -l "$shell"` where `shell` is `mm_tmux show-options -gv default-shell`, else `$SHELL`, else `/bin/zsh`, in the folder after success and in the parent otherwise.
 - `cmd_keep`, the typed-command path and the reopen of a desk whose folder exists are unchanged.
+- Comments the builder writes (design section 6, Planner's choices; no tests): beside `respawn-pane`, that a program which cannot start after the call returned 0 ends the pane and the desk under the last-shell rule, cannot be seen from the call, and is accepted; beside `exec -l`, that the login shell inherits `MACMOSH_HOME`, `MACMOSH_SOCKET` and the `PATH` with Homebrew's folders appended (`host/macmosh-host:11-15`), and that this one pane skips a `default-command` from the person's `~/.tmux.conf`.
 
-- [ ] **Step 1: Write the failing tests.** Helpers: `makeRepository(h) -> URL` makes `h.home/src/garden` with one commit (a `README` holding `garden\n`) by running git through `Process` with `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `-c user.name=alex -c user.email=alex@example.com`, and `-c init.defaultBranch=main`; every test also calls `h.setEnvironment("GIT_CONFIG_NOSYSTEM", "1")` and `h.setEnvironment("GIT_CONFIG_GLOBAL", "/dev/null")` before `start`, so the desk's git reads no configuration of the test Mac. `screen(h, "garden")` is `h.tmux(["capture-pane", "-p", "-J", "-S", "-200", "-t", "=garden:"]).stdout`. Every wait uses `waitFor(seconds: 30)`.
+- [ ] **Step 1: Write the failing tests.** Helpers: `makeRepository(h) -> URL` (written in Task 3) makes `h.home/src/garden` with one commit (a `README` holding `garden\n`) by running git through `Process` with `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`, `-c user.name=alex -c user.email=alex@example.com`, and `-c init.defaultBranch=main`; every test also calls `h.setEnvironment("GIT_CONFIG_NOSYSTEM", "1")` and `h.setEnvironment("GIT_CONFIG_GLOBAL", "/dev/null")` before `start`, so the desk's git reads no configuration of the test Mac. `screen(h, "garden")` is `h.tmux(["capture-pane", "-p", "-J", "-S", "-200", "-t", "=garden:"]).stdout`. Every wait uses `waitFor(seconds: 30)`.
 ```swift
 @Test func theCloneRunsInTheFirstWindowAndLeavesAPromptInTheFolder() throws {
     // desk-new garden ~/Development/garden --reopen --window-name garden --clone file://<home>/src/garden → exit 0 at once
@@ -482,15 +551,16 @@ public static func fromFlags(name: String?, folder: String?, reopen: Bool, noReo
                              command: String?, windowName: String? = nil, clone: String? = nil) throws -> NewDeskRequest
 // DeskUsageError gains:
 case cloneWithCommand   // "--clone can't be used with --command or --keep: the clone runs in the desk's first window, and then it is a plain shell."
+case cloneEmpty         // "--clone needs an address." (clone given and RepositoryAddress.trimmed(clone) empty; Planner's choice)
 // DeskFormat gains:
 public static func createdWithClone(_ name: DeskName, on w: Workhorse) -> [String]
 public static func cloneMessage(_ error: Error, workhorse w: Workhorse, folder: String, desk: String, for wording: Wording) -> String
 public static func cloneNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String
 public static func noNameFromAddress(_ w: Workhorse) -> String
 ```
-`DeskFlow.newDesk` with `request.clone` set: gate as today; script version below `cloneNeeds` → `.failure(cloneNeedsNewerScript)` before any ssh; `RepositoryAddress.problem` → `.failure(<that sentence>)`; name: given (checked as today) or `RepositoryAddress.deskName(of:)` (empty → `.failure(noNameFromAddress(w))`); folder: given or `DeskFlow.join(<w.projectsFolder when non-empty, else NewDeskForm.Words.projectsFolderDefault>, name)`; first window as today (`firstWindowAfterDesk` gives `.deskName`); no question is ever asked; command must be nil and keep false (else `.failure(DeskUsageError.cloneWithCommand.description)`); errors through `cloneMessage`; success says `createdWithClone` lines through `ui.say` and returns `desk`.
+`DeskFlow.newDesk` with `request.clone` set: gate as today; script version below `cloneNeeds` → `.failure(cloneNeedsNewerScript)` before any ssh; the address is `RepositoryAddress.trimmed(clone)`, and `RepositoryAddress.problem` of it → `.failure(<that sentence>)`; name: given (checked as today) or `RepositoryAddress.deskName(of:)` (empty → `.failure(noNameFromAddress(w))`); folder: given, then `RepositoryDeskForm.cleaned(folder:)` and `RepositoryDeskForm.folderRule` (a problem → `.failure(<that sentence>)`), or `DeskFlow.join(<w.projectsFolder when non-empty, else NewDeskForm.Words.projectsFolderDefault>, name)`; first window as today (`firstWindowAfterDesk` gives `.deskName`); no question is ever asked; command must be nil and keep false (else `.failure(DeskUsageError.cloneWithCommand.description)`); errors through `cloneMessage`; success says `createdWithClone` lines through `ui.say` and returns `desk`.
 
-`cloneMessage`, window wording: `.folderExists` → `"\(folder) is already there on \(w.name), so nothing was made. Choose another folder, or use New desk… to make a desk in that folder."`; `.gitMissing` → `"git isn't installed on \(w.name), so nothing was made. At \(w.name), run xcode-select --install in Terminal to install Apple's command line developer tools, then try again."`; `.badInput` → `"\(w.name) didn't accept the address, the name or the folder, so nothing was made."`; anything else → `DeskFormat.message(error, workhorse: w, for: .window)`. Terminal wording: `.folderExists` → `"\(folder) is already there on \(w.name), so nothing was made. Give another folder with --folder, or make a desk in that folder with: macmosh desk new \(w.id) \(desk) --folder \(folder)"`; `.gitMissing` the window's sentence; `.badInput` → `"\(w.name) didn't accept that, so nothing was made. A desk name uses letters, digits, - and _ only; the folder must be a full path or start with ~; the address must be one MacMosh takes."`; else `message(error, workhorse: w, for: .terminal)`. `DeskFormat.message` for `.folderExists`/`.gitMissing` outside a clone (cannot happen today) returns the window or terminal clone sentence with the folder left out: `"The folder is already there on \(w.name), so nothing was made."` and the `gitMissing` sentence.
+`cloneMessage`, window wording: `.folderExists` → `"\(folder) is already there on \(w.name), so nothing was made. Choose another folder, or use New desk… to make a desk in that folder."`; `.gitMissing` → `"git isn't installed on \(w.name), so nothing was made. At \(w.name), run xcode-select --install in Terminal to install Apple's command line developer tools, then try again."`; `.badInput` → `"\(w.name) didn't accept the address, the name or the folder, so nothing was made."`; `.failed(exitCode: 2, message:)` whose message is `"Unknown option --clone."` (a script older than the last check said, `host/macmosh-host:501` through `HostCommands.scriptMessage`) → `cloneNeedsNewerScript(w, version: "", for: wording)`, which says `an older one` for an empty version (Planner's choice, both wordings); `.failed(exitCode: 1, …)` such as `"Could not make the folder /Users/alex/Development."` → today's `message`, which shows the script's own line; anything else → `DeskFormat.message(error, workhorse: w, for: .window)`. Terminal wording: `.folderExists` → `"\(folder) is already there on \(w.name), so nothing was made. Give another folder with --folder, or make a desk in that folder with: macmosh desk new \(w.id) \(desk) --folder \(ShellQuote.posix(folder))"` (Planner's choice: quoted, so the person's shell neither expands `~` to the near Mac's home nor splits a folder with a space); `.gitMissing` the window's sentence; `.badInput` → `"\(w.name) didn't accept that, so nothing was made. A desk name uses letters, digits, - and _ only; the folder must be a full path or start with ~; the address must be one MacMosh takes."`; else `message(error, workhorse: w, for: .terminal)`. `DeskFormat.message` for `.folderExists`/`.gitMissing` outside a clone (cannot happen today) returns the window or terminal clone sentence with the folder left out: `"The folder is already there on \(w.name), so nothing was made."` and the `gitMissing` sentence.
 
 - [ ] **Step 1: Write the failing tests.** In `HostCommandsTests`:
 ```swift
@@ -528,7 +598,10 @@ public static func noNameFromAddress(_ w: Workhorse) -> String
 }
 @Test func theTwoNewFailuresInBothWordings() async throws {
     // exit 8, window: "~/Development/garden is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder."
-    // exit 8, terminal: "~/Development/garden is already there on Attic, so nothing was made. Give another folder with --folder, or make a desk in that folder with: macmosh desk new attic garden --folder ~/Development/garden"
+    // exit 8, terminal: "~/Development/garden is already there on Attic, so nothing was made. Give another folder with --folder, or make a desk in that folder with: macmosh desk new attic garden --folder '~/Development/garden'"
+    // exit 2 "macmosh-host: unknown option --clone\n", window: "Making a desk from a repository needs the MacMosh script 0.14.0 or newer, and Attic has an older one. Run the checklist… on its page to see how to update it."
+    // exit 2 the same, terminal: "… and Attic has an older one. Update it with: macmosh prepare attic --fix"
+    // exit 1 "macmosh-host: could not make the folder /Users/alex/Development\n", window: "Could not make the folder /Users/alex/Development."
     // exit 9, both: "git isn't installed on Attic, so nothing was made. At Attic, run xcode-select --install in Terminal to install Apple's command line developer tools, then try again."
     // exit 6, window: "Attic didn't accept the address, the name or the folder, so nothing was made."
     // exit 6, terminal: "Attic didn't accept that, so nothing was made. A desk name uses letters, digits, - and _ only; the folder must be a full path or start with ~; the address must be one MacMosh takes."
@@ -539,6 +612,14 @@ public static func noNameFromAddress(_ w: Workhorse) -> String
         noReopen: false, keep: false, permanent: false, command: "ls", clone: "git@example.com:alex/garden.git") }
     // and with keep: true; and DeskUsageError.cloneWithCommand.description is the design's sentence
 }
+@Test func anEmptyCloneIsAUsageError() {   // Planner's choice
+    // fromFlags(…, clone: "") and fromFlags(…, clone: " \n") throw DeskUsageError.cloneEmpty, whose description is "--clone needs an address."
+}
+@Test func theCommandsAddressAndFolderAreCleanedAsTheFormsAre() async throws {
+    // clone " git@example.com:alex/garden.git\n", folder "~/Development/plot/ " → the remote ends
+    // "desk-new garden '~/Development/plot' --reopen --window-name garden --clone git@example.com:alex/garden.git";
+    // folder "~/Development/../plot" → no call; reason "A folder can't have . or .. as one of its parts."
+}
 @Test func aCloneRequestNeverAsks() throws {
     let r = try NewDeskRequest.fromFlags(name: nil, folder: nil, reopen: false, noReopen: false, keep: false,
                                          permanent: false, command: nil, clone: "git@example.com:alex/garden.git")
@@ -546,7 +627,7 @@ public static func noNameFromAddress(_ w: Workhorse) -> String
 }
 ```
 - [ ] **Step 2: Run** `swift test --filter "HostCommandsTests|RepositoryDeskFlowTests"` · Expected: FAIL.
-- [ ] **Step 3: Implement** the interfaces above. `fromFlags` throws `cloneWithCommand` when `clone != nil` and (`command != nil` or `keep`), before the reopen check's order matters: check it first.
+- [ ] **Step 3: Implement** the interfaces above. `fromFlags` throws `cloneEmpty` when `clone != nil` and its trimmed text is empty, then `cloneWithCommand` when `clone != nil` and (`command != nil` or `keep`); both come before the existing checks.
 - [ ] **Step 4: Run** `swift test --filter "HostCommandsTests|RepositoryDeskFlowTests|FirstWindowTests|DeskFormatWindowTests|NewDeskFormTests|WindowActionRunnerTests"` · Expected: PASS.
 - [ ] **Step 5: Commit.** `git add Sources/MacMoshKit/Host/HostCommands.swift Sources/MacMoshKit/Host/DeskFlow.swift Sources/MacMoshKit/Format/DeskFormat.swift Tests/MacMoshKitTests/HostCommandsTests.swift Tests/MacMoshKitTests/RepositoryDeskFlowTests.swift && git commit -m "DeskFlow: a new desk with --clone, exit codes 8 and 9, and their sentences (issue #218)"`
 
@@ -566,7 +647,7 @@ public static func noNameFromAddress(_ w: Workhorse) -> String
 public func repositoryDeskForm(_ id: String) async -> RepositoryDeskForm?   // nil when the saved list can't be read or lacks `id`
 public func newDeskFromRepository(_ form: RepositoryDeskForm) async -> WindowActionResult
 ```
-`BoardModel.buttons` inserts `BoardButton(title: RepositoryDeskForm.Words.button, action: .window(.newDeskFromRepository(workhorse: id)))` right after the block's `newDesk` button (so only on a Ready Mac; the menu's lists are untouched). `WorkhorsePage`'s `isDeskButton` includes it; while `activity.making`, it is kept with its title and `isEnabled: false`. `ButtonKind.of` gives it `.secondary` by its default case (no change). `repositoryDeskForm` builds one `Mac` per saved Mac from `refresher.latest[id]` and the saved record (read with the store on a detached task, as `saved(_:)` does). `newDeskFromRepository` follows `newDesk(_:)` (`WindowActionRunner.swift:147-167`) with these differences: the Mac is `form.chosen`; the `making` set is keyed by the chosen Mac; the refusal while making names the chosen Mac; `lastDeskCommand` is not saved; the log line is `MenuLog.windowAction(.newDeskFromRepository, ok:)`; the failure path treats it like `.newDesk` (`failed(_:…)` at `:329-344`: no row to mark); the result line is `windowDone(.newDeskFromRepository, …)`; the tab opens on the chosen Mac.
+`BoardModel.buttons` inserts `BoardButton(title: RepositoryDeskForm.Words.button, action: .window(.newDeskFromRepository(workhorse: id)))` right after the block's `newDesk` button (so only on a Ready Mac; the menu's lists are untouched). `WorkhorsePage`'s `isDeskButton` includes it; while `activity.making`, it is kept with its title and `isEnabled: false`. `ButtonKind.of` gives it `.secondary` by its default case (no change). `repositoryDeskForm` builds one `Mac` per saved Mac from `refresher.latest[id]` and the saved record (read with the store on a detached task, as `saved(_:)` does), once, when the form opens: the form is a snapshot (design section 5), and `newDeskFromRepository` reads `refresher.latest[form.chosen]` again, so `DeskFlow` re-checks the gate and the 0.14.0 floor before any ssh. `newDeskFromRepository` follows `newDesk(_:)` (`WindowActionRunner.swift:147-167`) with these differences: the Mac is `form.chosen`; the `making` set is keyed by the chosen Mac; the refusal while making names the chosen Mac; `lastDeskCommand` is not saved; the log line is `MenuLog.windowAction(.newDeskFromRepository, ok:)`; the failure path treats it like `.newDesk` (`failed(_:…)` at `:329-344`: no row to mark); the result line is `windowDone(.newDeskFromRepository, …)`; the tab opens on the chosen Mac.
 
 - [ ] **Step 1: Write the failing tests.**
   - `WindowPageTests`: change `:97` to `["Open the 2 not in a tab", "New desk…", "New desk from a repository…"]`; add `aReadyPageOffersTheRepositoryButtonAsASecondaryOne` (`ButtonKind.of` is `.secondary`; exactly one primary on the page still); `whileADeskIsMadeBothNewDeskButtonsAreOff` (`activity.making` → `New desk…` reads `Making…` and is off, the repository button keeps its title and is off); `aPageThatIsNotReadyHasNoRepositoryButton` (Locked: no button titled `New desk from a repository…` anywhere on the page).
@@ -583,8 +664,10 @@ public func newDeskFromRepository(_ form: RepositoryDeskForm) async -> WindowAct
     // result == .done("Created the desk garden on Attic. The clone is running in it.")
 }
 @Test func theLogNeverHoldsTheAddress() async throws {   // Review Focus 2
-    // a recording log: after a success and after an exit-8 failure the lines are exactly
-    // ["window action: newDeskFromRepository ok", "window action: newDeskFromRepository failed"], and none contains "example.com"
+    // openInTab false (Planner's choice: the tab opens through refresher.perform, which logs through the refresher's own
+    // log, not the runner's); a recording `log` closure on the runner: after a success and after an exit-8 failure its lines
+    // are exactly ["window action: newDeskFromRepository ok", "window action: newDeskFromRepository failed"], and none
+    // contains "example.com"
 }
 @Test func nothingIsSavedForTheNextForm() async throws {
     // after a success the saved Attic's lastDeskCommand and projectsFolder are what they were
@@ -611,7 +694,7 @@ public func newDeskFromRepository(_ form: RepositoryDeskForm) async -> WindowAct
 
 **Interfaces.** Consumes `RepositoryDeskForm` (Task 2), `WindowActionRunner.repositoryDeskForm`/`newDeskFromRepository`/`making` (Task 6). The sheet holds no rule: it draws `form`, calls its methods, and calls `forms.newDeskFromRepository(form)` in a `Task`, as `NewDeskSheet` does. `FormMarks`: `repository = "form.repository"`, `address = "form.repository.address"` (and `+ ".help"` for its line), `mac(_ id:) = "form.repository.mac.\(id)"`, `notChoosable(_ id:) = "form.repository.notChoosable.\(id)"`, `cloneInto = "form.repository.cloneInto"` (`+ ".help"`), `repositoryName = "form.repository.name"` (`+ ".help"`), and it reuses `openInTab`, `cancel`, `make`, `makeReason` and `failure`.
 
-Layout, top to bottom, 560 wide, `padding(20)`, `lookSheetGround()`, the same keyboard shortcuts, `interactiveDismissDisabled(making)` and container identifier as `NewDeskSheet` (`DeskForms.swift:16-100`): the title; Repository field and its line; On, a `Picker` with `.pickerStyle(.radioGroup)` over `form.choosable` bound to `form.chosen` through `choose(_:)`, then one grey `Text` per `form.notChoosable` (`LookColor.text(.tertiary, on: .ground)`, 13 pt); Clone into field and its line; Name field and its line; the `Open it in a tab now` checkbox; the buttons row with `makeReason`; the failure line. `making` is `forms.making.contains(<chosen id at Make desk>)`. On `.done`, the sheet closes and `MainWindow` sets its selection to `.workhorse(<chosen id>)` (open point 2).
+Layout, top to bottom, 560 wide, `padding(20)`, `lookSheetGround()`, the same keyboard shortcuts, `interactiveDismissDisabled(making)` and container identifier as `NewDeskSheet` (`DeskForms.swift:16-100`): the title; Repository field and its line; On, a `Picker` with `.pickerStyle(.radioGroup)` over `form.choosable` bound to `form.chosen` through `choose(_:)`, then one grey `Text` per `form.notChoosable` (`LookColor.text(.tertiary, on: .ground)`, 13 pt); Clone into field and its line; Name field and its line; the `Open it in a tab now` checkbox; the buttons row with `makeReason`; the failure line. `making` is `forms.making.contains(<chosen id at Make desk>)`. The sheet's `close` is `(String?) -> Void`, unlike `NewDeskSheet`'s `() -> Void` (`DeskForms.swift:19`): it passes the chosen Mac's id after `.done` and `nil` on Cancel. `MainWindow`'s handler sets `repositoryDesk = nil` and, given an id, sets its `chosen` state (`@State private var chosen: WindowSelection?`, `MainWindow.swift:24`) to `.workhorse(<that id>)`, so the window shows the chosen Mac's page (open point 2).
 
 - [ ] **Step 1: The check is the build and the window's existing tests.** There is no view test in this repository; the sheet's behaviour is pinned by Task 2's and Task 6's suites and by Task 9's pictures.
 - [ ] **Step 2: Run** `swift build` · Expected: FAIL before the sheet exists (`MainWindow` names it), after writing `MainWindow`'s lines first.
@@ -628,7 +711,7 @@ Layout, top to bottom, 560 wide, `padding(20)`, `lookSheetGround()`, the same ke
 @Option(name: .customLong("clone"), help: ArgumentHelp(NewDeskRequest.cloneHelp, valueName: "address"))
 var clone: String?
 ```
-`NewDeskRequest.cloneHelp` = `"Clone this repository into the desk's folder, in the desk's first window. The folder must not exist yet; left out, it is the projects folder plus the repository's name, and the name is the repository's. Nothing is asked. Not with --command or --keep."`. `run()` passes `clone: clone` to `fromFlags`; a clone request is not interactive, so it ends with `finishPlainly()` as today and does not connect. `New`'s `abstract` gains ` With --clone, it clones a repository into a new folder.`
+`NewDeskRequest.cloneHelp` = `"Clone this repository into the desk's folder, in the desk's first window. The folder must not exist yet; left out, it is the projects folder plus the repository's name, and the name is the repository's. Nothing is asked. Not with --command or --keep."`. `run()` passes `clone: clone` to `fromFlags`; a clone request is not interactive, so it ends with `finishPlainly()` as today and does not connect. `--window-name` is passed as for any desk, `-` included (the window is named after its program: bash while the clone runs, then the shell); nothing refuses it with `--clone` (design section 5, Planner's choice). `--clone ""` gives the usage error `--clone needs an address.` through `DeskUsageError.cloneEmpty` (Task 5). `New`'s `abstract` gains ` With --clone, it clones a repository into a new folder.`
 
 - [ ] **Step 1: Write the failing test** `theHelpNamesTheCloneOption`: `#expect(NewDeskRequest.cloneHelp.contains("must not exist yet") && NewDeskRequest.cloneHelp.contains("Not with --command or --keep."))`.
 - [ ] **Step 2: Run** `swift test --filter RepositoryDeskFlowTests` · Expected: FAIL.
@@ -638,13 +721,13 @@ var clone: String?
 
 ### Task 9: The pictures in CI
 
-**Files:** Create `Sources/MacMoshKit/Board/SampleRepository.swift` (inside `#if DEBUG`). Modify `Sources/MacMoshKit/Board/SampleWindow.swift` (a case `repository = "window-repository"`, its workhorses, its `load`, its refresher and its ssh), `Sources/MacMoshKit/Board/SampleForms.swift` (`SampleDesks.run`: `desk-new … --clone <address>`), `scripts/ci/drive-window.sh` (a function `repository_sample`, called after `forms_older_script` in the run list), the header comment of `.github/workflows/menu-pictures.yml`. Test: `Tests/MacMoshKitTests/SampleWindowTests.swift` (joins `SampleWindowTests`).
+**Files:** Create `Sources/MacMoshKit/Board/SampleRepository.swift` (inside `#if DEBUG`). Modify `Sources/MacMoshKit/Board/SampleWindow.swift` (a case `repository = "window-repository"`, its saved remote Macs, its `load`, its refresher and its ssh), `Sources/MacMoshKit/Board/SampleForms.swift` (`SampleDesks.run`: `desk-new … --clone <address>`; `SampleSSH.byTarget`), `scripts/ci/drive-window.sh` (a function `repository_sample`, called after `forms_older_script` in the run list), the header comment of `.github/workflows/menu-pictures.yml`. Test: `Tests/MacMoshKitTests/SampleWindowTests.swift` (joins `SampleWindowTests`).
 
-**Interfaces.** `SampleRepository`: its own temporary `Paths` (like `SampleForms.paths`, `macmosh-sample-repository-<pid>`), saved Attic (`projectsFolder: "~/Development"`), Den, Spare; checks: Attic Ready with script 0.14.0 and the `SampleForms` desks, Den Ready with script 0.13.0, Spare `.locked`. The stand-in ssh is `SampleSSH(desks: SampleRepository.desks)`. `SampleDesks.run` for `desk-new` with `--clone`: an older script (below 0.14.0) answers `(2, "macmosh-host: unknown option --clone\n")`; a folder `~/Development/recipes` (one of `SampleForms.folders`) answers `(8, "macmosh-host: the folder /Users/alex/Development/recipes is already there; a clone needs a new folder\n")`; otherwise it makes the desk as for any `desk-new`, with no command, after `makingTakes`.
+**Interfaces.** `SampleRepository`: its own temporary `Paths` (like `SampleForms.paths`, `macmosh-sample-repository-<pid>`), saved Attic (`projectsFolder: "~/Development"`), Den, Spare; checks: Attic Ready with script 0.14.0 and the `SampleForms` desks, Den Ready with script 0.13.0, Spare `.locked`. `SampleDesks` has one `version` for every Mac it answers for (`SampleForms.swift:97-103`), so the sample keeps one per Mac: `SampleRepository.attic = SampleDesks(version: "0.14.0")` and `SampleRepository.den = SampleDesks(<Den's desks>, version: "0.13.0")`. `SampleSSH` gains `var byTarget: [String: SampleDesks] = [:]`: `run` answers with `byTarget[to] ?? desks`, where `to` is the word after `--` it already works out (`:228-229`), so Attic's and Den's sample addresses each reach their own. The stand-in ssh is `SampleSSH(desks: SampleRepository.attic, byTarget: [<Attic's to>: SampleRepository.attic, <Den's to>: SampleRepository.den])`. `SampleDesks.run` for `desk-new` with `--clone`: an older script (below 0.14.0) answers `(2, "macmosh-host: unknown option --clone\n")`; a folder `~/Development/recipes` (one of `SampleForms.folders`) answers `(8, "macmosh-host: the folder /Users/alex/Development/recipes is already there; a clone needs a new folder\n")`; otherwise it makes the desk as for any `desk-new`, with no command. The `makingTakes` sleep stays where it is, in `SampleSSH.run` before every `desk-new` (`SampleForms.swift:236`), and so covers the clone call too.
 
 `repository_sample` (fails on wrong behaviour, never on looks; pictures named `repository-*`): start the app with `window-repository`; open the window; click `button.newDeskFromRepository` on Attic's page; wait for `form.repository`; `snap repository-empty`; expect `form.make.reason` = `Paste the repository's address first.`; expect a `form.repository.notChoosable.den` text starting `Den · Needs a newer MacMosh script: it has 0.13.0, and this needs 0.14.0.` and `form.repository.notChoosable.spare` = `Spare · Locked after a restart`; type `git@example.com:alex/garden.git` into `form.repository.address`; expect `form.repository.cloneInto` = `~/Development/garden` and `form.repository.name` = `garden`; `snap repository-filled`; replace the address with `https://alex:token@example.com/alex/garden.git`, expect `form.repository.address.help` = the design's token sentence and `form.make` off, `snap repository-refused`; put the good address back; set Clone into to `~/Development/recipes`, press Return, expect `form.failure` = `~/Development/recipes is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder.`, `snap repository-exists`; clear Clone into (it follows again), press Return, read `form.make` = `Making…`, `snap repository-making`; expect the log line `sample ssh: to=<the sample's address, as forms_sample expects it> batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host desk-new garden '~/Development/garden' --reopen --window-name garden --clone git@example.com:alex/garden.git`; wait for the form to close; expect `desk.garden.status` = `Updating…`; expect the page's result line `Created the desk garden on Attic. The clone is running in it.`; `snap repository-made`.
 
-- [ ] **Step 1: Write the failing test** in `SampleWindowTests`: `theRepositorySampleHasAReadyNewMacAnOldOneAndALockedOne` (the sample's gathered check: Attic Ready 0.14.0, Den Ready 0.13.0, Spare Locked; its saved list holds the three; `SampleDesks.run` with `--clone` answers 0, 8 for `~/Development/recipes`, and 2 on Den's older desks).
+- [ ] **Step 1: Write the failing test** in `SampleWindowTests`: `theRepositorySampleHasAReadyNewMacAnOldOneAndALockedOne` (the sample's gathered check: Attic Ready 0.14.0, Den Ready 0.13.0, Spare Locked; its saved list holds the three; `SampleRepository.attic.run` with `--clone` answers 0, and 8 for `~/Development/recipes`; `SampleRepository.den.run` answers 2; and `SampleSSH` with `byTarget` sends a call to Den's `to` to Den's desks).
 - [ ] **Step 2: Run** `swift test --filter SampleWindowTests` · Expected: FAIL.
 - [ ] **Step 3: Implement** the sample, the stand-in's answers and `repository_sample`; `shellcheck scripts/ci/drive-window.sh`.
 - [ ] **Step 4: Run** `swift test --filter "SampleWindowTests|SampleMenuTests"`, `shellcheck scripts/ci/drive-window.sh` · Expected: PASS; no findings. The driver itself runs only in CI (the picture job); its result table must show every `repository` check as PASS on both macOS versions before the pull request is marked ready.
