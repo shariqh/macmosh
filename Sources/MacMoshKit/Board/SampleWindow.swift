@@ -36,12 +36,16 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     /// still checking. Look step 4 adds Workhorse-in-the-attic-by-the-window, a name too long for its row, Ready with
     /// one desk, and Shed, Ready with sign-ins off.
     case sidebar = "window-sidebar"
+    /// Issue #218: Attic (Ready, script 0.14.0), Den (Ready, script 0.13.0) and Spare (Locked after a restart), for the
+    /// New desk from a repository form; its Make desk goes to a stand-in ssh (`SampleRepository`).
+    case repository = "window-repository"
 
     var workhorses: [Workhorse] {
         switch self {
         case .unreadableList: return []
         case .forms, .formsOlderScript, .ended: return [SampleForms.attic]
         case .settings: return [SampleSettings.attic, SampleSettings.spare]
+        case .repository: return SampleRepository.workhorses
         case .sidebar: return [SampleMenu.main, Self.attic, SampleMenu.spare, Self.den, Self.loft, Self.annex, Self.shed]
         default: return [SampleMenu.main]
         }
@@ -53,6 +57,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         if self == .unreadableList { throw StoreError.unreadable("workhorses.json: not JSON") }
         if self == .forms || self == .formsOlderScript { return try WorkhorseStore(paths: SampleForms.paths).load() }
         if self == .settings { return try WorkhorseStore(paths: SampleSettings.paths).load() }
+        if self == .repository { return try WorkhorseStore(paths: SampleRepository.paths).load() }
         return workhorses
     }
 
@@ -78,6 +83,8 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             return [.checked(SampleEnded.result(SampleForms.attic))]
         case .settings:
             return workhorses.map { .checked(SampleForms.result($0)) }
+        case .repository:
+            return SampleRepository.gathered(workhorses)
         case .sidebar:
             // Loft has no entry, so it never answers.
             return [.checked(SampleMenu.result(SampleMenu.main, .ready(signIns: true), report: SampleMenu.report(change: nil),
@@ -133,6 +140,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         if self == .formsOlderScript { return SampleForms.refresher(desks: SampleForms.olderDesks) }
         if self == .ended { return SampleEnded.refresher() }
         if self == .settings { return SampleSettings.refresher() }
+        if self == .repository { return SampleRepository.refresher() }
         let sample = self
         let checks = OSAllocatedUnfairLock(initialState: 0)
         return MenuRefresher(
@@ -177,10 +185,15 @@ public enum SampleWindow: String, CaseIterable, Sendable {
                              settingsPaths: SampleSettings.paths(forSample: menu.rawValue, list: list))
         }
         if let window = SampleWindow(rawValue: name) {
-            let paths = window == .settings ? SampleSettings.paths : SampleForms.paths
+            let paths: Paths
+            switch window {
+            case .settings: paths = SampleSettings.paths
+            case .repository: paths = SampleRepository.paths
+            default: paths = SampleForms.paths
+            }
             let settingsPaths: Paths
             switch window {
-            case .settings, .forms, .formsOlderScript: settingsPaths = paths
+            case .settings, .forms, .formsOlderScript, .repository: settingsPaths = paths
             case .unreadableList: settingsPaths = SampleSettings.paths(forSample: window.rawValue, list: nil)
             default: settingsPaths = SampleSettings.paths(forSample: window.rawValue, list: window.workhorses)
             }
@@ -197,6 +210,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         case .forms: return SampleSSH()
         case .formsOlderScript: return SampleSSH(desks: SampleForms.olderDesks)
         case .ended: return SampleSSH(desks: SampleEnded.desks)
+        case .repository: return SampleRepository.ssh
         default: return SampleNoCommands()
         }
     }
