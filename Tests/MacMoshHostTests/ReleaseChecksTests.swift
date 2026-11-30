@@ -245,8 +245,15 @@ extension HostScriptTests {
             let names = try FileManager.default.contentsOfDirectory(atPath: h.repo.appendingPathComponent("dist/c/final").path)
             #expect(names.contains("NOT-FOR-RELEASE-MacMosh-0.1.0.zip") && !names.contains("MacMosh-0.1.0.zip") && !names.contains { $0.hasSuffix(".sha256") }) }
 
+        @Test func downloadSaysWhenTheZipCannotBeMade() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            #expect(h.standIn("xcrun", ["stapler", "staple", app]).exitCode == 0)
+            let out = h.run(["download", "--app", app, "--version", "0.1.0", "--out", "dist/c/final"], script: checks, fault: "zip-fails")
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: could not make MacMosh-0.1.0.zip from \(app).", "\(out.stderr)") }
+
         /// An Info.plist plutil cannot read gives no version, even where plutil writes its error on stdout (the
-        /// macos-15 runner, CI run 46336940412): the error text is never taken for the version.
+        /// macos-15 runner, seen in CI on pull request #206): the error text is never taken for the version.
         @Test func anUnreadableInfoPlistHasNoVersion() throws {
             let h = try harness(); defer { h.cleanUp() }
             try "not a plist\n".write(to: h.repo.appendingPathComponent("\(app)/Contents/Info.plist"), atomically: true, encoding: .utf8)

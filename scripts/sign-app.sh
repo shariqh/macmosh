@@ -90,6 +90,6 @@ else
     sign=(codesign --force --options runtime --timestamp --entitlements "$entitlements" --sign "$identity")
     how="Developer ID"
 fi
-"${sign[@]}" "$app/Contents/Helpers/macmosh"
-"${sign[@]}" "$app"
+"${sign[@]}" "$app/Contents/Helpers/macmosh" || fail "codesign could not sign Contents/Helpers/macmosh; its output is above."
+"${sign[@]}" "$app" || fail "codesign could not sign MacMosh.app; its output is above."
 echo "sign-app.sh: signed Contents/Helpers/macmosh, then MacMosh.app ($how)"

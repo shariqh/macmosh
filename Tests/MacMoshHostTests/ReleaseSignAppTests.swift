@@ -79,6 +79,14 @@ extension HostScriptTests {
             #expect(out.exitCode == 1 && out.stderr == "sign-app.sh: FAILED: " + sentence + "\n", "\(out.stderr)")
             #expect(steps(h).isEmpty) }
 
+        /// A codesign that fails ends in one FAILED line, and the app is not signed after a command that was not.
+        @Test func aFailedCodesignEndsInOneLine() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["--app", app, "--entitlements", entitlements, "--identity", "Other Signer (TEAM111111)"], script: "sign-app.sh")
+            #expect(out.exitCode == 1, "\(out.stderr)")
+            #expect(out.stderr.split(separator: "\n").last == "sign-app.sh: FAILED: codesign could not sign Contents/Helpers/macmosh; its output is above.")
+            #expect(steps(h).count == 1) }
+
         @Test func theBuildScriptSignsThroughSignApp() throws {
             let script = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
             let adhocCall = "scripts/sign-app.sh --app \"$app\" --entitlements \"$entitlements\" --adhoc"

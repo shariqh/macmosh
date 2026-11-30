@@ -117,6 +117,8 @@ extension ReleaseHarness {
         ("ditto", #"""
             #!/bin/bash
             echo "ditto $*" >> "$STANDIN_LOG"
+            \#(has)
+            [ "${1:-}" = -c ] && has zip-fails && exit 1
             exec /usr/bin/ditto "$@"
             """#),
         ("xcrun", #"""
@@ -615,7 +617,7 @@ extension ReleaseHarness {
                 "    minos 15.0" "      sdk $sdk" "   ntools 1"
             """#),
         // The real plutil, unlogged (it reads and writes only files). With plutil-errors-on-stdout it answers as the
-        // macos-15 runner's did (CI run 46336940412): an error goes to stdout, and the exit status is kept.
+        // macos-15 runner's did (seen in CI on pull request #206): an error goes to stdout, and the exit status is kept.
         ("plutil", #"""
             #!/bin/bash
             \#(has)
