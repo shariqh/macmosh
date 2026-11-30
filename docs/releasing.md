@@ -25,7 +25,7 @@ This page has two readers. Sections 1 to 3 and 6 to 9 are for you, the owner. Se
 
 ## 1. What happens when a release is made
 
-1. A pull request that changes the app's version is merged, and CI passes on that commit. Or you say "release", and the agent makes that pull request.
+1. A pull request that changes the app's version, and with it the landing page's version line (section 10), is merged, and CI passes on that commit. Or you say "release", and the agent makes that pull request.
 2. The agent pushes the tag `vX.Y.Z` on that commit. Nothing else starts a release, and only one runs at a time.
 3. GitHub builds the app with no secrets, in the workflow "Release inputs" (`.github/workflows/macos-release.yml`). A second, protected workflow, "Notarized release" (`.github/workflows/macos-release-protected.yml`), checks where the build came from, signs it, has Apple notarize it, and checks it the way your Mac would.
 4. At each of the three protected stages (Sign, Notarize, Publish) the agent runs `scripts/release-approve.sh`. Only if every check passes does it approve, on your account, writing what it checked into the approval.
@@ -274,3 +274,15 @@ The agent starts the trial with `gh workflow run macos-release.yml --ref main` a
 
 - A secret appears in a log: tell the agent. It deletes the run's logs, and you replace that secret.
 - `check-download` shows `absent` for the quarantine flag: this is recorded, not a stop. Gatekeeper's check is the one that stops.
+
+## 10. The landing page
+
+MacMosh's landing page is `marketing/index.html`, one self-contained page built the way Agent Inbox's is. Its pictures are in `marketing/images/`: copies of the four pictures in `docs/images/` and of two sizes of the app icon. Nothing is vendored, so there is no `marketing/vendor/` folder and no manifest.
+
+**The version pull request changes the page too.** The page's release line, `<span class="version">vX.Y.Z</span>` near the top of `marketing/index.html`, holds "v" followed by `MacMoshKit.version`. `MarketingPageTests`, in `Tests/MacMoshKitTests/`, reads both and fails when they differ. So the pull request that changes the version also changes that one line, or CI fails.
+
+**Where it is published.** A sync outside this repository reads `marketing/` at the latest release tag and publishes it on bundleapps.io; it runs every hour and opens a pull request on the site's repository. The repository is public, so the sync reads it without a token. A change to the page reaches the site only with the next release tag, and the first release whose tag contains `marketing/` publishes the page for the first time. A host publishes `index.html` with the `images/` folder beside it, at an address that ends in `/` or `/index.html`, so that the page's relative paths resolve.
+
+**What the test also checks.** The page loads nothing from another site: no outside script, stylesheet, font, picture or request, and the links a person clicks go only to this repository and to `mailto:admin@bundleapps.io`. Every file it names is under `marketing/`. Its pictures are byte for byte the ones in `docs/images/` and `App/AppIcon.iconset/`, so when a picture in `docs/images/` is taken again, the same pull request copies it into `marketing/images/`. The page holds the contact address and keeps the wording rules.
+
+**Previewing it.** Open `marketing/index.html` in a browser as a file; it needs no server and no build. It follows the Mac's appearance. Add `?scoutTheme=dark` or `?scoutTheme=light` to the address to choose one, or use the appearance button in the footer.
