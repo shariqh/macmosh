@@ -12,6 +12,7 @@ This page has two readers. Sections 1 to 3 and 6 to 9 are for you, the owner. Se
 - A **secret** is a value GitHub keeps encrypted and hides in logs. A **variable** is a plain setting, shown in logs.
 - An **artifact** is a file one job keeps for a later job.
 - `gh` is GitHub's command-line tool. `op` is 1Password's. `base64` turns a file into text, so it can be stored as a secret.
+- The **SDK version** is the version of Apple's macOS tools an app was built with, and the app records it. macOS draws the app's window frame by it, so a release checks it (issue #203).
 - `codesign` signs the app. `notarytool` sends it to Apple's notary service, Apple's automatic check for malware. `stapler` attaches Apple's ticket, the record that the check passed, to the app. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app first opens.
 - Our own scripts, all in `scripts/` and all tested:
   - `scripts/release-tag-gate.sh` checks the tag and the commit, and that the zip holds exactly the app's files.
@@ -105,9 +106,54 @@ The tag's message must be exactly that: `scripts/release-approve.sh` reads the p
 
 **Every pull request on `main` is squash-merged.** One of the checks ties each commit on `main` that changes `.github/` or `scripts/` to one merged pull request whose two CI checks passed. A pull request merged any other way puts several commits on `main` for one pull request, and every later approval refuses.
 
-**How it waits.** One blocking loop per stage on GitHub's list of the run's waiting stages (`GET .../actions/runs/<run-id>/pending_deployments`), every 30 seconds, with one deadline: 90 minutes after the tag. GitHub itself lets an approval wait up to 30 days.
+### At each release, step by step
 
-**Before every approval** it runs `scripts/release-approve.sh <run-id> sign`, then `notarize`, then `publish`, each from a clean copy of `main` checked out at the run's workflow commit. That commit is the one the `authorize` job recorded: its log line `release-tag-gate.sh: workflow commit <sha>`, or its `evidence-authorize.json`. The script names it when the checkout is elsewhere. The agent approves only when the script exits 0, and only with the comment the script printed. The script makes only GET requests and confirms:
+The agent runs these commands in its own copy of the repository, so `gh` knows which repository `{owner}/{repo}` means; `gh` fills both in. Every wait is one loop with a deadline, never an open-ended watch. `<scratch>` is a folder of the agent's own, outside the repository.
+
+1. **Push the tag** with the two lines above, and note the time with `tagged=$(date +%s)`. Every wait below ends 90 minutes after it. For a trial (section 8), the time is when the producer run was started. GitHub itself lets an approval wait up to 30 days.
+2. **Find the producer run**, "Release inputs", for the tag. It can take a minute to appear:
+
+   ```
+   gh run list --workflow macos-release.yml --event push --json databaseId,attempt,headBranch,status,conclusion --jq '.[] | select(.headBranch == "vX.Y.Z")'
+   ```
+
+   For a trial, the event is `workflow_dispatch` and the branch is `main`; take the newest. Wait until its `status` is `completed`. If its `conclusion` is not `success`, read why with `gh run view <producer-id> --log-failed`, and recover as section 5 says.
+3. **Find the protected run**, "Notarized release". Its title is `release run <producer-id>.<attempt>`:
+
+   ```
+   gh run list --workflow macos-release-protected.yml --json databaseId,displayTitle --jq '.[] | select(.displayTitle == "release run <producer-id>.<attempt>") | .databaseId'
+   ```
+
+   That number is `<run-id>` below. If no such run appears within 10 minutes of the producer's success, the agent stops and tells you. It never finds the run by its commit (`head_sha`).
+4. **Read the workflow commit** that `authorize` recorded, once that job has finished:
+
+   ```
+   gh run download <run-id> -n evidence-authorize -D <scratch>/authorize
+   sed -n 's/^  "workflow_sha": "\([0-9a-f]\{40\}\)"$/\1/p' <scratch>/authorize/evidence-authorize.json
+   ```
+
+   The job's log names the same commit, in the line `release-tag-gate.sh: workflow commit <sha>`.
+5. **Make a clean copy of `main` at that commit**, beside the repository, and use it for every check of this run:
+
+   ```
+   git fetch origin main
+   git worktree add --detach ../macmosh-release-<run-id> <workflow commit>
+   ```
+
+6. **Wait for the stage**, checking every 30 seconds:
+
+   ```
+   until [ "$(gh api "repos/{owner}/{repo}/actions/runs/<run-id>/pending_deployments" --jq length)" -gt 0 ]; do
+     [ "$(date +%s)" -lt $((tagged + 90 * 60)) ] || { echo "release: the deadline passed"; break; }
+     sleep 30
+   done
+   ```
+
+   If the deadline passes, it stops and tells you. If the run ends instead (`gh run view <run-id> --json status,conclusion`), a job failed: it recovers as section 5 says.
+7. **Check, then approve or reject.** In the clean copy it runs `scripts/release-approve.sh <run-id> sign` at the first stage, `scripts/release-approve.sh <run-id> notarize` at the second and `scripts/release-approve.sh <run-id> publish` at the third. On exit 0 it approves, as "How it approves" says. On a refusal it does what "What each refusal means" says.
+8. **After the last stage** it waits the same way until the run's `status` is `completed`, reads the table of the `check-download` job on the run's summary page, and goes on to "Afterwards". Then it removes the clean copy with `git worktree remove ../macmosh-release-<run-id>`.
+
+**Before every approval**, the script runs from that clean copy of `main` at the run's workflow commit, and names the commit when the checkout is elsewhere. The agent approves only when the script exits 0, and only with the comment the script printed. The script makes only GET requests and confirms:
 
 - exactly one stage waits, in `macos-release`, on a run of `macos-release-protected.yml` started by `workflow_run`, whose title names a successful run of `macos-release.yml` in this repository, with event `push`, branch the tag, and the tag's commit (a trial: `workflow_dispatch` on `main`);
 - the remote tag is annotated and still names the same tag object and commit, and its message names a merged pull request whose merge commit is that commit, which changed the version, and on which both CI checks passed;
@@ -117,22 +163,42 @@ The tag's message must be exactly that: `scripts/release-approve.sh` reads the p
 - for Notarize: Sign's steps for signature, entitlements, hardened runtime, timestamp, arm64 only, no build paths, no sample menu, version, identity and team succeeded, and so did the step that removed the keychain;
 - for Publish: Notarize shows Apple's Accepted answer with a submission ID, a validated staple, Gatekeeper's acceptance, a passed check of the unpacked copy and a SHA-256; `verify-publication` shows the same SHA-256; no other release or draft exists for the tag; no higher version is published.
 
-**How it approves.** It reads the environment's ID from the waiting list, then, from the repository folder:
+**How it approves.** It reads the environment's ID from the waiting list, then approves:
 
 ```
+gh api "repos/{owner}/{repo}/actions/runs/<run-id>/pending_deployments" --jq '.[0].environment.id'
 gh api --method POST "repos/{owner}/{repo}/actions/runs/<run-id>/pending_deployments" -F "environment_ids[]=<environment id>" -f state=approved -f comment="<the line the script printed>"
 ```
 
-`gh` fills in `{owner}` and `{repo}` from the repository of the current folder. The comment has one of two forms, for a release and for a trial:
+To reject, it sends the same request with `-f state=rejected` and the refusal as the comment. The comment of an approval has one of two forms, for a release and for a trial:
 
 ```
 v<version> <Stage>: tag <first 8 of the tag object> -> <first 8 of the commit> unchanged and on main first-parent; succeeded so far: <jobs>. Approved by Claude Code for the owner (standing direction: docs/releasing.md).
 trial <first 8 of the commit> <Stage>: on main first-parent; succeeded so far: <jobs>. Approved by Claude Code for the owner (standing direction: docs/releasing.md).
 ```
 
-**When it stops and tells you.** When a check about where the build came from fails: the tag moved, the run or its producer is not the expected one, the event or the workflow's path is wrong, an unexpected stage waits, or a workflow change on `main` did not come through a checked pull request. It rejects that stage with the refusal as the comment (`-f state=rejected`), deletes the run's signed artifacts (`developer-id-app`, `final-notarized-release`, `verified-publish-handoff`), tells you through Agent Inbox with the run's link, and does nothing more.
+### What each refusal means
+
+`scripts/release-approve.sh` prints one line, `release-approve.sh: refused: …`. Its start says what the agent does next. Here `…` stands for a value the line names.
+
+| The refusal | What the agent does |
+|---|---|
+| `this checkout is at …, not the run's workflow commit …` or `this checkout has changes that are not committed` | Not a failure. It makes the clean copy of step 5 again and runs the script again. |
+| `could not fetch main from origin.`, `could not read …`, or `run … waits at …, not at …` | GitHub did not answer, or the stage was not waiting yet. It waits a minute and runs the script again, at most three times, then stops and tells you. |
+| `… ended …` (a job or a step failed), `Sign's step … ended …`, `Notarize shows no …`, or `verify-publication's checksum is not Notarize's.` | The run failed by itself. It recovers by itself, as below. |
+| `a release or draft for … already exists.` or `… is published and higher than …` | It stops and tells you. |
+| Any other refusal: about the run, the producer run, the release context, the record of `authorize`, the tag, its pull request, `main`'s history, a change to `.github/` or `scripts/`, or the zip `verify-handoff` checked | It stops and tells you. |
+
+**When it stops and tells you.** When a check about where the build came from fails: the tag moved, the run or its producer is not the expected one, the event or the workflow's path is wrong, an unexpected stage waits, or a workflow change on `main` did not come through a checked pull request. Also when a release or draft already exists for the tag, or a higher version is published. It rejects that stage with the refusal as the comment, deletes the run's signed artifacts (`developer-id-app`, `final-notarized-release`, `verified-publish-handoff`), tells you through Agent Inbox with the run's link, and does nothing more.
 
 **When it recovers by itself.** Any other failure. It rejects the stage, or lets it fail, deletes the run's signed artifacts, recovers as section 5 says, and sends you a report, not a task.
+
+**How it deletes the signed artifacts.** It lists the run's artifacts, deletes each of the three by its ID, then lists them again and expects none of the three:
+
+```
+gh api "repos/{owner}/{repo}/actions/runs/<run-id>/artifacts" --jq '.artifacts[] | select(.name == "developer-id-app" or .name == "final-notarized-release" or .name == "verified-publish-handoff") | .id'
+gh api --method DELETE "repos/{owner}/{repo}/actions/artifacts/<artifact id>"
+```
 
 **Afterwards.** It reads the public release (published, latest, two files, the notes) and the table of the `check-download` job. Then, on your own Mac, it downloads the zip from the public address, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`. For the first release, that is the "done when" of issue #36. Then it sends you one announcement.
 
@@ -142,10 +208,10 @@ trial <first 8 of the commit> <Stage>: on main first-parent; succeeded so far: <
 
 | What failed | What the agent does |
 |---|---|
-| A passing fault: a runner, a time-out at Apple's notary service or stapler, a GitHub error 5xx | Re-runs the producer run once. That starts a fresh protected run. A second failure stops, and it tells you. |
-| A fault in `main`'s workflow or scripts | A fix pull request, merged by the usual rule, then that one re-run of the producer run. |
-| A fault in the tagged code | A fix and version pull request, merged by the usual rule, then a new tag. A tag is never reused. |
-| The final update's reply was lost (the release may be published) | Re-runs the failed Publish job. When the release is exactly this run's, it ends with "nothing to do". |
+| A passing fault: a runner, a time-out at Apple's notary service or stapler, a GitHub error 5xx | Re-runs the producer run once, with `gh run rerun <producer-id>`. That starts a fresh protected run, which it follows from step 3. A second failure stops, and it tells you. |
+| A fault in the protected workflow file, in the `authorize` check of `scripts/release-tag-gate.sh`, or in `scripts/release-approve.sh` | These are the only parts a run reads from `main`. A fix pull request, merged by the usual rule, then that one re-run of the producer run. |
+| A fault in any other script, in the producer workflow, or in the app's code | Every job after `authorize` runs the scripts of the tagged commit, and a re-run of the producer runs the tag's own workflow, so a fix on `main` never reaches them. A fix and version pull request, merged by the usual rule, then a new tag. A tag is never reused. |
+| The reply to Publish's final update was lost (the release may be published) | It reads the release with GET requests: published, marked latest, the two files, and this run's marker as the last line of the notes. If all of that is there, the release is out and it goes on to "Afterwards". If not, it stops and tells you. It never re-runs Publish: `scripts/release-approve.sh` refuses every stage once a release or draft exists for the tag. |
 
 A run can be re-run only within 30 days of its start.
 
@@ -172,7 +238,19 @@ It sends nothing to Apple's notary service; signing still asks Apple's timestamp
 
 ## 8. The trial before the first real release
 
-Until the first real release, "Release inputs" can also be started by hand on `main`. That run is a trial: it goes through Sign and Notarize, each approved with a trial comment, then `verify-publication` and `check-download` from the run's artifact. It has no Publish stage, so it makes no tag and no release; sending a build to Apple publishes nothing. The agent reads every log for any secret, tests the trial zip on your own Mac, and deletes the run's artifacts. After the first real release, one pull request removes the hand start.
+Until the first real release, "Release inputs" can also be started by hand on `main`. That run is a trial: it goes through Sign and Notarize, each approved with a trial comment, then `verify-publication` and `check-download` from the run's artifact. It has no Publish stage, so it makes no tag and no release; sending a build to Apple publishes nothing. After the first real release, one pull request removes the hand start.
+
+The agent stops and asks you, and changes nothing, when:
+
+- `main` does not show as protected before the trial;
+- no "Notarized release" run starts within 10 minutes of the producer's success;
+- the first release's version, or your yes to the release's words (its title, the opening of its notes and the cask's description, listed in pull request #208), is not yet given. It asks both before the first tag.
+
+The agent starts the trial with `gh workflow run macos-release.yml --ref main` and follows it as section 4's steps say, with the trial's comment form. After the run it does three more things:
+
+1. **It reads every log for a secret**, without printing a log. It saves both runs' logs to `<scratch>` with `gh run view <run-id> --log > <scratch>/run-<run-id>.log`, then counts, with `grep -c`, the lines that hold `-----BEGIN`, `PRIVATE KEY`, a run of 200 or more base64 characters (`grep -cE '[A-Za-z0-9+/=]{200,}'`), or the name of one of the four variables. A variable's name may appear only in the env lines of the steps that use it. Any other hit means: it deletes that run's logs and tells you which secret to replace.
+2. **It tests the trial zip on your own Mac:** it downloads `final-notarized-release` with `gh run download <run-id> -n final-notarized-release -D <scratch>/trial`, gives the zip a quarantine flag as a browser does, opens the app as a downloaded copy and runs `macmosh --version`.
+3. **It deletes the artifacts of both runs:** for each ID that `gh api "repos/{owner}/{repo}/actions/runs/<run-id>/artifacts" --jq '.artifacts[].id'` lists, `gh api --method DELETE "repos/{owner}/{repo}/actions/artifacts/<artifact id>"`. Then it lists them again and expects none.
 
 ## 9. If something's off
 
