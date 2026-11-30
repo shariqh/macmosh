@@ -4,8 +4,8 @@ import Foundation
 /// indentation, block maps, block lists of scalars or of maps (`- name:` / `- uses:`), plain or double-quoted scalars,
 /// whole-line and trailing comments, and `|`, `|-`, `>` and `>-` block scalars. Anything else throws
 /// `WorkflowFileError.unsupported(line:)`, so a construct the reader does not know is never read wrongly: a tab, an
-/// anchor or alias (`&x`, `*x`), a flow map (`{`), a flow list (`[`), a `? ` key, or indentation that is not a multiple
-/// of two.
+/// anchor or alias (`&x`, `*x`), a flow map (`{`), a flow list (`[`), a `? ` key, indentation that is not a multiple
+/// of two, or a key written twice in one map.
 struct WorkflowFile {
     let text: String
     private let root: YAMLNode
@@ -86,9 +86,20 @@ struct Job {
         } else {
             needs = node.child("needs")?.scalars ?? []
         }
-        environment = node.scalar("environment")
+        // GitHub also takes `permissions: write-all` and an environment given as a map of name and url, so each key is
+        // seen whatever its shape: a rule about who may write, or which job has an environment, is never blind to it.
+        switch node.child("permissions") {
+        case nil: permissions = [:]
+        case let .scalar(value, _, _)?: permissions = ["(all)": value]
+        case let .map(entries)? where !entries.isEmpty: permissions = YAMLNode.map(entries).scalarMap
+        case _?: permissions = ["(unread)": ""]
+        }
+        switch node.child("environment") {
+        case nil: environment = nil
+        case let .scalar(value, _, _)?: environment = value
+        case _?: environment = "(map)"
+        }
         condition = node.scalar("if")
-        permissions = node.child("permissions")?.scalarMap ?? [:]
         outputs = node.child("outputs")?.scalarMap ?? [:]
         env = node.child("env")?.scalarMap ?? [:]
         if case let .list(items, _)? = node.child("steps") {
@@ -258,6 +269,8 @@ fileprivate struct YAMLParser {
             if key.isEmpty || key.contains(" #") || ["\"", "'", "&", "*", "{", "[", "!"].contains(where: { key.hasPrefix($0) }) {
                 throw WorkflowFileError.unsupported(line: k + 1)
             }
+            // A key twice in one map: the reader would read one value and GitHub might use the other.
+            if entries.contains(where: { $0.key == key }) { throw WorkflowFileError.unsupported(line: k + 1) }
             entries.append(YAMLEntry(key: key, value: try parseValue(rest, keyIndent: indent, line: k + 1), line: k + 1))
         }
         return .map(entries)

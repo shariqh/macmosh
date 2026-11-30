@@ -42,6 +42,144 @@ enum ReleaseWorkflows {
         text.range(of: pattern, options: .regularExpression) != nil
     }
 
+    // MARK: The rules, as functions, so that a test can also show that each catches a broken copy of the file
+
+    /// Design section 5's map: each secret and variable, its kind, and the only steps whose `env:` may name it.
+    static let designValues: [String: (kind: String, steps: Set<String>)] = {
+        let importStep = "sign/Import the signing certificate", notarizeStep = "notarize/Notarize and staple"
+        return ["APPLE_DEVELOPER_ID_P12_BASE64": ("secrets", [importStep]),
+                "APPLE_DEVELOPER_ID_P12_PASSWORD": ("secrets", [importStep]),
+                "APPLE_DEVELOPER_IDENTITY": ("vars", [importStep]),
+                "APPLE_TEAM_ID": ("vars", [importStep, "sign/Check team", "notarize/Check the signed app again"]),
+                "APPLE_NOTARY_PRIVATE_KEY_BASE64": ("secrets", [notarizeStep]),
+                "APPLE_NOTARY_KEY_ID": ("vars", [notarizeStep]),
+                "APPLE_NOTARY_ISSUER_ID": ("vars", [notarizeStep])]
+    }()
+
+    /// A secret or a variable, however it is spelt: `secrets.X`, `secrets . X`, `secrets['X']`, `vars.X`.
+    static let secretOrVariable = #"\b(secrets|vars)\s*[.\[]"#
+
+    /// Where secrets and variables are named, against a map of the allowed ones (an empty map allows none): every line
+    /// that names one, however it is spelt, must be a value in some step's `env:`, written `${{ <kind>.<NAME> }}` under
+    /// its own name `NAME`, and each must be in exactly the steps the map gives.
+    static func valueProblems(_ file: WorkflowFile, allowed: [String: (kind: String, steps: Set<String>)]) -> [String] {
+        var problems: [String] = []
+        let envLines = file.stepEnvValueLines
+        for (n, line) in file.text.components(separatedBy: "\n").enumerated()
+            where line.contains("APPLE_") || matches(line, secretOrVariable) {
+            if !envLines.contains(n + 1) { problems.append("\(n + 1): not a step's env value: \(line)") } }
+        var seen: [String: Set<String>] = [:]
+        for job in file.jobs {
+            for step in job.steps {
+                let place = "\(job.id)/\(label(step))"
+                for (name, value) in step.env where name.hasPrefix("APPLE_") || matches(value, secretOrVariable) {
+                    guard let kind = allowed[name]?.kind, value == "${{ \(kind).\(name) }}" else {
+                        problems.append("\(place): \(name) is \(value)")
+                        continue }
+                    seen[name, default: []].insert(place) } } }
+        for name in Set(allowed.keys).union(seen.keys) where seen[name] != allowed[name]?.steps {
+            problems.append("\(name) is named in \(seen[name] ?? []), not \(allowed[name]?.steps ?? [])") }
+        return problems
+    }
+
+    /// authorize's condition, whole: a successful producer run from this repository, of a push or a hand start.
+    static func authorizeConditionHolds(_ file: WorkflowFile) -> Bool {
+        file.jobs.first?.id == "authorize" && file.jobs.first?.condition == "github.event.workflow_run.conclusion == 'success' && "
+            + "github.event.workflow_run.head_repository.full_name == github.repository && "
+            + "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')"
+    }
+
+    /// The jobs that set permissions of their own, whatever the shape.
+    static func jobsWithPermissions(_ file: WorkflowFile) -> [String] { file.jobs.filter { !$0.permissions.isEmpty }.map(\.id) }
+
+    /// The jobs that name an environment, whatever the shape, and the name each gives.
+    static func jobsWithAnEnvironment(_ file: WorkflowFile) -> [String] {
+        file.jobs.compactMap { job in job.environment.map { "\(job.id)=\($0)" } }
+    }
+
+    /// The only steps with an `if:`, and their conditions; no step or job anywhere continues on error.
+    static let stepConditions: [String: String] = [
+        "sign/Remove the signing keychain": "always()",
+        "check-download/Download the trial's zip": "needs.authorize.outputs.kind == 'trial'",
+        "check-download/Download as a user would": "needs.authorize.outputs.kind == 'release'",
+        "check-download/Write the table": "always()"]
+
+    static func conditionProblems(_ file: WorkflowFile) -> [String] {
+        var problems = file.text.contains("continue-on-error") ? ["continue-on-error"] : []
+        for job in file.jobs {
+            for step in job.steps where step.condition != stepConditions["\(job.id)/\(label(step))"] {
+                problems.append("\(job.id)/\(label(step)): if \(step.condition ?? "none")") } }
+        return problems
+    }
+
+    /// A run that traces its commands (in any spelling: `set -x`, `set -euxo pipefail`, `xtrace`), or uses a tool
+    /// only one of the two shells' systems has.
+    static func runProblems(_ run: String) -> [String] {
+        var problems = ["xtrace", "sed -i", "date -d", "readlink -f", "mapfile"].filter { run.contains($0) }
+        for pattern in [#"(^|[\s;&|(])set\s+-[A-Za-z]*x"#, #"(^|[\s;&|(/])bash\s+-[A-Za-z]*x"#] where matches(run, pattern) {
+            problems.append(pattern) }
+        return problems
+    }
+
+    /// verify-handoff: both downloads from the producer's run, the gate on the producer's zip, the producer's context
+    /// compared byte for byte, and exactly the zip and its context handed on.
+    static func handoffProblems(_ file: WorkflowFile) -> [String] {
+        guard let job = file.jobs.first(where: { $0.id == "verify-handoff" }) else { return ["no verify-handoff"] }
+        var problems: [String] = []
+        let labels = ["uses:actions/checkout", "uses:actions/download-artifact", "uses:actions/download-artifact", "Check the handoff",
+                      "uses:actions/upload-artifact"]
+        guard job.steps.map(label) == labels else { return ["steps \(job.steps.map(label))"] }
+        for (step, name) in [(job.steps[1], "release-context"), (job.steps[2], "release-unsigned")]
+            where step.with != ["name": name, "path": "dist/upstream", "run-id": "${{ github.event.workflow_run.id }}", "github-token": "${{ github.token }}"] {
+            problems.append("\(name): \(step.with)") }
+        let run = job.steps[3].run ?? ""
+        for part in ["scripts/release-tag-gate.sh context --ref \"$RELEASE_REF\" --sha \"$RELEASE_COMMIT\" \\\n"
+                        + "  --zip dist/upstream/MacMosh-unsigned.zip --output dist/protected-handoff/release-context.json\n",
+                     "if ! cmp -s dist/upstream/release-context.json dist/protected-handoff/release-context.json; then\n"
+                        + "  echo \"verify-handoff: FAILED: the producer's context is not the one the gate writes for this zip.\" >&2\n  exit 1\nfi\n",
+                     "cp dist/upstream/MacMosh-unsigned.zip dist/protected-handoff/\n",
+                     "if [ \"$listed\" != \"MacMosh-unsigned.zip release-context.json \" ]; then\n"] where !run.contains(part) {
+            problems.append(part) }
+        if job.steps[4].with["name"] != "protected-handoff" || job.steps[4].with["path"] != "dist/protected-handoff" {
+            problems.append("upload \(job.steps[4].with)") }
+        return problems
+    }
+
+    /// check-download, the only job that runs the built app: its steps in the design's order, the two downloads by
+    /// kind, the placeholder quarantine flags, the three checks, and a table that is always written from each outcome.
+    static func checkDownloadProblems(_ file: WorkflowFile) -> [String] {
+        guard let job = file.jobs.first(where: { $0.id == "check-download" }) else { return ["no check-download"] }
+        let labels = ["Describe the runner", "Download the trial's zip", "Download as a user would", "Check the checksum",
+                      "Mark the zip as downloaded", "Unpack it", "Record whether the quarantine flag came along", "Check the signature",
+                      "Check the ticket", "Check Gatekeeper", "Run macmosh --version", "Write the table"]
+        guard job.steps.map(label) == labels else { return ["steps \(job.steps.map(label))"] }
+        var problems: [String] = []
+        let s = job.steps
+        func expect(_ ok: Bool, _ what: String) { if !ok { problems.append(what) } }
+        expect(s[1].condition == stepConditions["check-download/Download the trial's zip"]
+               && s[1].with == ["name": "final-notarized-release", "path": "dist/download"], "trial download")
+        expect(s[2].condition == stepConditions["check-download/Download as a user would"]
+               && (s[2].run ?? "").contains("curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \\\n"
+                                            + "    --output \"dist/download/$name\" \"$base/$name\""), "release download")
+        expect((s[3].run ?? "").hasSuffix("cd dist/download\nshasum -a 256 -c \"MacMosh-$RELEASE_VERSION.zip.sha256\"\n"), "checksum")
+        expect(s[4].env["QUARANTINE_FLAGS"] == "0081"
+               && file.text.contains("# Placeholder until the coordinator gives the flags of a browser download (plan open point 6).\n          QUARANTINE_FLAGS: \"0081\"")
+               && (s[4].run ?? "").contains("xattr -w com.apple.quarantine \"$QUARANTINE_FLAGS;"), "quarantine mark")
+        expect((s[5].run ?? "").contains("ditto -x -k \"dist/download/MacMosh-$RELEASE_VERSION.zip\" dist/download/unpacked\n"), "unpack")
+        expect((s[6].run ?? "").hasSuffix("exit 0\n"), "the quarantine record never stops the job")
+        expect(s[7].run == "codesign --verify --deep --strict --verbose=2 dist/download/unpacked/MacMosh.app\n", "signature")
+        expect(s[8].run == "xcrun stapler validate dist/download/unpacked/MacMosh.app\n", "ticket")
+        expect((s[9].run ?? "").contains("spctl --assess --type execute -vv dist/download/unpacked/MacMosh.app > dist/download/gatekeeper.txt 2>&1 || status=$?\n"
+                                         + "grep -m 1 '^source=' dist/download/gatekeeper.txt || true\nexit \"$status\"\n"), "gatekeeper")
+        expect(s[11].condition == "always()", "the table is always written")
+        let outcomes = ["DOWNLOAD_TRIAL": "download-trial", "DOWNLOAD_RELEASE": "download-release", "CHECKSUM": "checksum", "MARK": "mark",
+                        "UNPACK": "unpack", "SIGNATURE": "signature", "TICKET": "ticket", "GATEKEEPER": "gatekeeper", "VERSION": "version"]
+        for (name, id) in outcomes {
+            expect(s[11].env[name] == "${{ steps.\(id).outcome }}" && s.contains { $0.id == id }, "table \(name)") }
+        expect((s[11].run ?? "").contains("} | tee -a \"$GITHUB_STEP_SUMMARY\"\n"), "table summary")
+        return problems
+    }
+
     /// A folder of its own for files a test writes, moved away by `cleanUp`.
     static func scratch() throws -> URL {
         let hex = (0..<4).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
@@ -130,9 +268,32 @@ extension HostScriptTests {
                 ("a: b\n\tc: d\n", 2), ("a: &x b\n", 1), ("a: *x\n", 1), ("a: {b: c}\n", 1), ("a: [b, c]\n", 1),
                 ("? a\n: b\n", 1), ("a:\n   b: c\n", 2), ("a:\n  - *x\n", 2), ("a:\n  b: c\n    d: e\n", 3),
                 // A plain scalar may not hold ": " (YAML reads it as a second key); Ruby's YAML reader refuses it too.
-                ("a:\n  run: echo \"x: y\"\n", 2), ("a:\n  - \"b\" c\n", 2)]
+                ("a:\n  run: echo \"x: y\"\n", 2), ("a:\n  - \"b\" c\n", 2),
+                // A key twice in one map: the reader would read one value and GitHub might run the other.
+                ("a: b\na: c\n", 2), ("a:\n  - name: x\n    run: one\n    run: two\n", 4)]
             for (text, line) in unsupported {
-                #expect(throws: WorkflowFileError.unsupported(line: line), "\(text)") { _ = try WorkflowFile(text: text) } } }
+                #expect(throws: WorkflowFileError.unsupported(line: line), "\(text)") { _ = try WorkflowFile(text: text) } }
+
+            // A job's permissions and environment are seen whatever their shape: GitHub also takes `permissions:
+            // write-all` and an environment given as a map of name and url.
+            let shapes = try WorkflowFile(text: """
+                jobs:
+                  one:
+                    permissions: write-all
+                    environment:
+                      name: macos-release
+                  two:
+                    permissions:
+                      contents: read
+                    environment: macos-release
+                  three:
+                    steps:
+                      - run: echo three
+
+                """)
+            #expect(shapes.jobs[0].permissions == ["(all)": "write-all"] && shapes.jobs[0].environment == "(map)")
+            #expect(shapes.jobs[1].permissions == ["contents": "read"] && shapes.jobs[1].environment == "macos-release")
+            #expect(shapes.jobs[2].permissions.isEmpty && shapes.jobs[2].environment == nil) }
 
         @Test func bothWorkflowsAreInTheSubset() throws {
             for path in [ReleaseWorkflows.producerPath, ReleaseWorkflows.protectedPath] {
@@ -160,9 +321,8 @@ extension HostScriptTests {
 
         @Test func noSecretOutsideAStepsEnv() throws {
             for (path, file) in try ReleaseWorkflows.both() {
-                let envLines = file.stepEnvValueLines
-                for (n, line) in file.text.components(separatedBy: "\n").enumerated() where line.contains("${{ secrets.") {
-                    #expect(envLines.contains(n + 1), "\(path):\(n + 1): \(line)") }
+                let allowed = path == ReleaseWorkflows.producerPath ? [:] : ReleaseWorkflows.designValues
+                #expect(ReleaseWorkflows.valueProblems(file, allowed: allowed) == [], "\(path)")
                 #expect(!file.text.contains("secrets: inherit"), "\(path)")
                 #expect(file.keys("env").isEmpty && file.scalar("env") == nil, "\(path): a workflow-level env")
                 for job in file.jobs {
@@ -198,8 +358,7 @@ extension HostScriptTests {
                     for step in job.steps {
                         let run = step.run ?? ""
                         let where_ = "\(path) \(job.id): \(ReleaseWorkflows.label(step))"
-                        for banned in ["set -x", "bash -x", "set -o xtrace", "sed -i", "date -d", "readlink -f", "mapfile"] {
-                            #expect(!run.contains(banned), "\(where_): \(banned)") }
+                        #expect(ReleaseWorkflows.runProblems(run) == [], "\(where_)")
                         for line in run.split(separator: "\n").map(String.init) {
                             #expect(!ReleaseWorkflows.matches(line, #"(^\s*|[;|&(]\s*|\b(then|do|else|if|!)\s+)jq(\s|$)"#), "\(where_): \(line)") } } } } }
 
@@ -218,7 +377,7 @@ extension HostScriptTests {
         @Test func theProducerHasNoSecretsAndReadsOnly() throws {
             let file = try ReleaseWorkflows.producer()
             #expect(file.keys("permissions") == ["contents"] && file.scalar("permissions.contents") == "read")
-            for job in file.jobs { #expect(job.permissions.isEmpty && job.environment == nil, "\(job.id)") }
+            #expect(ReleaseWorkflows.jobsWithPermissions(file) == [] && ReleaseWorkflows.jobsWithAnEnvironment(file) == [])
             for banned in ["secrets.", "vars.", "github.token", "environment:"] { #expect(!file.text.contains(banned), "\(banned)") } }
 
         @Test func theProducerRunsOneRefAtATime() throws {
@@ -276,18 +435,14 @@ extension HostScriptTests {
             #expect(file.keys("on") == ["workflow_run"])
             #expect(file.keys("on.workflow_run") == ["workflows", "types"])
             #expect(file.list("on.workflow_run.workflows") == ["Release inputs"] && file.list("on.workflow_run.types") == ["completed"])
-            let condition = file.jobs.first?.condition ?? ""
-            for part in ["github.event.workflow_run.conclusion == 'success'",
-                         "github.event.workflow_run.head_repository.full_name == github.repository",
-                         "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')"] {
-                #expect(condition.contains(part), "\(part)") }
+            #expect(ReleaseWorkflows.authorizeConditionHolds(file), "\(file.jobs.first?.condition ?? "")")
             for banned in ["workflow_dispatch:", "pull_request", "pull_request_target", "push:"] { #expect(!file.text.contains(banned), "\(banned)") } }
 
         @Test func theDefaultsReadOnly() throws {
             let file = try ReleaseWorkflows.protected()
             #expect(file.keys("permissions") == ["actions", "contents"])
             #expect(file.scalar("permissions.actions") == "read" && file.scalar("permissions.contents") == "read")
-            #expect(file.jobs.filter { !$0.permissions.isEmpty }.map(\.id) == ["publish"])
+            #expect(ReleaseWorkflows.jobsWithPermissions(file) == ["publish"])
             #expect(file.jobs.first { $0.id == "publish" }?.permissions == ["actions": "read", "contents": "write"]) }
 
         @Test func theRunsWaitInTurn() throws {
@@ -307,33 +462,79 @@ extension HostScriptTests {
             for job in jobs { #expect(job.runsOn == runners[job.id], "\(job.id)") } }
 
         @Test func exactlyThreeJobsNameTheEnvironment() throws {
-            let jobs = try ReleaseWorkflows.protected().jobs
-            #expect(jobs.filter { $0.environment != nil }.map(\.id) == ["sign", "notarize", "publish"])
-            #expect(jobs.allSatisfy { $0.environment == nil || $0.environment == "macos-release" }) }
-
-        /// Design section 5's map: each value only in the steps that need it, a secret as a secret and a setting as a
-        /// variable.
-        @Test func eachValueOnlyWhereTheDesignSays() throws {
             let file = try ReleaseWorkflows.protected()
-            let importStep = "sign/Import the signing certificate", notarizeStep = "notarize/Notarize and staple"
-            let expected: [String: (kind: String, steps: Set<String>)] = [
-                "APPLE_DEVELOPER_ID_P12_BASE64": ("secrets", [importStep]),
-                "APPLE_DEVELOPER_ID_P12_PASSWORD": ("secrets", [importStep]),
-                "APPLE_DEVELOPER_IDENTITY": ("vars", [importStep]),
-                "APPLE_TEAM_ID": ("vars", [importStep, "sign/Check team", "notarize/Check the signed app again"]),
-                "APPLE_NOTARY_PRIVATE_KEY_BASE64": ("secrets", [notarizeStep]),
-                "APPLE_NOTARY_KEY_ID": ("vars", [notarizeStep]),
-                "APPLE_NOTARY_ISSUER_ID": ("vars", [notarizeStep])]
-            var seen: [String: Set<String>] = [:]
-            for job in file.jobs {
-                for step in job.steps {
-                    for (name, value) in step.env where name.hasPrefix("APPLE_") {
-                        seen[name, default: []].insert("\(job.id)/\(ReleaseWorkflows.label(step))")
-                        #expect(value == "${{ \(expected[name]?.kind ?? "?").\(name) }}", "\(job.id): \(name)") } } }
-            #expect(seen == expected.mapValues(\.steps))
-            let envLines = file.stepEnvValueLines
-            for (n, line) in file.text.components(separatedBy: "\n").enumerated() where line.contains("APPLE_") || line.contains("${{ vars.") {
-                #expect(envLines.contains(n + 1), "\(n + 1): \(line)") } }
+            #expect(ReleaseWorkflows.jobsWithAnEnvironment(file) == ["sign=macos-release", "notarize=macos-release", "publish=macos-release"]) }
+
+        /// Design section 5's map: each value only in the steps that need it, under its own name, a secret as a secret
+        /// and a setting as a variable. Every reference in the file is counted, however it is spelt.
+        @Test func eachValueOnlyWhereTheDesignSays() throws {
+            #expect(ReleaseWorkflows.valueProblems(try ReleaseWorkflows.protected(), allowed: ReleaseWorkflows.designValues) == []) }
+
+        /// verify-handoff ties the producer's context, which holds the zip's SHA-256, to the zip it hands to Sign.
+        @Test func verifyHandoffTiesTheContextToTheZip() throws {
+            #expect(ReleaseWorkflows.handoffProblems(try ReleaseWorkflows.protected()) == []) }
+
+        /// The last stage, the only job that runs the built app, in the design's order (plan Task 14).
+        @Test func checkDownloadRunsInTheDesignsOrder() throws {
+            #expect(ReleaseWorkflows.checkDownloadProblems(try ReleaseWorkflows.protected()) == []) }
+
+        /// A step that continues on error would read as a success to release-approve.sh, which reads each step's
+        /// conclusion; so no step continues on error, and only four steps have a condition.
+        @Test func onlyFourStepsHaveAConditionAndNoneContinuesOnError() throws {
+            for (path, file) in try ReleaseWorkflows.both() {
+                #expect(ReleaseWorkflows.conditionProblems(file) == [], "\(path)") } }
+
+        /// Each change the review of #208 found the rules let through, made to a copy of the workflow: each rule must
+        /// now catch its change.
+        @Test func theRulesCatchEachChangeTheReviewFound() throws {
+            let root = HostHarness.repoRoot()
+            let protectedText = try String(contentsOf: root.appendingPathComponent(ReleaseWorkflows.protectedPath), encoding: .utf8)
+            let producerText = try String(contentsOf: root.appendingPathComponent(ReleaseWorkflows.producerPath), encoding: .utf8)
+            func changed(_ text: String, _ from: String, _ to: String) throws -> WorkflowFile {
+                #expect(text.contains(from), "\(from)")
+                return try WorkflowFile(text: text.replacingOccurrences(of: from, with: to)) }
+            let design = ReleaseWorkflows.designValues
+            let zipStep = "      - name: Zip the signed app\n"
+
+            // The notary key under another name, in a step the design does not give it to.
+            var file = try changed(protectedText, zipStep, zipStep + "        env:\n          KEY: ${{ secrets.APPLE_NOTARY_PRIVATE_KEY_BASE64 }}\n")
+            #expect(ReleaseWorkflows.valueProblems(file, allowed: design) != [], "renamed secret")
+            // A secret with no space, in a with:, and one in brackets.
+            file = try changed(protectedText, "          github-token: ${{ github.token }}", "          github-token: ${{secrets.RELEASE_PAT}}")
+            #expect(ReleaseWorkflows.valueProblems(file, allowed: design) != [], "unspaced secret")
+            file = try changed(protectedText, zipStep, zipStep + "        env:\n          X: ${{ secrets['APPLE_DEVELOPER_ID_P12_PASSWORD'] }}\n")
+            #expect(ReleaseWorkflows.valueProblems(file, allowed: design) != [], "bracketed secret")
+            // write-all on a job, and an environment given as a map.
+            file = try changed(protectedText, "    name: Sign\n", "    name: Sign\n    permissions: write-all\n")
+            #expect(ReleaseWorkflows.jobsWithPermissions(file) != ["publish"], "write-all on sign")
+            file = try changed(producerText, "    name: Build\n", "    name: Build\n    permissions: write-all\n")
+            #expect(ReleaseWorkflows.jobsWithPermissions(file) != [], "write-all on the producer's build")
+            file = try changed(protectedText, "    name: Verify handoff\n", "    name: Verify handoff\n    environment:\n      name: macos-release\n")
+            #expect(ReleaseWorkflows.jobsWithAnEnvironment(file) != ["sign=macos-release", "notarize=macos-release", "publish=macos-release"],
+                    "an environment map on verify-handoff")
+            // authorize's condition loosened.
+            file = try changed(protectedText, "github.event.workflow_run.event == 'workflow_dispatch')\n",
+                               "github.event.workflow_run.event == 'workflow_dispatch') || true\n")
+            #expect(!ReleaseWorkflows.authorizeConditionHolds(file), "a loosened condition")
+            // A check that continues on error.
+            file = try changed(protectedText, "      - name: Check identity\n", "      - name: Check identity\n        continue-on-error: true\n")
+            #expect(ReleaseWorkflows.conditionProblems(file) != [], "continue-on-error")
+            // Tracing in combined flags.
+            for trace in ["set -euxo pipefail", "set -ex", "set -o errexit -o xtrace"] {
+                #expect(ReleaseWorkflows.runProblems("\(trace)\necho hi\n") != [], "\(trace)") }
+            // verify-handoff's comparison and its two-file check removed.
+            let compare = "          if ! cmp -s dist/upstream/release-context.json dist/protected-handoff/release-context.json; then\n"
+                + "            echo \"verify-handoff: FAILED: the producer's context is not the one the gate writes for this zip.\" >&2\n"
+                + "            exit 1\n          fi\n"
+            file = try changed(protectedText, compare, "")
+            #expect(ReleaseWorkflows.handoffProblems(file) != [], "no comparison")
+            file = try changed(protectedText, "\"MacMosh-unsigned.zip release-context.json \"", "\"$listed\"")
+            #expect(ReleaseWorkflows.handoffProblems(file) != [], "no two-file check")
+            // check-download without its ticket check, or with the table's condition gone.
+            file = try changed(protectedText, "      - name: Check the ticket\n        id: ticket\n        run: xcrun stapler validate dist/download/unpacked/MacMosh.app\n", "")
+            #expect(ReleaseWorkflows.checkDownloadProblems(file) != [], "no ticket check")
+            file = try changed(protectedText, "      - name: Write the table\n        if: always()\n", "      - name: Write the table\n")
+            #expect(ReleaseWorkflows.checkDownloadProblems(file) != [] && ReleaseWorkflows.conditionProblems(file) != [], "no always()") }
 
         @Test func signsInTheDesignsOrder() throws {
             let file = try ReleaseWorkflows.protected()
