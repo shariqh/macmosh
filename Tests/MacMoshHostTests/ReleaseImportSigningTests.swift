@@ -105,6 +105,26 @@ extension HostScriptTests {
                 for text in [out.stdout, out.stderr, cleanup.stdout, cleanup.stderr] {
                     for secret in secrets { #expect(!text.contains(secret), "\(secret) in \(text)") } } } }
 
+        /// Any process on the runner can read a command line while it runs, so the certificate's name and the team ID
+        /// are matched by case patterns (a builtin); the plan's `security find-certificate -c` is the one command line
+        /// that holds the name.
+        @Test func theNameAndTheTeamStayOffCommandLines() throws {
+            let text = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("scripts/\(script)"), encoding: .utf8)
+            for line in text.split(separator: "\n").map(String.init) {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("#"), code.contains("$APPLE_DEVELOPER_IDENTITY") || code.contains("$APPLE_TEAM_ID") else { continue }
+                let allowed = code.hasPrefix("*\"") || code.hasPrefix("*\", OU=")
+                    || code == "pem=$(security find-certificate -c \"$APPLE_DEVELOPER_IDENTITY\" -p \"$keychain\" 2> /dev/null || true)"
+                #expect(allowed, "\(line)") } }
+
+        /// An xtrace the step inherits (SHELLOPTS, BASH_ENV, bash -x) is switched off before any value is read.
+        @Test func anInheritedTraceShowsNoValue() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["import"], script: script, environment: values(["SHELLOPTS": "xtrace"]))
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            for secret in ["Stand-in Signer", "TEAM000000", "stand-in-password", ReleaseHarness.standInValues["APPLE_DEVELOPER_ID_P12_BASE64"]!] {
+                #expect(!(out.stdout + out.stderr).contains(secret), "\(secret)") } }
+
         @Test func cleanupRemovesTheKeychainAndKeepsTheHash() throws {
             let h = try harness(); defer { h.cleanUp() }
             #expect(h.run(["import"], script: script, environment: values()).exitCode == 0)

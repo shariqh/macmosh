@@ -92,8 +92,8 @@ extension HostScriptTests {
             #expect(!h.calls.contains { $0.hasPrefix("xcrun stapler") })
             #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/c/notary/notary-receipt.json").path)) }
 
-        /// The macos-15 runner's plutil writes its errors on stdout (CI run 46336940412): an answer it cannot parse is
-        /// still no answer, so each stop is the same.
+        /// The macos-15 runner's plutil writes its errors on stdout (seen in CI on pull request #206): an answer it
+        /// cannot parse is still no answer, so each stop is the same.
         @Test(arguments: stops.indices)
         func stopsTheSameWhenPlutilPrintsItsErrorsOnStdout(_ index: Int) throws {
             let (fault, sentence) = stops[index]
@@ -150,6 +150,14 @@ extension HostScriptTests {
                 let out = notarize(h, fault: fault, env)
                 for text in [out.stdout, out.stderr] {
                     for secret in secrets { #expect(!text.contains(secret), "\(secret) with \(fault ?? "no fault")") } } } }
+
+        /// An xtrace the step inherits (SHELLOPTS, BASH_ENV, bash -x) is switched off before any value is read.
+        @Test func anInheritedTraceShowsNoValue() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = notarize(h, ["SHELLOPTS": "xtrace"])
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            for secret in [ReleaseHarness.standInValues["APPLE_NOTARY_PRIVATE_KEY_BASE64"]!, "STANDINKEY", issuer] {
+                #expect(!(out.stdout + out.stderr).contains(secret), "\(secret)") } }
 
         @Test func refusesAWrongShapeAndMissingValues() throws {
             let h = try harness(); defer { h.cleanUp() }

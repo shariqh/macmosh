@@ -24,6 +24,7 @@
 #
 # Exit codes: 0 when the app is notarized, stapled and validated, 1 for a refusal or a failure, 2 for a usage error.
 set -euo pipefail
+set +o xtrace # a trace the step inherits (SHELLOPTS, BASH_ENV, or bash started with -x) would print the key
 
 usage() {
     echo "usage: scripts/notarize.sh --zip <for-notary.zip> --app <MacMosh.app> --out <folder>" >&2
@@ -91,7 +92,7 @@ masked() {
 }
 
 # json <key path> <file>: the value, or nothing when plutil cannot read it. Only plutil's exit status tells: on the
-# macos-15 runner plutil writes its error on stdout (CI run 46336940412).
+# macos-15 runner plutil writes its error on stdout (seen in CI on pull request #206).
 json() {
     local value
     if value=$(plutil -extract "$1" raw -o - "$2" 2> /dev/null); then

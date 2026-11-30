@@ -29,6 +29,7 @@
 #
 # Exit codes: 0 when it passed, 1 for a refusal, 2 for a usage error.
 set -euo pipefail
+set +o xtrace # a trace the step inherits (SHELLOPTS, BASH_ENV, or bash started with -x) would print the secrets
 
 usage() {
     echo "usage: scripts/import-signing.sh import|cleanup" >&2
@@ -134,16 +135,28 @@ if ! security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pas
     fail "could not let codesign use the throwaway keychain."
 fi
 
+# The name and the team are matched by case patterns, a builtin, because any process on the runner can read a command
+# line while it runs; the plan's security find-certificate -c below is the one command line that holds the name.
 identities=$(security find-identity -v -p codesigning "$keychain" 2> /dev/null || true)
-named=$(grep -F "\"$APPLE_DEVELOPER_IDENTITY\"" <<< "$identities" || true)
-count=$(grep -c . <<< "$named" || true)
+named=""
+count=0
+while IFS= read -r entry; do
+    case "$entry" in
+        *"\"$APPLE_DEVELOPER_IDENTITY\""*)
+            named=$entry
+            count=$((count + 1))
+            ;;
+    esac
+done <<< "$identities"
 [ "$count" = 1 ] || fail "the keychain holds $count identities named in APPLE_DEVELOPER_IDENTITY, not exactly one."
 
 pem=$(security find-certificate -c "$APPLE_DEVELOPER_IDENTITY" -p "$keychain" 2> /dev/null || true)
-subject=$(openssl x509 -noout -subject <<< "$pem" 2> /dev/null || true)
-# OpenSSL writes "OU=TEAM, ", LibreSSL "/OU=TEAM/", and some versions "OU = TEAM, ".
-grep -Eq "OU[[:space:]]*=[[:space:]]*$APPLE_TEAM_ID([,/]|\$)" <<< "$subject" ||
-    fail "the certificate is not from the team in APPLE_TEAM_ID."
+# OpenSSL writes "OU=TEAM, ", LibreSSL "/OU=TEAM/", and some versions "OU = TEAM, "; each becomes ", OU=TEAM,".
+subject=$(openssl x509 -noout -subject <<< "$pem" 2> /dev/null | sed -e 's/[[:space:]]*=[[:space:]]*/=/g' -e 's#/#, #g' || true)
+case ", $subject, " in
+    *", OU=$APPLE_TEAM_ID,"*) ;;
+    *) fail "the certificate is not from the team in APPLE_TEAM_ID." ;;
+esac
 
 # The fingerprint: the text after the first =, colons removed, upper case.
 line=$(openssl x509 -noout -fingerprint -sha1 <<< "$pem" 2> /dev/null || true)
