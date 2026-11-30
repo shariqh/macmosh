@@ -84,15 +84,19 @@ extension HostScriptTests {
             for line in script.split(separator: "\n") {
                 let code = line.trimmingCharacters(in: .whitespaces)
                 if code.hasPrefix("#") || code.hasPrefix("echo ") || code.hasPrefix("printf ") { continue }
-                #expect(!code.hasPrefix("git tag") && !code.hasPrefix("git push") && !code.hasPrefix("gh "), "\(line)") }
+                #expect(!code.hasPrefix("git tag") && !code.hasPrefix("git push"), "\(line)")
+                // Nothing that reaches Apple's notary service or GitHub, anywhere on a line of code.
+                #expect(code.range(of: #"(^|[\s;|&("$])(gh|xcrun|notarytool|stapler)(\s|$|")"#, options: .regularExpression) == nil, "\(line)") }
             let check = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("scripts/check.sh"), encoding: .utf8)
             #expect(check.contains("\nshellcheck scripts/release.sh\n")) }
 
-        /// No notary profile, no fetch, no tag: a rehearsal on any branch, with a tag already there, sends nothing.
-        @Test func aRehearsalSendsNothing() throws {
+        /// No fetch, no tag: a rehearsal on any branch, with a tag already there, sends nothing, with or without a notary
+        /// profile in the shell.
+        @Test(arguments: [nil, "stand-in-profile"] as [String?])
+        func aRehearsalSendsNothing(profile: String?) throws {
             let h = try harness(); defer { h.cleanUp() }
             _ = h.git(["checkout", "-q", "-b", "try"]); _ = h.git(["tag", "v0.1.0"])
-            let out = h.run(["--rehearsal", "0.1.0"], environment: ["MACMOSH_NOTARY_PROFILE": nil])
+            let out = h.run(["--rehearsal", "0.1.0"], environment: ["MACMOSH_NOTARY_PROFILE": profile])
             #expect(out.exitCode == 0, "\(out.stderr)")
             #expect(out.stdout.hasSuffix("release.sh: rehearsal finished. Nothing was sent to Apple's notary service, and nothing in dist/rehearsal/0.1.0 is a release.\n"))
             #expect(out.stdout.contains("release-checks.sh: built: arm64 only, no build paths, no sample menu, version 0.1.0, sdk recorded, not checked\n"))
