@@ -42,7 +42,7 @@ struct DeskCommand: AsyncParsableCommand {
     struct New: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "new",
-            abstract: "Make a desk. With no desk name or folder it asks for them, its first window's name and a command to start.",
+            abstract: "Make a desk. With no desk name or folder it asks for them, its first window's name and a command to start. With --clone, it clones a repository into a new folder.",
             discussion: """
                 A new desk opens again by itself after the remote Mac restarts, unless you say --no-reopen. \
                 When you close its last window (typing exit, for example), the desk is removed and its name \
@@ -78,12 +78,15 @@ struct DeskCommand: AsyncParsableCommand {
         @Option(name: .customLong("window-name"), help: ArgumentHelp(NewDeskRequest.windowNameHelp))
         var windowName: String?
 
+        @Option(name: .customLong("clone"), help: ArgumentHelp(NewDeskRequest.cloneHelp, valueName: "address"))
+        var clone: String?
+
         func run() async throws {
             let request: NewDeskRequest
             do {
                 request = try NewDeskRequest.fromFlags(name: desk, folder: folder, reopen: reopen, noReopen: noReopen,
                                                        keep: keep, permanent: permanent, command: command,
-                                                       windowName: windowName)
+                                                       windowName: windowName, clone: clone)
             } catch let mistake as DeskUsageError {
                 throw ValidationError(mistake.description)
             }
