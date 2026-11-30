@@ -46,6 +46,7 @@ on:
       - 'Sources/MacMoshKit/**'
       - 'scripts/ci/**'
       - 'scripts/build-app.sh'
+      - 'scripts/sign-app.sh'
       - '.github/workflows/menu-pictures.yml'
   workflow_dispatch:
 

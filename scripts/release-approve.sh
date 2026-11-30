@@ -18,10 +18,14 @@
 # version and passed both CI checks; the commit and the workflow commit are on main's first-parent history, in that order, and every
 # commit between them that touches .github/ or scripts/ (a trial's own commit too) came from a merged pull request
 # whose two checks passed (this assumes squash merges); every earlier job and every "Check ..." step succeeded. Then by stage: sign, the zip
-# verify-handoff checked is the producer's; notarize, Sign's named check steps and the keychain's removal succeeded;
+# verify-handoff checked is the producer's, and its context is this run's tag, commit and version; notarize, Sign's named check steps and the keychain's removal succeeded;
 # publish, Notarize's evidence (Accepted, stapled, Gatekeeper, the download) and verify-publication's checksum agree,
 # no release or draft has the tag, and no higher version is published. The evidence comes from the run's artifact when
 # GitHub lists it, otherwise from fixed lines of the job's log; on success stderr says which was used.
+#
+# A CI check is the newest check run of its name that GitHub Actions made (app.slug github-actions), as main's branch
+# rule requires; one of that name from another app is ignored. Each list (the run's jobs and artifacts, a commit's check
+# runs) is read as one page of 100, and a reply whose total_count is not the number of entries it lists is refused.
 #
 # Exit codes: 0 with the comment printed, 1 for a refusal, 2 for a usage error.
 set -euo pipefail
@@ -84,6 +88,17 @@ ask() {
     fi
     missing=$(awk -F'\t' '$1 == "missing" { print $2; exit }' "$out")
     [ -z "$missing" ] || refuse "GitHub's reply to $shown has no $missing."
+}
+
+# one_page <file> <whose> <what>: the reply's line "total<TAB><total_count><TAB><entries>" shows the whole list, GitHub's
+# count of it being the number of entries the reply holds. A longer list is refused, not read page by page.
+one_page() {
+    local total held
+    total=$(awk -F'\t' '$1 == "total" { print $2; exit }' "$1")
+    held=$(awk -F'\t' '$1 == "total" { print $3; exit }' "$1")
+    if [ -z "$total" ] || [ "$total" != "$held" ]; then
+        refuse "$2 has $total $3 and GitHub's reply lists $held; this script reads only one page of 100."
+    fi
 }
 
 # value <file> <label>: the first value of that label.
@@ -188,7 +203,9 @@ fi
 # 5: the one waiting job is the stage's.
 # shellcheck disable=SC2016 # jq text, not shell
 ask "actions/runs/$run_id/jobs?per_page=100" "$work/jobs.txt" '
-if has_type(["jobs"]; ["array"]) | not then "missing\tjobs" else .jobs[] |
+if has_type(["total_count"]; ["number"]) | not then "missing\ttotal_count"
+elif has_type(["jobs"]; ["array"]) | not then "missing\tjobs"
+else "total\t\(text(["total_count"]))\t\(.jobs | length)", (.jobs[] |
   if has_type(["id"]; ["number"]) | not then "missing\tjobs[].id"
   elif has_type(["name"]; ["string"]) | not then "missing\tjobs[].name"
   elif has_type(["status"]; ["string"]) | not then "missing\tjobs[].status"
@@ -199,8 +216,9 @@ if has_type(["jobs"]; ["array"]) | not then "missing\tjobs" else .jobs[] |
       if has_type(["name"]; ["string"]) | not then "missing\tjobs[].steps[].name"
       elif has_type(["conclusion"]; ["string", "null"]) | not then "missing\tjobs[].steps[].conclusion"
       else "step\t\($job)\t\(text(["name"]))\t\(text(["conclusion"]))" end)
-  end
+  end)
 end'
+one_page "$work/jobs.txt" "run $run_id" jobs
 waiting=$(awk -F'\t' '$1 == "job" && $4 == "waiting" { printf "%s%s", sep, $3; sep = ", " }' "$work/jobs.txt")
 [ "$waiting" = "$stage_job" ] || refuse "run $run_id waits at ${waiting:-nothing}, not at $stage_job."
 
@@ -248,7 +266,10 @@ escaped_version=${version//./\\.}
 
 # 9: the workflow commit, from authorize's record: its artifact, or else its log line. Never the run's head_sha.
 ask "actions/runs/$run_id/artifacts?per_page=100" "$work/artifacts.txt" \
-    'if has_type(["artifacts"]; ["array"]) | not then "missing\tartifacts" else .artifacts[] | field("artifacts[].name"; ["name"]; ["string"]) end'
+    'if has_type(["total_count"]; ["number"]) | not then "missing\ttotal_count"
+elif has_type(["artifacts"]; ["array"]) | not then "missing\tartifacts"
+else "total\t\(text(["total_count"]))\t\(.artifacts | length)", (.artifacts[] | field("artifacts[].name"; ["name"]; ["string"])) end'
+one_page "$work/artifacts.txt" "run $run_id" artifacts
 workflow_sha=""
 if listed evidence-authorize && download "$run_id" evidence-authorize; then
     record="$work/evidence-authorize/evidence-authorize.json"
@@ -272,18 +293,24 @@ head=$(git rev-parse HEAD)
 changed=$(git status --porcelain --untracked-files=no) || refuse "could not read this checkout's status."
 [ -z "$changed" ] || refuse "this checkout has changes that are not committed; run it from a clean checkout of main at $workflow_sha."
 
-# checks_passed <commit>: the newest check (macos-15) and check (macos-26) on it succeeded; prints the first that did not.
+# checks_passed <commit>: the newest check (macos-15) and check (macos-26) that GitHub Actions made on it succeeded;
+# prints the first that did not. A check run of that name from another app is ignored: it neither passes nor fails one.
 checks_passed() {
     local sha=$1 name newest
     ask "commits/$sha/check-runs?per_page=100" "$work/checks-$sha.txt" '
-if has_type(["check_runs"]; ["array"]) | not then "missing\tcheck_runs" else .check_runs[] |
+if has_type(["total_count"]; ["number"]) | not then "missing\ttotal_count"
+elif has_type(["check_runs"]; ["array"]) | not then "missing\tcheck_runs"
+else "total\t\(text(["total_count"]))\t\(.check_runs | length)", (.check_runs[] |
   if has_type(["id"]; ["number"]) | not then "missing\tcheck_runs[].id"
   elif has_type(["name"]; ["string"]) | not then "missing\tcheck_runs[].name"
+  elif has_type(["app", "slug"]; ["string"]) | not then "missing\tcheck_runs[].app.slug"
   elif has_type(["conclusion"]; ["string", "null"]) | not then "missing\tcheck_runs[].conclusion"
-  else "run\t\(text(["id"]))\t\(text(["name"]))\t\(text(["conclusion"]))" end
+  else "run\t\(text(["id"]))\t\(text(["name"]))\t\(text(["conclusion"]))\t\(text(["app", "slug"]))" end)
 end'
+    one_page "$work/checks-$sha.txt" "$(short "$sha")" "check runs"
     for name in "check (macos-15)" "check (macos-26)"; do
-        newest=$(awk -F'\t' -v name="$name" '$1 == "run" && $3 == name' "$work/checks-$sha.txt" | sort -t "$tab" -k2,2n | sed -n '$p' | cut -f4)
+        newest=$(awk -F'\t' -v name="$name" '$1 == "run" && $3 == name && $5 == "github-actions"' "$work/checks-$sha.txt" |
+            sort -t "$tab" -k2,2n | sed -n '$p' | cut -f4)
         if [ "$newest" != success ]; then
             echo "$name"
             return 0
@@ -386,7 +413,22 @@ if [ "$stage" = sign ]; then
         fi
         note "read protected-handoff from the artifact"
     else
-        checked=$(log_text "Verify handoff" | sed -nE 's/^release-tag-gate\.sh: zip sha256 ([0-9a-f]{64})$/\1/p' | sed -n '$p')
+        # The gate's last "release <tag> at <commit> (version <version>)" ("trial main at ..." for a trial) names this
+        # run's, as the artifact would.
+        gate_log=$(log_text "Verify handoff")
+        gate_line=$(sed -nE 's/^release-tag-gate\.sh: ((release [^ ]+|trial main) at [^ ]+ \(version [^ )]+\))$/\1/p' <<< "$gate_log" | sed -n '$p')
+        [ -n "$gate_line" ] || refuse "verify-handoff's log shows no release context."
+        gate_names=${gate_line%%" at "*}
+        gate_rest=${gate_line#*" at "}
+        gate_commit=${gate_rest%%" (version "*}
+        gate_version=${gate_rest##*" (version "}
+        gate_version=${gate_version%")"}
+        run_names="trial main"
+        [ "$kind" != release ] || run_names="release $tag"
+        [ "$gate_names" = "$run_names" ] || refuse "verify-handoff's context names $gate_names, not $run_names."
+        [ "$gate_commit" = "$commit" ] || refuse "verify-handoff's context names $gate_commit, not $commit."
+        [ "$gate_version" = "$version" ] || refuse "verify-handoff's context says version $gate_version, not $version."
+        checked=$(sed -nE 's/^release-tag-gate\.sh: zip sha256 ([0-9a-f]{64})$/\1/p' <<< "$gate_log" | sed -n '$p')
         note "read protected-handoff from the job log"
     fi
     if [ -z "$checked" ] || [ "$checked" != "$producer_zip" ]; then
