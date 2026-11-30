@@ -1,156 +1,198 @@
 # Releasing MacMosh
 
-This runbook explains how to make a copy of MacMosh that anyone can download and open without a warning. One command, `scripts/release.sh`, does the work. It publishes nothing: it ends by printing the commands that would publish, and those wait for your yes.
+A release of MacMosh is made on GitHub, from a version tag the agent pushes. You set it up once. After that, nothing in a release waits for you, and you never need to be at a Mac for one.
 
-Two rules hold everywhere in this page:
+This page has two readers. Sections 1 to 3 and 6 to 9 are for you, the owner. Section 4 is the agent's standing direction: what it does at each release, and what it checks before it approves anything on your account. The design behind it is `docs/superpowers/specs/2026-11-27-release-from-github-design.md`, which you approved on 28 November 2026.
 
-- A secret (a password or a key) is typed only into a tool's own prompt, never on a command line, and never given to an agent.
-- The agent runs every rehearsal. You are at the Mac for the first real run, or looking at its screen through Screen Sharing, because that is when the Mac's keychain is first asked for the notary login and a prompt may appear on the screen.
+## The words this page uses
 
-## 1. What a release is
+- **GitHub Actions** runs a repository's scripts on GitHub's computers. One such script is a **workflow**, made of **jobs**, which are made of **steps**. A **runner** is one of those computers: a fresh Mac or Linux machine that is thrown away after its job.
+- An **annotated tag** is a named, dated marker on one commit, such as `v0.2.0`. Pushing one starts a release.
+- An **environment** is a named gate on GitHub. Ours is `macos-release`. It holds the secrets, and each job that names it waits for an approval before it starts.
+- A **secret** is a value GitHub keeps encrypted and hides in logs. A **variable** is a plain setting, shown in logs.
+- An **artifact** is a file one job keeps for a later job.
+- `gh` is GitHub's command-line tool. `op` is 1Password's. `base64` turns a file into text, so it can be stored as a secret.
+- `codesign` signs the app. `notarytool` sends it to Apple's notary service, Apple's automatic check for malware. `stapler` attaches Apple's ticket, the record that the check passed, to the app. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app first opens.
+- Our own scripts, all in `scripts/` and all tested:
+  - `scripts/release-tag-gate.sh` checks the tag and the commit, and that the zip holds exactly the app's files.
+  - `scripts/release-checks.sh` checks the app at each stage: built, signed, notarized, and as a downloaded copy.
+  - `scripts/import-signing.sh` puts the signing certificate into a throwaway keychain on the runner, and removes it.
+  - `scripts/sign-app.sh` signs the command inside the app, then the app.
+  - `scripts/notarize.sh` sends the app to Apple, checks Apple's answer and staples the ticket.
+  - `scripts/release-approve.sh` is run by the agent before each approval. It only reads from GitHub, and prints either the approval comment or the reason it refuses.
+  - `scripts/release.sh --rehearsal` builds and checks the app on your Mac and sends nothing (section 7).
 
-These are the words this page uses.
+## 1. What happens when a release is made
 
-- **Signing:** your Developer ID certificate puts a seal on the app that says who made it and shows it has not been changed since. `scripts/build-app.sh`, our own build script, signs with the certificate named in `MACMOSH_SIGN_IDENTITY`.
-- **Notarization:** Apple's automatic check of the signed app for malware. It is not App Review.
-- **Ticket and stapling:** the ticket is Apple's record that the check passed. Stapling attaches it to the app, so a Mac can see it even when it is offline.
-- **Keychain profile:** a named entry in the Mac's keychain (the Mac's own locked store of passwords) that holds the notary login. Scripts pass only its name, never the password.
-- **Gatekeeper:** the macOS check that runs when a downloaded app first opens. It looks for the signature and the ticket.
+1. A pull request that changes the app's version is merged, and CI passes on that commit. Or you say "release", and the agent makes that pull request.
+2. The agent pushes the tag `vX.Y.Z` on that commit. Nothing else starts a release, and only one runs at a time.
+3. GitHub builds the app with no secrets, in the workflow "Release inputs" (`.github/workflows/macos-release.yml`). A second, protected workflow, "Notarized release" (`.github/workflows/macos-release-protected.yml`), checks where the build came from, signs it, has Apple notarize it, and checks it the way your Mac would.
+4. At each of the three protected stages (Sign, Notarize, Publish) the agent runs `scripts/release-approve.sh`. Only if every check passes does it approve, on your account, writing what it checked into the approval.
+5. The last stage publishes the release and marks it latest by itself, with notes it writes. A last job downloads the public zip as a user would and checks it. The agent then tests the download on your own Mac and tells you it is out.
 
-And the tools:
+## 2. What you do once
 
-- `xcrun` is Apple's launcher for the developer tools that come with Xcode. `xcrun notarytool` sends an app to Apple's notary service and asks about it. `xcrun stapler` staples the ticket and checks it.
-- `codesign` reads and checks a signature. `spctl` asks Gatekeeper what it would do with an app.
-- `ditto` is Apple's copy tool. It makes and unpacks zip files without damaging an app's signature.
-- `shasum -a 256` prints a checksum: a 64-character fingerprint of a file, so anyone can check that a download is the same file.
-- `gh` is GitHub's command-line tool. It can make a release on GitHub, the page people download from.
-- A Homebrew **cask** is a small recipe file that lets people install the app with `brew install --cask`. It lives in a **tap**, a separate GitHub repository of recipes (issue #37).
+Four of the five setup steps are already done. The agent made them on 28 November 2026, at your word, and read each back:
 
-What `scripts/release.sh <version>` does, in order:
+- **`main` is protected.** A pull request merges only when it is up to date with `main` and both CI checks, `check (macos-15)` and `check (macos-26)`, have passed. History stays linear.
+- **The environment `macos-release` exists.** You are its one required reviewer. Self-review is allowed, administrators cannot bypass it, and only protected branches may use it.
+- **Release tags cannot be moved or deleted.** The tag ruleset "Immutable v* release tags" is active.
+- **The four variables are in the environment:** `APPLE_DEVELOPER_IDENTITY` (the certificate's name), `APPLE_TEAM_ID`, `APPLE_NOTARY_KEY_ID` and `APPLE_NOTARY_ISSUER_ID`, the same values Agent Inbox's release uses.
 
-1. It refuses before building anything when something is wrong: the version is not the app's, a setting is empty, the checkout has changes or is not the same commit as `origin/main`, the tag is already there, or `dist/release/<version>` already exists.
-2. It builds and signs the app with `scripts/build-app.sh --into dist/release/<version>`.
-3. It checks the signed app: the signature, the entitlements (the permissions the app asks macOS for), the hardened runtime (a protection Apple requires for notarization), the secure timestamp, that it is built for Apple silicon only, that it holds no folder path from the Mac that built it and no sample menu, and its version.
-4. It sends a zip of the app to Apple and waits up to 30 minutes for the answer. It keeps Apple's log, and shows its issues even when Apple accepts.
-5. It staples the ticket, asks Gatekeeper, and makes `MacMosh-<version>.zip`, the file people download.
-6. It unpacks that zip into a temporary folder and checks the copy again, then writes the checksum, `MacMosh-<version>.zip.sha256`.
-7. It prints the tag, draft-release and cask text. It runs none of them.
+What is left is yours: **the three secrets.** They are the certificate file and its password, and the notary key file, the same ones Agent Inbox's release uses. Nothing in these steps shows a value.
 
-Everything goes in `dist/release/<version>/`, which git ignores. The files that name the certificate's owner (codesign's and Gatekeeper's longer answers) stay there and are never printed.
-
-`scripts/release.sh --rehearsal <version>` does steps 2 and 3 and makes the zip for Apple, on any branch, and sends nothing to Apple's notary service. It writes to `dist/rehearsal/<version>/` and moves the previous rehearsal of that version to the Trash.
-
-## 2. Once only: the notary login (yours alone)
-
-Apple's notary service needs a login. You save it once in your Mac's keychain, under the profile name `macmosh-notary`. There are two kinds of login.
+| Name | What it is |
+|---|---|
+| `APPLE_DEVELOPER_ID_P12_BASE64` | the Developer ID certificate and its private key, a `.p12` file, as base64 text |
+| `APPLE_DEVELOPER_ID_P12_PASSWORD` | the `.p12` file's password |
+| `APPLE_NOTARY_PRIVATE_KEY_BASE64` | the App Store Connect team key, a `.p8` file, as base64 text |
 
 ### Which one do I use?
 
-| | App-specific password | App Store Connect team key |
+| | From the files | From 1Password |
 |---|---|---|
-| What it is | A password Apple makes for one outside app, used in place of your Apple Account password | A key file (`.p8`) with a key ID and an issuer ID |
-| What it needs | Two-factor authentication on your Apple Account | An Admin account in App Store Connect. It must be a team key: Apple says individual keys cannot use notarytool |
-| Where you make it | account.apple.com, Sign-In and Security, App-Specific Passwords | App Store Connect, Users and Access, Integrations, App Store Connect API, Team Keys |
-| What to watch | Every app-specific password is revoked when you change or reset your Apple Account password | The `.p8` file downloads only once. Keep it outside this repository |
-| Use it when | Your Apple Account is on the team that owns the Developer ID certificate (the usual case) | Your Apple Account is not on that team |
+| Use it when | you have the `.p12` and `.p8` files on your Mac | the values are kept as 1Password items |
+| Who runs it | you, in your own Terminal | the agent, after you name the items |
+| What you do | the steps below | say which items, and unlock 1Password if it asks |
 
-Use the app-specific password unless your Apple Account is not on the team that owns the signing certificate.
+**From the files.** If you no longer have the certificate file, open Keychain Access, select your Developer ID Application certificate under My Certificates, choose File > Export Items, pick the `.p12` format and set a password.
 
-You also need your Team ID, a 10-character code for your developer team. Apple's page on where to find it is https://developer.apple.com/help/account/manage-your-team/locate-your-team-id/. Open that page in your browser; it shows where the Team ID is.
-
-### Steps
-
-1. Make the app-specific password: sign in at account.apple.com, open Sign-In and Security, select App-Specific Passwords, then select "Generate an app-specific password" and follow the steps on your screen.
-   You should see the new password. Leave that page open until step 2 is done; you need the password there.
-2. In your own Terminal, not through an agent, run:
+1. Open Terminal and go to your copy of the MacMosh repository (`cd` to its folder). `gh` then knows which repository the secrets are for.
+2. Run these two lines, with your own paths in place of the examples:
 
    ```
-   xcrun notarytool store-credentials "macmosh-notary" --apple-id "<your Apple Account email>" --team-id "<your Team ID>"
+   base64 -i ~/path/to/certificate.p12 | gh secret set APPLE_DEVELOPER_ID_P12_BASE64 --env macos-release
+   base64 -i ~/path/to/AuthKey.p8 | gh secret set APPLE_NOTARY_PRIVATE_KEY_BASE64 --env macos-release
    ```
 
-   You should see a secure password prompt. Paste or type the app-specific password there. Nothing shows as you type.
-   For a team key instead, run this. Here the key file is the secret, so it stays outside this repository:
+   You should see no value printed. `base64` turns each file into text and hands it straight to `gh`.
+3. Run this line:
 
    ```
-   xcrun notarytool store-credentials "macmosh-notary" --key "<path to the .p8 file>" --key-id "<key ID>" --issuer "<issuer ID>"
+   gh secret set APPLE_DEVELOPER_ID_P12_PASSWORD --env macos-release
    ```
 
-   Never add `--password` to that command: a password on a command line is kept in the shell's history.
-   Never add `--sync` either: it copies the login to iCloud Keychain, onto your other devices.
-3. You should see notarytool check the login with Apple before it saves it (it does this by default). What it prints when it saves is not recorded yet: tell the agent, so it can go in this runbook. Before you pass it on, replace any name, email address or Team ID in it with <name>, <email> or <Team ID>. If Apple turns the login down, see "If something's off".
-4. In the Terminal where you release, run `export MACMOSH_NOTARY_PROFILE=macmosh-notary`. It lasts only for that Terminal window, so you type it again in each new window, unless you add that line to your own shell file yourself. It holds only the profile's name, not the password.
-5. Check that `MACMOSH_SIGN_IDENTITY` is set in that window, without printing it: `[ -n "$MACMOSH_SIGN_IDENTITY" ] && echo set || echo missing`. You should see `set`. It holds your signing certificate's name, as it does for `scripts/build-app.sh`; this page never writes that name.
-   If you see `missing`, run this in the same window. It reads the certificate's name from your keychain into the variable and prints nothing:
+   It asks "Paste your secret:". Paste the `.p12` password; nothing shows as you paste. Press Return.
+4. Check: on GitHub, open the repository's Settings, then Environments, then `macos-release`. You should see the three names, with no values, under Environment secrets.
+5. Move the two files into your password manager or to the Trash.
+6. Tell the agent it is done.
 
-   ```
-   export MACMOSH_SIGN_IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ && !seen { print $2; seen = 1 }')"
-   ```
+**From 1Password.** Name the items and tell the agent. It pipes each value into GitHub without printing it, under `set -o pipefail`, and only when the value it read is not empty: `op read -n "op://<vault>/<item>/<field>"` into `gh secret set <NAME> --env macos-release`, with `base64` in between for a file. The `-n` matters: without it `op` adds a newline that would end up inside the certificate.
 
-   Then run the check again; you should see `set`. `security` is macOS's own tool for the keychain; `find-identity` lists the certificates that can sign code, and the rest keeps the first Developer ID one. It lasts only for that window. Never paste the name to an agent, and never write it in this repository.
+When the secrets are in, the agent checks their names (never their values) with `gh secret list --env macos-release`, and runs the trial of section 8.
 
-## 3. Each release
+## 3. What you never do again
 
-1. **The agent rehearses.** The agent runs `scripts/release.sh --rehearsal <version>` on your Mac, where `MACMOSH_SIGN_IDENTITY` is set, and reads the output. A rehearsal signs with your Developer ID key but sends nothing to Apple's notary service. Signing does ask Apple's timestamp server for the time, so a rehearsal needs the internet.
-   It should end with `release.sh: rehearsal finished. Nothing was sent to Apple's notary service, and nothing in dist/rehearsal/<version> is a release.`
-2. **You get main ready.** The pull requests for this version are merged, `main` here is the same commit as `origin/main`, and nothing is left uncommitted. The agent can check this for you.
-3. **You run the release, at the Mac.** In a Terminal with both variables set (section 2, steps 4 and 5), from the repository folder, run `scripts/release.sh <version>`, for example `scripts/release.sh 0.1.0`.
-   You should see the build, then `release.sh: checks passed: …`, then `release.sh: sending for-notary.zip to Apple's notary service …`.
-   A keychain prompt may appear, the first time, for the notary profile. Its exact wording is not known yet. Read it before you answer, and tell the agent what it said, so this first real run records it here. Before you pass it on, replace any name, email address or Team ID in it with <name>, <email> or <Team ID>; the agent records only that wording.
-4. **You wait for Apple.** It usually answers within 5 to 15 minutes. The script waits up to 30. Nothing prints while it waits. In the first minute, glance at the screen for a keychain prompt (it can hide behind other windows); after that, the silence is Apple's wait.
-5. **You read the end.** A finished run ends with `release.sh: done. MacMosh <version> is notarized, stapled and checked.`, the zip and its checksum, `release.sh: Gatekeeper: accepted (…)` above them, and then the printed commands and the cask.
-6. **You say yes or no to the tag and the draft release.** The printed `git tag`, `git push` and `gh release create … --draft` lines make the tag and a draft release, which is saved but not published. The coordinator runs them only after your yes.
-7. **Separate yeses later.** Publishing the draft release, and adding the printed cask to the tap (issue #37), each wait for their own yes. Before you are asked to publish, the coordinator rewrites the draft's notes, and the agent tests a download on a Mac with no MacMosh on it.
+You never start a release, approve a stage, publish, write notes, keep a notary login on your Mac, or need to be at a Mac for a release. The notary login saved in your Mac's keychain for the old way, `macmosh-notary`, is no longer used.
 
-## 4. Who does what
+You may still approve a stage by hand on the run's page on GitHub (Review deployments, then Approve and deploy), but nothing waits for you.
 
-| Step | Who |
+Two things stay yours:
+
+- When Apple's certificate or the notary key expires or is revoked, you make a new one and set that one secret again (section 6).
+- A fix to the app's own code merges by the repository's usual rule.
+
+## 4. The agent's standing direction
+
+This section is the direction the agent follows at every release, whichever agent session does it. The approval comment points here.
+
+**When it pushes the tag.** When a pull request that changes `MacMoshKit.version` is merged and both CI checks succeeded on its merge commit on `main`; or when you say "release" (it then first opens and merges that version pull request); and only once the previous release has finished. It runs, with #N that pull request's number:
+
+- `git tag -a vX.Y.Z -m "MacMosh X.Y.Z (#N)" <commit>`
+- `git push origin vX.Y.Z`
+
+The tag's message must be exactly that: `scripts/release-approve.sh` reads the pull request's number from it, and refuses any other message. The agent never moves, deletes or pushes a tag again.
+
+**Every pull request on `main` is squash-merged.** One of the checks ties each commit on `main` that changes `.github/` or `scripts/` to one merged pull request whose two CI checks passed. A pull request merged any other way puts several commits on `main` for one pull request, and every later approval refuses.
+
+**How it waits.** One blocking loop per stage on GitHub's list of the run's waiting stages (`GET .../actions/runs/<run-id>/pending_deployments`), every 30 seconds, with one deadline: 90 minutes after the tag. GitHub itself lets an approval wait up to 30 days.
+
+**Before every approval** it runs `scripts/release-approve.sh <run-id> sign`, then `notarize`, then `publish`, each from a clean copy of `main` checked out at the run's workflow commit. That commit is the one the `authorize` job recorded: its log line `release-tag-gate.sh: workflow commit <sha>`, or its `evidence-authorize.json`. The script names it when the checkout is elsewhere. The agent approves only when the script exits 0, and only with the comment the script printed. The script makes only GET requests and confirms:
+
+- exactly one stage waits, in `macos-release`, on a run of `macos-release-protected.yml` started by `workflow_run`, whose title names a successful run of `macos-release.yml` in this repository, with event `push`, branch the tag, and the tag's commit (a trial: `workflow_dispatch` on `main`);
+- the remote tag is annotated and still names the same tag object and commit, and its message names a merged pull request whose merge commit is that commit, which changed the version, and on which both CI checks passed;
+- the commit and the run's workflow commit are on `main`'s first-parent history, and every commit between them that touches `.github/` or `scripts/` came from a merged pull request whose two CI checks passed;
+- every earlier job and every step named `Check …` succeeded;
+- for Sign: the zip `verify-handoff` checked is the producer's, and its version is the tag's;
+- for Notarize: Sign's steps for signature, entitlements, hardened runtime, timestamp, arm64 only, no build paths, no sample menu, version, identity and team succeeded, and so did the step that removed the keychain;
+- for Publish: Notarize shows Apple's Accepted answer with a submission ID, a validated staple, Gatekeeper's acceptance, a passed check of the unpacked copy and a SHA-256; `verify-publication` shows the same SHA-256; no other release or draft exists for the tag; no higher version is published.
+
+**How it approves.** It reads the environment's ID from the waiting list, then, from the repository folder:
+
+```
+gh api --method POST "repos/{owner}/{repo}/actions/runs/<run-id>/pending_deployments" -F "environment_ids[]=<environment id>" -f state=approved -f comment="<the line the script printed>"
+```
+
+`gh` fills in `{owner}` and `{repo}` from the repository of the current folder. The comment has one of two forms, for a release and for a trial:
+
+```
+v<version> <Stage>: tag <first 8 of the tag object> -> <first 8 of the commit> unchanged and on main first-parent; succeeded so far: <jobs>. Approved by Claude Code for the owner (standing direction: docs/releasing.md).
+trial <first 8 of the commit> <Stage>: on main first-parent; succeeded so far: <jobs>. Approved by Claude Code for the owner (standing direction: docs/releasing.md).
+```
+
+**When it stops and tells you.** When a check about where the build came from fails: the tag moved, the run or its producer is not the expected one, the event or the workflow's path is wrong, an unexpected stage waits, or a workflow change on `main` did not come through a checked pull request. It rejects that stage with the refusal as the comment (`-f state=rejected`), deletes the run's signed artifacts (`developer-id-app`, `final-notarized-release`, `verified-publish-handoff`), tells you through Agent Inbox with the run's link, and does nothing more.
+
+**When it recovers by itself.** Any other failure. It rejects the stage, or lets it fail, deletes the run's signed artifacts, recovers as section 5 says, and sends you a report, not a task.
+
+**Afterwards.** It reads the public release (published, latest, two files, the notes) and the table of the `check-download` job. Then, on your own Mac, it downloads the zip from the public address, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`. For the first release, that is the "done when" of issue #36. Then it sends you one announcement.
+
+## 5. Recovery
+
+### Which one do I use?
+
+| What failed | What the agent does |
 |---|---|
-| Saving the notary login (section 2) | You, alone, in your own Terminal |
-| Every rehearsal, and reading its output | The agent |
-| The first real run | You, at the Mac |
-| Any keychain prompt, and any run that sits silent | You, at the Mac |
-| Reading a real run's output and the notary log | The agent, with you |
-| Running the printed tag and draft-release commands | The coordinator, after your yes |
-| The download test, on a Mac with no MacMosh, over ssh | The agent |
-| Publishing the release, and the tap | Each after your yes |
+| A passing fault: a runner, a time-out at Apple's notary service or stapler, a GitHub error 5xx | Re-runs the producer run once. That starts a fresh protected run. A second failure stops, and it tells you. |
+| A fault in `main`'s workflow or scripts | A fix pull request, merged by the usual rule, then that one re-run of the producer run. |
+| A fault in the tagged code | A fix and version pull request, merged by the usual rule, then a new tag. A tag is never reused. |
+| The final update's reply was lost (the release may be published) | Re-runs the failed Publish job. When the release is exactly this run's, it ends with "nothing to do". |
 
-## 5. If something's off
+A run can be re-run only within 30 days of its start.
 
-Each line starts with what the script printed after `release.sh: refused:` or `release.sh: stopped:`.
+## 6. Renewing the certificate or the notary key
 
-**Refused** (nothing was built):
+When Apple's Developer ID certificate or the App Store Connect team key expires or is revoked, make a new one, then set that one secret again as in section 2 (for the certificate, its password too). For a new team key, also set its new ID:
 
-- *could not read the app's version …* : the version line in `Sources/MacMoshKit/MacMoshKit.swift` has changed shape. Ask the agent.
-- *… is not the app's version …* : type the version the message names, or change the version in a pull request first.
-- *MACMOSH_SIGN_IDENTITY is empty …* : this Terminal window does not have it. Open a window where your shell file sets it (section 2, step 5).
-- *MACMOSH_NOTARY_PROFILE is empty …* : run `export MACMOSH_NOTARY_PROFILE=macmosh-notary` in this window (section 2, step 4).
-- *the checkout has changes that are not committed.* : commit them in a pull request, or move them aside. `git status` lists them.
-- *the checkout is on …, not main.* : run `git switch main`.
-- *could not fetch origin …* : the network or GitHub is down, or the login for GitHub has expired. Try `git fetch` by hand.
-- *main here is not the same commit as origin/main.* : run `git pull --ff-only`, or push what is only here through a pull request.
-- *the tag v… already exists here.* or *… on origin.* : this version was released, or a release was started. Bump the version, or ask the agent before you touch the tag.
-- *could not ask origin whether the tag … exists.* : as for fetch, above.
-- *dist/release/… already exists …* : an earlier run left it. Move that folder to the Trash, then run again.
+```
+gh variable set APPLE_NOTARY_KEY_ID --env macos-release
+```
 
-**Stopped** (something was built, nothing was published):
+It asks for the value. Nothing else changes.
 
-- *scripts/build-app.sh failed …* : its own message, just above, says why.
-- *the signature of … did not verify …*, *the entitlements on … are not exactly those of App/MacMosh.entitlements.*, *… does not have the hardened runtime switched on.*, *… has no secure timestamp.* : the build or its signing went wrong. Ask the agent to look at `signature-app.txt` and `signature-command.txt` in the output folder.
-- *… is built for …; the first release is for Apple silicon (arm64) only.* : the build made a program for another kind of Mac. Ask the agent.
-- *… contains a folder path from the Mac that built it (the text /Users/).* : the strip step in `scripts/build-app.sh` did not do its work; see #189.
-- *… contains MACMOSH_SAMPLE_MENU, so it is not a release build.* : a debug build got in. Ask the agent.
-- *MacMosh.app says version …, not ….* : the app's Info.plist and the source disagree. Ask the agent.
-- *notarytool could not send for-notary.zip to Apple …* : what notarytool said is printed above and kept in `notary-submit.txt`. If it names the login, save the login again (section 2).
-- *Apple had not finished after 30 minutes …* : Apple goes on without the script. Run the `xcrun notarytool info …` line it printed later; when it says Accepted, ask the agent how to go on.
-- *could not download Apple's notary log …* : try again later; nothing was stapled.
-- *Apple's answer is …, not Accepted …* : the issues are printed above and the whole log is in `notary-log.json`. Ask the agent to fix them. Once the fix is on main, move `dist/release/<version>` to the Trash and run the same version again: nothing was tagged.
-- *xcrun stapler could not staple the ticket …* or *the ticket stapled to … did not validate.* : Apple accepted the app, but the ticket did not go on. Ask the agent.
-- *Gatekeeper did not accept …* : its answer is in `gatekeeper.txt`. Ask the agent.
-- *the copy unpacked from MacMosh-….zip …, so the zip is renamed NOT-FOR-RELEASE-…* : the zip people would download is broken. Do not publish it. Ask the agent.
+## 7. A rehearsal on your Mac
+
+`scripts/release.sh --rehearsal <version>`, for example `scripts/release.sh --rehearsal 0.2.0`, builds the app on your Mac and checks it with the release's own checks, before anything is tagged:
+
+1. It refuses when the version is not the app's, when `MACMOSH_SIGN_IDENTITY` is empty (the name of your signing certificate, set in your own shell), or when the checkout has uncommitted changes.
+2. It moves the last rehearsal of that version to the Trash, then builds and signs the app into `dist/rehearsal/<version>/` with `scripts/build-app.sh`.
+3. It runs `scripts/release-checks.sh built`, which prints the SDK version each program records without checking it, then `scripts/release-checks.sh signed`.
+4. It makes the zip a release would send to Apple, and ends with `release.sh: rehearsal finished. Nothing was sent to Apple's notary service, and nothing in dist/rehearsal/<version> is a release.`
+
+It sends nothing to Apple's notary service; signing still asks Apple's timestamp server for the time, so it needs the internet. It never tags, pushes or publishes. The files that name the certificate's owner stay in `dist/rehearsal/<version>/`, which git ignores.
+
+## 8. The trial before the first real release
+
+Until the first real release, "Release inputs" can also be started by hand on `main`. That run is a trial: it goes through Sign and Notarize, each approved with a trial comment, then `verify-publication` and `check-download` from the run's artifact. It has no Publish stage, so it makes no tag and no release; sending a build to Apple publishes nothing. The agent reads every log for any secret, tests the trial zip on your own Mac, and deletes the run's artifacts. After the first real release, one pull request removes the hand start.
+
+## 9. If something's off
+
+**Setup:**
+
+- `gh` says the environment does not exist: the name must be exactly `macos-release`.
+- `base64` says "No such file": that secret was stored empty. Run the line again with the right path.
+- Sign says the certificate or its password is wrong, or Notarize says the key is refused: set that one secret or variable again. The message names it, never its value.
+
+**A run stops.** Each line starts with the words the failed step printed.
+
+- `release-tag-gate.sh: FAILED: …`: the tag, the commit or the zip is not what it should be. A lightweight tag, or a tag whose version is not the app's, needs a new version and tag; the agent does that.
+- `release-checks.sh: FAILED: … records sdk …, not 26.x …` in the step `Check the built app`: GitHub's macOS 26 runner now builds with another SDK (issue #203). macOS draws the app's window frame by this record, so a change is a decision: the agent asks you on #203, then a pull request names the new value.
+- `release-checks.sh: FAILED: …` anywhere else: the build or its signing went wrong. The agent reads the run and fixes it by a pull request.
+- `import-signing.sh: FAILED: … APPLE_… is empty …` or `… did not import …`: a secret or variable is missing or wrong. Set it again (section 2).
+- `notarize.sh: FAILED: …`: Apple refused, or did not answer in 30 minutes, or the ticket would not staple. What notarytool said is printed above it, with the key's ID and issuer replaced by their names. A passing fault gets one re-run (section 5).
+- `publish: FAILED: …`: nothing was published unless the line says the release is kept for a re-run. A release or draft that already exists for the tag, or a higher published version, is a stop the agent reports to you.
+- `release-approve.sh: refused: …`: the agent did not approve. It rejects the stage and tells you, or recovers, as section 4 says.
 
 **Other:**
 
-- A run sits silent right after `release.sh: sending for-notary.zip …`: see section 3, step 4.
-- A run sits silent right after `build-app.sh: signing with the Developer ID certificate`: this is unlikely, since signed builds already run on this Mac with no prompt. It may be waiting for a click on a keychain prompt, perhaps behind another window. Look for it on the screen.
-- Signing fails during a rehearsal or a release with no internet: signing asks Apple's timestamp server for the time. Connect, then run again.
-- notarytool says the login is wrong when you save it, or later: an app-specific password stops working when your Apple Account password changes. Make a new one and save it again (section 2).
+- A secret appears in a log: tell the agent. It deletes the run's logs, and you replace that secret.
+- `check-download` shows `absent` for the quarantine flag: this is recorded, not a stop. Gatekeeper's check is the one that stops.
