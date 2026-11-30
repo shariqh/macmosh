@@ -443,9 +443,248 @@ jobs:
       actions: read
       contents: write
     steps:
+      # The only step that may write, and it stands alone: no checkout and no action, so nothing but this text runs
+      # with contents: write. It runs under bash 5 here and is tested under bash 3.2 (ReleasePublishStepTests).
       - name: Publish through a draft this run owns
         shell: bash
-        run: echo "publish is written in Task 15" && exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.authorize.outputs.commit }}
+          PRODUCER_RUN_ID: ${{ github.event.workflow_run.id }}
+          PRODUCER_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "publish: FAILED: $1" >&2
+            exit 1
+          }
+          sha256_of() {
+            if command -v sha256sum > /dev/null 2>&1; then
+              sha256sum "$1" | sed 's/ .*//'
+            else
+              shasum -a 256 "$1" | sed 's/ .*//'
+            fi
+          }
+          size_of() {
+            wc -c < "$1" | tr -d '[:space:]'
+          }
+          # One key of a file in the release context's one-key-per-line shape (scripts/release-tag-gate.sh).
+          read_key() {
+            sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$2"
+          }
+          is_version() {
+            printf '%s\n' "$1" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          }
+          tab=$(printf '\t')
+          zip_name="MacMosh-$RELEASE_VERSION.zip"
+          run_mark="$PRODUCER_RUN_ID.$PRODUCER_RUN_ATTEMPT"
+          staging_title="MacMosh $RELEASE_VERSION staging $run_mark"
+          final_title="MacMosh $RELEASE_VERSION"
+          if ! is_version "$RELEASE_VERSION" || [ "$RELEASE_TAG" != "v$RELEASE_VERSION" ] ||
+            ! printf '%s\n' "$RELEASE_COMMIT" | grep -Eq '^[0-9a-f]{40}$' ||
+            ! printf '%s\n' "$run_mark" | grep -Eq '^[0-9]+\.[0-9]+$'; then
+            fail "the step's values are not a release's (tag, version, commit or producer run)."
+          fi
+          created=false
+          attempted=false
+          published=false
+          release_id=""
+          tag_object=""
+          staging_json=""
+          work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/macmosh-publish.XXXXXXXX")
+
+          # check_tag: the remote tag is still the annotated tag object authorize read, on the authorized commit.
+          check_tag() {
+            local ref object
+            ref=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null) || return 1
+            [ "$ref" = "tag $tag_object" ] || return 1
+            object=$(gh api "repos/$GH_REPO/git/tags/$tag_object" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null) || return 1
+            [ "$object" = "commit $RELEASE_COMMIT" ]
+          }
+
+          # release_info <id>: r_draft, r_tag, r_name, r_body (the whole body as JSON text), r_last (its last line) and
+          # r_assets (name=size of each asset, sorted). GitHub may return the body with CRLF line ends.
+          release_info() {
+            gh api "repos/$GH_REPO/releases/$1" --jq '
+              (.draft | tostring),
+              .tag_name,
+              .name,
+              ((.body // "") | gsub("\r"; "") | rtrimstr("\n") | @json),
+              ((.body // "") | gsub("\r"; "") | rtrimstr("\n") | split("\n") | last // ""),
+              ([.assets[] | "\(.name)=\(.size)"] | sort | join(" "))' > "$work/release.txt" 2> /dev/null || return 1
+            r_draft=$(sed -n 1p "$work/release.txt")
+            r_tag=$(sed -n 2p "$work/release.txt")
+            r_name=$(sed -n 3p "$work/release.txt")
+            r_body=$(sed -n 4p "$work/release.txt")
+            r_last=$(sed -n 5p "$work/release.txt")
+            r_assets=$(sed -n 6p "$work/release.txt")
+          }
+
+          # Before the publication boundary a failure deletes only this run's own draft; after it, nothing is deleted.
+          finish() {
+            status=$?
+            if [ "$created" = true ] && [ "$published" = false ] && [ "$attempted" = false ]; then
+              if release_info "$release_id" && [ "$r_draft" = true ] && [ "$r_tag" = "$RELEASE_TAG" ] &&
+                [ "$r_name" = "$staging_title" ] && [ "$r_body" = "$staging_json" ] && check_tag; then
+                if gh api --method DELETE "repos/$GH_REPO/releases/$release_id" > /dev/null 2>&1; then
+                  echo "publish: deleted this run's draft" >&2
+                else
+                  echo "publish: kept release $release_id for $RELEASE_TAG; GitHub did not delete it" >&2
+                  status=1
+                fi
+              else
+                echo "publish: kept release $release_id for $RELEASE_TAG; it is not provably this run's draft" >&2
+                status=1
+              fi
+            fi
+            if mkdir -p "$HOME/.Trash"; then
+              mv "$work" "$HOME/.Trash/" || true
+            fi
+            exit "$status"
+          }
+          trap finish EXIT
+
+          # 1. The hand-off verify-publication checked: exactly four files, this release's context, the zip its checksum names.
+          handoff="$work/handoff"
+          gh run download "$GITHUB_RUN_ID" -n verified-publish-handoff -D "$handoff" > /dev/null 2>&1 ||
+            fail "could not download verified-publish-handoff from run $GITHUB_RUN_ID."
+          listed=$(ls -A "$handoff" | LC_ALL=C sort | tr '\n' ' ')
+          expected=$(printf '%s\n' "$zip_name" "$zip_name.sha256" RELEASE_NOTES.md release-context.json | LC_ALL=C sort | tr '\n' ' ')
+          [ "$listed" = "$expected" ] || fail "the hand-off is not exactly the zip, its checksum, the notes and the context."
+          for name in "$zip_name" "$zip_name.sha256" RELEASE_NOTES.md release-context.json; do
+            [ -f "$handoff/$name" ] && [ ! -L "$handoff/$name" ] ||
+              fail "the hand-off is not exactly the zip, its checksum, the notes and the context."
+          done
+          context="$handoff/release-context.json"
+          tag_object=$(read_key tag_object "$context")
+          if [ "$(read_key kind "$context")" != release ] || [ "$(read_key tag "$context")" != "$RELEASE_TAG" ] ||
+            [ "$(read_key version "$context")" != "$RELEASE_VERSION" ] || [ "$(read_key commit "$context")" != "$RELEASE_COMMIT" ] ||
+            ! printf '%s\n' "$tag_object" | grep -Eq '^[0-9a-f]{40}$'; then
+            fail "the hand-off's context is not this release's."
+          fi
+          zip_sha=$(sha256_of "$handoff/$zip_name")
+          [ "$(cat "$handoff/$zip_name.sha256")" = "$zip_sha  $zip_name" ] || fail "the zip is not the one its checksum names."
+          expected_assets=$(printf '%s\n' "$zip_name=$(size_of "$handoff/$zip_name")" "$zip_name.sha256=$(size_of "$handoff/$zip_name.sha256")" |
+            LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
+
+          # 2. The markers: the draft's private body, and the public one, the notes' last line, which renders as nothing.
+          staging_body="macmosh-release-staging run=$run_mark commit=$RELEASE_COMMIT sha256=$zip_sha"
+          staging_json="\"$staging_body\""
+          marker="<!-- macmosh-release run=$run_mark commit=$RELEASE_COMMIT sha256=$zip_sha -->"
+
+          # same_files: the release's two files, downloaded, are byte for byte the hand-off's.
+          same_files() {
+            gh release download "$RELEASE_TAG" -p "$zip_name" -p "$zip_name.sha256" -D "$work/remote" --repo "$GH_REPO" > /dev/null 2>&1 &&
+              cmp -s "$work/remote/$zip_name" "$handoff/$zip_name" &&
+              cmp -s "$work/remote/$zip_name.sha256" "$handoff/$zip_name.sha256"
+          }
+
+          # 3. Any release or draft for the tag: this run's own published release is a no-op; anything else stops.
+          listing=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | [.id, .tag_name, .draft] | @tsv' 2> /dev/null) ||
+            fail "could not list the releases."
+          count=0
+          existing=""
+          while IFS="$tab" read -r id tag draft; do
+            [ "$tag" = "$RELEASE_TAG" ] || continue
+            count=$((count + 1))
+            existing=$id
+          done <<EOF
+          $listing
+          EOF
+          if [ "$count" -gt 0 ]; then
+            if [ "$count" -eq 1 ] && release_info "$existing" && [ "$r_draft" = false ] && [ "$r_tag" = "$RELEASE_TAG" ] &&
+              [ "$r_name" = "$final_title" ] && [ "$r_last" = "$marker" ] && [ "$r_assets" = "$expected_assets" ] && same_files; then
+              echo "publish: $RELEASE_TAG is already published from this run; nothing to do"
+              exit 0
+            fi
+            fail "a release or draft for $RELEASE_TAG already exists and is not this run's; nothing was changed."
+          fi
+
+          # 4. The latest published release: none, or a version not higher than this one.
+          latest=""
+          gh api --include "repos/$GH_REPO/releases/latest" > "$work/latest.txt" 2> /dev/null || true
+          status_line=$(sed -n 1p "$work/latest.txt" | tr -d '\r')
+          case "$status_line" in
+            "HTTP/"*" 404" | "HTTP/"*" 404 "*) ;;
+            "HTTP/"*" 200" | "HTTP/"*" 200 "*)
+              latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2> /dev/null) ||
+                fail "could not ask GitHub for the latest release."
+              ;;
+            *) fail "could not ask GitHub for the latest release." ;;
+          esac
+          if [ -n "$latest" ]; then
+            higher=1
+            if [ "${latest#v}" != "$latest" ] && is_version "${latest#v}"; then
+              higher=0
+              IFS=. read -r l1 l2 l3 <<EOF
+          ${latest#v}
+          EOF
+              IFS=. read -r t1 t2 t3 <<EOF
+          $RELEASE_VERSION
+          EOF
+              if [ "$l1" -gt "$t1" ] || { [ "$l1" -eq "$t1" ] && [ "$l2" -gt "$t2" ]; } ||
+                { [ "$l1" -eq "$t1" ] && [ "$l2" -eq "$t2" ] && [ "$l3" -gt "$t3" ]; }; then
+                higher=1
+              fi
+            fi
+            [ "$higher" -eq 0 ] || fail "$latest is published and higher than $RELEASE_TAG; an older run never becomes latest."
+          fi
+
+          # 5. The remote tag, re-read.
+          check_tag || fail "the tag $RELEASE_TAG is not the annotated tag on ${RELEASE_COMMIT:0:8} that was authorized."
+
+          # 6. The notes: the fixed opening, the list of changes since the latest release (or the history's address for
+          # the first release), and the public marker.
+          if [ -n "$latest" ]; then
+            gh api --method POST "repos/$GH_REPO/releases/generate-notes" -f tag_name="$RELEASE_TAG" -f previous_tag_name="$latest" \
+              --jq .body > "$work/generated.md" 2> /dev/null || fail "GitHub did not write the list of changes since $latest."
+          else
+            printf '%s\n' "See the history: https://github.com/$GH_REPO/commits/$RELEASE_TAG" > "$work/generated.md"
+          fi
+          {
+            cat "$handoff/RELEASE_NOTES.md"
+            echo
+            cat "$work/generated.md"
+            echo
+            printf '%s\n' "$marker"
+          } > "$work/notes.md"
+
+          # 7. A draft named by the tag alone, so GitHub never makes or moves a tag for it.
+          reply=$(gh api --method POST "repos/$GH_REPO/releases" -f tag_name="$RELEASE_TAG" -f name="$staging_title" \
+            -f body="$staging_body" -F draft=true -F prerelease=false \
+            --jq '(.id | tostring), (.draft | tostring), .tag_name, .name, .body' 2> /dev/null) ||
+            fail "GitHub did not make the draft."
+          release_id=$(printf '%s\n' "$reply" | sed -n 1p)
+          if printf '%s\n' "$release_id" | grep -Eq '^[0-9]+$'; then
+            created=true
+          else
+            release_id=""
+          fi
+          [ -n "$release_id" ] && [ "$reply" = "$(printf '%s\n' "$release_id" true "$RELEASE_TAG" "$staging_title" "$staging_body")" ] ||
+            fail "GitHub's reply to the draft is not the draft this run asked for."
+
+          # 8. Upload, then read the draft back and download its files.
+          gh release upload "$RELEASE_TAG" "$handoff/$zip_name" "$handoff/$zip_name.sha256" --repo "$GH_REPO" > /dev/null 2>&1 ||
+            fail "the upload to the draft failed."
+          if ! release_info "$release_id" || [ "$r_draft" != true ] || [ "$r_tag" != "$RELEASE_TAG" ] ||
+            [ "$r_name" != "$staging_title" ] || [ "$r_body" != "$staging_json" ] || [ "$r_assets" != "$expected_assets" ] ||
+            ! same_files; then
+            fail "the draft's files are not the hand-off's."
+          fi
+
+          # 9. The tag once more, then the publication boundary and the one update that publishes and marks it latest.
+          check_tag || fail "the tag $RELEASE_TAG is not the annotated tag on ${RELEASE_COMMIT:0:8} that was authorized."
+          attempted=true
+          reply=$(gh api --method PATCH "repos/$GH_REPO/releases/$release_id" -f name="$final_title" -F body=@"$work/notes.md" \
+            -F draft=false -f make_latest=true --jq '"\(.draft) \(.tag_name)"' 2> /dev/null) ||
+            fail "GitHub did not confirm the publication of $RELEASE_TAG; the release is kept for a re-run."
+          [ "$reply" = "false $RELEASE_TAG" ] ||
+            fail "GitHub did not confirm the publication of $RELEASE_TAG; the release is kept for a re-run."
+          published=true
+          echo "publish: published $RELEASE_TAG as latest"
 
   check-download:
     name: Check the download
