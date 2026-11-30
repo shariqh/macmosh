@@ -90,8 +90,13 @@ masked() {
     done < "$1"
 }
 
+# json <key path> <file>: the value, or nothing when plutil cannot read it. Only plutil's exit status tells: on the
+# macos-15 runner plutil writes its error on stdout (CI run 46336940412).
 json() {
-    plutil -extract "$1" raw -o - "$2" 2> /dev/null || true
+    local value
+    if value=$(plutil -extract "$1" raw -o - "$2" 2> /dev/null); then
+        printf '%s\n' "$value"
+    fi
 }
 
 echo "notarize.sh: sending $zip_name to Apple's notary service; this waits up to 30 minutes"

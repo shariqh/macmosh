@@ -90,6 +90,20 @@ extension HostScriptTests {
             #expect(!h.calls.contains { $0.hasPrefix("xcrun stapler") })
             #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/c/notary/notary-receipt.json").path)) }
 
+        /// The macos-15 runner's plutil writes its errors on stdout (CI run 46336940412): an answer it cannot parse is
+        /// still no answer, so each stop is the same.
+        @Test(arguments: stops.indices)
+        func stopsTheSameWhenPlutilPrintsItsErrorsOnStdout(_ index: Int) throws {
+            let (fault, sentence) = stops[index]
+            let h = try harness(); defer { h.cleanUp() }
+            let out = notarize(h, fault: fault + " plutil-errors-on-stdout")
+            #expect(out.exitCode == 1)
+            let lines = out.stderr.split(separator: "\n").map(String.init)
+            #expect(lines.last == "notarize.sh: FAILED: " + sentence, "\(out.stderr)")
+            if fault == "json-upload-fails" {
+                #expect(lines.dropLast().last == "notarize.sh: notarytool said: Error: stand-in upload failure for key APPLE_NOTARY_KEY_ID, issuer APPLE_NOTARY_ISSUER_ID") }
+            #expect(!h.calls.contains { $0.hasPrefix("xcrun stapler") }) }
+
         @Test func retriesAPassingStapleFault() throws {
             let once = try harness(); defer { once.cleanUp() }
             let passed = notarize(once, fault: "staple-passing-once")

@@ -602,6 +602,19 @@ extension ReleaseHarness {
             printf '%s\n' "$path:" "Load command 9" "      cmd LC_BUILD_VERSION" "  cmdsize 32" " platform 1" \
                 "    minos 15.0" "      sdk $sdk" "   ntools 1"
             """#),
+        // The real plutil, unlogged (it reads and writes only files). With plutil-errors-on-stdout it answers as the
+        // macos-15 runner's did (CI run 46336940412): an error goes to stdout, and the exit status is kept.
+        ("plutil", #"""
+            #!/bin/bash
+            \#(has)
+            if has plutil-errors-on-stdout; then
+                answer=$(/usr/bin/plutil "$@" 2>&1)
+                status=$?
+                [ -z "$answer" ] || printf '%s\n' "$answer"
+                exit "$status"
+            fi
+            exec /usr/bin/plutil "$@"
+            """#),
         ("sleep", #"""
             #!/bin/bash
             echo "sleep $*" >> "$STANDIN_LOG"

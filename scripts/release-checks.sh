@@ -137,7 +137,8 @@ check_sample_menu() {
 
 check_version() {
     local found
-    found=$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" 2> /dev/null || true)
+    # Only plutil's exit status tells whether it read a version: on the macos-15 runner it writes its error on stdout.
+    found=$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" 2> /dev/null) || found=""
     [ "$found" = "$version" ] || fail "MacMosh.app says version $found, not $version."
 }
 
