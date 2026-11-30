@@ -102,6 +102,8 @@ This section is the direction the agent follows at every release, whichever agen
 - `git tag -a vX.Y.Z -m "MacMosh X.Y.Z (#N)" <commit>`
 - `git push origin vX.Y.Z`
 
+The version pull request also changes the release line in `marketing/index.html` to `vX.Y.Z` (section 10); `MarketingPageTests` fails otherwise.
+
 The tag's message must be exactly that: `scripts/release-approve.sh` reads the pull request's number from it, and refuses any other message. The agent never moves, deletes or pushes a tag again.
 
 **Every pull request on `main` is squash-merged.** One of the checks ties each commit on `main` that changes `.github/` or `scripts/` to one merged pull request whose two CI checks passed. A pull request merged any other way puts several commits on `main` for one pull request, and every later approval refuses.
@@ -281,8 +283,13 @@ MacMosh's landing page is `marketing/index.html`, one self-contained page built 
 
 **The version pull request changes the page too.** The page's release line, `<span class="version">vX.Y.Z</span>` near the top of `marketing/index.html`, holds "v" followed by `MacMoshKit.version`. `MarketingPageTests`, in `Tests/MacMoshKitTests/`, reads both and fails when they differ. So the pull request that changes the version also changes that one line, or CI fails.
 
-**Where it is published.** A sync outside this repository reads `marketing/` at the latest release tag and publishes it on bundleapps.io; it runs every hour and opens a pull request on the site's repository. The repository is public, so the sync reads it without a token. A change to the page reaches the site only with the next release tag, and the first release whose tag contains `marketing/` publishes the page for the first time. A host publishes `index.html` with the `images/` folder beside it, at an address that ends in `/` or `/index.html`, so that the page's relative paths resolve.
+**Where it is published.** bundleapps.io publishes the page with a sync that runs every hour and opens a pull request on the site's repository, `bundlellc/bundle-site`. This repository is public, so the sync reads it without a token. On 30 November 2026 that sync was written for Agent Inbox only, so MacMosh needs its own, and two things about it are not settled yet:
+
+- **What it reads.** Agent Inbox's sync follows the newest commit on its `main` branch that touches `marketing/`. MacMosh's page tells people to download the release, so its sync must instead read `marketing/` at the tag of the latest published release: GitHub's "Get the latest release" endpoint, which returns "the most recent non-prerelease, non-draft release" (https://docs.github.com/en/rest/releases/releases#get-the-latest-release). A sync that read `main` or the newest tag could publish the page before its release exists, since the tag comes first and a failed release leaves a tag with no release (section 1). Read this way, the first published release publishes the page for the first time, and a change to the page reaches the site with the next release.
+- **What it copies.** Agent Inbox's sync copies `index.html` and the `.js`, `.css` and `LICENSE` files its `vendor/manifest.json` lists. MacMosh's page also needs the `images/` folder beside `index.html`, so its sync must copy that folder too, or the icon and the four pictures are missing.
+
+A host serves `index.html` at an address that ends in `/` or `/index.html`, so that the page's relative paths resolve.
 
 **What the test also checks.** The page loads nothing from another site: no outside script, stylesheet, font, picture or request, and the links a person clicks go only to this repository and to `mailto:admin@bundleapps.io`. Every file it names is under `marketing/`. Its pictures are byte for byte the ones in `docs/images/` and `App/AppIcon.iconset/`, so when a picture in `docs/images/` is taken again, the same pull request copies it into `marketing/images/`. The page holds the contact address and keeps the wording rules.
 
-**Previewing it.** Open `marketing/index.html` in a browser as a file; it needs no server and no build. It follows the Mac's appearance. Add `?scoutTheme=dark` or `?scoutTheme=light` to the address to choose one, or use the appearance button in the footer.
+**Previewing it.** Open `marketing/index.html` in a browser as a file; it needs no server and no build. Like Agent Inbox's page, it is light unless the address ends in `?scoutTheme=dark`, and the appearance button in the footer switches between the two.
