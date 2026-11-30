@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import MacMoshKit
 
-/// The landing page, `marketing/index.html`. A sync outside this repository publishes `marketing/` at the latest release
-/// tag, so these checks hold the page to the version, to its own files and to the project's wording rules
+/// The landing page, `marketing/index.html`. A sync outside this repository publishes `marketing/` at the latest published
+/// release, so these checks hold the page to the version, to its own files and to the project's wording rules
 /// (docs/releasing.md section 10).
 private let marketing = repoRoot().appendingPathComponent("marketing")
 
@@ -56,6 +56,8 @@ private let contact = "admin@bundleapps.io"
         let versions = matches(#"<span class="version">([^<]*)</span>"#, in: line[1]).map { $0[1] }
         #expect(versions == ["v" + MacMoshInfo.version])
         #expect(line[1].contains("href=\"\(repository)/releases\""))
+        // No other version number in the page's text, so none is left behind when the line changes.
+        #expect(matches(#"\bv?\d+\.\d+\.\d+\b"#, in: readableText(html)).map { $0[0] } == ["v" + MacMoshInfo.version])
     }
 
     @Test func thePageLoadsNothingFromAnotherSite() throws {
@@ -131,23 +133,21 @@ private let contact = "admin@bundleapps.io"
         #expect(html.contains("href=\"\(repository)/blob/main/LICENSE\""))
     }
 
-    /// The wording rules: "remote Mac", never the old word; no Intel Macs; Homebrew only as where mosh and tmux come
-    /// from, never as a way to install MacMosh; no store.
+    /// The wording rules: "remote Mac", never the old word; no Intel Macs; Homebrew never as a way to install MacMosh;
+    /// no store and no automatic updates.
     @Test func thePageKeepsTheWordingRules() throws {
         let html = try page()
         let text = readableText(html)
         #expect(!html.lowercased().contains("workhorse"))
-        for pattern in [#"\bIntel\b"#, #"App Store"#, #"\bcask\b"#, #"\btap\b"#, #"brew install (--cask )?macmosh"#, #"automatic update"#] {
+        for pattern in [#"\bIntel\b"#, #"App Store"#, #"\bcask\b"#, #"\btap\b"#, #"brew install (--cask )?macmosh"#,
+                        #"(install|get|download) MacMosh (with|from|using|through) Homebrew"#, #"automatic update"#] {
             #expect(matches(pattern, in: text, options: [.caseInsensitive]).isEmpty, "\(pattern)") }
-        let sentences = text.split(whereSeparator: { ".:;".contains($0) })
-        for sentence in sentences where sentence.contains("Homebrew") {
-            #expect(sentence.contains("mosh and tmux"), "\(sentence)") }
         #expect(text.contains("remote Mac"))
         #expect(!text.contains("!"))
     }
 
-    /// The same skeleton as Agent Inbox's page: a title, one h1, a skip link, the appearance chosen before paint from
-    /// the scoutTheme parameter or the system, and a footer button that switches it.
+    /// The same skeleton as Agent Inbox's page: a title, one h1, a skip link, light appearance unless the scoutTheme
+    /// parameter asks for dark, chosen before paint, and a footer button that switches it.
     @Test func thePageHasAgentInboxsSkeleton() throws {
         let html = try page()
         #expect(html.hasPrefix("<!doctype html>\n<html lang=\"en\" data-theme=\"light\">"))
@@ -155,7 +155,8 @@ private let contact = "admin@bundleapps.io"
         #expect(matches(#"<h1\b"#, in: html).count == 1)
         #expect(html.contains("<a class=\"skip-link\" href=\"#main\">"))
         #expect(html.contains("<main id=\"main\""))
-        #expect(html.contains("get(\"scoutTheme\")") && html.contains("prefers-color-scheme: dark"))
+        #expect(html.contains("get(\"scoutTheme\") === \"dark\" ? \"dark\" : \"light\""))
+        #expect(!html.contains("prefers-color-scheme"))
         #expect(html.contains("id=\"theme-toggle\""))
         for part in ["prefers-reduced-motion", ":focus-visible", "@media (max-width: 640px)", "minmax(0, 1fr)"] {
             #expect(html.contains(part), "\(part)") }
