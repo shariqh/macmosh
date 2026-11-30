@@ -82,5 +82,43 @@ extension HostScriptTests {
         @Test func checkLintsEveryReleaseScript() throws {
             let check = try text("check.sh")
             for name in releaseScripts { #expect(check.contains("\nshellcheck scripts/\(name)\n"), "\(name)") } }
+
+        /// Issue #207: a workflow whose pull_request paths name scripts/build-app.sh also names every script it runs,
+        /// so a change to one of those alone still starts that workflow. The workflows are read as text: one writes
+        /// its paths as a flow list, which WorkflowFile does not read.
+        @Test func everyWorkflowWatchingTheBuildWatchesTheScriptsItRuns() throws {
+            var called: Set<String> = []
+            for line in codeLines(try text("build-app.sh")) {
+                var pieces = line
+                for separator in ["&&", "||", ";", "|", "$(", "("] { pieces = pieces.replacingOccurrences(of: separator, with: "\n") }
+                for piece in pieces.split(separator: "\n") {
+                    var words = piece.split(separator: " ").map(String.init)
+                    while let first = words.first, ["exec", "if", "!", "then", "else"].contains(first) { words.removeFirst() }
+                    if let command = words.first, matches(command, #"^scripts/[A-Za-z0-9_-]+\.sh$"#) { called.insert(command) } } }
+            #expect(called.contains("scripts/sign-app.sh"), "\(called)")
+            #expect(!called.contains("scripts/build-app.sh"))
+
+            let folder = HostHarness.repoRoot().appendingPathComponent(".github/workflows")
+            var watching: [String] = []
+            for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where name.hasSuffix(".yml") {
+                let lines = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8).components(separatedBy: "\n")
+                guard let start = lines.firstIndex(where: { matches($0, #"^\s*pull_request:\s*$"#) }) else { continue }
+                let indent = lines[start].prefix { $0 == " " }.count
+                var block: [String] = []
+                for line in lines[(start + 1)...] {
+                    let code = line.trimmingCharacters(in: .whitespaces)
+                    if code.isEmpty || code.hasPrefix("#") { continue }
+                    if line.prefix(while: { $0 == " " }).count <= indent { break }
+                    block.append(line) }
+                var paths: Set<String> = []
+                for line in block {
+                    var rest = Substring(line)
+                    while let range = rest.range(of: #"scripts/[^'",\s\]]+"#, options: .regularExpression) {
+                        paths.insert(String(rest[range])); rest = rest[range.upperBound...] } }
+                guard paths.contains("scripts/build-app.sh") else { continue }
+                watching.append(name)
+                for script in called.sorted() where !paths.contains("scripts/**") {
+                    #expect(paths.contains(script), "\(name) watches scripts/build-app.sh but not \(script)") } }
+            #expect(watching.count >= 2, "\(watching)") }
     }
 }
