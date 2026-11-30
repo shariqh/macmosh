@@ -108,7 +108,7 @@ struct MenuRowLabel: View {
 
     var body: some View {
         if let mark = row.mark {
-            Label { words } icon: { Image(nsImage: MenuMarkImage.image(for: mark)) }
+            Label { words } icon: { Image(nsImage: MenuMarkImage.image(for: mark, words: row.markWords)) }
                 .labelStyle(.titleAndIcon)
         } else {
             words
@@ -136,8 +136,13 @@ struct MenuRowLabel: View {
 @MainActor enum MenuSpokenWords {
     static func apply(_ lines: MenuLines, to menu: NSMenu) {
         let items = menu.items
-        for (index, words) in lines.spokenWords(forItemTitles: items.map(\.title)) {
-            items[index].setAccessibilityLabel(words)
+        let words = lines.spokenWords(forItemTitles: items.map(\.title))
+        for (index, spoken) in words {
+            items[index].setAccessibilityLabel(spoken)
         }
+        #if DEBUG
+        // For CI's reading (look step 7): whether the words found their items.
+        MenuLog.write("menu spoken words: \(words.count) of \(items.count) items")
+        #endif
     }
 }

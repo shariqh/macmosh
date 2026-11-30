@@ -28,6 +28,18 @@ public struct MenuRow: Sendable, Equatable, Identifiable {
     public var isDimmed: Bool = false
     /// What VoiceOver says for the row (look step 7): the title, or the title with what the mark or the grey shows.
     public var spoken: String = ""
+
+    /// What the row's picture says by itself (look step 7): "needs attention" for the triangle, "open in a tab" for
+    /// the dot, "closed" for the dot's room in front of a grey name; nil for none. The app gives it to the picture,
+    /// so a reader that reads a line's picture after its words hears the same as `spoken`.
+    public var markWords: String? {
+        switch mark {
+        case .attention?: return MenuModel.attentionWords
+        case .openInTab?: return MenuModel.inATabWords
+        case .room?: return isDimmed ? MenuModel.closedWords : nil
+        case nil: return nil
+        }
+    }
 }
 
 extension MenuLines {

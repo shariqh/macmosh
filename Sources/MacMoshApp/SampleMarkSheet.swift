@@ -40,8 +40,8 @@ import MacMoshKit
             NSRect(origin: .zero, size: size).fill()
             let icon = MenuBarIcon(symbol: "lock.circle", attention: 1)
             MenuBarMarkImage.image(for: icon, dark: dark).draw(in: NSRect(x: 4, y: 4, width: 16, height: 16))
-            MenuMarkImage.image(for: .attention).draw(in: NSRect(x: 28, y: 4, width: 16, height: 16))
-            MenuMarkImage.image(for: .openInTab).draw(in: NSRect(x: 52, y: 4, width: 16, height: 16))
+            MenuMarkImage.image(for: .attention, words: nil).draw(in: NSRect(x: 28, y: 4, width: 16, height: 16))
+            MenuMarkImage.image(for: .openInTab, words: nil).draw(in: NSRect(x: 52, y: 4, width: 16, height: 16))
         }
         NSGraphicsContext.restoreGraphicsState()
         try? rep.representation(using: .png, properties: [:])?.write(to: url)

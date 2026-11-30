@@ -13,6 +13,8 @@
 --   osascript menu-ax.applescript spoken <place>           each row's name, a tab, and its AXDescription (empty when
 --                                                          missing), one per line (look step 7: the words VoiceOver
 --                                                          is given for a mark)
+--   osascript menu-ax.applescript attrs <place> <n>        every attribute of row n of a menu, name=value, one per
+--                                                          line, and the same for each element inside the row
 --   osascript menu-ax.applescript selected <place>         the highlighted (AXSelected) row of a menu
 --   osascript menu-ax.applescript find <place> <prefix>    index, centre x and y, and name of the first
 --                                                          row whose name starts with <prefix>
@@ -53,6 +55,19 @@ on run argv
 			return my dumpMenu(my menuAt(item 2 of argv), item 2 of argv, false)
 		else if cmd is "names" then
 			return my dumpMenu(my menuAt(item 2 of argv), item 2 of argv, true)
+		else if cmd is "attrs" then
+			set m to my menuAt(item 2 of argv)
+			set out to ""
+			tell application "System Events"
+				set mi to menu item ((item 3 of argv) as integer) of m
+				set out to out & my attrLines(mi, "")
+				try
+					repeat with e in (UI elements of mi)
+						set out to out & my attrLines(e, "  ")
+					end repeat
+				end try
+			end tell
+			return out
 		else if cmd is "spoken" then
 			set m to my menuAt(item 2 of argv)
 			set out to ""
@@ -127,6 +142,26 @@ on nm(mi)
 		end try
 	end tell
 end nm
+
+on attrLines(el, pad)
+	set out to ""
+	tell application "System Events"
+		try
+			repeat with a in (attributes of el)
+				set v to ""
+				try
+					set v to my txt(value of a)
+				on error
+					set v to "?"
+				end try
+				set out to out & pad & (name of a) & "=" & v & linefeed
+			end repeat
+		on error e
+			set out to out & pad & "attributes unreadable: " & e & linefeed
+		end try
+	end tell
+	return out
+end attrLines
 
 on txt(v)
 	if v is missing value then return ""

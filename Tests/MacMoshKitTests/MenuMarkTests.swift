@@ -155,6 +155,9 @@ import Testing
         #expect(rows[0].spoken == "Spare, Locked after a restart, needs attention")
         #expect(rows[0].kind == .button(.showPage(workhorse: "spare")))
         #expect(rows[2].spoken == "website, open in a tab" && rows[7].spoken == "garden, closed")
+        // What the mark's picture says by itself, for a reader that reads a line's picture after its words.
+        #expect(rows.map(\.markWords) == ["needs attention", nil, "open in a tab", nil, "open in a tab", nil,
+                                          "open in a tab", "closed", nil, nil, nil, nil])
         guard case .submenu(let lines, let primary) = rows[2].kind else { Issue.record("website opens a submenu"); return }
         #expect(primary == .tab(["connect", "workhorse", "website"]))
         #expect(lines.first?.kind == .text && lines.first?.label == "3 windows: claude, zsh, vim, kept running, permanent, open in 2 tabs")

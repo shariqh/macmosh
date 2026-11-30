@@ -50,6 +50,8 @@ public enum MenuMarkArt {
 extension MenuModel {
     /// The words after a Ready Mac's name when sign-ins are off: the window's pill keeps "Ready, sign-ins off".
     static let signInsOffWords = "Sign-ins off"
+    /// What the triangle, the dot and a closed desk's grey say in words.
+    static let attentionWords = "needs attention", inATabWords = "open in a tab", closedWords = "closed"
 
     /// One Mac's line in the menu: its title, its mark and what VoiceOver says for it.
     /// - plainly Ready: the name alone, no mark;
@@ -61,12 +63,12 @@ extension MenuModel {
         let words = block.kind == .ready ? signInsOffWords : StatePill.of(block, state: state).word
         let attention = block.kind == .ready || block.kind == .other
         return ("\(name) · \(words)", attention ? .attention : nil,
-                "\(name), \(words)" + (attention ? ", needs attention" : ""))
+                "\(name), \(words)" + (attention ? ", \(attentionWords)" : ""))
     }
 
     /// What VoiceOver says for a desk's line: its name, and that it is open in a tab, or closed.
     static func deskSpoken(_ name: String, mark: MenuMark, closed: Bool) -> String {
-        if mark == .openInTab { return "\(name), open in a tab" }
-        return closed ? "\(name), closed" : name
+        if mark == .openInTab { return "\(name), \(inATabWords)" }
+        return closed ? "\(name), \(closedWords)" : name
     }
 }

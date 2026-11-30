@@ -460,6 +460,8 @@ NAMES
         result FAIL "the Mac that needs you comes first, one line each" "ax/$base-names.txt differs from ax/$base-names-wanted.txt (the diff is in driver.log)"
     fi
     ax spoken top | grep -v '^ *$' > "$OUT/ax/$base-spoken.txt"
+    # Every attribute of Spare's line, website's and garden's, and of what is inside each, for the reading.
+    for idx in 1 3 8; do ax attrs top "$idx" > "$OUT/ax/$base-attrs-$idx.txt"; done
     printf '%s\n' "Spare · Locked after a restart	Spare, Locked after a restart, needs attention" "Workhorse	Workhorse" \
         "website	website, open in a tab" "api	api" "notes	notes, open in a tab" "blog	blog" "shop	shop, open in a tab" \
         "garden	garden, closed" "New desk…	New desk…" > "$OUT/ax/$base-spoken-wanted.txt"
