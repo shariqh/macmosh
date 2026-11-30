@@ -345,7 +345,9 @@ tidy() {
 run_download() {
     local zip_name="MacMosh-$version.zip" base copy verdict="" sha
     mkdir -p "$out"
-    ditto -c -k --keepParent "$app" "$out/$zip_name" || fail "could not make $zip_name from $app."
+    # No AppleDouble (._) entries: ditto writes one for each extended attribute, and a plain unzip would turn each
+    # into a file inside the app, which breaks its signature. The stapled ticket is a file in the bundle, so it stays.
+    ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$out/$zip_name" || fail "could not make $zip_name from $app."
     # The template is given in full: mktemp -t would use the per-user temporary folder before TMPDIR.
     base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
     check=$(mktemp -d "${base%/}/macmosh-download.XXXXXXXX")

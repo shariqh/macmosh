@@ -212,7 +212,7 @@ extension HostScriptTests {
             let out = h.run(["download", "--app", app, "--version", "0.1.0", "--out", "dist/c/final"], script: checks)
             #expect(out.exitCode == 0, "\(out.stderr)")
             let copy = "\(h.runnerTemp.path)/macmosh-download."
-            let expected = ["ditto -c -k --keepParent \(app) dist/c/final/MacMosh-0.1.0.zip", "ditto -x -k dist/c/final/MacMosh-0.1.0.zip \(copy)",
+            let expected = ["ditto -c -k --norsrc --noextattr --noacl --keepParent \(app) dist/c/final/MacMosh-0.1.0.zip", "ditto -x -k dist/c/final/MacMosh-0.1.0.zip \(copy)",
                             "codesign --verify --deep --strict --verbose=2 \(copy)", "xcrun stapler validate \(copy)",
                             "spctl --assess --type execute -vv \(copy)"]
             let made = h.calls.dropFirst(before).filter { !$0.hasPrefix("git ") }
@@ -228,6 +228,32 @@ extension HostScriptTests {
             #expect(FileManager.default.fileExists(atPath: look.appendingPathComponent("MacMosh.app/Contents/stand-in-ticket").path))
             #expect(try !FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).contains { $0.hasPrefix("macmosh-download.") })
             #expect(try FileManager.default.contentsOfDirectory(atPath: h.home.appendingPathComponent(".Trash").path).contains { $0.hasPrefix("macmosh-download.") }) }
+
+        /// ditto writes an AppleDouble entry ("._name", "__MACOSX/") into a zip for each extended attribute unless told
+        /// not to, and macOS puts one on every new file. A plain unzip turns such an entry into a file inside the
+        /// app, and the app's signature no longer verifies (shown on a real build on 30 November 2026). So the zip
+        /// people download holds none, even when a file in the app carries an attribute.
+        @Test func downloadZipHoldsNoAppleDoubleEntries() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            #expect(h.standIn("xcrun", ["stapler", "staple", app]).exitCode == 0)
+            let bundle = h.repo.appendingPathComponent(app)
+            let files = try #require(FileManager.default.enumerator(at: bundle, includingPropertiesForKeys: [.isRegularFileKey]))
+            var marked = 0
+            for case let url as URL in files where (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                let mark = Process(); mark.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
+                mark.arguments = ["-w", "com.example.macmosh-test", "1", url.path]; try mark.run(); mark.waitUntilExit()
+                if mark.terminationStatus == 0 { marked += 1 } }
+            #expect(marked > 0)
+            let out = h.run(["download", "--app", app, "--version", "0.1.0", "--out", "dist/c/final"], script: checks)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            let list = Process(); list.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+            list.arguments = ["-Z1", h.repo.appendingPathComponent("dist/c/final/MacMosh-0.1.0.zip").path]
+            let pipe = Pipe(); list.standardOutput = pipe; try list.run()
+            let names = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .split(separator: "\n").map(String.init)
+            list.waitUntilExit()
+            #expect(names.contains { $0.hasSuffix("MacMosh.app/") || $0.contains("MacMosh.app/") }, "\(names)")
+            #expect(!names.contains { $0.hasPrefix("__MACOSX") || ($0.split(separator: "/").last?.hasPrefix("._") ?? false) }, "\(names)") }
 
         /// Each of the three checks of the copy: its signature, its ticket (an app never stapled has none) and
         /// Gatekeeper.
