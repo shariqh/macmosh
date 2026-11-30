@@ -7,15 +7,15 @@ import Foundation
 /// - `submenu`: the lines of the submenu this entry's line opens (issue #107). An entry with a submenu
 ///   is drawn as a row that opens it, and its `action`, if any, is the row's primary action: what a
 ///   click on the row itself does. Empty when the line opens no submenu.
-/// - `children`: the lines drawn under this one in the same menu, one level in, flat, as every state
-///   that is not Ready is drawn.
-/// The Ready headline has both: its own submenu, and its desks drawn under it at the top level.
+/// - `children`: the lines drawn under this one in the same menu, one level in, flat.
+/// Only a Ready Mac's line (sign-ins on or off) has either: its own submenu, and its desks and New desk… drawn
+/// under it at the top level.
 /// An entry with no lines and no action is a line of text. Submenus go one level deep only.
 /// Since look step 7 (issue 200) an entry can carry a mark (`MenuMark`), be drawn grey (a closed desk), and say
 /// other words to VoiceOver than its title (`spoken`).
 ///
 /// `id` is the same every time the tree is built from the same input: `wh:<workhorse id>`,
-/// `wh:<workhorse id>:hint`, `desk:<workhorse id>:<desk name>`, `desk:<workhorse id>:<desk name>:rename`,
+/// `desk:<workhorse id>:<desk name>`, `desk:<workhorse id>:<desk name>:rename`,
 /// `top:add`, and `<parent id>:sep<n>` for separators. The ids are SwiftUI's identity for the menu's
 /// rows, so `MenuLines` makes them unique for any input: a saved list edited by hand can repeat a
 /// workhorse id, and a report can name a desk twice. An id seen before gets `#2`, `#3`, … (the first

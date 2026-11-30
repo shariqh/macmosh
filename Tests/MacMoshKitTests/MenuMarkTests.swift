@@ -96,6 +96,38 @@ import Testing
         #expect(MenuModel.build([]).icon == MenuBarIcon(symbol: "plus.circle", attention: 0))
     }
 
+    /// Every state a check can find, all in one menu with a Mac still being checked and one waiting for its desk
+    /// server: one line each, 7a's order (by rank, then saved order), the triangle on the fifteen that need you.
+    private static func everyStateTogether() -> SampleMenuInput {
+        let needYou = statesThatNeedYou.enumerated().reversed().map { i, s in
+            Gathered.checked(.sample(s.0, workhorse: .sample(id: "m\(i)", name: "M\(i)", osVersion: "27.3", arch: "arm64"),
+                                     status: .sampleWithDesk, homeReachable: true))
+        }
+        let den = CheckResult.sample(.notSetUp(.deskServerDown), workhorse: .sample(id: "den", name: "Den"),
+                                     status: .sampleReady)
+        return SampleMenuInput(gathered: [.checked(.sampleReady(id: "attic", name: "Attic")),
+                                          .stillChecking(.sample(id: "loft", name: "Loft")), .checked(den)] + needYou,
+                               waitingForDeskServer: ["den"])
+    }
+
+    @Test func everyStateTogetherIsALineEachInSevenAsOrder() {
+        let m = Self.everyStateTogether().menu
+        let lines = m.entries.filter { $0.id.hasPrefix("wh:") }
+        // Can't verify it 0, Locked 1, Waiting for login 2, Can't reach it 3, not set up 4, sign-ins off 5, then
+        // the rest in the saved order.
+        let needYou = ["m3", "m2", "m1", "m8", "m7", "m6", "m5", "m4", "m14", "m13", "m12", "m11", "m10", "m9", "m0"]
+        #expect(lines.map(\.id) == needYou.map { "wh:\($0)" } + ["wh:attic", "wh:loft", "wh:den"])
+        for (line, id) in zip(lines, needYou) {
+            let words = Self.statesThatNeedYou[Int(id.dropFirst())!].1
+            #expect(line.title == "M\(id.dropFirst()) · \(words)" && line.mark == .attention, "\(id)")
+            #expect(line.action == .showPage(workhorse: id), "\(id)")
+        }
+        #expect(lines.suffix(3).map(\.title) == ["Attic", "Loft · Still checking…", "Den · Waiting for the desk server"])
+        #expect(lines.suffix(3).allSatisfy { $0.mark == nil })
+        #expect(m.icon == MenuBarIcon(symbol: MenuModel.symbol(for: .cantVerify), attention: 15))
+        #expect(m.icon.spokenName == "15 Macs need attention")
+    }
+
     /// A Mac whose name holds " · " keeps it whole, and its spoken words name it whole.
     @Test func aNameWithTheSeparatorInItStaysWhole() {
         let r = CheckResult.sample(.locked, workhorse: .sample(id: "attic", name: "Attic · old"))
@@ -165,9 +197,10 @@ import Testing
 
     /// Everything 7a showed under a Mac that this menu no longer shows is on that Mac's page in the window: the
     /// explanation, the state's own buttons ("Unlock disk…", "Fix…", "Finish setting up…") and the checklist.
+    /// Every state a check can find: the samples, and the fifteen states that need you with the wait, side by side.
     @Test func everyLineTheMenuNoLongerShowsIsOnTheMacsPage() {
         var checked = 0
-        for input in everySampleInput() + moreSampleInputs() + windowSampleInputs() {
+        for input in everySampleInput() + moreSampleInputs() + windowSampleInputs() + [Self.everyStateTogether()] {
             let board = boardFor(input)
             var seen: Set<String> = []
             for g in input.gathered where seen.insert(macID(g)).inserted {
@@ -188,7 +221,7 @@ import Testing
                 checked += 1
             }
         }
-        #expect(checked > 20)
+        #expect(checked > 38)
     }
 
     // MARK: The picture in the menu bar
