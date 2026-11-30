@@ -64,6 +64,7 @@ Five inputs or failure modes the design implies, that no test it lists exercises
 | Runner images | "macOS 15 Arm64 … `macos-15`"; "`ubuntu-latest` or `ubuntu-26.04`"; "These labels point towards the newest stable OS version available." | https://github.com/actions/runner-images/blob/main/README.md |
 | ubuntu-latest tools | Image Version 20261122.9.1: "jq 1.8.1", "unzip \| 6.0-29ubuntu1", "GitHub CLI 2.105.0", "Git 2.56.1", "Bash 5.3.9(1)-release" | https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2604-Readme.md |
 | macos-15 tools | Image Version 20261123.0558.1: Xcode "16.4 (default)", "jq 1.8.2", "GitHub CLI 2.105.0", "Bash 3.2.57(1)-release", "OpenSSL 1.1.1w 11 Sep 2023"; unzip, Gatekeeper and spctl not mentioned | https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md |
+| macos-26 tools (the `build` job only) | Image Version 20261123.0526.1: "OS Version: macOS 26.7.2 (25G332)", Xcode "26.6 (default)", "Bash 3.2.57(1)-release", "jq 1.8.2", "GitHub CLI 2.105.0", "OpenSSL 4.1.0 23 Oct 2026" (the `build` job calls no openssl); labels "`macos-latest`, `macos-26` or `macos-26-xlarge`" | https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md and https://github.com/actions/runner-images/blob/main/README.md (read 2026-11-29) |
 | gh | "-q, --jq string Query to select values from the response using jq syntax"; "-i, --include … Include HTTP response status line and headers in the output"; "literal values `true`, `false`, `null`, and integer numbers get converted to appropriate JSON types"; "if the value starts with `@`, the rest of the value is interpreted as a filename to read the value from"; `gh run download [<run-id>]`, "-n, --name stringArray Download artifacts that match any of the given names", "If only a single artifact is specified, it will be extracted into the current directory." | `gh api --help`, `gh run download --help` (gh 2.105.0) |
 | notarytool | "-k, --key <key> App Store Connect API key. File system path to the private key."; "-d, --key-id <key-id>"; "-i, --issuer <issuer> … Required for Team API Keys."; "-f, --output-format … Choices: ["normal", "json", "plist"]"; "--timeout <duration> Optional time limit for 'wait'."; log: "USAGE: notarytool log [<options>] <submission-id> <output-path>", "Notarization log will be pretty printed JSON." | `xcrun notarytool submit --help`, `log --help` (1.1.4) |
 | notarytool's JSON keys | Agent Inbox's successful releases read `submit.id`, `submit.status`, and in the log `jobId`, `status`, `statusCode`, `archiveFilename`, `sha256`, `issues` | Agent Inbox `scripts/macos-release-gates.mjs:231-265` |
@@ -134,8 +135,14 @@ The coordinator's, 2026-11-28. The owner approved the design the same day ("Appr
 6. **The quarantine flag** (open point 6): the placeholder and the recorded "present or absent", as recommended. The coordinator reads the real flags field from a browser download on the owner's daily Mac (flags only, no file name) and gives it in a follow-up commit; that Mac did not answer when this was written.
 7. **The first release's version** (open point 7): the owner names it; the coordinator asks him with the words of point 5.
 8. **The contradictions** (1 to 15): each as the plan builds it.
-9. **The pinned SDK** (`--sdk 15.5` beside `runs-on: macos-15`): kept. When GitHub's image changes its Xcode, a release stops at this check and the fix is a pull request that names the new value, so the change is seen. `docs/releasing.md`'s "If something's off" says so.
+9. **The pinned SDK** (`--sdk 15.5` beside `runs-on: macos-15`): replaced by decision 11 on 2026-11-29. As first decided: kept. When GitHub's image changes its Xcode, a release stops at this check and the fix is a pull request that names the new value, so the change is seen. `docs/releasing.md`'s "If something's off" says so.
 10. **Order of building:** at most two builds run tests on the owner's Mac at once, and two are running today (the wording change and look step 7a). Pull request 1 starts when one of them is back.
+
+The coordinator's, 2026-11-29, after pull request 1 merged (#206) and before pull request 2 is built:
+
+11. **The release is built with the macOS 26 tools** (issue #203; the owner's choice of 2026-11-28, "The newer macOS frame"). macOS draws a window's frame by the SDK version a program records: the trial runs on #203 showed the older frame with `sdk 15.x` and the newer one with `sdk 26.5`, on macOS 26 and on macOS 27. So the producer's `build` job runs on `macos-26` and its check is `--sdk 26`, the major version alone: a point update of the runner's Xcode (26.5 to 26.6) does not stop an automatic release, while a toolchain that records 15.x or 27.x does, and the fix is then a decision on #203 followed by a pull request. Pull request 1 built `--sdk <X|X.Y|record>` for this. Task 13's workflow text and test, and the table in Task 16, are changed above to say so; contradiction 6's "pins `--sdk 15.5` beside `runs-on: macos-15`" now reads `--sdk 26` beside `runs-on: macos-26`, and the rehearsal's `--sdk record` stays. `docs/releasing.md`'s "If something's off" (Task 17) says what a stop at `Check the built app` means in these words. The design's section 3 names the new runner; the coordinator changed that line and the status line in the commit that added this decision. The builder edits neither the plan nor the design.
+12. **What pull request 1 built that differs from this plan**, which pull request 2 builds on as it is: `release-approve.sh` refuses unless the workflow commit is the commit or after it on `main`, checks a trial's own commit in check 13's range, and has three more refusals (a context tag that differs from the producer's `head_branch`, a checkout with uncommitted changes, a GitHub reply that is not a list); `import-signing.sh` and `notarize.sh` turn off an inherited trace and keep the identity and the team off command lines except `security find-certificate -c`; values are read with `plutil` only when it exits 0, because on the `macos-15` runner it writes its error on stdout (found by CI on #206); the stand-ins gained a `plutil` and more faults. `release.sh`'s own reading of notarytool's answer has that same `plutil` fault, and Task 16 removes it with the rest of the release path. Left for later pull requests, not this one: the picture workflows' path filters do not name `scripts/sign-app.sh`; lists are read as one page of 100; check runs are not tied to the GitHub Actions app; the Sign stage's log path does not read the version from verify-handoff's line.
+13. **Only `build` moves to `macos-26`.** `sign`, `notarize` and `check-download` stay on `macos-15`: they build nothing, so they record no SDK; the facts this plan quotes for `openssl`, `security` and Gatekeeper are that image's (its OpenSSL is 1.1.1w, the `macos-26` image's is 4.1.0, and `import-signing.sh` reads `openssl`'s output shapes); and `check-download` then proves the download on the oldest macOS MacMosh supports. The trial still records the runner's own `openssl version` line.
 
 Until a later decision says otherwise, the builder builds the default written beside each line marked **Coordinator's choice** (branches, order and squash merges, open point 1; the two `rm -f` lines, open point 4; the wording proposals, open point 5; the quarantine placeholder, open point 6), so no task waits on this section; a later decision that differs is a small follow-up commit.
 
@@ -612,7 +619,7 @@ jobs:
   build:
     name: Build
     needs: validate-tag
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -634,8 +641,9 @@ jobs:
         run: |
           set -euo pipefail
           version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$RUNNER_TEMP/release-context.json")
-          # The SDK the macos-15 runner's Xcode records (issue 203); a change of runner changes it, so it is a decision.
-          scripts/release-checks.sh built --app "dist/release/$version/MacMosh.app" --version "$version" --sdk 15.5
+          # The SDK the macos-26 runner's Xcode records, by its major version (issue 203): any 26.x passes. 15.x or
+          # 27.x stops the release, because macOS draws the window's frame by this record, so a change is a decision.
+          scripts/release-checks.sh built --app "dist/release/$version/MacMosh.app" --version "$version" --sdk 26
       - name: Zip the app and bind it to the context
         run: |
           set -euo pipefail
@@ -664,7 +672,7 @@ The second gate run with `--zip` also re-checks that the build left the checkout
   - `theProducerStartsFromATagOrAHandStartOnly`: `on` keys are exactly `push` and `workflow_dispatch`; `on.push.tags` is `["v*.*.*"]`; no `branches`, `pull_request`, `pull_request_target`, `workflow_run`, `schedule`; `workflow_dispatch` has no `inputs`. (After the first real release this test flips: Coordinator step 14.)
   - `theProducerHasNoSecretsAndReadsOnly`: `permissions` is exactly `contents: read`; no job has `permissions` or `environment`; the file contains no `secrets.`, `vars.` or `github.token`.
   - `theProducerRunsOneRefAtATime`: `concurrency.group` `release-inputs-${{ github.ref }}`, `cancel-in-progress` `false`.
-  - `theBuildIsCheckedAgainstTheRunnersSdk`: job `build` has `runs-on` `macos-15` and a step `Check the built app` whose `run` contains `--sdk 15.5`; job `validate-tag` runs on `ubuntu-latest`.
+  - `theBuildIsCheckedAgainstTheRunnersSdk`: job `build` has `runs-on` `macos-26` and a step `Check the built app` whose `run` has a line that ends `--sdk 26`; no other job of either workflow runs on `macos-26` (decision 13); job `validate-tag` runs on `ubuntu-latest`.
   - `theBuildStepsComeInOrder`: `build`'s step names in order: `Require a release tag or main`, `Use only the versions in Package.resolved` (contains `--force-resolved-versions`; before anything else resolves the dependencies), `Run the release scripts' tests` (`run` exactly `swift test --filter Release`), `Build the app ad hoc` (contains `scripts/build-app.sh --adhoc --into "dist/release/$version"`), `Check the built app`, `Zip the app and bind it to the context` (contains `ditto -c -k --norsrc --noextattr --noacl --keepParent` and `--zip`), then the two uploads `release-context` and `release-unsigned`, each `retention-days` `7` and `if-no-files-found` `error`.
 - [ ] **Step 2: Run** `swift test --filter ReleaseWorkflowTests` · Expected: FAIL on the new tests.
 - [ ] **Step 3: Write** the file.
@@ -868,7 +876,7 @@ Every check of today's `release.sh`, and where it now is (the plan's carry list;
 | build | `build` job (`build-app.sh --adhoc --into`); `release.sh --rehearsal` | `ReleaseWorkflowTests.theBuildStepsComeInOrder`; `ReleaseScriptTests.aRehearsalSendsNothing` |
 | signature, entitlements, hardened runtime, timestamp | `release-checks.sh signed` (plus identity and team) | `ReleaseChecksTests.signedStopsOnEachCheck` |
 | arm64 only, no `/Users/`, no sample menu, version | `release-checks.sh built`, again in `signed` | `ReleaseChecksTests.builtStopsOnEachCheck`, `signedStopsOnEachCheck` |
-| the SDK the programs record (new, #203) | `release-checks.sh built --sdk 15.5` | `ReleaseChecksTests.builtStopsOnEachCheck`; `ReleaseWorkflowTests.theBuildIsCheckedAgainstTheRunnersSdk` |
+| the SDK the programs record (new, #203) | `release-checks.sh built --sdk 26` (decision 11) | `ReleaseChecksTests.builtStopsOnEachCheck`; `ReleaseWorkflowTests.theBuildIsCheckedAgainstTheRunnersSdk` |
 | zip for Apple | `notarize` job, `Zip the app for Apple`; `release.sh --rehearsal` | `ReleaseWorkflowTests.notarizeRunsInTheDesignsOrder`; `ReleaseScriptTests.aRehearsalSendsNothing` |
 | notarytool's answer printed when nothing was sent (`release.sh:201-203`) | `notarize.sh` step 3, values masked | `ReleaseNotarizeTests.stopsBeforeStapling` (`json-upload-fails`), `noValueIsPrintedOnAnyPath` |
 | submission ID, finished, log kept, issues listed, Accepted | `notarize.sh` steps 3, 4 | `ReleaseNotarizeTests.notarizesStaplesAndWritesTheReceipt`, `stopsBeforeStapling` |
