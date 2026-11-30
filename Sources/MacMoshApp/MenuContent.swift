@@ -108,10 +108,13 @@ struct MenuRows: View {
 /// so macOS draws their own colours; whether it does in this menu is what CI's pictures show.
 struct MenuRowLabel: View {
     let row: MenuRow
+    /// Apple, EnvironmentValues.colorScheme (https://developer.apple.com/documentation/swiftui/environmentvalues/colorscheme):
+    /// "The color scheme of this environment." It picks the dot's green for a light or a dark menu.
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         if let mark = row.mark {
-            Label { words } icon: { Image(nsImage: MenuMarkImage.image(for: mark)) }
+            Label { words } icon: { Image(nsImage: MenuMarkImage.image(for: mark, dark: scheme == .dark)) }
                 .labelStyle(.titleAndIcon)
         } else {
             words

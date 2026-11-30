@@ -54,7 +54,19 @@ import Testing
             "unreadable-list": "exclamationmark.triangle", "cant-reach": "wifi.slash", "not-set-up": "wrench.and.screwdriver",
             "still-checking": "ellipsis.circle", "no-workhorses": "plus.circle"]
         let driver = try file("scripts/ci/drive-menu-bar.sh")
-        for (sample, symbol) in pairs {
+        // Changed on purpose for look step 7 after the owner's look (issue 200): a sample whose Mac's line carries the
+        // triangle says `MenuBarIcon.spokenName` with one such line, the same words for each of them.
+        let attention = ["sign-ins-off", "waiting-for-login", "locked", "cant-reach", "not-set-up"]
+        for (sample, symbol) in pairs where !attention.contains(sample) {
             #expect(driver.contains("        \(sample)) echo \"\(MenuBarMark.spokenName(for: symbol) ?? "")\" ;;"), "\(sample)") }
+        let words = MenuBarIcon(symbol: "lock.circle", attention: 1).spokenName ?? ""
+        #expect(driver.contains("        \(attention.joined(separator: " | "))) echo \"\(words)\" ;;"))
+        for sample in attention {
+            #expect(MenuBarIcon(symbol: pairs[sample] ?? "", attention: 1).spokenName == words, "\(sample)") }
+        #if DEBUG
+        for sample in attention {
+            let menu = MenuModel.build(SampleMenu(rawValue: sample)?.gathered(change: 0) ?? [])
+            #expect(menu.icon.attention == 1 && menu.symbol == pairs[sample], "\(sample)") }
+        #endif
         #expect(Set(pairs.values) == Set(MenuBarMark.symbols)) }
 }

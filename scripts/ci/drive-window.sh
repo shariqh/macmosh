@@ -600,7 +600,8 @@ two_workhorses() {
     fi
     # Look step 7 (issue 200): with the window open on Spare's page, a click on Workhorse's Ready line in the menu shows
     # Workhorse's page there.
-    menu_line_page "Ready" "Workhorse · Ready" "the Ready line shows its Mac's page in the open window" ready-line-page
+    # After the owner's look the Ready Mac's line is its name alone, so it is found as "Workhorse".
+    menu_line_page "Workhorse" "Workhorse · Ready" "the Ready line shows its Mac's page in the open window" ready-line-page
     # The window closed by the person, then Spare's state line: the window opens again on Spare's page, not on
     # Workhorse's, the page it showed when it closed (Review Focus 3).
     local cx cy check="after the window was closed, the state line opens it on its Mac's page"
@@ -611,7 +612,7 @@ two_workhorses() {
     fi
     if [ -n "${cy:-}" ] && [ "$(wait_windows 0 5)" -eq 0 ]; then
         sleep 2
-        menu_line_page "Locked after a restart" "Spare · Locked after a restart" "$check" closed-state-line-page opens
+        menu_line_page "Spare" "Spare · Locked after a restart" "$check" closed-state-line-page opens
     else
         result NOT-SHOWN "$check" "the window did not close"
     fi
@@ -619,12 +620,13 @@ two_workhorses() {
     # With the window closed, a click on Spare's state line opens it on Spare's page (its own first page would be
     # Workhorse's, the first saved).
     start_app two-workhorses || return
-    menu_line_page "Locked after a restart" "Spare · Locked after a restart" \
+    menu_line_page "Spare" "Spare · Locked after a restart" \
         "the state line opens the window on its Mac's page" state-line-page opens
     stop_app
 }
 
-# menu_line_page <line> <headline> <check> <step> [opens]: opens the menu, clicks its top-level line <line>, and checks
+# menu_line_page <line> <headline> <check> <step> [opens]: opens the menu, clicks its top-level line whose accessibility
+# name starts <line> (since look step 7 after the owner's look, a Mac's name: its line starts with it), and checks
 # that the window's page.headline then reads <headline>; with "opens", also that the click opened the window.
 menu_line_page() {
     local since idx x y name n v
@@ -2713,7 +2715,7 @@ PY
         result "$([[ "$front" == *"active=false"* ]] && echo PASS || echo DIFFERS)" \
             "with Finder brought forward MacMosh is not the active app" "${front:-no answer}"
         settings_step "a value typed and not sent is sent when a state line shows another page" workhorses.json \
-            "spare.name=Den" ok menu_line_page "Ready" "Attic · Ready" \
+            "spare.name=Den" ok menu_line_page "Attic" "Attic · Ready" \
             "with MacMosh behind another app, a state line shows its Mac's page" typed-then-state-line
         lim 15 osascript -e 'tell application "Finder" to close every window' >> "$LOG" 2>&1 \
             || say "Finder's windows were not closed"

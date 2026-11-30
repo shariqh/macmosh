@@ -32,6 +32,7 @@ struct MacMoshApp: App {
                 exit(64)
             }
             MenuLog.write(sample.startedLine)
+            SampleMarkSheet.writeIfAsked()
             let refresher = sample.refresher
             _screen = StateObject(wrappedValue: MenuOnScreen(refresher: refresher))
             let sampleBoard = BoardOnScreen(refresher: refresher, load: sample.load)
