@@ -148,6 +148,9 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "4 nothing waits", stage: .sign, change: { h, _ in
         try "[]\n".write(to: reply(h, "GET_actions_runs_1001_pending_deployments.json"), atomically: true, encoding: .utf8) },
              sentence: { _ in "run 1001 waits on 0 environment(s) (none), not exactly macos-release." }),
+    Mismatch(name: "4 another environment", stage: .sign, change: { h, _ in
+        try replace(h, "GET_actions_runs_1001_pending_deployments.json", "\"name\": \"macos-release\"", "\"name\": \"other\"") },
+             sentence: { _ in "run 1001 waits on 1 environment(s) (other), not exactly macos-release." }),
     Mismatch(name: "4 a reply cut short", stage: .sign, change: { h, _ in
         try "[{\"environment\": {\"id\": 3001,\n".write(to: reply(h, "GET_actions_runs_1001_pending_deployments.json"), atomically: true, encoding: .utf8) },
              sentence: { _ in "could not read actions/runs/1001/pending_deployments from GitHub." }),
@@ -235,6 +238,9 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "" }),   // filled in the test: the new commit's first 8 digits
     Mismatch(name: "13 no pull request", stage: .sign, change: { h, c in try remove(h, "GET_commits_\(c.between)_pulls.json") },
              sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
+    Mismatch(name: "13 not merged", stage: .sign, change: { h, c in
+        try replace(h, "GET_commits_\(c.between)_pulls.json", "\"merged_at\": \"2026-11-28T10:00:00Z\"", "\"merged_at\": null") },
+             sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
     Mismatch(name: "13 another merge commit", stage: .sign, change: { h, c in try replace(h, "GET_commits_\(c.between)_pulls.json", "\"merge_commit_sha\": \"\(c.between)\"", "\"merge_commit_sha\": \"\(c.commit)\"") },
              sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
     Mismatch(name: "13 checks failed", stage: .sign, change: { h, c in
@@ -279,6 +285,21 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "publish: the log shows no staple", stage: .publish, change: { h, _ in
         try noArtifacts(h); try replace(h, "logs/5004.txt", "notarize.sh: stapled and validated ", "notarize.sh: tried ") },
              sentence: { _ in "Notarize shows no validated staple." }),
+    Mismatch(name: "publish: the log shows no Accepted answer", stage: .publish, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5004.txt", "notarize.sh: Apple accepted submission ", "notarize.sh: Apple answered submission ") },
+             sentence: { _ in "Notarize shows no Accepted answer with a submission ID." }),
+    Mismatch(name: "publish: the log shows no Gatekeeper acceptance", stage: .publish, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5004.txt", "notarized: Gatekeeper accepted ", "notarized: Gatekeeper rejected ") },
+             sentence: { _ in "Notarize shows no Gatekeeper acceptance." }),
+    Mismatch(name: "publish: the log shows no passed copy", stage: .publish, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5004.txt", "the unpacked copy passed", "the unpacked copy failed") },
+             sentence: { _ in "Notarize shows no passed check of the unpacked copy." }),
+    Mismatch(name: "publish: the log shows another checksum", stage: .publish, change: { h, c in
+        try noArtifacts(h); try replace(h, "logs/5005.txt", c.finalSHA256, other64) },
+             sentence: { _ in "verify-publication's checksum is not Notarize's." }),
+    Mismatch(name: "publish: the log shows no verification", stage: .publish, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5005.txt", "two assets, SHA-256", "one asset, SHA-256") },
+             sentence: { _ in "verify-publication's checksum is not Notarize's." }),
     Mismatch(name: "publish: latest cannot be read", stage: .publish, change: { h, _ in
         try "500\n".write(to: reply(h, "GET_releases_latest.json.status"), atomically: true, encoding: .utf8) },
              sentence: { _ in "could not read releases/latest from GitHub." }),
