@@ -148,6 +148,9 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "4 nothing waits", stage: .sign, change: { h, _ in
         try "[]\n".write(to: reply(h, "GET_actions_runs_1001_pending_deployments.json"), atomically: true, encoding: .utf8) },
              sentence: { _ in "run 1001 waits on 0 environment(s) (none), not exactly macos-release." }),
+    Mismatch(name: "4 a reply cut short", stage: .sign, change: { h, _ in
+        try "[{\"environment\": {\"id\": 3001,\n".write(to: reply(h, "GET_actions_runs_1001_pending_deployments.json"), atomically: true, encoding: .utf8) },
+             sentence: { _ in "could not read actions/runs/1001/pending_deployments from GitHub." }),
     Mismatch(name: "4 cannot approve", stage: .sign, change: { h, _ in
         try replace(h, "GET_actions_runs_1001_pending_deployments.json", "\"current_user_can_approve\": true", "\"current_user_can_approve\": false") },
              sentence: { _ in "this account cannot approve run 1001." }),
