@@ -34,7 +34,7 @@ To turn it off, it runs `sudo pmset -a disablesleep 0`.
 Before you start, plug the remote Mac into power and put it on a hard, flat surface.
 
 1. **Open the MacMosh menu on the daily Mac.**
-   The remote Mac's first line says `attic · Ready`, with your Mac's name in place of `attic`. Under it, right after `Restart…`, is `Turn on lid-closed mode…`.
+   The remote Mac's name is a small grey title, `attic` here, and the line under it says `Ready`. Point at `Ready`. A submenu opens, and `Turn on lid-closed mode…` is in it, between `Share screen` and `Restart…`.
 
 2. **Click `Turn on lid-closed mode…`.**
    A terminal tab opens and shows what it is about to run:
