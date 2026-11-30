@@ -20,10 +20,12 @@ public struct NewDeskRequest: Sendable, Equatable {
     /// name when the script can take it (0.12.0); with an older one nothing is sent, as before. False for the window's
     /// form and for Start again.
     public var firstWindowAfterDesk: Bool
+    /// A repository's address to clone into the folder, in the desk's first window (issue #218). Never saved or logged.
+    public var clone: String?
 
     public init(name: String? = nil, folder: String? = nil, reopen: Bool = true, keep: Bool = false,
                 permanent: Bool = false, command: String? = nil, firstWindow: FirstWindow? = nil,
-                firstWindowAfterDesk: Bool = false) {
+                firstWindowAfterDesk: Bool = false, clone: String? = nil) {
         self.name = name
         self.folder = folder
         self.reopen = reopen
@@ -32,6 +34,7 @@ public struct NewDeskRequest: Sendable, Equatable {
         self.command = command
         self.firstWindow = firstWindow
         self.firstWindowAfterDesk = firstWindowAfterDesk
+        self.clone = clone
     }
 
     /// Reads `macmosh desk new`'s flags. `--no-reopen` turns reopening off; `--reopen` is still accepted
@@ -378,6 +381,9 @@ public struct DeskFlow: Sendable {
 
     /// `desk-new --window-name` is in the workhorse script from this version on (issue 163).
     public static let firstWindowNameNeeds = "0.12.0"
+
+    /// `desk-new --clone` is in the workhorse script from this version on (issue #218).
+    public static let cloneNeeds = "0.14.0"
 
     static func firstWindowQuestion(_ desk: DeskName) -> String {
         "First window's name (Enter: same name as the desk, \(desk.value); -: named after the program running in it): "
