@@ -58,11 +58,12 @@ private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title)
         #expect(w.summary == "Sign-ins working · Awake on power · Lid-closed mode on · On power, 100%")
         #expect(w.homeReachable == true)
         #expect(w.checkedAt == checkedAt && !w.isChecking && !w.isWaitingForDeskServer)
-        #expect(titles(w.buttons) == ["Open the 2 not in a tab", "New desk…", "Share screen",
+        #expect(titles(w.buttons) == ["Open the 2 not in a tab", "New desk…", "New desk from a repository…", "Share screen",
                                       "Turn off lid-closed mode…", "Restart…", "Run the checklist…"])
         #expect(w.buttons.map(\.action) == [
             .window(.openAllWithoutTab(workhorse: "attic", tabs: [["connect", "attic", "garden"], ["connect", "attic", "recipes"]])),
             .window(.newDesk(workhorse: "attic")),
+            .window(.newDeskFromRepository(workhorse: "attic")),
             .menu(.run(["screen", "attic"])),
             .menu(.tab(["power", "attic", "lid", "off"])),
             .menu(.tab(["restart", "attic"])),
@@ -156,7 +157,7 @@ private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title)
         #expect(w.hint == "Tools that keep logins in the keychain look signed out here.")
         #expect(w.symbol == "exclamationmark.circle" && b.symbol == "exclamationmark.circle")
         #expect(w.summary?.hasPrefix("Sign-ins off") == true)
-        #expect(titles(w.buttons) == ["Fix…", "Open the 2 not in a tab", "New desk…", "Share screen",
+        #expect(titles(w.buttons) == ["Fix…", "Open the 2 not in a tab", "New desk…", "New desk from a repository…", "Share screen",
                                       "Turn off lid-closed mode…", "Restart…", "Run the checklist…"])
         #expect(w.desks.count == 6)
     }

@@ -263,6 +263,8 @@ public enum BoardAction: Sendable, Equatable {
 public enum WindowAction: Sendable, Equatable {
     /// The New desk form.
     case newDesk(workhorse: String)
+    /// The New desk from a repository form (issue #218): a window-only button after New desk… on a Ready page.
+    case newDeskFromRepository(workhorse: String)
     /// The Rename form.
     case rename(workhorse: String, desk: String)
     /// The Remove confirmation.
