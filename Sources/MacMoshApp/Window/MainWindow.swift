@@ -24,6 +24,8 @@ struct MainWindow: View {
     @State private var chosen: WindowSelection?
     /// The open New desk or Rename form, and the Remove confirmation; an open one is lost with the window.
     @State private var newDesk: NewDeskForm?
+    /// The open New desk from a repository form (issue #218).
+    @State private var repositoryDesk: RepositoryDeskForm?
     @State private var renaming: RenameForm?
     @State private var removing: RemoveConfirmation?
     /// The open sheet that names a window (issue 144).
@@ -84,6 +86,14 @@ struct MainWindow: View {
         // sheet using the given item as a data source for the sheet's content."
         .sheet(item: $newDesk) { form in
             NewDeskSheet(forms: forms, form: form) { newDesk = nil }
+        }
+        // After Make desk the window shows the chosen Mac's page, so its result line and the new row are in view
+        // (design section 13, point 3).
+        .sheet(item: $repositoryDesk) { form in
+            RepositoryDeskSheet(forms: forms, form: form) { made in
+                repositoryDesk = nil
+                if let made { chosen = .workhorse(made) }
+            }
         }
         .sheet(item: $renaming) { form in
             RenameSheet(forms: forms, form: form) { renaming = nil }
@@ -152,6 +162,9 @@ struct MainWindow: View {
         case .newDesk(let id):
             let forms = forms
             Task { newDesk = await forms.newDeskForm(id) }
+        case .newDeskFromRepository(let id):
+            let forms = forms
+            Task { repositoryDesk = await forms.repositoryDeskForm(id) }
         case .rename(let id, let desk):
             renaming = forms.renameForm(id, desk: desk)
         case .remove(let id, let desk):
@@ -200,6 +213,7 @@ enum WindowMarks {
     static func button(_ b: BoardButton) -> String {
         switch b.action {
         case .window(.newDesk): return "button.newDesk"
+        case .window(.newDeskFromRepository): return "button.newDeskFromRepository"
         case .window(.rename): return "button.rename"
         case .window(.remove): return "button.remove"
         case .window(.nameWindow): return "button.nameWindow"
