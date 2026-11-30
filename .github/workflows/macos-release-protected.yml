@@ -1,0 +1,838 @@
+# The release's protected workflow (issue #36; docs/superpowers/specs/2026-11-27-release-from-github-design.md,
+# sections 3 to 6). It starts when "Release inputs" (.github/workflows/macos-release.yml) completes, and GitHub reads
+# it from main. authorize checks where the build came from; Sign, Notarize and Publish each wait for an approval in
+# the macos-release environment, which the agent gives only after scripts/release-approve.sh passes (docs/releasing.md
+# is its standing direction). Every value reaches a script through env, never inside a run. Job and step names are
+# read by scripts/release-approve.sh, so they stay as they are.
+name: Notarized release
+run-name: release run ${{ github.event.workflow_run.id }}.${{ github.event.workflow_run.run_attempt }}
+
+on:
+  workflow_run:
+    workflows:
+      - "Release inputs"
+    types:
+      - completed
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: macos-release-protected
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: Authorize trusted release source
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    outputs:
+      kind: ${{ steps.authorize.outputs.kind }}
+      tag: ${{ steps.authorize.outputs.tag }}
+      version: ${{ steps.authorize.outputs.version }}
+      commit: ${{ steps.authorize.outputs.commit }}
+      ref: ${{ steps.authorize.outputs.ref }}
+      workflow_sha: ${{ steps.authorize.outputs.workflow_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+      - name: Require the producer workflow of this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PRODUCER_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+        run: |
+          set -euo pipefail
+          trusted=$(gh api "repos/$GH_REPO/actions/workflows/macos-release.yml" --jq .id)
+          if [ "$trusted" != "$PRODUCER_WORKFLOW_ID" ]; then
+            echo "authorize: FAILED: the producer run is not of .github/workflows/macos-release.yml" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-context
+          path: dist/untrusted-context
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - id: authorize
+        name: Require the tag on main's first-parent history
+        env:
+          PRODUCER_EVENT: ${{ github.event.workflow_run.event }}
+          PRODUCER_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          PRODUCER_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: >-
+          scripts/release-tag-gate.sh authorize --context dist/untrusted-context/release-context.json
+          --event "$PRODUCER_EVENT" --head-branch "$PRODUCER_BRANCH" --head-sha "$PRODUCER_SHA" --main HEAD
+          --workflow-sha "$WORKFLOW_SHA" --evidence dist/evidence/evidence-authorize.json
+          >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-authorize
+          path: dist/evidence/evidence-authorize.json
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-handoff:
+    name: Verify handoff
+    needs: authorize
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.authorize.outputs.commit }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-context
+          path: dist/upstream
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unsigned
+          path: dist/upstream
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Check the handoff
+        env:
+          RELEASE_REF: ${{ needs.authorize.outputs.ref }}
+          RELEASE_COMMIT: ${{ needs.authorize.outputs.commit }}
+        run: |
+          set -euo pipefail
+          # The gate again, at the authorized commit, on the zip the producer left: its context must be the producer's
+          # byte for byte, so the zip's SHA-256 and contents are the ones the producer checked.
+          scripts/release-tag-gate.sh context --ref "$RELEASE_REF" --sha "$RELEASE_COMMIT" \
+            --zip dist/upstream/MacMosh-unsigned.zip --output dist/protected-handoff/release-context.json
+          if ! cmp -s dist/upstream/release-context.json dist/protected-handoff/release-context.json; then
+            echo "verify-handoff: FAILED: the producer's context is not the one the gate writes for this zip." >&2
+            exit 1
+          fi
+          cp dist/upstream/MacMosh-unsigned.zip dist/protected-handoff/
+          listed=$(ls -A dist/protected-handoff | LC_ALL=C sort | tr '\n' ' ')
+          if [ "$listed" != "MacMosh-unsigned.zip release-context.json " ]; then
+            echo "verify-handoff: FAILED: the hand-off holds $listed, not exactly the zip and its context." >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: protected-handoff
+          path: dist/protected-handoff
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    name: Sign
+    needs:
+      - authorize
+      - verify-handoff
+    runs-on: macos-15
+    environment: macos-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.authorize.outputs.commit }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: protected-handoff
+          path: dist/handoff
+      - name: Check the handoff
+        env:
+          RELEASE_REF: ${{ needs.authorize.outputs.ref }}
+          RELEASE_COMMIT: ${{ needs.authorize.outputs.commit }}
+        run: |
+          set -euo pipefail
+          scripts/release-tag-gate.sh context --ref "$RELEASE_REF" --sha "$RELEASE_COMMIT" \
+            --zip dist/handoff/MacMosh-unsigned.zip --output "$RUNNER_TEMP/context.json"
+          cmp dist/handoff/release-context.json "$RUNNER_TEMP/context.json"
+          mkdir -p dist/app
+          ditto -x -k dist/handoff/MacMosh-unsigned.zip dist/app
+      - name: Import the signing certificate
+        env:
+          APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_DEVELOPER_IDENTITY: ${{ vars.APPLE_DEVELOPER_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: scripts/import-signing.sh import
+      - name: Sign the helper, then the app
+        run: scripts/sign-app.sh --app dist/app/MacMosh.app --entitlements App/MacMosh.entitlements --identity "$(cat "$RUNNER_TEMP/macmosh-identity.sha1")" --keychain "$RUNNER_TEMP/macmosh-signing/signing.keychain-db"
+      - name: Remove the signing keychain
+        if: always()
+        run: scripts/import-signing.sh cleanup
+      - name: Check signature
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check signature
+      - name: Check entitlements
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check entitlements
+      - name: Check hardened runtime
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check runtime
+      - name: Check timestamp
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check timestamp
+      - name: Check arm64 only
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check arm64
+      - name: Check no build paths
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check build-paths
+      - name: Check no sample menu
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check sample-menu
+      - name: Check version
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check version
+      - name: Check identity
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check identity --identity-sha1-file "$RUNNER_TEMP/macmosh-identity.sha1"
+      - name: Check team
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check team --team
+      - name: Zip the signed app
+        run: |
+          set -euo pipefail
+          mkdir -p dist/signed
+          # No AppleDouble (._) entries, which ditto -x would turn into extended attributes on the app in Notarize.
+          ditto -c -k --norsrc --noextattr --noacl --keepParent dist/app/MacMosh.app dist/signed/MacMosh-signed.zip
+          cp dist/handoff/release-context.json dist/signed/
+      - name: Write the evidence
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.authorize.outputs.commit }}
+        run: |
+          set -euo pipefail
+          unsigned=$(sed -n 's/^  "zip_sha256": "\([0-9a-f]*\)"$/\1/p' dist/handoff/release-context.json)
+          signed=$(shasum -a 256 dist/signed/MacMosh-signed.zip | sed 's/ .*//')
+          mkdir -p dist/evidence
+          {
+            printf '{\n'
+            printf '  "schema": 1,\n'
+            printf '  "stage": "sign",\n'
+            printf '  "version": "%s",\n' "$RELEASE_VERSION"
+            printf '  "commit": "%s",\n' "$RELEASE_COMMIT"
+            printf '  "unsigned_zip_sha256": "%s",\n' "$unsigned"
+            printf '  "signed_zip_sha256": "%s"\n' "$signed"
+            printf '}\n'
+          } > dist/evidence/evidence-sign.json
+          cat dist/evidence/evidence-sign.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: developer-id-app
+          path: dist/signed
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-sign
+          path: dist/evidence/evidence-sign.json
+          if-no-files-found: error
+          retention-days: 1
+
+  notarize:
+    name: Notarize
+    needs:
+      - authorize
+      - verify-handoff
+      - sign
+    runs-on: macos-15
+    environment: macos-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.authorize.outputs.commit }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: developer-id-app
+          path: dist/signed
+      - name: Unpack the signed app
+        run: |
+          set -euo pipefail
+          mkdir -p dist/app
+          ditto -x -k dist/signed/MacMosh-signed.zip dist/app
+      - name: Check the signed app again
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --team
+      - name: Zip the app for Apple
+        run: ditto -c -k --keepParent dist/app/MacMosh.app dist/for-notary.zip
+      - name: Notarize and staple
+        env:
+          APPLE_NOTARY_PRIVATE_KEY_BASE64: ${{ secrets.APPLE_NOTARY_PRIVATE_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+        run: scripts/notarize.sh --zip dist/for-notary.zip --app dist/app/MacMosh.app --out dist/notary
+      - name: Check Gatekeeper
+        run: scripts/release-checks.sh notarized --app dist/app/MacMosh.app --out dist/checks
+      - name: Make and check the download zip
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          scripts/release-checks.sh download --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/download
+          # dist/download also holds Gatekeeper's answer, which names the certificate's owner; only the zip and its
+          # checksum go on to dist/final, the folder that is uploaded.
+          mkdir -p dist/final
+          cp "dist/download/MacMosh-$RELEASE_VERSION.zip" "dist/download/MacMosh-$RELEASE_VERSION.zip.sha256" dist/final/
+      - name: Write the notes and the cask
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          zip="MacMosh-$RELEASE_VERSION.zip"
+          sha=$(sed -n '1s/ .*//p' "dist/final/$zip.sha256")
+          if ! printf '%s\n' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "notarize: FAILED: dist/final/$zip.sha256 holds no SHA-256, so no cask was written." >&2
+            exit 1
+          fi
+          # The notes' fixed opening (words for the owner, plan open point 5); publish adds the generated list.
+          printf '%s\n' \
+            "MacMosh $RELEASE_VERSION for Macs with Apple silicon and macOS 15 or later." \
+            "" \
+            "Download $zip, open it, and move MacMosh.app to Applications. To check the download first, put $zip.sha256 beside it and run: shasum -a 256 -c $zip.sha256" \
+            > dist/final/RELEASE_NOTES.md
+          # The cask for the tap (issue 37), the text scripts/release.sh printed, with this repository's address.
+          printf '%s\n' \
+            'cask "macmosh" do' \
+            "  version \"$RELEASE_VERSION\"" \
+            "  sha256 \"$sha\"" \
+            "  url \"https://github.com/$GH_REPO/releases/download/v#{version}/MacMosh-#{version}.zip\"" \
+            '  name "MacMosh"' \
+            '  desc "Menu bar app for mosh and tmux sessions on another Mac"' \
+            "  homepage \"https://github.com/$GH_REPO\"" \
+            '  depends_on arch: :arm64' \
+            '  depends_on macos: :sequoia' \
+            '  depends_on formula: "mosh"' \
+            '  app "MacMosh.app"' \
+            '  binary "#{appdir}/MacMosh.app/Contents/Helpers/macmosh"' \
+            'end' \
+            > dist/final/macmosh.rb
+          cp dist/signed/release-context.json dist/final/
+      - name: Write the evidence
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.authorize.outputs.commit }}
+        run: |
+          set -euo pipefail
+          receipt=dist/notary/notary-receipt.json
+          submission=$(sed -n 's/^  "submission_id": "\([^"]*\)",$/\1/p' "$receipt")
+          status=$(sed -n 's/^  "status": "\([^"]*\)",$/\1/p' "$receipt")
+          sha=$(sed -n '1s/ .*//p' "dist/final/MacMosh-$RELEASE_VERSION.zip.sha256")
+          mkdir -p dist/evidence
+          {
+            printf '{\n'
+            printf '  "schema": 1,\n'
+            printf '  "stage": "notarize",\n'
+            printf '  "version": "%s",\n' "$RELEASE_VERSION"
+            printf '  "commit": "%s",\n' "$RELEASE_COMMIT"
+            printf '  "submission_id": "%s",\n' "$submission"
+            printf '  "status": "%s",\n' "$status"
+            printf '  "stapled": true,\n'
+            printf '  "gatekeeper": "accepted",\n'
+            printf '  "download": "passed",\n'
+            printf '  "zip_sha256": "%s"\n' "$sha"
+            printf '}\n'
+          } > dist/evidence/evidence-notarize.json
+          cat dist/evidence/evidence-notarize.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: final-notarized-release
+          path: dist/final
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evidence-notarize
+          path: dist/evidence/evidence-notarize.json
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-publication:
+    name: Verify publication
+    needs:
+      - authorize
+      - verify-handoff
+      - sign
+      - notarize
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.authorize.outputs.commit }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: final-notarized-release
+          path: dist/final
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: protected-handoff
+          path: dist/handoff
+      - name: Check the files for publication
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "verify-publication: FAILED: $1" >&2
+            exit 1
+          }
+          zip="MacMosh-$RELEASE_VERSION.zip"
+          expected=$(printf '%s\n' "$zip" "$zip.sha256" RELEASE_NOTES.md macmosh.rb release-context.json | LC_ALL=C sort | tr '\n' ' ')
+          listed=$(ls -A dist/final | LC_ALL=C sort | tr '\n' ' ')
+          [ "$listed" = "$expected" ] || fail "dist/final holds $listed, not exactly $expected."
+          sha=$(sed -n "s/^\([0-9a-f]\{64\}\)  MacMosh-$RELEASE_VERSION\.zip\$/\1/p" "dist/final/$zip.sha256")
+          [ -n "$sha" ] && [ "$(grep -c '' "dist/final/$zip.sha256")" = 1 ] || fail "$zip.sha256 does not name $zip with one SHA-256."
+          if command -v sha256sum > /dev/null 2>&1; then
+            (cd dist/final && sha256sum -c "$zip.sha256") > /dev/null 2>&1 || fail "$zip is not the file its checksum names."
+          else
+            (cd dist/final && shasum -a 256 -c "$zip.sha256") > /dev/null 2>&1 || fail "$zip is not the file its checksum names."
+          fi
+          cmp -s dist/final/release-context.json dist/handoff/release-context.json || fail "the context is not the one verify-handoff checked."
+          [ -s dist/final/RELEASE_NOTES.md ] || fail "RELEASE_NOTES.md is empty."
+          mkdir -p dist/verified-publish-handoff
+          cp "dist/final/$zip" "dist/final/$zip.sha256" dist/final/RELEASE_NOTES.md dist/final/release-context.json dist/verified-publish-handoff/
+          [ "$(ls -A dist/verified-publish-handoff | grep -c '')" = 4 ] || fail "the publish hand-off does not hold exactly four files."
+          echo "verify-publication: two assets, SHA-256 $sha"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-publish-handoff
+          path: dist/verified-publish-handoff
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish
+    needs:
+      - authorize
+      - verify-handoff
+      - sign
+      - notarize
+      - verify-publication
+    if: needs.authorize.outputs.kind == 'release'
+    runs-on: ubuntu-latest
+    environment: macos-release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      # The only step that may write, and it stands alone: no checkout and no action, so nothing but this text runs
+      # with contents: write. It runs under bash 5 here and is tested under bash 3.2 (ReleasePublishStepTests).
+      - name: Publish through a draft this run owns
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.authorize.outputs.commit }}
+          PRODUCER_RUN_ID: ${{ github.event.workflow_run.id }}
+          PRODUCER_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "publish: FAILED: $1" >&2
+            exit 1
+          }
+          sha256_of() {
+            if command -v sha256sum > /dev/null 2>&1; then
+              sha256sum "$1" | sed 's/ .*//'
+            else
+              shasum -a 256 "$1" | sed 's/ .*//'
+            fi
+          }
+          size_of() {
+            wc -c < "$1" | tr -d '[:space:]'
+          }
+          # One key of a file in the release context's one-key-per-line shape (scripts/release-tag-gate.sh).
+          read_key() {
+            sed -n "s/^  \"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}\$/\1/p" "$2"
+          }
+          is_version() {
+            printf '%s\n' "$1" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          }
+          tab=$(printf '\t')
+          zip_name="MacMosh-$RELEASE_VERSION.zip"
+          run_mark="$PRODUCER_RUN_ID.$PRODUCER_RUN_ATTEMPT"
+          staging_title="MacMosh $RELEASE_VERSION staging $run_mark"
+          final_title="MacMosh $RELEASE_VERSION"
+          if ! is_version "$RELEASE_VERSION" || [ "$RELEASE_TAG" != "v$RELEASE_VERSION" ] ||
+            ! printf '%s\n' "$RELEASE_COMMIT" | grep -Eq '^[0-9a-f]{40}$' ||
+            ! printf '%s\n' "$run_mark" | grep -Eq '^[0-9]+\.[0-9]+$'; then
+            fail "the step's values are not a release's (tag, version, commit or producer run)."
+          fi
+          created=false
+          attempted=false
+          published=false
+          release_id=""
+          tag_object=""
+          staging_json=""
+          work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/macmosh-publish.XXXXXXXX")
+
+          # check_tag: the remote tag is still the annotated tag object authorize read, on the authorized commit.
+          check_tag() {
+            local ref object
+            ref=$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null) || return 1
+            [ "$ref" = "tag $tag_object" ] || return 1
+            object=$(gh api "repos/$GH_REPO/git/tags/$tag_object" --jq '"\(.object.type) \(.object.sha)"' 2> /dev/null) || return 1
+            [ "$object" = "commit $RELEASE_COMMIT" ]
+          }
+
+          # release_info <id>: r_draft, r_tag, r_name, r_body (the whole body as JSON text), r_last (its last line) and
+          # r_assets (name=size of each asset, sorted). GitHub may return the body with CRLF line ends.
+          release_info() {
+            gh api "repos/$GH_REPO/releases/$1" --jq '
+              (.draft | tostring),
+              .tag_name,
+              .name,
+              ((.body // "") | gsub("\r"; "") | rtrimstr("\n") | @json),
+              ((.body // "") | gsub("\r"; "") | rtrimstr("\n") | split("\n") | last // ""),
+              ([.assets[] | "\(.name)=\(.size)"] | sort | join(" "))' > "$work/release.txt" 2> /dev/null || return 1
+            r_draft=$(sed -n 1p "$work/release.txt")
+            r_tag=$(sed -n 2p "$work/release.txt")
+            r_name=$(sed -n 3p "$work/release.txt")
+            r_body=$(sed -n 4p "$work/release.txt")
+            r_last=$(sed -n 5p "$work/release.txt")
+            r_assets=$(sed -n 6p "$work/release.txt")
+          }
+
+          # Before the publication boundary a failure deletes only this run's own draft; after it, nothing is deleted.
+          finish() {
+            status=$?
+            if [ "$created" = true ] && [ "$published" = false ] && [ "$attempted" = false ]; then
+              if release_info "$release_id" && [ "$r_draft" = true ] && [ "$r_tag" = "$RELEASE_TAG" ] &&
+                [ "$r_name" = "$staging_title" ] && [ "$r_body" = "$staging_json" ] && check_tag; then
+                if gh api --method DELETE "repos/$GH_REPO/releases/$release_id" > /dev/null 2>&1; then
+                  echo "publish: deleted this run's draft" >&2
+                else
+                  echo "publish: kept release $release_id for $RELEASE_TAG; GitHub did not delete it" >&2
+                  status=1
+                fi
+              else
+                echo "publish: kept release $release_id for $RELEASE_TAG; it is not provably this run's draft" >&2
+                status=1
+              fi
+            fi
+            if mkdir -p "$HOME/.Trash"; then
+              mv "$work" "$HOME/.Trash/" || true
+            fi
+            exit "$status"
+          }
+          trap finish EXIT
+
+          # 1. The hand-off verify-publication checked: exactly four files, this release's context, the zip its checksum names.
+          handoff="$work/handoff"
+          gh run download "$GITHUB_RUN_ID" -n verified-publish-handoff -D "$handoff" > /dev/null 2>&1 ||
+            fail "could not download verified-publish-handoff from run $GITHUB_RUN_ID."
+          listed=$(ls -A "$handoff" | LC_ALL=C sort | tr '\n' ' ')
+          expected=$(printf '%s\n' "$zip_name" "$zip_name.sha256" RELEASE_NOTES.md release-context.json | LC_ALL=C sort | tr '\n' ' ')
+          [ "$listed" = "$expected" ] || fail "the hand-off is not exactly the zip, its checksum, the notes and the context."
+          for name in "$zip_name" "$zip_name.sha256" RELEASE_NOTES.md release-context.json; do
+            [ -f "$handoff/$name" ] && [ ! -L "$handoff/$name" ] ||
+              fail "the hand-off is not exactly the zip, its checksum, the notes and the context."
+          done
+          context="$handoff/release-context.json"
+          tag_object=$(read_key tag_object "$context")
+          if [ "$(read_key kind "$context")" != release ] || [ "$(read_key tag "$context")" != "$RELEASE_TAG" ] ||
+            [ "$(read_key version "$context")" != "$RELEASE_VERSION" ] || [ "$(read_key commit "$context")" != "$RELEASE_COMMIT" ] ||
+            ! printf '%s\n' "$tag_object" | grep -Eq '^[0-9a-f]{40}$'; then
+            fail "the hand-off's context is not this release's."
+          fi
+          zip_sha=$(sha256_of "$handoff/$zip_name")
+          [ "$(cat "$handoff/$zip_name.sha256")" = "$zip_sha  $zip_name" ] || fail "the zip is not the one its checksum names."
+          expected_assets=$(printf '%s\n' "$zip_name=$(size_of "$handoff/$zip_name")" "$zip_name.sha256=$(size_of "$handoff/$zip_name.sha256")" |
+            LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
+
+          # 2. The markers: the draft's private body, and the public one, the notes' last line, which renders as nothing.
+          staging_body="macmosh-release-staging run=$run_mark commit=$RELEASE_COMMIT sha256=$zip_sha"
+          staging_json="\"$staging_body\""
+          marker="<!-- macmosh-release run=$run_mark commit=$RELEASE_COMMIT sha256=$zip_sha -->"
+
+          # same_files: the release's two files, downloaded, are byte for byte the hand-off's.
+          same_files() {
+            gh release download "$RELEASE_TAG" -p "$zip_name" -p "$zip_name.sha256" -D "$work/remote" --repo "$GH_REPO" > /dev/null 2>&1 &&
+              cmp -s "$work/remote/$zip_name" "$handoff/$zip_name" &&
+              cmp -s "$work/remote/$zip_name.sha256" "$handoff/$zip_name.sha256"
+          }
+
+          # 3. Any release or draft for the tag: this run's own published release is a no-op; anything else stops.
+          listing=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | [.id, .tag_name, .draft] | @tsv' 2> /dev/null) ||
+            fail "could not list the releases."
+          count=0
+          existing=""
+          while IFS="$tab" read -r id tag draft; do
+            [ "$tag" = "$RELEASE_TAG" ] || continue
+            count=$((count + 1))
+            existing=$id
+          done <<EOF
+          $listing
+          EOF
+          if [ "$count" -gt 0 ]; then
+            if [ "$count" -eq 1 ] && release_info "$existing" && [ "$r_draft" = false ] && [ "$r_tag" = "$RELEASE_TAG" ] &&
+              [ "$r_name" = "$final_title" ] && [ "$r_last" = "$marker" ] && [ "$r_assets" = "$expected_assets" ] && same_files; then
+              echo "publish: $RELEASE_TAG is already published from this run; nothing to do"
+              exit 0
+            fi
+            fail "a release or draft for $RELEASE_TAG already exists and is not this run's; nothing was changed."
+          fi
+
+          # 4. The latest published release: none, or a version not higher than this one.
+          latest=""
+          gh api --include "repos/$GH_REPO/releases/latest" > "$work/latest.txt" 2> /dev/null || true
+          status_line=$(sed -n 1p "$work/latest.txt" | tr -d '\r')
+          case "$status_line" in
+            "HTTP/"*" 404" | "HTTP/"*" 404 "*) ;;
+            "HTTP/"*" 200" | "HTTP/"*" 200 "*)
+              latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2> /dev/null) ||
+                fail "could not ask GitHub for the latest release."
+              ;;
+            *) fail "could not ask GitHub for the latest release." ;;
+          esac
+          if [ -n "$latest" ]; then
+            higher=1
+            if [ "${latest#v}" != "$latest" ] && is_version "${latest#v}"; then
+              higher=0
+              IFS=. read -r l1 l2 l3 <<EOF
+          ${latest#v}
+          EOF
+              IFS=. read -r t1 t2 t3 <<EOF
+          $RELEASE_VERSION
+          EOF
+              if [ "$l1" -gt "$t1" ] || { [ "$l1" -eq "$t1" ] && [ "$l2" -gt "$t2" ]; } ||
+                { [ "$l1" -eq "$t1" ] && [ "$l2" -eq "$t2" ] && [ "$l3" -gt "$t3" ]; }; then
+                higher=1
+              fi
+            fi
+            [ "$higher" -eq 0 ] || fail "$latest is published and higher than $RELEASE_TAG; an older run never becomes latest."
+          fi
+
+          # 5. The remote tag, re-read.
+          check_tag || fail "the tag $RELEASE_TAG is not the annotated tag on ${RELEASE_COMMIT:0:8} that was authorized."
+
+          # 6. The notes: the fixed opening, the list of changes since the latest release (or the history's address for
+          # the first release), and the public marker.
+          if [ -n "$latest" ]; then
+            gh api --method POST "repos/$GH_REPO/releases/generate-notes" -f tag_name="$RELEASE_TAG" -f previous_tag_name="$latest" \
+              --jq .body > "$work/generated.md" 2> /dev/null || fail "GitHub did not write the list of changes since $latest."
+          else
+            printf '%s\n' "See the history: https://github.com/$GH_REPO/commits/$RELEASE_TAG" > "$work/generated.md"
+          fi
+          {
+            cat "$handoff/RELEASE_NOTES.md"
+            echo
+            cat "$work/generated.md"
+            echo
+            printf '%s\n' "$marker"
+          } > "$work/notes.md"
+
+          # 7. A draft named by the tag alone, so GitHub never makes or moves a tag for it.
+          reply=$(gh api --method POST "repos/$GH_REPO/releases" -f tag_name="$RELEASE_TAG" -f name="$staging_title" \
+            -f body="$staging_body" -F draft=true -F prerelease=false \
+            --jq '(.id | tostring), (.draft | tostring), .tag_name, .name, .body' 2> /dev/null) ||
+            fail "GitHub did not make the draft."
+          release_id=$(printf '%s\n' "$reply" | sed -n 1p)
+          if printf '%s\n' "$release_id" | grep -Eq '^[0-9]+$'; then
+            created=true
+          else
+            release_id=""
+          fi
+          [ -n "$release_id" ] && [ "$reply" = "$(printf '%s\n' "$release_id" true "$RELEASE_TAG" "$staging_title" "$staging_body")" ] ||
+            fail "GitHub's reply to the draft is not the draft this run asked for."
+
+          # 8. Upload, then read the draft back and download its files.
+          gh release upload "$RELEASE_TAG" "$handoff/$zip_name" "$handoff/$zip_name.sha256" --repo "$GH_REPO" > /dev/null 2>&1 ||
+            fail "the upload to the draft failed."
+          if ! release_info "$release_id" || [ "$r_draft" != true ] || [ "$r_tag" != "$RELEASE_TAG" ] ||
+            [ "$r_name" != "$staging_title" ] || [ "$r_body" != "$staging_json" ] || [ "$r_assets" != "$expected_assets" ] ||
+            ! same_files; then
+            fail "the draft's files are not the hand-off's."
+          fi
+
+          # 9. The tag once more, then the publication boundary and the one update that publishes and marks it latest.
+          check_tag || fail "the tag $RELEASE_TAG is not the annotated tag on ${RELEASE_COMMIT:0:8} that was authorized."
+          attempted=true
+          reply=$(gh api --method PATCH "repos/$GH_REPO/releases/$release_id" -f name="$final_title" -F body=@"$work/notes.md" \
+            -F draft=false -f make_latest=true --jq '"\(.draft) \(.tag_name)"' 2> /dev/null) ||
+            fail "GitHub did not confirm the publication of $RELEASE_TAG; the release is kept for a re-run."
+          [ "$reply" = "false $RELEASE_TAG" ] ||
+            fail "GitHub did not confirm the publication of $RELEASE_TAG; the release is kept for a re-run."
+          published=true
+          echo "publish: published $RELEASE_TAG as latest"
+
+  check-download:
+    name: Check the download
+    needs:
+      - authorize
+      - verify-handoff
+      - sign
+      - notarize
+      - verify-publication
+      - publish
+    if: >-
+      always() &&
+      needs.verify-publication.result == 'success' &&
+      (needs.publish.result == 'success' ||
+      (needs.authorize.outputs.kind == 'trial' && needs.publish.result == 'skipped'))
+    runs-on: macos-15
+    steps:
+      - name: Describe the runner
+        id: runner
+        run: |
+          set -euo pipefail
+          mkdir -p dist/download
+          {
+            echo "spctl --status: $(spctl --status 2>&1 || true)"
+            echo "macOS $(sw_vers -productVersion)"
+          } | tee dist/download/runner.txt
+      - name: Download the trial's zip
+        id: download-trial
+        if: needs.authorize.outputs.kind == 'trial'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: final-notarized-release
+          path: dist/download
+      - name: Download as a user would
+        id: download-release
+        if: needs.authorize.outputs.kind == 'release'
+        env:
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG"
+          for name in "MacMosh-$RELEASE_VERSION.zip" "MacMosh-$RELEASE_VERSION.zip.sha256"; do
+            curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+              --output "dist/download/$name" "$base/$name"
+          done
+      - name: Check the checksum
+        id: checksum
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist/download
+          shasum -a 256 -c "MacMosh-$RELEASE_VERSION.zip.sha256"
+      - name: Mark the zip as downloaded
+        id: mark
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          # Placeholder until the coordinator gives the flags of a browser download (plan open point 6).
+          QUARANTINE_FLAGS: "0081"
+        run: |
+          set -euo pipefail
+          xattr -w com.apple.quarantine "$QUARANTINE_FLAGS;$(printf '%x' "$(date +%s)");MacMosh check-download;" "dist/download/MacMosh-$RELEASE_VERSION.zip"
+      - name: Unpack it
+        id: unpack
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/download/unpacked
+          ditto -x -k "dist/download/MacMosh-$RELEASE_VERSION.zip" dist/download/unpacked
+      - name: Record whether the quarantine flag came along
+        id: quarantine
+        run: |
+          # Recorded, never a stop (plan open point 6): Gatekeeper's assessment below is the check that stops.
+          if xattr -p com.apple.quarantine dist/download/unpacked/MacMosh.app > /dev/null 2>&1; then
+            found=present
+          else
+            found=absent
+          fi
+          echo "$found" > dist/download/quarantine.txt || true
+          echo "check-download: the quarantine flag is $found on the unpacked MacMosh.app"
+          exit 0
+      - name: Check the signature
+        id: signature
+        run: codesign --verify --deep --strict --verbose=2 dist/download/unpacked/MacMosh.app
+      - name: Check the ticket
+        id: ticket
+        run: xcrun stapler validate dist/download/unpacked/MacMosh.app
+      - name: Check Gatekeeper
+        id: gatekeeper
+        run: |
+          set -euo pipefail
+          # Gatekeeper's whole answer names the certificate's owner, so only its source= line is printed.
+          status=0
+          spctl --assess --type execute -vv dist/download/unpacked/MacMosh.app > dist/download/gatekeeper.txt 2>&1 || status=$?
+          grep -m 1 '^source=' dist/download/gatekeeper.txt || true
+          exit "$status"
+      - name: Run macmosh --version
+        id: version
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          printed=$(dist/download/unpacked/MacMosh.app/Contents/Helpers/macmosh --version)
+          echo "macmosh --version: $printed"
+          if [ "$printed" != "$RELEASE_VERSION" ]; then
+            echo "check-download: FAILED: macmosh --version printed $printed, not $RELEASE_VERSION." >&2
+            exit 1
+          fi
+      - name: Write the table
+        if: always()
+        env:
+          KIND: ${{ needs.authorize.outputs.kind }}
+          DOWNLOAD_TRIAL: ${{ steps.download-trial.outcome }}
+          DOWNLOAD_RELEASE: ${{ steps.download-release.outcome }}
+          CHECKSUM: ${{ steps.checksum.outcome }}
+          MARK: ${{ steps.mark.outcome }}
+          UNPACK: ${{ steps.unpack.outcome }}
+          SIGNATURE: ${{ steps.signature.outcome }}
+          TICKET: ${{ steps.ticket.outcome }}
+          GATEKEEPER: ${{ steps.gatekeeper.outcome }}
+          VERSION: ${{ steps.version.outcome }}
+        run: |
+          set -uo pipefail
+          row() {
+            if [ "$2" = success ]; then
+              echo "| $1 | PASS |"
+            else
+              echo "| $1 | FAIL (${2:-not run}) |"
+            fi
+          }
+          download=$DOWNLOAD_RELEASE
+          [ "$KIND" = trial ] && download=$DOWNLOAD_TRIAL
+          quarantine=$(cat dist/download/quarantine.txt 2> /dev/null || echo "not recorded")
+          gatekeeper_status=$(sed -n 's/^spctl --status: //p' dist/download/runner.txt 2> /dev/null || true)
+          {
+            echo "| Check the download ($KIND) | Result |"
+            echo "|---|---|"
+            row "Download" "$download"
+            row "Checksum" "$CHECKSUM"
+            row "Marked as downloaded" "$MARK"
+            row "Unpacked" "$UNPACK"
+            echo "| Quarantine flag after unpacking | $quarantine |"
+            row "Signature" "$SIGNATURE"
+            row "Ticket" "$TICKET"
+            row "Gatekeeper" "$GATEKEEPER"
+            row "macmosh --version" "$VERSION"
+            echo "| spctl --status | ${gatekeeper_status:-not recorded} |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

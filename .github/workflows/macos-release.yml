@@ -1,0 +1,83 @@
+# The release's producer (issue #36; docs/superpowers/specs/2026-11-27-release-from-github-design.md, section 3).
+# It builds MacMosh ad hoc from a pushed vX.Y.Z tag and holds no secret: every check is a committed script, and
+# the protected workflow "Notarized release" (.github/workflows/macos-release-protected.yml) takes it from here.
+# The owner's page and the agent's standing direction is docs/releasing.md.
+name: Release inputs
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  # Until the first real release only: a trial on main that can never publish (design section 8).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-inputs-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-tag:
+    name: Validate the tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.ref }}
+      - name: Require a release tag or main
+        run: scripts/release-tag-gate.sh context --ref "$GITHUB_REF" --sha "$GITHUB_SHA" --output "$RUNNER_TEMP/release-context.json"
+
+  build:
+    name: Build
+    needs: validate-tag
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.ref }}
+      - name: Require a release tag or main
+        run: scripts/release-tag-gate.sh context --ref "$GITHUB_REF" --sha "$GITHUB_SHA" --output "$RUNNER_TEMP/release-context.json"
+      - name: Use only the versions in Package.resolved
+        run: swift package --force-resolved-versions resolve
+      - name: Run the release scripts' tests
+        run: swift test --filter Release
+      - name: Build the app ad hoc
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$RUNNER_TEMP/release-context.json")
+          scripts/build-app.sh --adhoc --into "dist/release/$version"
+      - name: Check the built app
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$RUNNER_TEMP/release-context.json")
+          # The SDK the macos-26 runner's Xcode records, by its major version (issue 203): any 26.x passes. 15.x or
+          # 27.x stops the release, because macOS draws the window's frame by this record, so a change is a decision.
+          scripts/release-checks.sh built --app "dist/release/$version/MacMosh.app" --version "$version" --sdk 26
+      - name: Zip the app and bind it to the context
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$RUNNER_TEMP/release-context.json")
+          mkdir -p dist/release-unsigned dist/release-context
+          # No AppleDouble (._) entries, so the gate's six-file list is exact (plan Review Focus 1). The gate runs
+          # again here, so it also sees that the build left the checkout clean (dist/ is ignored by git).
+          ditto -c -k --norsrc --noextattr --noacl --keepParent "dist/release/$version/MacMosh.app" dist/release-unsigned/MacMosh-unsigned.zip
+          scripts/release-tag-gate.sh context --ref "$GITHUB_REF" --sha "$GITHUB_SHA" \
+            --zip dist/release-unsigned/MacMosh-unsigned.zip --output dist/release-context/release-context.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-context
+          path: dist/release-context/release-context.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-unsigned
+          path: dist/release-unsigned/MacMosh-unsigned.zip
+          if-no-files-found: error
+          retention-days: 7
