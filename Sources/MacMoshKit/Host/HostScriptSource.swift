@@ -550,18 +550,24 @@ mm_require_server() {
 # (design section 8): https://<host>[:<port>]/<path>, ssh://[<user>@]<host>[:<port>]/<path>, <user>@<host>:<path>
 # and file:///<path>; never a password or a token, never a part that starts with -, never git's <transport>::.
 # The address itself is never printed.
-mm_valid_clone_address() {
+# The body is a subshell that sets LC_ALL=C first, so every test reads bytes whatever the caller's locale: in some
+# locales bash's [0-9] takes other digits (U+2185 in en_US.UTF-8), and in a two-byte one (ja_JP.SJIS) a byte of a
+# character outside ASCII can swallow the '@' or ':' after it. Bytes are the app's code points for every ASCII test.
+# git decodes %XX in an ssh:// address and drops the [ ] around a host, so %3A, %40 and %2D count as ':', '@' and '-'
+# where they would mark a user, a password or a leading dash, and a '[' before a user or host is looked past.
+mm_valid_clone_address() (
     local a="$1" rest auth user host port path left
+    LC_ALL=C
     if [ -z "$a" ]; then printf '%s' "can't be empty"; return 1; fi
     case "$a" in
         -*) printf '%s' "can't start with -"; return 1 ;;
     esac
-    # Under LC_ALL=C, [[:cntrl:]] is the bytes below 0x20 and 0x7F, as the app's rule; letters outside ASCII pass.
-    if ( LC_ALL=C; case "$a" in *[[:cntrl:]]* | *' '*) exit 0 ;; esac; exit 1 ); then
-        printf '%s' "can't contain a space or a control character"
-        return 1
-    fi
+    # [[:cntrl:]] is the bytes below 0x20 and 0x7F, as the app's rule; letters outside ASCII pass.
+    case "$a" in
+        *[[:cntrl:]]* | *' '*) printf '%s' "can't contain a space or a control character"; return 1 ;;
+    esac
     local shape="must start with https://, ssh:// or file://, or be user@host:path"
+    local secret="can't hold a user name or a password" dashed="can't have a user or host that starts with -"
     case "$a" in
         *::*) printf '%s' "$shape"; return 1 ;;
         https://* | ssh://*)
@@ -572,28 +578,27 @@ mm_valid_clone_address() {
             esac
             auth="${rest%%/*}"
             path="${rest#*/}"
+            case "$a$TAB$auth" in
+                https://*"$TAB"*@* | https://*"$TAB"*%40* | https://*"$TAB"*%3[Aa]*) printf '%s' "$secret"; return 1 ;;
+                ssh://*"$TAB"*%3[Aa]*) printf '%s' "$secret"; return 1 ;;
+            esac
             case "$auth" in
                 *@*)
-                    case "$a" in
-                        https://*) printf '%s' "can't hold a user name or a password"; return 1 ;;
-                    esac
                     user="${auth%%@*}"
                     auth="${auth#*@}"
                     case "$user" in
-                        *:*) printf '%s' "can't hold a user name or a password"; return 1 ;;
+                        *:*) printf '%s' "$secret"; return 1 ;;
                         '') printf '%s' "$shape"; return 1 ;;
-                        -*) printf '%s' "can't have a user or host that starts with -"; return 1 ;;
                     esac
+                    if mm_clone_part_dashed "$user"; then printf '%s' "$dashed"; return 1; fi
                     case "$auth" in
                         *@*) printf '%s' "$shape"; return 1 ;;
                     esac
                     ;;
             esac
             host="${auth%%:*}"
-            case "$host" in
-                '') printf '%s' "$shape"; return 1 ;;
-                -*) printf '%s' "can't have a user or host that starts with -"; return 1 ;;
-            esac
+            if [ -z "$host" ]; then printf '%s' "$shape"; return 1; fi
+            if mm_clone_part_dashed "$host"; then printf '%s' "$dashed"; return 1; fi
             if [ "$host" != "$auth" ]; then
                 port="${auth#*:}"
                 case "$port" in
@@ -619,12 +624,22 @@ mm_valid_clone_address() {
         *) printf '%s' "$shape"; return 1 ;;
     esac
     if [ -z "$path" ]; then printf '%s' "$shape"; return 1; fi
+    case "$left" in
+        *%3[Aa]*) printf '%s' "$secret"; return 1 ;;
+    esac
     user="${left%%@*}"
     host="${left#*@}"
-    case "$user$TAB$host" in
-        -* | *"$TAB"-*) printf '%s' "can't have a user or host that starts with -"; return 1 ;;
-    esac
+    if mm_clone_part_dashed "$user" || mm_clone_part_dashed "$host"; then printf '%s' "$dashed"; return 1; fi
     return 0
+)
+
+# Whether a user or host of a repository address starts with -, also written %2D or after a '[' (git undoes both).
+# Called inside mm_valid_clone_address, under its LC_ALL=C.
+mm_clone_part_dashed() {
+    case "$1" in
+        -* | %2[Dd]* | '['-* | '['%2[Dd]*) return 0 ;;
+    esac
+    return 1
 }
 
 # The git to use: prints its path and returns 0, or returns 1. It never runs any git. Apple puts a /usr/bin/git on

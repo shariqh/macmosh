@@ -61,34 +61,46 @@ public enum RepositoryAddress {
 
     private typealias Scalars = Substring.UnicodeScalarView
 
-    /// `<host>[:<port>]/<path>`, after `https://`.
+    /// `<host>[:<port>]/<path>`, after `https://`. An escaped '@' or ':' (%40, %3A) in the host is a user name or a
+    /// token kept out of sight, so it is refused as the plain one is.
     private static func https(_ rest: Scalars) -> String? {
         guard let slash = rest.firstIndex(of: "/") else { return Words.shape }
         let authority = rest[..<slash]
-        if authority.contains("@") { return Words.userInHTTPS }
+        if authority.contains("@") || authority.holds("%40") || holdsEscapedColon(authority) { return Words.userInHTTPS }
         return hostPortAndPath(authority, path: rest[rest.index(after: slash)...])
     }
 
-    /// `[<user>@]<host>[:<port>]/<path>`, after `ssh://`.
+    /// `[<user>@]<host>[:<port>]/<path>`, after `ssh://`. git decodes %XX in an ssh:// address, so an escaped ':'
+    /// (%3A) anywhere before the path is a password.
     private static func ssh(_ rest: Scalars) -> String? {
         guard let slash = rest.firstIndex(of: "/") else { return Words.shape }
         var authority = rest[..<slash]
+        if holdsEscapedColon(authority) { return Words.passwordInSSH }
         if let at = authority.firstIndex(of: "@") {
             let user = authority[..<at]
             if user.contains(":") { return Words.passwordInSSH }
             if user.isEmpty { return Words.shape }
-            if user.first == "-" { return Words.dashedPart }
+            if startsWithDash(user) { return Words.dashedPart }
             authority = authority[authority.index(after: at)...]
             if authority.contains("@") { return Words.shape }
         }
         return hostPortAndPath(authority, path: rest[rest.index(after: slash)...])
     }
 
+    private static func holdsEscapedColon(_ part: Scalars) -> Bool { part.holds("%3A") || part.holds("%3a") }
+
+    /// Whether a user or host starts with '-', also written %2D, or after a '[': git decodes %XX in an ssh://
+    /// address and drops the brackets around a host, so ssh would be given a part that starts with '-'.
+    private static func startsWithDash(_ part: Scalars) -> Bool {
+        let p = part.first == "[" ? part.dropFirst() : part
+        return p.first == "-" || p.starts(with: "%2D".unicodeScalars) || p.starts(with: "%2d".unicodeScalars)
+    }
+
     private static func hostPortAndPath(_ authority: Scalars, path: Scalars) -> String? {
         let colon = authority.firstIndex(of: ":")
         let host = authority[..<(colon ?? authority.endIndex)]
         if host.isEmpty { return Words.shape }
-        if host.first == "-" { return Words.dashedPart }
+        if startsWithDash(host) { return Words.dashedPart }
         if let colon {
             let port = authority[authority.index(after: colon)...]
             if port.isEmpty || !port.allSatisfy({ ("0"..."9").contains($0) }) { return Words.shape }
@@ -105,7 +117,8 @@ public enum RepositoryAddress {
         guard sides.count == 2, !sides[0].isEmpty, !sides[1].isEmpty, !left.contains("/"), !path.isEmpty else {
             return Words.shape
         }
-        if sides[0].first == "-" || sides[1].first == "-" { return Words.dashedPart }
+        if holdsEscapedColon(left) { return Words.passwordInSSH }
+        if startsWithDash(sides[0]) || startsWithDash(sides[1]) { return Words.dashedPart }
         return nil
     }
 

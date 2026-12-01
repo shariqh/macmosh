@@ -104,3 +104,46 @@ shape	Https://example.com/alex/garden.git
 shape	hTTPS://alex:token@example.com/alex/garden.git
 shape	SSH://git@example.com/alex/garden.git
 shape	File:///Users/alex/src/garden.git
+
+# The script's verdicts must not depend on the caller's locale; CloneDeskTests runs this table under several.
+# A port is ASCII 0 to 9 only, though some locales sort other digits inside bash's [0-9]: U+2185 in en_US.UTF-8,
+# fullwidth digits in ja_JP.UTF-8, Arabic-Indic digits in ar_SA.UTF-8, Devanagari ones in hi_IN.UTF-8.
+shape	https://example.com:\u{2185}/alex/garden
+shape	https://example.com:8\u{2185}/alex/garden
+shape	ssh://git@example.com:\u{2185}/garden.git
+shape	ssh://git@example.com:22\u{FF18}/garden
+shape	https://example.com:\u{663}/alex/garden
+shape	https://example.com:\u{966}/alex/garden
+shape	https://example.com:\u{32C0}/alex/garden
+# In a two-byte locale (ja_JP.SJIS, zh_CN.GBK, ja_JP.eucJP) the last byte of a character outside ASCII can take
+# the '@' or ':' after it as the second half of a character; the rules read bytes, so both still count.
+accepted	alex\u{FF0D}@example.com:/srv/garden.git
+accepted	alex\u{C1}@example.com:garden
+userInHTTPS	https://alex\u{200D}@example.com/alex/garden.git
+userInHTTPS	https://alex\u{202E}:token\u{202E}@example.com/alex/garden.git
+passwordInSSH	ssh://alex\u{2028}:secret@example.com/garden.git
+dashedPart	ssh://alex\u{FF0D}@-x/garden
+
+# Percent escapes and brackets that git undoes. git decodes %XX in an ssh:// address and drops the [ ] around a
+# host, so an escaped '@' or ':' still marks a user or a password, and an escaped or bracketed '-' still starts a
+# user or host. An encoded '@' or ':' in an https:// address's host is a user name or token kept out of sight.
+userInHTTPS	https://alex%3Atoken%40example.com/alex/garden.git
+userInHTTPS	https://alex%3atoken%40example.com/alex/garden.git
+userInHTTPS	https://token%40example.com/alex/garden.git
+passwordInSSH	ssh://alex%3Asecret@example.com/garden.git
+passwordInSSH	ssh://alex%3asecret%40example.com/garden.git
+passwordInSSH	alex%3Asecret@example.com:garden
+dashedPart	ssh://%2DoProxyCommand=x/garden
+dashedPart	ssh://%2dx@example.com/garden
+dashedPart	ssh://alex@%2Dx/garden
+dashedPart	ssh://[-oProxyCommand=x]/garden
+dashedPart	ssh://alex@[%2Dx]/garden
+dashedPart	https://%2Dx/garden
+dashedPart	[-oProxyCommand=x@alex]:garden
+dashedPart	alex@[-x]:garden
+dashedPart	%2Dx@example.com:garden
+# A '%' elsewhere is no user, password or dash: the path is the path.
+accepted	https://example.com/alex/gar%20den.git
+accepted	ssh://git@example.com/alex/gar%3Aden%40.git
+accepted	git@example.com:alex/%2Dgarden.git
+accepted	ssh://alex%40work@example.com/garden.git

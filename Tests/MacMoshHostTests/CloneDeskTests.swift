@@ -136,8 +136,14 @@ extension HostScriptTests {
         "userInHTTPS": "can't hold a user name or a password", "passwordInSSH": "can't hold a user name or a password",
     ]
 
+    /// The locales the table is run in. The script's rule reads bytes under LC_ALL=C whatever its caller's locale;
+    /// before it did, U+2185 counted as a port digit in en_US.UTF-8 (which ConnectPlanner sets when the local one
+    /// isn't UTF-8), fullwidth digits in ja_JP.UTF-8, and a two-byte locale hid an '@' or ':' inside a character.
+    private static let locales = ["C", "en_US.UTF-8", "ja_JP.UTF-8", "ar_SA.UTF-8", "hi_IN.UTF-8", "zh_CN.UTF-8",
+                                  "ja_JP.SJIS", "ja_JP.eucJP", "zh_CN.GBK"]
+
     /// Every row of the table the app's rule is tested on too (RepositoryAddressTests):
-    /// `Tests/MacMoshKitTests/Fixtures/address/repository-addresses.txt`.
+    /// `Tests/MacMoshKitTests/Fixtures/address/repository-addresses.txt`, in each locale macOS has of `locales`.
     @Test func theScriptsAddressRuleMatchesTheDesign() throws {
         let h = try harness(); defer { h.cleanUp() }
         try noGit(h)   // a good address then stops at git (exit 9), after the address rule passed
@@ -145,15 +151,20 @@ extension HostScriptTests {
         let table = HostHarness.repoRoot().appendingPathComponent("Tests/MacMoshKitTests/Fixtures/address/repository-addresses.txt")
         let rows = addressRows(try String(contentsOf: table, encoding: .utf8))
         #expect(rows.count >= 60)
-        for row in rows {
-            let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", row.address])
-            if row.verdict == "accepted" {
-                #expect(r.exitCode == 9, "line \(row.line): \(r.stderr)")
-            } else {
-                let reason = Self.reasons[row.verdict]
-                #expect(reason != nil, "line \(row.line): no verdict called \(row.verdict)")
-                #expect(r.exitCode == 6 && r.stderr == "macmosh-host: a repository address \(reason ?? "")\n",
-                        "line \(row.line): \(r.stderr)")
+        let locales = Self.locales.filter { $0 == "C" || FileManager.default.fileExists(atPath: "/usr/share/locale/\($0)") }
+        #expect(locales.contains("en_US.UTF-8") && locales.contains("ja_JP.SJIS"))
+        for locale in locales {
+            h.setEnvironment("LC_ALL", locale)
+            for row in rows {
+                let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", row.address])
+                if row.verdict == "accepted" {
+                    #expect(r.exitCode == 9, "\(locale), line \(row.line): \(r.stderr)")
+                } else {
+                    let reason = Self.reasons[row.verdict]
+                    #expect(reason != nil, "line \(row.line): no verdict called \(row.verdict)")
+                    #expect(r.exitCode == 6 && r.stderr == "macmosh-host: a repository address \(reason ?? "")\n",
+                            "\(locale), line \(row.line): \(r.stderr)")
+                }
             }
         }
     }
