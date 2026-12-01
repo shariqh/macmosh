@@ -55,7 +55,7 @@ struct RepositoryDeskSheet: View {
                                 .accessibilityIdentifier(FormMarks.notChoosable(mac.id))
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(width: Self.fieldWidth, alignment: .leading)
                 }
                 GridRow(alignment: .firstTextBaseline) {
                     label(RepositoryDeskForm.Words.cloneInto)
@@ -128,9 +128,13 @@ struct RepositoryDeskSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier(mark + ".help")
         }
-        // The field column takes the sheet's width, as the sketch draws it (the first pictures had 255-point fields).
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(width: Self.fieldWidth, alignment: .leading)
     }
+
+    /// The field column's width, so the fields reach the sheet's right edge as the sketch draws them: the sheet's 560
+    /// points, less its padding (40), the label column ("Clone into", about 70) and the grid's spacing (12). Left to the
+    /// grid, the column took about 255 points on the runners' pictures, with or without a flexible frame.
+    static let fieldWidth: CGFloat = 430
 
     /// Makes the desk. Started as a task of its own, so closing the window does not cut it short.
     private func make() {
