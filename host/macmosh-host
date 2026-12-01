@@ -995,11 +995,11 @@ mm_server_children() {
 mm_end_spare_shells() {
     local before now panes pid tty tries
     [ -n "$1" ] || return 0
-    before=" $(echo $1) "
+    before=" $(printf '%s' "$1" | tr '\n' ' ') "
     now=$(mm_server_children)
     [ -n "$now" ] || return 0
     panes=$(mm_tmux list-panes -a -F '#{pane_pid}' 2>/dev/null) || return 0
-    panes=" $(echo $panes) "
+    panes=" $(printf '%s' "$panes" | tr '\n' ' ') "
     for pid in $now; do
         case "$before" in *" $pid "*) continue ;; esac
         case "$panes" in *" $pid "*) continue ;; esac
