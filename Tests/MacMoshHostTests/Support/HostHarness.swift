@@ -110,10 +110,14 @@ final class HostHarness {
         return (out.exitCode, out.stdout, out.stderr)
     }
 
-    /// Stops the throwaway tmux server and removes the temporary folder.
+    /// Stops the throwaway tmux server, ends what it left running, and removes the temporary folder.
     func cleanUp() {
         guard socket.hasPrefix("macmosh-test-") else { return }
+        // The server's children are found through it, so they are read while it still runs. Only those
+        // with a terminal are of interest: a job the server ran for a hook has none and ends by itself.
+        let children = serverPid().map(terminalChildren(of:)) ?? []
         _ = tmux(["kill-server"])
+        endLeftovers(children)
         // tmux leaves its socket file behind after kill-server; this one is ours, so remove it.
         let uid = getuid()
         let socketFile = "/private/tmp/tmux-\(uid)/\(socket)"
@@ -122,6 +126,32 @@ final class HostHarness {
             try? FileManager.default.removeItem(atPath: path)
         }
         try? FileManager.default.removeItem(at: home)
+    }
+
+    /// Ends the processes a test's tmux server left running. Its panes' shells go by themselves when the
+    /// server does. A process that stays keeps its terminal device, and a Mac has a fixed number of those:
+    /// a shell tmux discarded with its window can wait for ever for a terminal nobody holds (issue 223),
+    /// and a process may take no notice of a hang-up. Only a process recorded as this server's child is
+    /// touched, and only while it has a terminal and no parent but launchd (1). Each is given a second to
+    /// go, then a hang-up and another second, then it is killed.
+    private func endLeftovers(_ recorded: [pid_t]) {
+        var left = recorded
+        for signal in [nil, SIGHUP, SIGKILL] as [Int32?] {
+            if let signal {
+                for pid in left {
+                    // ps pads the terminal's name, so the line is split at spaces and at its end.
+                    let f = shell("ps -o ppid=,tty= -p \(pid)").stdout.split(whereSeparator: { $0 == " " || $0 == "\n" })
+                    if f.count == 2, f[0] == "1", f[1] != "??" { kill(pid, signal) }
+                }
+            }
+            let deadline = Date().addingTimeInterval(1)
+            while true {
+                left = left.filter { kill($0, 0) == 0 }
+                if left.isEmpty { return }
+                if Date() > deadline { break }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+        }
     }
 
     // MARK: - Process plumbing
