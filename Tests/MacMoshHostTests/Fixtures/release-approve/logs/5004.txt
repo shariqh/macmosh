@@ -1,4 +1,4 @@
-Notarize	UNKNOWN STEP	2026-11-28T10:00:00.000000Z notarize.sh: Apple accepted submission 2efe2717-0000-4000-8000-000000000036
-Notarize	UNKNOWN STEP	2026-11-28T10:00:00.000000Z notarize.sh: stapled and validated dist/app/MacMosh.app
-Notarize	UNKNOWN STEP	2026-11-28T10:00:00.000000Z release-checks.sh: notarized: Gatekeeper accepted dist/app/MacMosh.app (source=Notarized Developer ID)
-Notarize	UNKNOWN STEP	2026-11-28T10:00:00.000000Z release-checks.sh: download: the unpacked copy passed; MacMosh-0.1.0.zip SHA-256 {{FINAL_SHA256}}
+2026-11-28T10:00:00.0000000Z notarize.sh: Apple accepted submission 2efe2717-0000-4000-8000-000000000036
+2026-11-28T10:00:00.0000000Z notarize.sh: stapled and validated dist/app/MacMosh.app
+2026-11-28T10:00:00.0000000Z release-checks.sh: notarized: Gatekeeper accepted dist/app/MacMosh.app (source=Notarized Developer ID)
+2026-11-28T10:00:00.0000000Z release-checks.sh: download: the unpacked copy passed; MacMosh-0.1.0.zip SHA-256 {{FINAL_SHA256}}
