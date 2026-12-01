@@ -442,6 +442,52 @@ extension HostScriptTests {
         try waitFor(seconds: 10) { paneIsIn(h, "garden", h.home.path + "/Development") }
     }
 
+    /// Ctrl-\ (QUIT) during the clone stops git, not the first window's program, so the desk stays.
+    @Test func ctrlBackslashDuringTheCloneLeavesAShellInTheParent() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try fakeGit(h, "trap 'exit 131' QUIT; echo stand-in clone; sleep 30")
+        _ = h.run(["start"])
+        #expect(h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)]).exitCode == 0)
+        try waitFor(seconds: 30) { screen(h, "garden").contains("stand-in clone") }
+        _ = h.tmux(["send-keys", "-t", "=garden:", "C-\\"])
+        try waitFor(seconds: 30) { screen(h, "garden").contains("git ended with exit code 131") }
+        #expect(hasSession(h, "garden"))
+        try waitFor(seconds: 10) { paneIsIn(h, "garden", h.home.path + "/Development") }
+    }
+
+    /// tmux reads a trailing ";" as the end of a command, even in an argument of its own (man tmux 3.8: "a trailing
+    /// semicolon is also interpreted as a command separator"), so the script escapes it. An address ending in ";",
+    /// folders ending in ";" or "\;", and a parent folder ending in ";" reach git exactly as the desk list records them.
+    @Test func aTrailingSemicolonReachesGitAsSent() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try fakeGit(h, "printf '%s\\t%s\\n' \"$3\" \"$4\" >> \"$HOME/git-args.tsv\"; exit 1")
+        _ = h.run(["start"])
+        let home = h.home.path
+        let cases = [("a", "~/Development/a", "file://\(home)/src/g;", "\(home)/Development/a"),
+                     ("b", "~/Development/b;", "file://\(home)/src/g", "\(home)/Development/b;"),
+                     ("c", "~/Development/c\\;", "file://\(home)/src/g", "\(home)/Development/c\\;"),
+                     ("d", "~/Dev;/d", "file://\(home)/src/g", "\(home)/Dev;/d")]
+        for (name, typed, address, folder) in cases {
+            let r = h.run(["desk-new", name, typed, "--clone", address])
+            #expect(r.exitCode == 0, "\(name): \(r.stderr)")
+            try waitFor(seconds: 30) {
+                (try? String(contentsOf: h.home.appendingPathComponent("git-args.tsv"), encoding: .utf8))?
+                    .contains("\(address)\t\(folder)\n") == true
+            }
+            let line = desksFile(h)?.split(separator: "\n").first { $0.hasPrefix("\(name)\t") }
+            #expect(line?.contains("\t\(folder)\t") == true, "\(desksFile(h) ?? "")")
+        }
+    }
+
+    /// The retry line writes a folder whose last part starts with - as ./<part>, so a copied line can't give git an option.
+    @Test func theRetryLineNeverStartsTheFolderWithADash() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try fakeGit(h, "exit 1")
+        _ = h.run(["start"])
+        #expect(h.run(["desk-new", "dash", "~/Development/--upload-pack=touch", "--clone", repositoryAddress(h)]).exitCode == 0)
+        try waitFor(seconds: 30) { screen(h, "dash").contains("To try again, run: git clone \(repositoryAddress(h)) ./--upload-pack=touch") }
+    }
+
     @Test func gitOnlyGetsTheAllowedTransports() throws {
         let h = try harness(); defer { h.cleanUp() }
         try fakeGit(h, "echo \"allow=$GIT_ALLOW_PROTOCOL args=$*\"; exit 1")

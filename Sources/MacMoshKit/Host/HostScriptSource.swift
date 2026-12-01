@@ -356,7 +356,8 @@ mm_create_session() {
     if [ "${4:-0}" = 1 ] && [ -n "$typed" ]; then
         typed="$(mm_shell_quote "$(mm_self_path)") keep $1"
     fi
-    sid=$(mm_tmux new-session -d -P -F '#{session_id}' -s "$1" -t "$group" -c "$folder" 2>/dev/null) || return 1
+    sid=$(mm_tmux new-session -d -P -F '#{session_id}' -s "$1" -t "$group" -c "$(mm_tmux_word "$folder")" 2>/dev/null) ||
+        return 1
     MM_NEW_SID="$sid"
     [ -n "$sid" ] || return 1
     if [ -n "$window_name" ]; then
@@ -371,11 +372,11 @@ mm_create_session() {
         pane=$(mm_tmux list-panes -t "$sid:" -F '#{pane_id}' 2>/dev/null | head -n 1)
         [ -n "$pane" ] || return 1
         if [ -n "$clone" ]; then
-            mm_tmux respawn-pane -k -t "$pane" -c "$folder" -- "$(mm_self_path)" first-window clone "$into" "$clone" \
-                >/dev/null 2>&1 || return 1
+            mm_tmux respawn-pane -k -t "$pane" -c "$(mm_tmux_word "$folder")" -- "$(mm_self_path)" first-window clone \
+                "$(mm_tmux_word "$into")" "$(mm_tmux_word "$clone")" >/dev/null 2>&1 || return 1
         else
-            mm_tmux respawn-pane -k -t "$pane" -c "$folder" -- "$(mm_self_path)" first-window missing "$missing" \
-                >/dev/null 2>&1 || return 1
+            mm_tmux respawn-pane -k -t "$pane" -c "$(mm_tmux_word "$folder")" -- "$(mm_self_path)" first-window missing \
+                "$(mm_tmux_word "$missing")" >/dev/null 2>&1 || return 1
         fi
     fi
     if [ -n "$typed" ]; then
@@ -383,6 +384,19 @@ mm_create_session() {
         mm_tmux send-keys -t "$sid:" Enter || return 1
     fi
     return 0
+}
+
+# One argument for a tmux command, so that it arrives as given. tmux reads a trailing ";" as the end of the command
+# even in an argument of its own: man tmux (3.8), "However, a trailing semicolon is also interpreted as a command
+# separator", and "Individual semicolons or trailing semicolons that should be interpreted as arguments should be
+# escaped twice". The script hands tmux its arguments with no shell in between, so one backslash before that last
+# ";" is enough: tmux removes it and keeps the ";" (seen with tmux 3.8, and CloneDeskTests). Any other argument is
+# given unchanged.
+mm_tmux_word() {
+    case "$1" in
+        *\;) printf '%s\\;' "${1%;}" ;;
+        *) printf '%s' "$1" ;;
+    esac
 }
 
 # The nearest folder above $1 that is there, when it is the home folder or inside it; else the home folder.
@@ -1666,7 +1680,7 @@ cmd_attach() {
 # mm_create_session (issue #218, 0.14.0); left out of the usage text, because only this script runs it. It never
 # trusts its caller, prints its lines on the window, and then replaces itself with the person's login shell.
 cmd_first_window() {
-    local mode="${1:-}" folder parent address reason git code
+    local mode="${1:-}" folder parent address reason git code retry
     case "$mode:$#" in
         clone:3 | missing:2) ;;
         *) mm_usage_error first-window "usage: first-window clone <folder> <address> | missing <folder>" ;;
@@ -1682,8 +1696,8 @@ cmd_first_window() {
     # Ctrl-C stops git but not this program, so the window stays. A handler, never trap '' INT: man execve, "Signals
     # set to be ignored in the calling process are set to be ignored in the new process. Signals which are set to be
     # caught in the calling process image are set to default action in the new process image." So the login shell
-    # started at the end gets normal Ctrl-C.
-    trap ':' INT
+    # started at the end gets normal Ctrl-C. Ctrl-\ (QUIT) is handled the same way, so it can't end the desk either.
+    trap ':' INT QUIT
     if ! reason=$(mm_valid_clone_address "$address"); then
         echo "MacMosh: that address can't be cloned: $reason."
         mm_first_window_shell "$parent"
@@ -1708,7 +1722,9 @@ cmd_first_window() {
         mm_first_window_shell "$folder"
     fi
     echo "MacMosh: the clone didn't finish (git ended with exit code $code). git's own words are above."
-    echo "MacMosh: this window is in $(mm_tilde_path "$parent"). To try again, run: git clone $(mm_retry_word "$address") $(mm_retry_word "${folder##*/}")"
+    # A last part that starts with - is written ./<part>, so a copied line can't give git an option.
+    case "${folder##*/}" in -*) retry="./${folder##*/}" ;; *) retry="${folder##*/}" ;; esac
+    echo "MacMosh: this window is in $(mm_tilde_path "$parent"). To try again, run: git clone $(mm_retry_word "$address") $(mm_retry_word "$retry")"
     mm_log first-window "clone failed: exit $code"
     mm_first_window_shell "$parent"
 }
@@ -1726,7 +1742,7 @@ mm_first_window_shell() {
     shell=$(mm_tmux show-options -gv default-shell 2>/dev/null)
     if [ -z "$shell" ] || [ ! -x "$shell" ]; then shell="${SHELL:-}"; fi
     if [ -z "$shell" ] || [ ! -x "$shell" ]; then shell=/bin/zsh; fi
-    trap - INT
+    trap - INT QUIT
     exec -l "$shell"
 }
 
