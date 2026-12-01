@@ -552,9 +552,32 @@ smallest_window() {
     else
         result DIFFERS "the window's smallest size is 700 wide" "asked for 600 by 300: ${s:-no answer}; ${f:-no frame}"
     fi
+    page_fits_window "$f"
     snap minimum-size
     wax size 880 680 > /dev/null
     sleep 1
+}
+
+# page_fits_window <frame line>: at this size the sidebar's first row starts inside the window and the Desks heading
+# starts no further left than the page's headline (issue #218: three desk buttons once pushed the page wider than the
+# window, which cut the sidebar off at the left and hid the heading under it).
+page_fits_window() {
+    local wx sb hl dc
+    wx=$(awk '{ print $2 }' <<< "$1")
+    sb=$(box "sidebar.workhorse" | awk 'NF == 4 { print $1 }')
+    hl=$(box "page.headline" | awk 'NF == 4 { print $1 }')
+    # The heading has no identifier: its centre from the dump, less half the word's width (about 40 points).
+    dc=$(wax dump | grep -E '^ *AXStaticText \[Desks\] at ' | head -n 1 | awk '{ print $(NF - 1) - 20 }')
+    if [ -n "$wx" ] && [ -n "$sb" ] && [ "$sb" -ge "$wx" ]; then
+        result PASS "at the smallest window the sidebar starts inside it" "sidebar.workhorse starts at $sb, the window at $wx"
+    else
+        result FAIL "at the smallest window the sidebar starts inside it" "sidebar.workhorse starts at ${sb:-?}, the window at ${wx:-?}"
+    fi
+    if [ -n "$hl" ] && [ -n "$dc" ] && [ "$dc" -ge $((hl - 8)) ]; then
+        result PASS "at the smallest window the Desks heading lines up with the headline" "Desks starts near $dc, the headline at $hl"
+    else
+        result FAIL "at the smallest window the Desks heading lines up with the headline" "Desks starts near ${dc:-?}, the headline at ${hl:-?}"
+    fi
 }
 
 ready_then_locked() {
@@ -729,6 +752,7 @@ long_folder_smallest() {
             "row ends at ${r:-?}, state starts at ${s:-?}, Open ends at ${o:-?}, window ends at ${w:-?} (${f:-no frame})"
     fi
     same_end "at the smallest window the long folder's state stands in the column" "website-redesign" "notes"
+    page_fits_window "$f"
     snap long-folder-minimum-size
     wax size 880 680 > /dev/null
     sleep 1
@@ -1723,7 +1747,8 @@ forms_older_script() {
 # the form open with its sentence, Make desk does not send exactly the clone's arguments to Attic, the form does not
 # close, or the page does not say what happened. How a picture looks never fails it.
 repository_sample() {
-    local since v
+    local since v started
+    started=$(moment)
     start_app window-repository || return
     if ! open_window; then stop_app; return; fi
     sleep 2
@@ -1772,15 +1797,14 @@ repository_sample() {
 
     clear_field "form.repository.address"
     tool type "git@example.com:alex/garden.git" > /dev/null
-    # Clone into follows the address again whenever it is emptied (design section 5), so a field cleared one key at a
-    # time fills again under the keys: the whole text is selected and typed over instead (the first run sent
-    # '~/Develo~/Development/recipes').
-    click_id "form.repository.cloneInto" > /dev/null
-    sleep 0.4
-    tool chord a cmd > /dev/null
+    # Clone into deleted one key at a time stays empty under the keys and then holds exactly what is typed (the first
+    # run, when an emptied field filled again at once, sent '~/Develo~/Development/recipes').
+    clear_field "form.repository.cloneInto"
+    expect_value "Clone into deleted key by key stays empty" "form.repository.cloneInto" "" 3
     # shellcheck disable=SC2088 # the text typed into the field, a tilde and all
     tool type "~/Development/recipes" > /dev/null
-    sleep 0.4
+    # shellcheck disable=SC2088 # the field's own text, a tilde and all
+    expect_value "Clone into holds exactly what was typed after deleting" "form.repository.cloneInto" "~/Development/recipes" 3
     since=$(moment)
     tool keys 36 1 100 > /dev/null
     # shellcheck disable=SC2088 # the sentence's own text, a tilde and all
@@ -1788,13 +1812,16 @@ repository_sample() {
         "~/Development/recipes is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder." 10
     snap repository-exists
 
-    # Cleared, Clone into follows the address again: all of it selected, then one Delete.
-    click_id "form.repository.cloneInto" > /dev/null
+    # Cleared, Clone into follows the address again at the next change of the address: the address's last letter
+    # deleted and typed again.
+    clear_field "form.repository.cloneInto"
+    click_id "form.repository.address" > /dev/null
     sleep 0.4
-    tool chord a cmd > /dev/null
+    tool keys 124 70 5 > /dev/null
     tool keys 51 1 100 > /dev/null
+    tool type "t" > /dev/null
     # shellcheck disable=SC2088 # the field's own text, a tilde and all
-    expect_value "a cleared Clone into follows the address again" "form.repository.cloneInto" "~/Development/garden" 3
+    expect_value "a cleared Clone into follows the address again at its next change" "form.repository.cloneInto" "~/Development/garden" 3
     since=$(moment)
     tool keys 36 1 100 > /dev/null
     sleep 0.5
@@ -1813,8 +1840,9 @@ repository_sample() {
     expect_value "the page says the desk was made and the clone runs in it" "page.result" \
         "Created the desk garden on Attic. The clone is running in it." 10
     expect_log "Make desk writes its log line" "$since" "window action: newDeskFromRepository ok"
-    v=$(applog "$since" | grep -F "window action" | grep -cF "example.com")
-    result "$([ "$v" -eq 0 ] && echo PASS || echo FAIL)" "the app's own log lines never hold the address" "$v window action line(s) with it"
+    # Every app line since the sample started, less the debug stand-in's "sample ssh:" lines (design section 10).
+    v=$(applog "$started" | grep -vF "sample ssh:" | grep -cF "example.com")
+    result "$([ "$v" -eq 0 ] && echo PASS || echo FAIL)" "the app's own log lines never hold the address" "$v line(s) with it"
     sleep 1
     snap repository-made
     stop_app

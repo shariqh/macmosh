@@ -43,14 +43,26 @@ struct WorkhorsePageView: View {
         .scrollContentBackground(.hidden)
     }
 
+    /// The heading with the desk buttons beside it; when the page is too narrow for one line (three buttons at the
+    /// window's smallest size, issue #218), the buttons go under the heading at the right, and then on two lines, as
+    /// the page's foot does, so the page never grows wider than the window.
     private func desks(_ heading: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(verbatim: heading)
-                    .font(.system(size: LookSize.bodyFont, weight: .semibold))
-                    .foregroundStyle(LookColor.text(.primary, on: .ground))
-                Spacer()
-                ButtonRow(buttons: page.deskButtons, run: run)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    desksHeading(heading)
+                    Spacer()
+                    ButtonRow(buttons: page.deskButtons, run: run)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    desksHeading(heading)
+                    HStack { Spacer(minLength: 0); ButtonRow(buttons: page.deskButtons, run: run) }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    desksHeading(heading)
+                    HStack { Spacer(minLength: 0); ButtonRow(buttons: Array(page.deskButtons.dropLast()), run: run) }
+                    HStack { Spacer(minLength: 0); ButtonRow(buttons: Array(page.deskButtons.suffix(1)), run: run) }
+                }
             }
             .padding(.bottom, 8)
             Hairline()
@@ -66,6 +78,12 @@ struct WorkhorsePageView: View {
                 .equatable()
             }
         }
+    }
+
+    private func desksHeading(_ heading: String) -> some View {
+        Text(verbatim: heading)
+            .font(.system(size: LookSize.bodyFont, weight: .semibold))
+            .foregroundStyle(LookColor.text(.primary, on: .ground))
     }
 
 }
