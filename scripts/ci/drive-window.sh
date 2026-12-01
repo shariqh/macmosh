@@ -95,7 +95,7 @@
 # below the bottom of settings.spare.remove.about), with a picture of the panel (window-settings-NN-about); in
 # "no-workhorses", "with no workhorse Settings still has About"; in "unreadable-list", "with an unreadable list Settings
 # still has About".
-# New desk from a repository (issue #218) adds the "window-repository" sample; repository_sample says what fails.
+# Clone Repository (issue #218) adds the "window-repository" sample; repository_sample says what fails.
 # Look step 7 (issue 200): a state line clicked in the menu shows its Mac's page. In "two-workhorses" each fails: in the
 # open window, in the window after the person closed it (two-workhorses-NN-closed-state-line-page), and in the window
 # it opens after a fresh start. In "window-settings", with Spare's name typed and not sent and Finder brought forward,
@@ -1803,13 +1803,24 @@ forms_older_script() {
     stop_app
 }
 
-# New desk from a repository (issue #218), the "window-repository" sample: Attic (Ready, script 0.14.0, ~/Development),
-# Den (Ready, script 0.13.0) and Spare (Locked after a restart). It fails when Attic's page has no New desk from a
-# repository… button or the button does not open the form, the form does not start with Attic chosen and the reason
-# beside Make desk, Den's or Spare's grey line is not the design's, a pasted address does not fill Clone into and Name,
-# an address with a token is not refused with its sentence or leaves Make desk on, a folder that is there does not keep
-# the form open with its sentence, Make desk does not send exactly the clone's arguments to Attic, the form does not
-# close, or the page does not say what happened. How a picture looks never fails it.
+# no_messages <check>: none of the form's four message lines is on the sheet (a message shows only while something is
+# wrong, under the field it is about).
+no_messages() {
+    local v
+    v=$(val "form.repository.address.message")$(val "form.repository.mac.message")$(val "form.repository.folder.message")$(val "form.repository.name.message")
+    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "$1" "the message lines read: ${v:-nothing}"
+}
+
+# Clone Repository (issue #218), the "window-repository" sample: Attic (Ready, script 0.14.0, ~/Development), Den (Ready,
+# script 0.13.0) and Spare (Locked after a restart). It fails when Attic's page has no Clone Repository… button or the
+# button does not open the form, the form does not start with Attic in the Mac pop-up or shows a message while nothing is
+# wrong, a pasted address does not fill Folder and Name, an address with a token is not refused with its short sentence
+# under Repository or leaves Clone on, a folder that is there does not show its short sentence under Folder, Clone does
+# not send exactly the clone's arguments to Attic, the form does not close, or the page does not say what happened. How a
+# picture looks never fails it. The seven pictures: page, repository-empty, repository-filled, repository-refused,
+# repository-exists, repository-made and, in smallest_window, minimum-size. The pop-up is not opened here: an opened
+# pop-up logs a menu signal and nothing in this drive can tell an open menu from a closed sheet (an Escape would close
+# the sheet), so which Macs are disabled in it, and their words, are pinned by the unit tests and not driven.
 repository_sample() {
     local since v started
     started=$(moment)
@@ -1820,79 +1831,72 @@ repository_sample() {
     sleep 1
     snap page
     if ! click_id "button.newDeskFromRepository" || ! wait_id "form.repository" 6; then
-        result FAIL "New desk from a repository… opens its form" "no form.repository sheet"
+        result FAIL "Clone Repository… opens its form" "no form.repository sheet"
         snap no-form
         stop_app
         return
     fi
-    result PASS "New desk from a repository… opens its form" "form.repository found"
+    result PASS "Clone Repository… opens its form" "form.repository found"
     sleep 1
     snap repository-empty
-    expect_value "with no address the reason stands beside Make desk" "form.make.reason" "Paste the repository's address first." 3
-    v=$(chosen "form.repository.macs")
-    result "$([ "$v" = Attic ] && echo PASS || echo FAIL)" "the form starts with the page's Mac chosen" "chosen: ${v:-no answer}"
-    v=$(val "form.repository.notChoosable.den")
-    case "$v" in
-        "Den · Needs a newer MacMosh script: it has 0.13.0, and this needs 0.14.0."*)
-            result PASS "a Mac with an older script is a grey line that says why" "it reads: $v" ;;
-        *) result FAIL "a Mac with an older script is a grey line that says why" "it reads: ${v:-nothing}" ;;
-    esac
-    expect_value "a locked Mac is a grey line with its state" "form.repository.notChoosable.spare" "Spare · Locked after a restart" 3
-    v=$(wax radio "form.repository.macs" "Den" | grep -E '^(found|notfound)' | tail -n 1)
-    result "$([ "${v%% *}" != found ] && echo PASS || echo FAIL)" "a Mac that can't be chosen is not a radio button" "radio Den: ${v:-no answer}"
+    no_messages "an empty form shows no message"
+    v=$(val "form.repository.mac")
+    result "$([ "$v" = Attic ] && echo PASS || echo FAIL)" "the Mac pop-up starts with the page's Mac" "form.repository.mac reads: ${v:-no answer}"
+    v=$(wax enabled "form.make" | grep '^enabled' | tail -n 1)
+    result "$([ "$v" = "enabled false" ] && echo PASS || echo FAIL)" "Clone is off while the address is empty" "form.make: ${v:-no answer}"
 
     click_id "form.repository.address" > /dev/null
     sleep 0.4
     tool type "git@example.com:alex/garden.git" > /dev/null
     # shellcheck disable=SC2088 # the field's own text, a tilde and all
-    expect_value "a pasted address fills Clone into" "form.repository.cloneInto" "~/Development/garden" 3
+    expect_value "a pasted address fills Folder" "form.repository.folder" "~/Development/garden" 3
     expect_value "a pasted address fills Name" "form.repository.name" "garden" 3
-    v=$(val "form.make.reason")
-    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "with an address and a Mac nothing stands beside Make desk" "form.make.reason: ${v:-nothing}"
+    no_messages "a form that can be sent shows no message"
     snap repository-filled
 
     clear_field "form.repository.address"
     tool type "https://alex:token@example.com/alex/garden.git" > /dev/null
-    expect_value "an address with a token is refused with its sentence" "form.repository.address.help" \
-        "Take the user name and any password or token out of the address. The remote Mac signs in with its own saved sign-in, and MacMosh never holds one." 3
+    expect_value "an address with a token is refused with its short sentence" "form.repository.address.message" \
+        "Remove the password from the address." 3
     v=$(wax enabled "form.make" | grep '^enabled' | tail -n 1)
-    result "$([ "$v" = "enabled false" ] && echo PASS || echo FAIL)" "Make desk is off while the address is refused" "form.make: ${v:-no answer}"
+    result "$([ "$v" = "enabled false" ] && echo PASS || echo FAIL)" "Clone is off while the address is refused" "form.make: ${v:-no answer}"
+    v=$(val "form.repository.folder.message")$(val "form.repository.name.message")
+    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "a refused address leaves the folder and the name without a message" "they read: ${v:-nothing}"
     snap repository-refused
 
     clear_field "form.repository.address"
     tool type "git@example.com:alex/garden.git" > /dev/null
-    # Clone into deleted one key at a time stays empty under the keys and then holds exactly what is typed (the first
+    # Folder deleted one key at a time stays empty under the keys and then holds exactly what is typed (the first
     # run, when an emptied field filled again at once, sent '~/Develo~/Development/recipes').
-    clear_field "form.repository.cloneInto"
-    expect_value "Clone into deleted key by key stays empty" "form.repository.cloneInto" "" 3
+    clear_field "form.repository.folder"
+    expect_value "Folder deleted key by key stays empty" "form.repository.folder" "" 3
     # shellcheck disable=SC2088 # the text typed into the field, a tilde and all
     tool type "~/Development/recipes" > /dev/null
     # shellcheck disable=SC2088 # the field's own text, a tilde and all
-    expect_value "Clone into holds exactly what was typed after deleting" "form.repository.cloneInto" "~/Development/recipes" 3
+    expect_value "Folder holds exactly what was typed after deleting" "form.repository.folder" "~/Development/recipes" 3
     since=$(moment)
     tool keys 36 1 100 > /dev/null
-    # shellcheck disable=SC2088 # the sentence's own text, a tilde and all
-    expect_value "a folder that is there keeps the form open with its sentence" "form.failure" \
-        "~/Development/recipes is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder." 10
+    expect_value "a folder that is there shows its short sentence under Folder" "form.repository.folder.message" \
+        "That folder already exists." 10
     snap repository-exists
 
-    # Cleared, Clone into follows the address again at the next change of the address: the address's last letter
+    # Cleared, Folder follows the address again at the next change of the address: the address's last letter
     # deleted and typed again.
-    clear_field "form.repository.cloneInto"
+    clear_field "form.repository.folder"
     click_id "form.repository.address" > /dev/null
     sleep 0.4
     tool keys 124 70 5 > /dev/null
     tool keys 51 1 100 > /dev/null
     tool type "t" > /dev/null
     # shellcheck disable=SC2088 # the field's own text, a tilde and all
-    expect_value "a cleared Clone into follows the address again at its next change" "form.repository.cloneInto" "~/Development/garden" 3
+    expect_value "a cleared Folder follows the address again at its next change" "form.repository.folder" "~/Development/garden" 3
     since=$(moment)
     tool keys 36 1 100 > /dev/null
     sleep 0.5
     v=$(val "form.make")
-    result "$([ "$v" = "Making…" ] && echo PASS || echo DIFFERS)" "the button says Making… while the desk is made" "form.make reads: ${v:-nothing}"
+    result "$([ "$v" = "Making…" ] && echo PASS || echo DIFFERS)" "the Clone button says Making… while the desk is made" "form.make reads: ${v:-nothing}"
     snap repository-making
-    expect_line "Make desk sends the clone's exact arguments" "$since" \
+    expect_line "Clone sends the exact arguments" "$since" \
         "sample ssh: to=alex@192.168.1.20 batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host desk-new garden '~/Development/garden' --reopen --window-name garden --clone git@example.com:alex/garden.git"
     if gone_id "form.repository" 8; then
         result PASS "the form closes once the desk is made" "form.repository gone"
@@ -1903,7 +1907,7 @@ repository_sample() {
     result "$([ "$v" = "Updating…" ] && echo PASS || echo DIFFERS)" "the new desk's row says Updating… until the check lands" "it reads: ${v:-nothing}"
     expect_value "the page says the desk was made and the clone runs in it" "page.result" \
         "Created the desk garden on Attic. The clone is running in it." 10
-    expect_log "Make desk writes its log line" "$since" "window action: newDeskFromRepository ok"
+    expect_log "Clone writes its log line" "$since" "window action: newDeskFromRepository ok"
     # Every app line since the sample started, less the debug stand-in's "sample ssh:" lines (design section 10).
     v=$(applog "$started" | grep -vF "sample ssh:" | grep -cF "example.com")
     result "$([ "$v" -eq 0 ] && echo PASS || echo FAIL)" "the app's own log lines never hold the address" "$v line(s) with it"
