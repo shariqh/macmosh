@@ -73,8 +73,8 @@ public enum IconArt {
     /// The ground, from the top of the canvas to its bottom.
     public static func ground(_ appearance: IconAppearance) -> [IconStop] {
         switch appearance {
-        case .light: [IconStop(0, 0xFCFAF7), IconStop(1, 0xECE5DD)]
-        case .dark: [IconStop(0, 0x2A2928), IconStop(1, 0x1D1C1A)]
+        case .light: [IconStop(0, 0xFAF9FD), IconStop(1, 0xE7E5EF)]
+        case .dark: [IconStop(0, 0x28272E), IconStop(1, 0x1A191F)]
         }
     }
 
@@ -84,9 +84,9 @@ public enum IconArt {
     /// grid, the others at the centres of rows 0, 2 and 4, so rows 1 and 3 fall half way between.
     public static func lit(_ appearance: IconAppearance) -> [IconStop] {
         switch appearance {
-        case .light: [IconStop(0, 0xF29A55), IconStop(1, 0xD2481F)]
-        case .dark: [IconStop(0, 0xFAD566), IconStop(rowCentre(0), 0xF7C948), IconStop(rowCentre(2), 0xF29343),
-                     IconStop(rowCentre(4), 0xE4572E), IconStop(1, 0xE4572E)]
+        case .light: [IconStop(0, 0x9A84F2), IconStop(1, 0x5B3EC6)]
+        case .dark: [IconStop(0, 0x86F3C4), IconStop(rowCentre(0), 0x55D6C2), IconStop(rowCentre(2), 0x7A8DF7),
+                     IconStop(rowCentre(4), 0x8B5CF6), IconStop(1, 0x8B5CF6)]
         }
     }
 
@@ -101,8 +101,8 @@ public enum IconArt {
     /// Each of the twelve other tiles, from its top to its bottom.
     public static func unlit(_ appearance: IconAppearance) -> [IconStop] {
         switch appearance {
-        case .light: [IconStop(0, 0xFFFFFF), IconStop(1, 0xF4EEE7)]
-        case .dark: [IconStop(0, 0x3B3835), IconStop(1, 0x2F2D2A)]
+        case .light: [IconStop(0, 0xFFFFFF), IconStop(1, 0xEFEDF6)]
+        case .dark: [IconStop(0, 0x37363F), IconStop(1, 0x2B2A32)]
         }
     }
 
@@ -122,15 +122,15 @@ public enum IconArt {
 
     public static func smallGround(_ appearance: IconAppearance) -> UInt32 {
         switch appearance {
-        case .light: 0xF3EEE8
-        case .dark: 0x24221F
+        case .light: 0xF1F0F6
+        case .dark: 0x222127
         }
     }
 
     /// The small M's colour, top to bottom: one accent in light, the lit cells' colours in dark.
     public static func smallM(_ appearance: IconAppearance) -> [IconStop] {
         switch appearance {
-        case .light: [IconStop(0, 0xE2552C), IconStop(1, 0xE2552C)]
+        case .light: [IconStop(0, 0x6B4DD5), IconStop(1, 0x6B4DD5)]
         case .dark: lit(.dark)
         }
     }
