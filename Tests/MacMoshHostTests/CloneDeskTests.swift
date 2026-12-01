@@ -377,7 +377,9 @@ extension HostScriptTests {
         #expect(r.exitCode == 0, "\(r.stderr)")
         let readme = h.home.appendingPathComponent("Development/garden/README")
         try waitShowing(h, "garden") { (try? String(contentsOf: readme, encoding: .utf8)) == "garden\n" }
-        try waitShowing(h, "garden") { screen(h, "garden").contains("MacMosh: done. This desk is in ~/Development/garden") }
+        // MacMosh says nothing when the clone worked (the owner's rule of 1 December 2026): the script's log is how a
+        // test knows the clone ended.
+        try waitShowing(h, "garden") { hostLog(h).contains("first-window\tclone finished") }
     }
 
     /// Waits up to 90 seconds: the first git a fresh CI runner starts can be slow (one wait of 30 seconds timed out on
@@ -395,7 +397,9 @@ extension HostScriptTests {
         let h = try harness(); defer { h.cleanUp() }
         try clonedDesk(h)
         let folder = h.home.path + "/Development/garden"
-        #expect(screen(h, "garden").contains("MacMosh: cloning \(repositoryAddress(h)) into ~/Development/garden"))
+        // git's own words are on the window, and MacMosh's two lines around the clone are gone.
+        #expect(screen(h, "garden").contains("Cloning into"))
+        #expect(!screen(h, "garden").contains("MacMosh:") && !hostLog(h).contains(repositoryAddress(h)))
         // The window's program replaced itself with a login shell: the pane's process is now named with bash's
         // "exec -l" dash ("-zsh", or "-bash" where SHELL is bash, as on CI's runners), no longer "first-window".
         try waitFor(seconds: 30) { paneIsIn(h, "garden", folder) && loginShellRuns(h, "garden") }
@@ -412,7 +416,7 @@ extension HostScriptTests {
         _ = h.run(["start"])
         try waitFor(seconds: 30) { hasSession(h, "garden") }
         Thread.sleep(forTimeInterval: 1)
-        #expect(!screen(h, "garden").contains("MacMosh: cloning"))
+        #expect(!screen(h, "garden").contains("Cloning into"))
         #expect(paneIsIn(h, "garden", h.home.path + "/Development/garden"))
         let p = Process()
         let out = Pipe()
@@ -429,10 +433,12 @@ extension HostScriptTests {
         _ = h.run(["start"])
         let missing = "file://" + h.home.appendingPathComponent("src/missing").path
         #expect(h.run(["desk-new", "garden", "~/Development/garden", "--clone", missing]).exitCode == 0)
+        // One MacMosh line, what to do next, after git's own words; the line about the exit code is gone.
         try waitShowing(h, "garden") {
-            screen(h, "garden").contains("MacMosh: the clone didn't finish (git ended with exit code 128). git's own words are above.")
+            screen(h, "garden").contains("MacMosh: this window is in ~/Development. To try again, run: git clone \(missing) garden")
         }
-        #expect(screen(h, "garden").contains("MacMosh: this window is in ~/Development. To try again, run: git clone \(missing) garden"))
+        #expect(screen(h, "garden").contains("fatal:") && !screen(h, "garden").contains("didn't finish"))
+        #expect(screen(h, "garden").components(separatedBy: "MacMosh:").count == 2)
     }
 
     @Test func aFailedCloneLeavesAShellInTheParentWithGitsWords() throws {
@@ -478,7 +484,8 @@ extension HostScriptTests {
         #expect(h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)]).exitCode == 0)
         try waitFor(seconds: 30) { screen(h, "garden").contains("stand-in clone") }
         _ = h.tmux(["send-keys", "-t", "=garden:", "C-c"])
-        try waitFor(seconds: 30) { screen(h, "garden").contains("git ended with exit code 130") }
+        try waitFor(seconds: 30) { screen(h, "garden").contains("To try again, run: git clone") }   // the one line after a failed clone; the host log has the exit code
+        try waitFor(seconds: 10) { hostLog(h).contains("clone failed: exit 130") }
         #expect(hasSession(h, "garden"))
         try waitFor(seconds: 10) { paneIsIn(h, "garden", h.home.path + "/Development") }
     }
@@ -491,7 +498,8 @@ extension HostScriptTests {
         #expect(h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)]).exitCode == 0)
         try waitFor(seconds: 30) { screen(h, "garden").contains("stand-in clone") }
         _ = h.tmux(["send-keys", "-t", "=garden:", "C-\\"])
-        try waitFor(seconds: 30) { screen(h, "garden").contains("git ended with exit code 131") }
+        try waitFor(seconds: 30) { screen(h, "garden").contains("To try again, run: git clone") }   // the one line after a failed clone; the host log has the exit code
+        try waitFor(seconds: 10) { hostLog(h).contains("clone failed: exit 131") }
         #expect(hasSession(h, "garden"))
         try waitFor(seconds: 10) { paneIsIn(h, "garden", h.home.path + "/Development") }
     }

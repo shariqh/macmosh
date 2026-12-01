@@ -1728,19 +1728,18 @@ cmd_first_window() {
         echo "MacMosh: git isn't installed on this Mac, so nothing was cloned."
         mm_first_window_shell "$parent"
     fi
-    echo "MacMosh: cloning $address into $(mm_tilde_path "$folder")"
-    # man git, GIT_ALLOW_PROTOCOL: "If set to a colon-separated list of protocols, behave as if protocol.allow is set
-    # to never, and each of the listed protocols has protocol.<name>.allow set to always". https is its own name, ssh
-    # covers user@host:path and ssh://, file covers file://; no <transport>:: helper runs.
+    # MacMosh prints nothing before or after a clone that works: git's own output is enough (the owner's rule of
+    # 1 December 2026). man git, GIT_ALLOW_PROTOCOL: "If set to a colon-separated list of protocols, behave as if
+    # protocol.allow is set to never, and each of the listed protocols has protocol.<name>.allow set to always".
+    # https is its own name, ssh covers user@host:path and ssh://, file covers file://; no <transport>:: helper runs.
     GIT_ALLOW_PROTOCOL=https:ssh:file "$git" clone -- "$address" "$folder"
     code=$?
     if [ "$code" = 0 ]; then
-        echo "MacMosh: done. This desk is in $(mm_tilde_path "$folder")"
         mm_log first-window "clone finished"
         mm_first_window_shell "$folder"
     fi
-    echo "MacMosh: the clone didn't finish (git ended with exit code $code). git's own words are above."
-    # A last part that starts with - is written ./<part>, so a copied line can't give git an option.
+    # One line, what to do next: git's own words above it say what went wrong. A last part that starts with - is
+    # written ./<part>, so a copied line can't give git an option.
     case "${folder##*/}" in -*) retry="./${folder##*/}" ;; *) retry="${folder##*/}" ;; esac
     echo "MacMosh: this window is in $(mm_tilde_path "$parent"). To try again, run: git clone $(mm_retry_word "$address") $(mm_retry_word "$retry")"
     mm_log first-window "clone failed: exit $code"
