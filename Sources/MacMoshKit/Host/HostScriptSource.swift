@@ -554,7 +554,8 @@ mm_require_server() {
 # locales bash's [0-9] takes other digits (U+2185 in en_US.UTF-8), and in a two-byte one (ja_JP.SJIS) a byte of a
 # character outside ASCII can swallow the '@' or ':' after it. Bytes are the app's code points for every ASCII test.
 # git decodes %XX in an ssh:// address and drops the [ ] around a host, so %3A, %40 and %2D count as ':', '@' and '-'
-# where they would mark a user, a password or a leading dash, and a '[' before a user or host is looked past.
+# where they would mark a user, a password or a leading dash (also after a %40 in an ssh:// address), and a '['
+# before a user or host is looked past.
 mm_valid_clone_address() (
     local a="$1" rest auth user host port path left
     LC_ALL=C
@@ -581,6 +582,8 @@ mm_valid_clone_address() (
             case "$a$TAB$auth" in
                 https://*"$TAB"*@* | https://*"$TAB"*%40* | https://*"$TAB"*%3[Aa]*) printf '%s' "$secret"; return 1 ;;
                 ssh://*"$TAB"*%3[Aa]*) printf '%s' "$secret"; return 1 ;;
+                ssh://*"$TAB"*%40-* | ssh://*"$TAB"*%40%2[Dd]* | ssh://*"$TAB"*%40'['-* | ssh://*"$TAB"*%40'['%2[Dd]*)
+                    printf '%s' "$dashed"; return 1 ;;
             esac
             case "$auth" in
                 *@*)

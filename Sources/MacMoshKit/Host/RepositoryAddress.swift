@@ -76,6 +76,7 @@ public enum RepositoryAddress {
         guard let slash = rest.firstIndex(of: "/") else { return Words.shape }
         var authority = rest[..<slash]
         if holdsEscapedColon(authority) { return Words.passwordInSSH }
+        if escapedAtThenDash(authority) { return Words.dashedPart }
         if let at = authority.firstIndex(of: "@") {
             let user = authority[..<at]
             if user.contains(":") { return Words.passwordInSSH }
@@ -94,6 +95,17 @@ public enum RepositoryAddress {
     private static func startsWithDash(_ part: Scalars) -> Bool {
         let p = part.first == "[" ? part.dropFirst() : part
         return p.first == "-" || p.starts(with: "%2D".unicodeScalars) || p.starts(with: "%2d".unicodeScalars)
+    }
+
+    /// Whether an escaped '@' (%40) is followed by a part that starts with '-', as `startsWithDash` reads it.
+    private static func escapedAtThenDash(_ authority: Scalars) -> Bool {
+        let needle = "%40".unicodeScalars
+        var rest = authority[...]
+        while !rest.isEmpty {
+            if rest.starts(with: needle), startsWithDash(rest.dropFirst(needle.count)) { return true }
+            rest = rest.dropFirst()
+        }
+        return false
     }
 
     private static func hostPortAndPath(_ authority: Scalars, path: Scalars) -> String? {

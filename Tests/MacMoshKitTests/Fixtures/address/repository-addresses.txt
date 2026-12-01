@@ -142,6 +142,10 @@ dashedPart	https://%2Dx/garden
 dashedPart	[-oProxyCommand=x@alex]:garden
 dashedPart	alex@[-x]:garden
 dashedPart	%2Dx@example.com:garden
+# An escaped '@' in an ssh:// address splits a user from a host once git decodes it, so the host after it counts.
+dashedPart	ssh://%40-oProxyCommand=x/garden
+dashedPart	ssh://alex%40%2Dx/garden
+dashedPart	ssh://%25alex%40[-x]/garden
 # A '%' elsewhere is no user, password or dash: the path is the path.
 accepted	https://example.com/alex/gar%20den.git
 accepted	ssh://git@example.com/alex/gar%3Aden%40.git
