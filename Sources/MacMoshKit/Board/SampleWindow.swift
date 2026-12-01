@@ -232,6 +232,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         case .focus: kind = "focus"
         case .run: kind = "run"
         case .refresh: kind = "refresh"
+        case .showPage: kind = "page"
         case .none: kind = "none"
         }
         return (["sample window ran:", kind] + action.words).joined(separator: " ")

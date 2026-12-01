@@ -33,6 +33,27 @@ private func board(_ latest: [CheckResult], lastReady: [CheckResult] = [], check
 private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title) }
 
 @Suite struct BoardModelTests {
+    /// Look step 7 (issue 200), Review Focus 3, a guard on today's behaviour: a page asked before the board has read
+    /// the saved list resolves to Add a Mac, and to that Mac's page once the board has it (MainWindow resolves its
+    /// choice on each render).
+    @Test func anAskedPageWaitsForTheBoardThenShows() {
+        #expect(WindowSelection.resolve(.workhorse("spare"), board: Board(workhorses: [], symbol: "ellipsis.circle")) == .addMac)
+        let b = board([.sampleReady(id: "workhorse", name: "Workhorse"),
+                       .sample(.locked, workhorse: .sample(id: "spare", name: "Spare"))])
+        #expect(WindowSelection.resolve(.workhorse("spare"), board: b) == .workhorse("spare"))
+    }
+
+    /// Look step 7 (issue 200): the menu puts the Mac that needs you first; the window's sidebar keeps the saved order.
+    @Test func theSidebarKeepsTheSavedOrderWhileTheMenuPutsTheLockedMacFirst() {
+        let ready = CheckResult.sampleReady(id: "workhorse", name: "Workhorse")
+        let locked = CheckResult.sample(.locked, workhorse: .sample(id: "spare", name: "Spare"))
+        #expect(headlines(MenuModel.build([.checked(ready), .checked(locked)]))
+                == ["Spare · Locked after a restart", "Workhorse · Ready"])
+        let b = board([ready, locked])
+        #expect(SidebarItem.list(b).map(\.title) == ["Workhorse", "Spare", "Add a Mac…", "Settings"])
+        #expect(WindowSelection.resolve(nil, board: b) == .workhorse("workhorse"))
+    }
+
     // MARK: Ready, from the recorded report
 
     @Test func theFixtureGivesSixDesksInNameOrderAndNotTheLeftover() throws {

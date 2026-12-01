@@ -40,6 +40,11 @@ name: Menu pictures
 # New desk from a repository (issue #218): drive-window.sh opens the form in the "window-repository" sample (Attic
 # with script 0.14.0, Den with 0.13.0, Spare locked), checks its grey lines, a refused address and a folder that is
 # there, and compares Make desk's exact remote command in the log.
+# Look step 7 (issue 200): drive-menu.sh checks the two-Mac menu's order and section titles and clicks state lines;
+# drive-window.sh checks that a state line shows its Mac's page, in an open window and in one it opens. After the
+# owner's look (30 November 2026) the two-Mac menu is one line per Mac with the marks' words, a desk's submenu starts
+# with what its row said, window-dark also drives two menu samples in dark, and the locked menu-bar sample writes the
+# app's own drawing of the marks at 1 and 2 pixels a point.
 on:
   pull_request:
     paths:
@@ -177,6 +182,15 @@ jobs:
           WINDOW_APPEARANCE: dark
           MENU_OUT: ${{ runner.temp }}/window-dark
         run: scripts/ci/drive-window.sh
+
+      # Look step 7 after the owner's look: the menu's green dot and yellow triangle on a dark menu.
+      - name: Drive the menu in dark
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        env:
+          MENU_OUT: ${{ runner.temp }}/window-dark/menu
+          MENU_SAMPLES: six_desks two_workhorses
+        run: scripts/ci/drive-menu.sh
 
       - name: Picture the menu bar in dark
         if: ${{ !cancelled() }}

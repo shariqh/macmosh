@@ -32,6 +32,7 @@ struct MacMoshApp: App {
                 exit(64)
             }
             MenuLog.write(sample.startedLine)
+            SampleMarkSheet.writeIfAsked()
             let refresher = sample.refresher
             _screen = StateObject(wrappedValue: MenuOnScreen(refresher: refresher))
             let sampleBoard = BoardOnScreen(refresher: refresher, load: sample.load)
@@ -116,9 +117,9 @@ struct MacMoshApp: App {
         // (https://developer.apple.com/documentation/swiftui/window): "If your app uses a single window
         // as its primary scene, the app quits when the window closes." The window is the second scene.
         MenuBarExtra(isInserted: inserted) {
-            MenuContent(screen: screen, actions: actions)
+            MenuContent(screen: screen, actions: actions, showPage: { [board] id in board.ask(.workhorse(id)) })
         } label: {
-            MenuBarLabel(symbol: screen.shown.menu.symbol)
+            MenuBarLabel(icon: screen.shown.menu.icon)
                 // The label is on screen from launch, so this starts the checks at once. They then
                 // follow the schedule in `PollSchedule` and stop when the app does.
                 .task {

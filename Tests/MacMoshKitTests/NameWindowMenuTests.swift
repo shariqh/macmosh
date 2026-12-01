@@ -67,19 +67,26 @@ import Testing
     /// Shape (a): the line comes right after New window, in its group, for every open desk; not for garden.
     @Test func withALinePerWindowItComesRightAfterNewWindow() {
         let menu = MenuModel.build([.checked(attic(windowsReport(version: "0.11.0")))], tabs: here, now: windowsNow)
-        #expect(submenu(menu, "website") == ["Open the 1 window not in a tab", "", "claude (in a tab)", "zsh (in a tab)", "vim",
+        // Changed on purpose after the owner's look (look step 7, issue 200): each submenu starts with what the desk's
+        // row said after its name, then a separator.
+        #expect(submenu(menu, "website") == ["3 windows, 2 in tabs", "", "Open the 1 window not in a tab", "",
+                                             "claude (in a tab)", "zsh (in a tab)", "vim",
                                              "", "New window", "Name a window…", "",
                                              "Rename website…", "Remove website…", "kept running, permanent"])
-        #expect(submenu(menu, "notes") == ["Go to notes", "", "New window", "Name a window…", "", "Rename notes…", "Remove notes…"])
-        #expect(submenu(menu, "garden") == ["Open garden", "", "Rename garden…", "Remove garden…", "permanent"])
+        #expect(submenu(menu, "notes") == ["1 window, in a tab", "", "Go to notes", "", "New window", "Name a window…", "",
+                                           "Rename notes…", "Remove notes…"])
+        #expect(submenu(menu, "garden") == ["closed", "", "Open garden", "", "Rename garden…", "Remove garden…", "permanent"])
         for desk in ["website", "api", "notes", "blog", "shop"] { #expect(line(menu, desk) != nil, "\(desk)") }
     }
 
     /// Shape (b), here in iTerm2's Tabs mode: the line comes right after New window, before Rename… and Remove….
     @Test func withoutALinePerWindowItComesRightAfterNewWindowToo() {
         let menu = MenuModel.build([.checked(attic(windowsReport(version: "0.11.0"), mode: .tabs))], tabs: here, now: windowsNow)
-        #expect(submenu(menu, "website") == ["Open website", "New window", "Name a window…", "", "Rename website…", "Remove website…"])
-        #expect(submenu(menu, "garden") == ["Open garden", "", "Rename garden…", "Remove garden…"])
+        // Changed on purpose after the owner's look (look step 7, issue 200): each submenu starts with what the desk's
+        // row said after its name, then a separator.
+        #expect(submenu(menu, "website") == ["3 windows: claude, zsh, vim, kept running, permanent", "", "Open website",
+                                             "New window", "Name a window…", "", "Rename website…", "Remove website…"])
+        #expect(submenu(menu, "garden") == ["closed", "", "Open garden", "", "Rename garden…", "Remove garden…"])
         #expect(line(menu, "blog")?.action == .tab(["desk", "name-window", "attic", "blog"]))
     }
 
@@ -113,6 +120,7 @@ import Testing
         let lines = MenuModel.build([.checked(attic(report))], tabs: here, now: windowsNow)
         #expect(submenu(lines, "website").contains("front end v1.2"))
         let tabs = MenuModel.build([.checked(attic(report, mode: .tabs))], tabs: here, now: windowsNow)
-        #expect(tabs.items.contains { $0.title == "website (3 windows: claude, zsh, front end v1.2, kept running, permanent)" })
+        // Changed on purpose after the owner's look (look step 7, issue 200): in its submenu's first line.
+        #expect(tabs.items.contains { $0.title == "3 windows: claude, zsh, front end v1.2, kept running, permanent" })
     }
 }

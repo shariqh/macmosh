@@ -2,6 +2,14 @@ import Foundation
 import Testing
 @testable import MacMoshKit
 
+/// A count kept behind a lock, for a closure the refresher calls off the main actor.
+private final class Count: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func add() { lock.withLock { n += 1 } }
+    var count: Int { lock.withLock { n } }
+}
+
 /// Collects what `save` was given. The closure is `@Sendable`, so the list sits behind a lock.
 private final class Saved: @unchecked Sendable {
     private let lock = NSLock()
@@ -18,7 +26,7 @@ private final class Saved: @unchecked Sendable {
                               save: { _ in })
         await r.refresh()
         #expect(r.menu.symbol == "checkmark.circle")
-        #expect(r.menu.items.first?.title == "MacBook Pro · Ready")
+        #expect(headlines(r.menu).first == "MacBook Pro · Ready")
     }
 
     @Test func theMenuStartsAsStillLoading() {
@@ -49,7 +57,7 @@ private final class Saved: @unchecked Sendable {
             save: { saved.add($0.workhorse.id) })
         await r.refresh()
         #expect(saved.all == ["a"])
-        #expect(r.menu.items.contains { $0.title == "B · Still checking…" })
+        #expect(headlines(r.menu).contains("B · Still checking…"))
     }
 
     /// Counts gathers, how many run at once, and holds the first one open until released.
@@ -230,6 +238,28 @@ private final class Saved: @unchecked Sendable {
         #expect(r.menu.symbol == "checkmark.circle")
     }
 
+    /// Look step 7 (issue 200): a state line only shows its Mac's page, so it keeps the notice (the page shows it)
+    /// and starts no check of its own (a window that opens asks for one).
+    @Test func showingAPageKeepsTheNoticeAndChecksNothing() async {
+        let gathered = Count()
+        let r = MenuRefresher(
+            load: { [.sample(id: "mbp", name: "MacBook Pro")] },
+            gather: { list in
+                gathered.add()
+                return list.map { .checked(.sampleReady(id: $0.id, name: $0.name)) }
+            },
+            save: { _ in },
+            pause: { _ in })
+        let fake = FakeRunner { argv in argv.contains("screen") ? FakeRunner.failed(1, stderr: "no screen sharing\n") : FakeRunner.ok() }
+        let actions = MenuActionRunner(macmoshPath: "/Applications/MacMosh.app/Contents/Helpers/macmosh",
+                                       tabs: RecordingTabs(), runner: fake, records: scratchTabRecords())
+        await r.perform(.line("Share screen", .run(["screen", "mbp"])), using: actions)
+        let checks = gathered.count
+        #expect(checks > 0)
+        await r.perform(.showPage(workhorse: "mbp"), title: "Ready", from: .line, using: actions)
+        #expect(r.notice == "no screen sharing" && gathered.count == checks)
+    }
+
     @Test func anActionsSentenceShowsUntilTheNextAction() async {
         let r = refresher(missing: [])
         let fake = FakeRunner { argv in argv.contains("screen") ? FakeRunner.failed(1, stderr: "no screen sharing\n") : FakeRunner.ok() }
@@ -401,10 +431,12 @@ private final class Saved: @unchecked Sendable {
     @Test func whereTabsOpenDecidesTheGateInTabsMode() async throws {
         let inITerm = withTabs(Self.windowsGathered(mode: .tabs), store: try windowsStore(), terminal: .iterm2)
         await inITerm.refresh()
-        #expect(entry(inITerm.menu.entries, "desk:attic:website")?.title == "website (3 windows: claude, zsh, vim, kept running, permanent)")
+        // Changed on purpose after the owner's look (look step 7, issue 200): what the row said after the name is its
+        // submenu's first line.
+        #expect(entry(inITerm.menu.entries, "desk:attic:website:about")?.title == "3 windows: claude, zsh, vim, kept running, permanent")
         let inTerminal = withTabs(Self.windowsGathered(mode: .tabs), store: try windowsStore(), terminal: .appleTerminal)
         await inTerminal.refresh()
-        #expect(entry(inTerminal.menu.entries, "desk:attic:website")?.title == "website · 3 windows, 2 in tabs")
+        #expect(entry(inTerminal.menu.entries, "desk:attic:website:about")?.title == "3 windows, 2 in tabs")
     }
 
     /// With no record store, the menu still has a line per window, with no tab this Mac can find.
@@ -419,15 +451,17 @@ private final class Saved: @unchecked Sendable {
                           Self.down(at: 83),
                           Self.found(.ready(signIns: true), at: 112)])
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Waiting for login")
+        #expect(headlines(r.menu).first == "MacBook Pro · Waiting for login")
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Waiting for the desk server")
+        #expect(headlines(r.menu).first == "MacBook Pro · Waiting for the desk server")
         #expect(r.menu.symbol == "ellipsis.circle")
         #expect(!r.menu.items.contains { $0.title == "Finish setting up…" })
         #expect(!r.menu.items.contains { $0.title.hasPrefix("Run: macmosh prepare") })
-        #expect(r.menu.items.contains { $0.title == "Run the checklist…" })
+        // Changed on purpose after the owner's look (look step 7, issue 200): the checklist is on the Mac's page, and
+        // the wait's line has no triangle: it needs nothing from the person.
+        #expect(!r.menu.items.contains { $0.title == "Run the checklist…" } && r.menu.entries[0].mark == nil)
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Ready")
+        #expect(headlines(r.menu).first == "MacBook Pro · Ready")
     }
 
     @Test func theLogLineTellsTheWaitApartFromTheOldWrongMenu() async {
@@ -437,7 +471,9 @@ private final class Saved: @unchecked Sendable {
                               gather: { _ in script.next() }, save: { _ in }, log: { lines.add($0) })
         await r.refresh()
         await r.refresh()
-        #expect(lines.all.last == "menu refreshed: symbol=ellipsis.circle workhorses=1 lines=6")
+        // Look step 7: 7 in 7a, with the Mac's name as a line of its own; 4 after the owner's look (its line, a
+        // separator, Add a Mac…, Check now); 6 before look step 7.
+        #expect(lines.all.last == "menu refreshed: symbol=ellipsis.circle workhorses=1 lines=4")
     }
 
     private final class LockedLines: @unchecked Sendable {
@@ -457,10 +493,12 @@ private final class Saved: @unchecked Sendable {
 
         let r = scripted([Self.found(.waitingForLogin, at: -30), Self.down(at: 0), Self.down(at: 30), Self.down(at: 60)])
         for _ in 0..<3 { await r.refresh() }
-        #expect(r.menu.items.first?.title == "MacBook Pro · Waiting for the desk server")
+        #expect(headlines(r.menu).first == "MacBook Pro · Waiting for the desk server")
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Desk server is off")
-        #expect(r.menu.items.contains { $0.title == "Finish setting up…" })
+        #expect(headlines(r.menu).first == "MacBook Pro · Desk server is off")
+        // Changed on purpose after the owner's look (look step 7, issue 200): the line carries the triangle; the fix,
+        // Finish setting up…, is on the Mac's page.
+        #expect(r.menu.entries[0].mark == .attention && r.menu.icon.showsTriangle)
     }
 
     @Test func aServerThatStopsWhileReadyShowsTheFixAtOnce() async {
@@ -470,8 +508,9 @@ private final class Saved: @unchecked Sendable {
         let r = scripted([Self.found(.ready(signIns: true), at: 0), Self.down(at: 30)])
         await r.refresh()
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Desk server is off")
-        #expect(r.menu.items.contains { $0.title == "Finish setting up…" })
+        #expect(headlines(r.menu).first == "MacBook Pro · Desk server is off")
+        // Changed on purpose after the owner's look (look step 7, issue 200): the triangle at once; the fix is on the page.
+        #expect(r.menu.entries[0].mark == .attention && r.menu.icon.showsTriangle)
     }
 
     @Test func noLoginAgentMeansNoWait() async {
@@ -481,7 +520,7 @@ private final class Saved: @unchecked Sendable {
         let r = scripted([Self.found(.waitingForLogin, at: 0), Self.down(agent: false, at: 30)])
         await r.refresh()
         await r.refresh()
-        #expect(r.menu.items.first?.title == "MacBook Pro · Desk server is off")
+        #expect(headlines(r.menu).first == "MacBook Pro · Desk server is off")
     }
 
     @Test func aFirstCheckWithTheServerDownWaitsAMinute() {
@@ -577,7 +616,7 @@ private final class Saved: @unchecked Sendable {
         await r.refresh()
         #expect(r.latest == ["a": first])
         // The menu still says so, exactly as before.
-        #expect(r.menu.items.first?.title == "A · Still checking…")
+        #expect(headlines(r.menu).first == "A · Still checking…")
     }
 
     @Test func latestTakesEachNewResultAndLastReadyOnlyAReadyOne() async {

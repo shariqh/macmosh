@@ -70,6 +70,8 @@ import Testing
                 == .tabs([["connect", "a", "b", "--window", "@1"], ["connect", "a", "b", "--window", "@2"]]))
         #expect(try storedAction("focus 0123abcd connect a b --window @1")
                 == .focus(label: "0123abcd", orOpen: ["connect", "a", "b", "--window", "@1"]))
+        #expect(try storedAction("page spare") == .showPage(workhorse: "spare")
+                && storedWords(.showPage(workhorse: "spare")) == "page spare")
     }
 
     @Test func theStoredCopyCoversEveryKindOfLine() throws {
@@ -81,20 +83,28 @@ import Testing
         #expect(items.contains { if case .tabs = $0.action { return true }; return false })
         #expect(items.contains { if case .focus = $0.action { return true }; return false })
         #expect(Set(items.map(\.indent)) == [0, 1, 2])
-        #expect(items.contains { $0.opensSubmenu && $0.action == .none })
-        #expect(items.contains { $0.opensSubmenu && $0.action != .none })
+        // Changed for look step 7 (issue 200): no row that opens a submenu runs nothing any more; the Ready state
+        // line's row shows its Mac's page, and a desk's row opens the desk.
+        #expect(!items.contains { $0.opensSubmenu && $0.action == .none })
+        #expect(items.contains { $0.opensSubmenu && $0.action.shownPage != nil })
+        #expect(items.contains { $0.opensSubmenu && $0.action != .none && $0.action.shownPage == nil })
         #expect(items.contains { $0.inSubmenu && $0.isSeparator })
         #expect(items.contains { $0.inSubmenu && !$0.isSeparator })
+        #expect(items.contains { $0.action.shownPage != nil })
+        // Look step 7 after the owner's look: every mark, and a grey line.
+        for mark in MenuMark.allCases { #expect(items.contains { $0.mark == mark }, "\(mark)") }
+        #expect(items.contains { $0.isDimmed })
     }
 
-    /// Main's copy before issue #124 (`Fixtures/menu/s1-menu.txt`, kept as it was) is every sample's menu now,
-    /// line for line, but for one change made on purpose: the summary line in a Ready workhorse's submenu is
-    /// drawn one fact per line, the same words split where the line joined them with " · ". None of these
-    /// samples passes the gate for a line per window (an older script, or no window details), so nothing else
-    /// may differ.
+    /// Main's copy before issue #124 (`Fixtures/menu/s1-menu.txt`, kept as it was) is every sample's menu from
+    /// before look step 7 (`Fixtures/menu/before-step-7-menu.txt`), line for line, but for one change made on
+    /// purpose: the summary line in a Ready workhorse's submenu is drawn one fact per line, the same words split
+    /// where the line joined them with " · ". None of these samples passes the gate for a line per window (an
+    /// older script, or no window details), so nothing else may differ. This test keeps the history up to look
+    /// step 7; `everyMenuIsItsCopyBeforeStep7WithOnlyStep7sChanges` carries it on from there.
     @Test func everyGatedOffMenuIsMainsCopyWithTheSummaryOneFactPerLine() throws {
         let main = try storedMenus("menu/s1-menu.txt")
-        let now = everySampleMenu() + moreSampleMenus()
+        let now = try storedMenus("menu/before-step-7-menu.txt")
         #expect(main.count == now.count)
         var split = 0
         for (i, (was, menu)) in zip(main, now).enumerated() {
@@ -117,10 +127,12 @@ import Testing
     }
 
     /// Every block that is not Ready (every other state, "Still checking…", "Waiting for the desk
-    /// server", "No remote Macs yet") is exactly step 1's, line for line. A Ready block keeps its headline.
+    /// server", "No remote Macs yet") is exactly step 1's, line for line, in the menu from before look step 7
+    /// (`Fixtures/menu/before-step-7-menu.txt`). A Ready block keeps its headline. This test keeps the history
+    /// up to look step 7; `everyMenuIsItsCopyBeforeStep7WithOnlyStep7sChanges` carries it on from there.
     @Test func onlyTheReadyBlocksChangedSinceStep1() throws {
         let before = try storedMenus("menu/step-1-menu.txt")
-        let now = everySampleMenu() + moreSampleMenus()
+        let now = try storedMenus("menu/before-step-7-menu.txt")
         #expect(before.count == now.count)
         var ready = 0, other = 0
         for (i, (was, menu)) in zip(before, now).enumerated() {
@@ -142,17 +154,59 @@ import Testing
         #expect(other > 20)
     }
 
-    /// Nothing the menu could do is lost: each case offers the same actions, with the same arguments, as
-    /// in step 1. The desk's row and its `Open` line share one action, so the set is the same.
-    @Test func everyCaseOffersTheSameActionsAsInStep1() throws {
-        let before = try storedMenus("menu/step-1-menu.txt")
-        let now = everySampleMenu() + moreSampleMenus()
-        for (i, (was, menu)) in zip(before, now).enumerated() {
-            let wasActions = was.items.map(\.action).filter { $0 != .none }
-            let nowActions = allActions(menu.entries)
-            for a in wasActions { #expect(nowActions.contains(a), "menu \(i): \(a) is gone") }
-            for a in nowActions { #expect(wasActions.contains(a), "menu \(i): \(a) is new") }
+    /// Look step 7 (issue 200): every menu is its copy from before step 7, changed only as `step7` says.
+    @Test func everyMenuIsItsCopyBeforeStep7WithOnlyStep7sChanges() throws {
+        for (file, inputs) in [("menu/before-step-7-menu.txt", everySampleInput() + moreSampleInputs()),
+                               ("menu/before-step-7-windows-menu.txt", windowSampleInputs())] {
+            let before = try storedMenus(file)
+            #expect(before.count == inputs.count && before.count > 0, "\(file)")
+            for (i, (was, input)) in zip(before, inputs).enumerated() {
+                #expect(input.menu.symbol == was.symbol, "\(file), menu \(i)")
+                #expect(input.menu.items == step7(was.items, input), "\(file), menu \(i)")
+            }
         }
+    }
+
+    /// Writes each copy's cases as the menu is now into the folder MACMOSH_RECORD_MENU_COPIES names, with no
+    /// notes; nothing without it. The notes are put back by hand, with one saying what changed and why.
+    @Test func recordTheCopiesWhenAsked() throws {
+        guard let folder = ProcessInfo.processInfo.environment["MACMOSH_RECORD_MENU_COPIES"], !folder.isEmpty else {
+            return
+        }
+        let into = URL(fileURLWithPath: folder, isDirectory: true)
+        try FileManager.default.createDirectory(at: into, withIntermediateDirectories: true)
+        try storedText(everySampleMenu() + moreSampleMenus())
+            .write(to: into.appendingPathComponent("every-sample-menu.txt"), atomically: true, encoding: .utf8)
+        try storedText(windowSampleInputs().map(\.menu))
+            .write(to: into.appendingPathComponent("windows-menu.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// Nothing the menu could do is lost: each case offers the same actions, with the same arguments, as
+    /// in step 1. The desk's row and its `Open` line share one action, so the set is the same. Changed on purpose
+    /// for look step 7 (issue 200), from `everyCaseOffersTheSameActionsAsInStep1`: each Mac's state line adds one
+    /// action that shows its page, one per Mac in the menu's order, and nothing else is new. Changed on purpose again
+    /// after the owner's look (30 November 2026): an action the menu no longer offers (the state's own buttons, and
+    /// the checklist of a Mac that is not Ready) is on that Mac's page in the window, the board's button for it.
+    /// A list that repeats a Mac's id (case 10) has one page for that id, so there the rule is not checked.
+    @Test func everyCaseOffersStep1sActionsAndEachMacsPage() throws {
+        let before = try storedMenus("menu/step-1-menu.txt")
+        let inputs = everySampleInput() + moreSampleInputs()
+        #expect(before.count == inputs.count)
+        var onThePage = 0
+        for (i, (was, input)) in zip(before, inputs).enumerated() {
+            let wasActions = was.items.map(\.action).filter { $0 != .none }, now = allActions(input.menu.entries)
+            #expect(now.filter { $0.shownPage != nil } == MenuModel.menuOrder(input.gathered, waitingForDeskServer:
+                input.waitingForDeskServer).map { .showPage(workhorse: macID(input.gathered[$0])) }, "menu \(i)")
+            let pages = boardFor(input).workhorses.flatMap(\.buttons).map(\.action)
+            let ids = input.gathered.map(macID)
+            for a in wasActions where !now.contains(a) {
+                guard Set(ids).count == ids.count else { continue }
+                #expect(pages.contains(BoardAction(a)), "menu \(i): \(a) is gone")
+                onThePage += 1
+            }
+            for a in now where a.shownPage == nil { #expect(wasActions.contains(a), "menu \(i): \(a) is new") }
+        }
+        #expect(onThePage > 10)
     }
 }
 
@@ -161,6 +215,74 @@ private func blocks(_ items: [MenuItem]) -> [[MenuItem]] {
     var out: [[MenuItem]] = [[]]
     for item in items {
         if item.isSeparator && item.indent == 0 { out.append([]) } else { out[out.count - 1].append(item) }
+    }
+    return out
+}
+
+/// What look step 7 (issue 200) does to a menu from before it, case by case, as built after the owner's look
+/// (30 November 2026). The lines are split at each top-level separator: with Macs, the first `gathered.count` blocks
+/// are theirs in saved order and the next is the last lines. The Macs' blocks come in the menu's order
+/// (`MenuModel.menuOrder`), one after the other with no separator between them, then one separator and the last lines.
+/// In each block:
+/// - the first line, `<name> · <state>`, shows that Mac's page: "<name> · Ready" becomes the name alone;
+///   "<name> · Ready, sign-ins off" becomes "<name> · Sign-ins off" with the triangle; "Still checking…" and "Waiting
+///   for the desk server" keep their words with no mark; every other state keeps its words with the triangle;
+/// - the lines of its submenu stay; of the lines under it only the desks' rows (with their submenus) and New desk…
+///   stay: the hint, the state's buttons and the checklist go (they are on the Mac's page);
+/// - a desk's row says its name alone, with the dot when its words said it was in a tab, the dot's room otherwise,
+///   and grey when closed; its submenu starts with those words ("closed" for a closed desk) and a separator;
+/// - New desk… has the dot's room.
+func step7(_ items: [MenuItem], _ input: SampleMenuInput) -> [MenuItem] {
+    let n = input.gathered.count
+    guard n > 0 else { return items }
+    let all = blocks(items)
+    let saved = Array(all.prefix(n)), foot = Array(all.dropFirst(n))
+    var out: [MenuItem] = []
+    for index in MenuModel.menuOrder(input.gathered, waitingForDeskServer: input.waitingForDeskServer) {
+        let g = input.gathered[index], name = macName(g)
+        var block = saved[index]
+        guard !block.isEmpty else { continue }
+        var head = block.removeFirst()
+        let words = String(head.title.dropFirst(name.count + 3))
+        head.action = .showPage(workhorse: macID(g))
+        switch words {
+        case "Ready": head.title = name
+        case "Ready, sign-ins off": head.title = "\(name) · Sign-ins off"; head.mark = .attention
+        case "Still checking…", "Waiting for the desk server": break
+        default: head.mark = .attention
+        }
+        out.append(head)
+        var i = 0
+        while i < block.count, block[i].inSubmenu, block[i].indent == 1 { out.append(block[i]); i += 1 }
+        while i < block.count {
+            var line = block[i]
+            i += 1
+            if line.indent == 1 && line.opensSubmenu {
+                let isWindows = line.title.contains(" · ")
+                let deskName = String(line.title.split(separator: isWindows ? "·" : "(").first ?? "")
+                    .trimmingCharacters(in: .whitespaces)
+                let closed = line.title.hasSuffix(" (closed)")
+                let about = closed ? "closed"
+                    : isWindows ? String(line.title.dropFirst(deskName.count + 3))
+                    : String(line.title.dropFirst(deskName.count + 2).dropLast())
+                let inATab = ["open in", "in a tab", "in tabs"].contains { about.contains($0) }
+                line.title = deskName
+                line.mark = inATab ? .openInTab : .room
+                line.isDimmed = closed
+                out.append(line)
+                out.append(MenuItem(title: about, action: .none, indent: 2, isSeparator: false, inSubmenu: true))
+                out.append(MenuItem(title: "", action: .none, indent: 2, isSeparator: true, inSubmenu: true))
+                while i < block.count, block[i].indent == 2 { out.append(block[i]); i += 1 }
+            } else if line.indent == 1 && line.title == "New desk…" {
+                line.mark = .room
+                out.append(line)
+            }
+        }
+    }
+    out.append(MenuItem(title: "", action: .none, indent: 0, isSeparator: true))
+    for (i, block) in foot.enumerated() {
+        if i > 0 { out.append(MenuItem(title: "", action: .none, indent: 0, isSeparator: true)) }
+        out += block
     }
     return out
 }
@@ -225,10 +347,12 @@ struct StoredMenu {
 
 /// Reads a stored copy. Lines starting with `#` are notes. `menu <n> symbol=<symbol>` starts a case;
 /// each line after it is `<indent> TAB <kind> TAB <action> TAB <title>`, where the kind is `line`,
-/// `separator`, `submenu` (a row that opens one), `sub-line` or `sub-separator`, and the action is
+/// `separator`, `submenu` (a row that opens one), `sub-line` or `sub-separator`, then, since look step 7 after the
+/// owner's look, an optional TAB and the line's looks: its mark (`dot`, `room` or `triangle`, `MenuMark`) and
+/// `grey`, separated by a space; and the action is
 /// `none`, `refresh`, `tab <arguments>`, `run <arguments>`, `tabs <arguments> | <arguments> …` (one list
 /// of arguments per tab, in order) or `focus <label> <arguments>` (the tab to bring forward, then what to
-/// open when it has gone). Arguments are plain words, which never hold a space or `|`, so a space separates
+/// open when it has gone) or `page <id>` (look step 7: the window shows that Mac's page). Arguments are plain words, which never hold a space or `|`, so a space separates
 /// them and `|` separates two tabs.
 func storedMenus(_ name: String = "menu/every-sample-menu.txt") throws -> [StoredMenu] {
     try storedMenus(text: fixture(name))
@@ -245,12 +369,18 @@ func storedMenus(text: String) throws -> [StoredMenu] {
         }
         let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
         let kinds = ["line", "separator", "submenu", "sub-line", "sub-separator"]
-        guard !menus.isEmpty, fields.count == 4, let indent = Int(fields[0]),
+        guard !menus.isEmpty, fields.count == 4 || fields.count == 5, let indent = Int(fields[0]),
               kinds.contains(fields[1]) else { throw StoredCopyError.badLine(String(line)) }
+        // Look step 7 after the owner's look: an optional fifth field, the line's mark and "grey", space separated.
+        let looks = fields.count == 5 ? fields[4].split(separator: " ").map(String.init) : []
+        let marks = looks.compactMap(MenuMark.init(rawValue:))
+        guard marks.count <= 1, looks.allSatisfy({ $0 == "grey" || MenuMark(rawValue: $0) != nil }) else {
+            throw StoredCopyError.badLine(String(line))
+        }
         menus[menus.count - 1].items.append(
             MenuItem(title: fields[3], action: try storedAction(fields[2]), indent: indent,
                      isSeparator: fields[1].hasSuffix("separator"), opensSubmenu: fields[1] == "submenu",
-                     inSubmenu: fields[1].hasPrefix("sub-")))
+                     inSubmenu: fields[1].hasPrefix("sub-"), mark: marks.first, isDimmed: looks.contains("grey")))
     }
     return menus
 }
@@ -264,6 +394,7 @@ func storedAction(_ text: String) throws -> MenuAction {
     case "run": return .run(Array(words.dropFirst()))
     case "tabs": return .tabs(words.dropFirst().split(separator: "|").map(Array.init))
     case "focus" where words.count >= 3: return .focus(label: words[1], orOpen: Array(words.dropFirst(2)))
+    case "page" where words.count == 2: return .showPage(workhorse: words[1])
     default: throw StoredCopyError.badLine(text)
     }
 }
@@ -277,6 +408,7 @@ func storedWords(_ action: MenuAction) -> String {
     case .run(let a): return (["run"] + a).joined(separator: " ")
     case .tabs(let list): return "tabs " + list.map { $0.joined(separator: " ") }.joined(separator: " | ")
     case .focus(let label, let orOpen): return (["focus", label] + orOpen).joined(separator: " ")
+    case .showPage(let id): return "page \(id)"
     }
 }
 
@@ -286,7 +418,9 @@ func storedText(_ menus: [MenuLines]) -> String {
         "menu \(i) symbol=\(menu.symbol)\n" + menu.items.map { item in
             let kind = item.isSeparator ? (item.inSubmenu ? "sub-separator" : "separator")
                 : item.opensSubmenu ? "submenu" : item.inSubmenu ? "sub-line" : "line"
-            return "\(item.indent)\t\(kind)\t\(storedWords(item.action))\t\(item.title)\n"
+            let looks = ([item.mark?.rawValue] + [item.isDimmed ? "grey" : nil]).compactMap { $0 }
+            return "\(item.indent)\t\(kind)\t\(storedWords(item.action))\t\(item.title)"
+                + (looks.isEmpty ? "" : "\t" + looks.joined(separator: " ")) + "\n"
         }.joined()
     }.joined()
 }

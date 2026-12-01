@@ -34,7 +34,7 @@ To turn it off, it runs `sudo pmset -a disablesleep 0`.
 Before you start, plug the remote Mac into power and put it on a hard, flat surface.
 
 1. **Open the MacMosh menu on the daily Mac.**
-   The remote Mac's first line says `attic · Ready`, with your Mac's name in place of `attic`. Under it, right after `Restart…`, is `Turn on lid-closed mode…`.
+   The remote Mac's line is its name, `attic` here, with nothing after it while it is ready. Point at `attic`. A submenu opens, and `Turn on lid-closed mode…` is in it, between `Share screen` and `Restart…`.
 
 2. **Click `Turn on lid-closed mode…`.**
    A terminal tab opens and shows what it is about to run:
@@ -61,7 +61,7 @@ Before you start, plug the remote Mac into power and put it on a hard, flat surf
    The summary line now includes `Lid-closed mode on`, and the button reads `Turn off lid-closed mode…`. If the menu still shows the old text, click `Check now`.
 
 6. **Close the remote Mac's lid.**
-   The menu should keep saying `Ready`. In this project's test, `macmosh status` and ssh reached the remote Mac for the whole 43 minutes.
+   The remote Mac's line should stay its name alone, with no yellow warning triangle. In this project's test, `macmosh status` and ssh reached the remote Mac for the whole 43 minutes.
 
 ## Turn it on from the command line
 
@@ -107,8 +107,8 @@ If you take MacMosh off the remote Mac with `macmosh remove`, it doesn't turn li
 
 | What you see | What to do |
 |---|---|
-| No `Turn on lid-closed mode…` in the menu | Only a laptop that is `Ready` gets it. If the remote Mac's first line says something else, follow the line under it first. A Mac with no battery never gets the button. |
-| `Ready, sign-ins off` and a `Fix…` button | The lid-closed button is still there, after `Restart…`. The two are separate. |
+| No `Turn on lid-closed mode…` in the menu | Only a laptop that is ready gets it. If the remote Mac's line has a yellow warning triangle and a state after its name, click the line: the MacMosh window opens on that Mac's page, which says what to do first. A Mac with no battery never gets the button. |
+| `attic · Sign-ins off` with a yellow warning triangle | Lid-closed mode is separate from sign-ins. Point at the line: `Turn on lid-closed mode…` is still in its submenu, between `Share screen` and `Restart…`. To fix sign-ins, click the line, and the MacMosh window opens on that Mac's page. |
 | `Say whether to turn lid-closed mode on or off` | You left off the last word. Type `macmosh power attic lid on` or `macmosh power attic lid off`. |
 | `Nothing was changed.` | You typed something other than `yes`. Start again. |
 | `ssh ended with exit code …, so nothing was recorded.` | If the setting didn't change, check the password and start again. |

@@ -12,32 +12,88 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
     MenuModel.build([.checked(.sample(state, workhorse: workhorse, status: status, homeReachable: homeReachable))])
 }
 
+/// The block a Mac's page draws for a state (look step 7 after the owner's look, issue 200): its hint and its buttons
+/// left the menu for the page, so the tests of each state's hint and button read them here.
+private func page(_ state: WorkhorseState, workhorse: Workhorse = .sample(), status: HostStatus? = nil) -> WorkhorseBlock {
+    .of(.sample(state, workhorse: workhorse, status: status), waitingForDeskServer: [], now: Date(), timeZone: .current)
+}
+
+private func button(_ block: WorkhorseBlock, _ title: String) -> ActionButton? { block.buttons.first { $0.title == title } }
+
+/// A desk's submenu's first line (look step 7 after the owner's look): what its row said after its name.
+private func about(_ menu: MenuLines, _ desk: String) -> String? {
+    allEntries(menu.entries).first { $0.id.hasSuffix(":\(desk):about") }?.title
+}
+
+/// One Mac in a state, its id lower case and its name upper case, with a Ready report.
+private func mac(_ id: String, _ state: WorkhorseState) -> Gathered {
+    .checked(.sample(state, workhorse: .sample(id: id, name: id.uppercased()), status: .sampleReady))
+}
+
 @Suite struct MenuModelTests {
+    // MARK: Look step 7 (issue 200): the Mac that needs you comes first
+
+    @Test func theMacThatNeedsYouComesFirstInTheMenuBarsOrder() {
+        let gathered: [Gathered] = [mac("a", .ready(signIns: true)), mac("b", .locked), mac("c", .notSetUp(.hostScriptMissing)),
+            mac("d", .ready(signIns: false)), mac("e", .cantVerify), .stillChecking(.sample(id: "f", name: "F")),
+            mac("g", .notSetUp(.deskServerDown)), mac("h", .notSetUp(.notPaired)), mac("i", .cantReach(.nothingAnswers)),
+            mac("j", .waitingForLogin)]
+        #expect(MenuModel.menuOrder(gathered, waitingForDeskServer: ["g"]) == [4, 1, 9, 8, 2, 7, 3, 0, 5, 6])
+        let m = MenuModel.build(gathered, waitingForDeskServer: ["g"])
+        #expect(headlines(m) == ["E · Can't verify it", "B · Locked after a restart", "J · Waiting for login",
+            "I · Can't reach it", "C · Needs setting up", "H · Not paired", "D · Ready, sign-ins off", "A · Ready",
+            "F · Still checking…", "G · Waiting for the desk server"])
+        #expect(m.symbol == MenuModel.symbol(for: .cantVerify))
+    }
+
+    @Test func noMacThatNeedsYouKeepsTheSavedOrder() {
+        let g = [mac("a", .ready(signIns: true)), .stillChecking(.sample(id: "b", name: "B")), mac("c", .ready(signIns: true))]
+        #expect(MenuModel.menuOrder(g) == [0, 1, 2])
+    }
+
+    /// Review Focus 1: two Macs of equal rank keep their saved order, and a repeated id still numbers `#2` in tree order.
+    @Test func equalRanksKeepTheSavedOrderEvenWithARepeatedID() {
+        let g = [mac("a", .ready(signIns: true)), mac("s", .locked), mac("s", .locked)]
+        #expect(MenuModel.menuOrder(g) == [1, 2, 0])
+        #expect(MenuModel.build(g).entries.map(\.id).filter { $0.hasPrefix("wh:") } == ["wh:s", "wh:s#2", "wh:a"])
+    }
+
+    /// Review Focus 2: the wait for the desk server does not need you and keeps its place; a desk server really off does.
+    @Test func theWaitForTheDeskServerIsNotAMacThatNeedsYou() {
+        let g = [mac("a", .ready(signIns: true)), mac("b", .notSetUp(.deskServerDown)), mac("c", .notSetUp(.deskServerDown))]
+        #expect(headlines(MenuModel.build(g, waitingForDeskServer: ["b"]))
+                == ["C · Desk server is off", "A · Ready", "B · Waiting for the desk server"])
+    }
+
     /// Changed on purpose for issue #107: the headline's submenu first, then the desk's row and its
     /// submenu, then New desk…. Changed on purpose for issue #124: the summary is one fact per line.
+    /// Changed on purpose for look step 7 (issue 200), after the owner's look: the Mac's name alone, a desk's name
+    /// alone, and what its row said after the name as its submenu's first line.
     @Test func theReadyMenuMatchesTheDesign() {
         let menu = MenuModel.build([.checked(.sampleReady(id: "mbp", name: "MacBook Pro"))])
         let expected: [String] = [
-            "MacBook Pro · Ready", "Share screen", "Turn on lid-closed mode…", "Restart…", "",
+            "MacBook Pro", "Share screen", "Turn on lid-closed mode…", "Restart…", "",
             "Sign-ins working", "Awake on power", "Lid-closed mode off", "On power, 82%",
             "Home address reachable from here: yes", "", "Run the checklist…",
-            "website (2 windows: zsh, vim, open in 1 tab)", "Open website", "New window", "",
+            "website", "2 windows: zsh, vim, open in 1 tab", "", "Open website", "New window", "",
             "Rename website…", "Remove website…", "New desk…",
         ]
         #expect(Array(titles(menu).prefix(expected.count)) == expected)
         #expect(menu.symbol == "checkmark.circle")
         #expect(menu.items[12].action == .tab(["connect", "mbp", "website"]))
-        #expect(menu.items[13].action == .tab(["connect", "mbp", "website"]))
+        #expect(menu.items[15].action == .tab(["connect", "mbp", "website"]))
     }
 
     /// Changed on purpose for issue #107: the positions are the new ones, and each line says whether it
     /// opens a submenu or is inside one. Changed for issue #124: the summary's three more lines move them.
     @Test func theReadyMenuHasTheDesignsActionsAndIndents() {
         let menu = MenuModel.build([.checked(.sampleReady(id: "mbp"))])
-        #expect(menu.items[0].indent == 0 && menu.items[0].opensSubmenu && menu.items[0].action == .none)
+        // Changed for look step 7 (issue 200): the Mac's line's row shows the Mac's page. After the owner's look the
+        // desk's submenu starts with what its row said after the name, then a separator, so its lines move by two.
+        #expect(menu.items[0].indent == 0 && menu.items[0].opensSubmenu && menu.items[0].action == .showPage(workhorse: "mbp"))
         #expect(menu.items[12].indent == 1 && menu.items[12].opensSubmenu && !menu.items[12].inSubmenu)
-        #expect(menu.items[14].indent == 2 && menu.items[14].inSubmenu)
-        #expect(menu.items[14].action == .run(["desk", "window", "mbp", "website"]))
+        #expect(menu.items[16].indent == 2 && menu.items[16].inSubmenu)
+        #expect(menu.items[16].action == .run(["desk", "window", "mbp", "website"]))
         #expect(item(menu, "New desk…")?.action == .tab(["desk", "new", "mbp"]))
         #expect(item(menu, "New desk…")?.inSubmenu == false)
         #expect(item(menu, "Share screen")?.action == .run(["screen", "mbp"]))
@@ -118,8 +174,9 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
                   windowCount: 2, attached: 2),
         ]
         let m = menu(.ready(signIns: true), status: status)
-        #expect(item(m, "notes (1 window: zsh)") != nil)
-        #expect(item(m, "api (2 windows: a, b, open in 2 tabs)") != nil)
+        // Changed on purpose after the owner's look (look step 7, issue 200): the words are the submenu's first line.
+        #expect(about(m, "notes") == "1 window: zsh")
+        #expect(about(m, "api") == "2 windows: a, b, open in 2 tabs")
     }
 
     @Test func aKeptDeskSaysSo() {
@@ -131,8 +188,9 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
         status.desks.append(
             .init(name: DeskName("notes")!, windows: [.init(index: 0, name: "zsh")], windowCount: 1, attached: 0))
         let m = menu(.ready(signIns: true), status: status)
-        #expect(item(m, "website (2 windows: zsh, vim, kept running, open in 1 tab)") != nil)
-        #expect(item(m, "notes (1 window: zsh)") != nil)
+        // Changed on purpose after the owner's look (look step 7, issue 200): the words are the submenu's first line.
+        #expect(about(m, "website") == "2 windows: zsh, vim, kept running, open in 1 tab")
+        #expect(about(m, "notes") == "1 window: zsh")
     }
 
     @Test func aClosedPermanentDeskHasALineThatOpensIt() {
@@ -142,13 +200,16 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
                   permanent: true),
         ]
         let m = menu(.ready(signIns: true), status: status)
-        let closed = item(m, "notes (closed)")
-        #expect(closed?.action == .tab(["connect", "mbp", "notes"]))
+        // Changed on purpose after the owner's look (look step 7, issue 200): the row says "notes", grey; its submenu
+        // starts with "closed" and a separator.
+        let closed = item(m, "notes")
+        #expect(closed?.action == .tab(["connect", "mbp", "notes"]) && closed?.isDimmed == true)
         #expect(closed?.indent == 1)
         // After the open desks and before New desk…, with no New window line: there is no desk to add one to.
         // Changed on purpose for issue #107: its submenu starts with Open notes, then a separator.
-        let at = titles(m).firstIndex(of: "notes (closed)")
-        #expect(at.map { Array(titles(m)[($0 + 1)...($0 + 4)]) } == ["Open notes", "", "Rename notes…", "Remove notes…"])
+        let at = titles(m).firstIndex(of: "notes")
+        #expect(at.map { Array(titles(m)[($0 + 1)...($0 + 6)]) } == ["closed", "", "Open notes", "", "Rename notes…",
+                                                                    "Remove notes…"])
         #expect(at != nil && titles(m)[at! - 1] == "Remove website…")
         #expect(item(m, "Open notes")?.action == .tab(["connect", "mbp", "notes"]))
     }
@@ -186,16 +247,18 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
                   permanent: true),
         ]
         let m = menu(.ready(signIns: true), workhorse: .sample(id: "mbp"), status: status)
-        let from = titles(m).firstIndex { $0.hasPrefix("website (") }
-        let lines = from.map { Array(titles(m)[$0..<($0 + 11)]) }
+        // Changed on purpose after the owner's look (look step 7, issue 200): each desk's row is its name, and its
+        // submenu starts with what the row said after the name, then a separator.
+        let from = titles(m).firstIndex(of: "website")
+        let lines = from.map { Array(titles(m)[$0..<($0 + 15)]) }
         #expect(lines == [
-            "website (2 windows: zsh, vim, open in 1 tab)", "Open website", "New window", "", "Rename website…",
-            "Remove website…", "notes (closed)", "Open notes", "", "Rename notes…", "Remove notes…",
+            "website", "2 windows: zsh, vim, open in 1 tab", "", "Open website", "New window", "", "Rename website…",
+            "Remove website…", "notes", "closed", "", "Open notes", "", "Rename notes…", "Remove notes…",
         ])
-        #expect(from.map { titles(m)[$0 + 11] } == "New desk…")
-        #expect(from.map { m.items[$0..<($0 + 11)].map(\.indent) } == [1, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2])
-        #expect(from.map { m.items[$0..<($0 + 11)].map(\.inSubmenu) }
-                == [false, true, true, true, true, true, false, true, true, true, true])
+        #expect(from.map { titles(m)[$0 + 15] } == "New desk…")
+        #expect(from.map { m.items[$0..<($0 + 15)].map(\.indent) } == [1, 2, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2])
+        #expect(from.map { m.items[$0..<($0 + 15)].map(\.inSubmenu) }
+                == [false, true, true, true, true, true, true, true, false, true, true, true, true, true, true])
         #expect(item(m, "Remove notes…")?.action == .tab(["desk", "remove", "mbp", "notes", "--ask"]))
     }
 
@@ -206,9 +269,10 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
                   permanent: true),
         ]
         let m = menu(.ready(signIns: true), workhorse: .sample(id: "mbp"), status: status)
-        // Changed on purpose for issue #107: Open notes and a separator come first.
-        let at = titles(m).firstIndex(of: "notes (closed)")
-        #expect(at.map { titles(m)[$0 + 3] } == "Rename notes…")
+        // Changed on purpose for issue #107: Open notes and a separator come first. Changed on purpose after the
+        // owner's look (look step 7, issue 200): the row is "notes", and "closed" and a separator come before them.
+        let at = titles(m).firstIndex(of: "notes")
+        #expect(at.map { titles(m)[$0 + 5] } == "Rename notes…")
         #expect(item(m, "Rename notes…")?.action == .tab(["desk", "rename", "mbp", "notes"]))
         #expect(item(m, "Rename notes…")?.indent == 2)
     }
@@ -220,8 +284,9 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
                   command: "npm run dev", permanent: true),
         ]
         let m = menu(.ready(signIns: true), status: status)
-        #expect(item(m, "website (2 windows: zsh, vim, kept running, permanent, open in 1 tab)") != nil)
-        #expect(!titles(m).contains("website (closed)"))
+        // Changed on purpose after the owner's look (look step 7, issue 200): the words are the submenu's first line.
+        #expect(about(m, "website") == "2 windows: zsh, vim, kept running, permanent, open in 1 tab")
+        #expect(item(m, "website")?.isDimmed == false && !titles(m).contains("closed"))
     }
 
     @Test func aDeskThatIsNotPermanentAndHasNoSessionIsNotShown() {
@@ -244,58 +309,67 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
     }
 
     // MARK: one test per row of the state table
+    //
+    // Changed on purpose after the owner's look (look step 7, issue 200): a Mac that is not plainly Ready is one line in
+    // the menu; its hint and its buttons are on its page in the window, drawn from `WorkhorseBlock`, so these tests
+    // read the block (`page`) for them, and the menu for its one line.
 
-    /// Changed on purpose for issue #107: the hint is the first line at the top level under the headline,
-    /// after the headline's submenu in the flat lines.
     @Test func readyWithSignInsOffAddsTheHintAndFix() {
         let m = menu(.ready(signIns: false), status: .sampleWithDesk)
         #expect(m.symbol == "exclamationmark.circle")
-        #expect(titles(m)[0] == "MacBook Pro · Ready, sign-ins off")
-        let top = m.items.filter { !$0.inSubmenu }.map(\.title)
-        #expect(top[1] == "Tools that keep logins in the keychain look signed out here.")
-        #expect(top[2] == "Fix…")
-        #expect(item(m, "Fix…")?.action == .tab(["prepare", "mbp", "--restart-desk-server", "--pause"]))
-        #expect(item(m, "Share screen") != nil)
+        #expect(headlines(m).first == "MacBook Pro · Ready, sign-ins off")
+        #expect(macLines(m) == ["MacBook Pro · Sign-ins off"] && m.entries[0].mark == .attention)
+        let b = page(.ready(signIns: false), status: .sampleWithDesk)
+        #expect(b.hint == "Tools that keep logins in the keychain look signed out here.")
+        #expect(b.stateButtons.map(\.title) == ["Fix…"])
+        #expect(button(b, "Fix…")?.action == .tab(["prepare", "mbp", "--restart-desk-server", "--pause"]))
+        #expect(item(m, "Share screen") != nil && item(m, "Fix…") == nil)
     }
 
     @Test func waitingForLoginOffersLogIn() {
         let m = menu(.waitingForLogin)
-        #expect(titles(m)[1] == "It is on and unlocked, but nobody has logged in.")
-        #expect(item(m, "Log in…  (opens Screen Sharing)")?.action == .run(["screen", "mbp"]))
+        #expect(titles(m) == ["MacBook Pro · Waiting for login", "", "Add a Mac…", "Check now"])
+        let b = page(.waitingForLogin)
+        #expect(b.hint == "It is on and unlocked, but nobody has logged in.")
+        #expect(button(b, "Log in…  (opens Screen Sharing)")?.action == .run(["screen", "mbp"]))
         #expect(m.symbol == "person.crop.circle.badge.questionmark")
     }
 
     @Test func lockedOffersUnlock() {
         let able = Workhorse.sample(osVersion: "27.3", arch: "arm64")
         let m = menu(.locked, workhorse: able)
-        #expect(titles(m)[1].hasPrefix("The disk is locked"))
-        #expect(item(m, "Unlock disk…  (you type the Mac's password)")?.action == .tab(["unlock", "mbp"]))
+        #expect(titles(m).first == "MacBook Pro · Locked after a restart" && m.items.count == 4)
+        let b = page(.locked, workhorse: able)
+        #expect(b.hint?.hasPrefix("The disk is locked") == true)
+        #expect(button(b, "Unlock disk…  (you type the Mac's password)")?.action == .tab(["unlock", "mbp"]))
         #expect(m.symbol == "lock.circle")
     }
 
     @Test func lockedOnAnOlderMacOffersNoUnlock() {
         let old = Workhorse.sample(osVersion: "15.6", arch: "arm64")
-        let m = menu(.locked, workhorse: old)
-        #expect(titles(m)[1].hasSuffix("Unlock it at the Mac."))
-        #expect(!titles(m).contains { $0.hasPrefix("Unlock disk") })
+        let b = page(.locked, workhorse: old)
+        #expect(b.hint?.hasSuffix("Unlock it at the Mac.") == true)
+        #expect(!b.buttons.contains { $0.title.hasPrefix("Unlock disk") })
         let intel = Workhorse.sample(osVersion: "27.3", arch: "x86_64")
-        #expect(!titles(menu(.locked, workhorse: intel)).contains { $0.hasPrefix("Unlock disk") })
+        #expect(!page(.locked, workhorse: intel).buttons.contains { $0.title.hasPrefix("Unlock disk") })
     }
 
     @Test func cantVerifyOffersOnlyTheHint() {
         let m = menu(.cantVerify)
-        // The headline, the hint, the checklist, a separator, Add a Mac and Check now: no button of its own.
-        #expect(titles(m).count == 6)
-        #expect(titles(m)[1].hasPrefix("Something answers at its address with a different key."))
+        // The Mac's line, a separator, Add a Mac and Check now. Changed for look step 7 (issue 200): the state line
+        // shows the page; after the owner's look the hint and the checklist are on the page.
+        #expect(titles(m) == ["MacBook Pro · Can't verify it", "", "Add a Mac…", "Check now"])
         #expect(m.symbol == "exclamationmark.triangle")
-        #expect(m.items[1].action == .none)
-        #expect(m.items[2].title == "Run the checklist…")
+        let b = page(.cantVerify)
+        #expect(b.hint?.hasPrefix("Something answers at its address with a different key.") == true)
+        #expect(b.stateButtons.isEmpty && b.buttons.map(\.title) == ["Run the checklist…"])
     }
 
     @Test func cantReachOffersOnlyTheHint() {
         let m = menu(.cantReach(.tailscaleOff))
-        #expect(titles(m)[1] == "Tailscale is off on this Mac.")
-        #expect(m.items[2].title == "Run the checklist…")
+        #expect(titles(m).first == "MacBook Pro · Can't reach it")
+        let b = page(.cantReach(.tailscaleOff))
+        #expect(b.hint == "Tailscale is off on this Mac." && b.buttons.map(\.title) == ["Run the checklist…"])
         #expect(m.symbol == "wifi.slash")
     }
 
@@ -303,29 +377,30 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
         let seen = utcDate(2027, 1, 15, 14, 2)
         let w = Workhorse.sample(lastSeen: seen)
         let r = CheckResult.sample(.cantReach(.tailscaleOff), workhorse: w)
-        let m = MenuModel.build([.checked(r)], now: formatNow, timeZone: formatZone)
-        #expect(titles(m)[1] == "Last seen \(shortClock(seen)). Tailscale is off on this Mac.")
+        let b = WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+        #expect(b.hint == "Last seen \(shortClock(seen)). Tailscale is off on this Mac.")
     }
 
     @Test func notSetUpOffersToFinish() {
-        let m = menu(.notSetUp(.hostScriptMissing))
-        #expect(titles(m)[1] == "Run: macmosh prepare mbp --fix")
-        #expect(item(m, "Finish setting up…")?.action == .tab(["prepare", "mbp", "--fix", "--pause"]))
-        #expect(m.symbol == "wrench.and.screwdriver")
+        let b = page(.notSetUp(.hostScriptMissing))
+        #expect(b.hint == "Run: macmosh prepare mbp --fix")
+        #expect(button(b, "Finish setting up…")?.action == .tab(["prepare", "mbp", "--fix", "--pause"]))
+        #expect(menu(.notSetUp(.hostScriptMissing)).symbol == "wrench.and.screwdriver")
     }
 
     @Test func notPairedOffersPair() {
-        let m = menu(.notSetUp(.notPaired))
-        #expect(item(m, "Pair…")?.action == .tab(["pair", "mbp"]))
-        #expect(item(m, "Finish setting up…") == nil)
+        let b = page(.notSetUp(.notPaired))
+        #expect(button(b, "Pair…")?.action == .tab(["pair", "mbp"]))
+        #expect(button(b, "Finish setting up…") == nil)
     }
 
     @Test func stillCheckingIsOneLine() {
         let m = MenuModel.build([.stillChecking(.sample(name: "MacBook Pro"))])
-        #expect(titles(m)[0] == "MacBook Pro · Still checking…")
+        // Changed for look step 7 (issue 200): the line shows the Mac's page. Changed on purpose after the owner's
+        // look: it is the whole of the Mac's lines; the checklist is on its page.
+        #expect(titles(m) == ["MacBook Pro · Still checking…", "", "Add a Mac…", "Check now"])
         #expect(m.items[0].indent == 0)
-        #expect(m.items[0].action == .none)
-        #expect(m.items[1].title == "Run the checklist…")
+        #expect(m.items[0].action == .showPage(workhorse: "mbp"))
     }
 
     @Test func eachStateOffersItsButton() {
@@ -341,9 +416,10 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
             (.cantReach(.nothingAnswers), .sample(), "Run the checklist…", .tab(["prepare", "mbp", "--pause"])),
         ]
         for (state, w, title, action) in rows {
-            let m = menu(state, workhorse: w, status: .sampleWithDesk)
-            #expect(item(m, title)?.action == action, "\(state)")
+            #expect(button(page(state, workhorse: w, status: .sampleWithDesk), title)?.action == action, "\(state)")
         }
+        // In the menu only a Ready Mac keeps buttons of its own: Restart… in its submenu.
+        #expect(item(menu(.ready(signIns: true), status: .sampleWithDesk), "Restart…")?.action == .tab(["restart", "mbp"]))
     }
 
     // MARK: the wait after a login (issue #88)
@@ -351,13 +427,14 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
     @Test func aWorkhorseWaitingForItsDeskServerShowsNoFix() {
         let r = CheckResult.sample(.notSetUp(.deskServerDown), status: .sampleReady)
         let m = MenuModel.build([.checked(r)], waitingForDeskServer: ["mbp"])
-        #expect(titles(m) == ["MacBook Pro · Waiting for the desk server", MenuModel.waitingForDeskServerHint,
-                              "Run the checklist…", "", "Add a Mac…", "Check now"])
+        // Changed for look step 7 (issue 200): the line shows the Mac's page. Changed on purpose after the owner's
+        // look: one line, no triangle; the hint and the checklist are on the page.
+        #expect(titles(m) == ["MacBook Pro · Waiting for the desk server", "", "Add a Mac…", "Check now"])
+        #expect(headlines(m) == ["MacBook Pro · Waiting for the desk server"] && m.items[0].mark == nil)
         #expect(m.items[0].indent == 0)
-        #expect(m.items[0].action == .none)
-        #expect(item(m, "Finish setting up…") == nil)
-        let actions = m.items.map(\.action).filter { if case .tab = $0 { return true }; if case .run = $0 { return true }; return false }
-        #expect(actions == [.tab(["prepare", "mbp", "--pause"]), .tab(["pair"])])
+        #expect(m.items[0].action == .showPage(workhorse: "mbp"))
+        let b = WorkhorseBlock.of(r, waitingForDeskServer: ["mbp"], now: Date(), timeZone: .current)
+        #expect(b.hint == MenuModel.waitingForDeskServerHint && b.buttons.map(\.title) == ["Run the checklist…"])
         #expect(m.symbol == "ellipsis.circle")
     }
 
@@ -378,7 +455,7 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
         let b = CheckResult.sample(.notSetUp(.deskServerDown), workhorse: .sample(id: "b", name: "B"), status: .sampleReady)
         let m = MenuModel.build([.checked(a), .checked(b)], waitingForDeskServer: ["b"])
         #expect(m.symbol == "checkmark.circle")
-        let t = titles(m)
+        let t = headlines(m)
         let ready = t.firstIndex(of: "A · Ready")
         let waiting = t.firstIndex(of: "B · Waiting for the desk server")
         #expect(ready != nil && waiting != nil && ready! < waiting!)
@@ -398,9 +475,12 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
             .checked(.sampleReady(id: "a", name: "Alpha")),
             .stillChecking(.sample(id: "b", name: "Beta")),
         ])
+        // Changed on purpose after the owner's look (look step 7, issue 200): one line per Mac; only the Ready one
+        // keeps the checklist, in its submenu.
         let heads = m.items.filter { $0.indent == 0 && !$0.isSeparator }.map(\.title)
-        #expect(heads == ["Alpha · Ready", "Beta · Still checking…", "Add a Mac…", "Check now"])
-        #expect(m.items.filter { $0.title == "Run the checklist…" }.count == 2)
+        #expect(heads == ["Alpha", "Beta · Still checking…", "Add a Mac…", "Check now"])
+        #expect(headlines(m) == ["Alpha · Ready", "Beta · Still checking…"])
+        #expect(m.items.filter { $0.title == "Run the checklist…" }.count == 1)
         #expect(m.symbol == "checkmark.circle")
     }
 
@@ -458,6 +538,9 @@ private func menu(_ state: WorkhorseState, workhorse: Workhorse = .sample(), sta
                     #expect(!orOpen.isEmpty)
                     #expect(PlainWords.isPlain(label), "\(label)")
                     for word in orOpen { #expect(PlainWords.isPlain(word), "\(word)") }
+                case .showPage(let id):
+                    seen += 1
+                    #expect(PlainWords.isPlain(id))
                 case .refresh, .none:
                     break
                 }

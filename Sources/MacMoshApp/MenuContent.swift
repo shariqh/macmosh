@@ -1,12 +1,15 @@
 import MacMoshKit
 import SwiftUI
 
-/// The menu: the notice line, the rows `MenuLines.rows` gives, Open MacMosh and Quit. It observes only
+/// The menu: the notice line, the rows `MenuLines.rows` gives (look step 7: one line per Mac, its desks under it),
+/// Open MacMosh and Quit. It observes only
 /// `MenuOnScreen`, which changes when `HoldStill` lets a different menu through (issue #107). Every
 /// choice about a row is made in `MenuRow`, where it is tested; this only draws it.
 struct MenuContent: View {
     @ObservedObject var screen: MenuOnScreen
     let actions: MenuActionRunner
+    /// Asks the window for that Mac's page (`BoardOnScreen.ask`), for a state line's click (look step 7).
+    let showPage: @MainActor (String) -> Void
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -40,11 +43,16 @@ struct MenuContent: View {
         NSApp.activate()
     }
 
-    /// Does what a line or a row asks, then checks again. `click` says which, for the log.
+    /// Does what a line or a row asks, then checks again. `click` says which, for the log. A state line's action
+    /// asks the window for its Mac's page first, then opens the window (look step 7).
     private func run(_ action: MenuAction, _ row: MenuRow, _ click: MenuClick) {
         #if DEBUG
         SampleMenu.rowRan(row.id)   // a sample menu's log line for CI (issue #113); nothing otherwise
         #endif
+        if let id = action.shownPage {
+            showPage(id)
+            openMacMosh()
+        }
         let refresher = screen.refresher, actions = actions, title = row.title
         Task { await refresher.perform(action, title: title, from: click, using: actions) }
     }
@@ -71,16 +79,50 @@ struct MenuRows: View {
             case .separator:
                 Divider()
             case .text:
-                Text(verbatim: row.label)
+                MenuRowLabel(row: row)
             case .button(let action):
-                Button { run(action, row, .line) } label: { Text(verbatim: row.label) }
+                Button { run(action, row, .line) } label: { MenuRowLabel(row: row) }
             case .submenu(let lines, nil):
-                Menu { MenuRows(rows: lines, run: run) } label: { Text(verbatim: row.label) }
+                Menu { MenuRows(rows: lines, run: run) } label: { MenuRowLabel(row: row) }
             case .submenu(let lines, let primary?):
-                Menu { MenuRows(rows: lines, run: run) } label: { Text(verbatim: row.label) } primaryAction: {
+                Menu { MenuRows(rows: lines, run: run) } label: { MenuRowLabel(row: row) } primaryAction: {
                     run(primary, row, .row)
                 }
             }
+        }
+    }
+}
+
+/// A row's words, with its mark in front when it has one (look step 7 after the owner's look, issue 200), and grey
+/// when the model says so. Every choice is `MenuRow`'s.
+///
+/// Apple, Label (macOS 11.0, https://developer.apple.com/documentation/swiftui/label): "A standard label for user
+/// interface items, consisting of an icon with a title." The macOS 27 release notes
+/// (https://developer.apple.com/documentation/macos-release-notes/macos-27-release-notes), SwiftUI: "Use the
+/// labelStyle(_:) view modifier with the .titleAndIcon style to indicate that a menu item Label's icon should always
+/// be shown". The trial on look/7-trial showed a `Label`'s picture in this menu on GitHub's macOS 15, 26 and 27 runners,
+/// and that on macOS 27 with the macOS 27 SDK it shows only with `.titleAndIcon`. The marks are not template images,
+/// so macOS draws their own colours; whether it does in this menu is what CI's pictures show.
+struct MenuRowLabel: View {
+    let row: MenuRow
+
+    var body: some View {
+        if let mark = row.mark {
+            Label { words } icon: { Image(nsImage: MenuMarkImage.image(for: mark)) }
+                .labelStyle(.titleAndIcon)
+        } else {
+            words
+        }
+    }
+
+    /// Apple, HierarchicalShapeStyle.secondary (https://developer.apple.com/documentation/swiftui/hierarchicalshapestyle/secondary):
+    /// "A shape style that maps to the second level of the current content style." Whether a menu line keeps it is
+    /// what CI's pictures show.
+    @ViewBuilder private var words: some View {
+        if row.isDimmed {
+            Text(verbatim: row.label).foregroundStyle(.secondary)
+        } else {
+            Text(verbatim: row.label)
         }
     }
 }
