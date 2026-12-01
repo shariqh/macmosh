@@ -8,9 +8,9 @@ import SwiftUI
 /// example text in the empty fields, a pop-up button for the Mac, and a red line under a field only while something is
 /// wrong with it. Controls: Button, Text, TextField, Toggle and a pop-up Picker (main window design, section 7.2, as
 /// amended that day: a pop-up is allowed where a person picks one of several things). A Mac that can't be chosen stays
-/// in the pop-up, disabled, with its reason after its name. Apple, PickerStyle.menu (macOS 10.15,
-/// https://developer.apple.com/documentation/swiftui/pickerstyle/menu): "A picker style that presents the options in a
-/// menu when the user presses a button, or good old-fashioned pop-up button on macOS." Apple, TextField.init(text:prompt:label:)
+/// in the pop-up, disabled, with its reason after its name. Apple, PickerStyle.menu (macOS 11.0,
+/// https://developer.apple.com/documentation/swiftui/pickerstyle/menu): "A picker style that presents the options as a
+/// menu when the user presses a button, or as a submenu when nested within a larger menu." Apple, TextField.init(text:prompt:label:)
 /// (macOS 12.0, https://developer.apple.com/documentation/swiftui/textfield/init(text:prompt:label:)): "prompt: A Text
 /// representing the prompt of the text field which provides users with guidance on what to type into the text field."
 struct RepositoryDeskSheet: View {

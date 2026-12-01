@@ -7,7 +7,8 @@ import SwiftUI
 /// comes from the board and the page models in MacMoshKit (`WorkhorsePage`, `SidebarItem`,
 /// `WindowSelection`, `AddMacPage`), where they are tested; this only lays them out.
 ///
-/// The controls are only Button, Text, TextField and radio-group Pickers: no pop-up, context menu, `Menu` or toolbar,
+/// The controls are only Button, Text, TextField, Toggle, radio-group Pickers and, since 1 December 2026, a pop-up Picker
+/// where a person picks one of several things (the Clone Repository sheet's Mac): no context menu, `Menu` or toolbar,
 /// because the app can't yet tell the window's menus from the menu-bar menu (design, section 7.2). It is a plain
 /// split of two views, not a `NavigationSplitView`, which brings a sidebar button of its own; the sidebar is a column
 /// of buttons (look design 6.2), 200 points wide, that cannot be hidden or resized.

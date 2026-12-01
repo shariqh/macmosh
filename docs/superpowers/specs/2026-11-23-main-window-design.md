@@ -240,7 +240,7 @@ Taken from the smallest design:
 - The first PR splits `MenuModel.build` into a structured model and a step that flattens it back into the menu, with a test that the menu is unchanged for every sample state and the 44 existing `MenuModelTests` passing with their bodies unchanged (section 8, step 1, says how).
 - Quit when the icon is removed, as today: the `isInserted` binding's setter calls `terminate`.
 - No polling of its own: one check when the window opens, then the menu's schedule.
-- A strict list of controls: no pop-up button, context menu, SwiftUI `Menu` or toolbar.
+- A strict list of controls: no context menu, SwiftUI `Menu` or toolbar, and a pop-up button only where a person picks one of several things (amended 2026-12-01, section 7.2).
 - The window never opens at launch and is never restored.
 
 Taken from the home design:
@@ -431,7 +431,9 @@ The **Open MacMosh** line in `MenuContent` is a plain SwiftUI `Button`, like Qui
 
 #### Controls allowed
 
-Button, Text, TextField, Toggle, radio-group or segmented `Picker`, and `List`. **Not allowed** until the menu-tracking signal can be told apart: pop-up pickers, `contextMenu`, SwiftUI `Menu` and `.toolbar` (a toolbar "may" grow an overflow menu [10]). The layout is a sidebar list beside a detail page; the builder uses `NavigationSplitView` only if it adds no toolbar menu, otherwise a plain split of two views. A right-click in a text field still shows the system's edit menu; that causes one extra check and a misleading `menu opened` log line, not a wrong state, and the groundwork log line (section 8, PR 1) is what lets a later filter remove it.
+Button, Text, TextField, Toggle, radio-group, segmented or (amended 2026-12-01, below) pop-up `Picker`, and `List`. **Not allowed** until the menu-tracking signal can be told apart: `contextMenu`, SwiftUI `Menu` and `.toolbar` (a toolbar "may" grow an overflow menu [10]). The layout is a sidebar list beside a detail page; the builder uses `NavigationSplitView` only if it adds no toolbar menu, otherwise a plain split of two views. A right-click in a text field still shows the system's edit menu; that causes one extra check and a misleading `menu opened` log line, not a wrong state, and the groundwork log line (section 8, PR 1) is what lets a later filter remove it.
+
+**Amended 2026-12-01 (issue #218): a pop-up is allowed where a person picks one of several things.** The owner asked on 1 December 2026 for "what we see as standard in today's apps" in the Clone Repository form, and the standard for choosing one of several things is a pop-up button, which on macOS is a SwiftUI `Picker` that names `.pickerStyle(.menu)`. Apple, PickerStyle.menu (macOS 11.0, https://developer.apple.com/documentation/swiftui/pickerstyle/menu): "A picker style that presents the options as a menu when the user presses a button, or as a submenu when nested within a larger menu." The reason for the old rule stays true and is accepted: opening a pop-up begins menu tracking, so the app logs `menu opened` and `menu tracking: object=other` and runs one extra check, the same as the edit menu of a text field already does (a misleading log line, not a wrong state). Pictures and drives that count `menu opened` and `menu tracking` lines (the checks that a click or key press in the window sets none off) therefore must not open a pop-up between their first and last line; the Clone Repository drive does not count them. Nothing else changes: `contextMenu`, SwiftUI `Menu`, `.toolbar`, a segmented or radio-group `Picker` where it is used today, and the list of controls stay as they were.
 
 #### Views (`Sources/MacMoshApp/Window/`, kept thin)
 
@@ -565,7 +567,7 @@ Buttons: **Cancel** and **Make desk**; Return presses Make desk. While the desk 
 
 The menu's `New desk…` keeps its terminal form; only the window uses this sheet.
 
-Note (2026-11-30, issue #218): a second button, New desk from a repository…, sits after New desk… on a Ready remote Mac's page; its form and rules are in docs/superpowers/specs/2026-11-30-desk-from-repository-design.md.
+Note (2026-11-30, issue #218; renamed Clone Repository… on 2026-12-01): a second button, Clone Repository…, sits after New desk… on a Ready remote Mac's page; its form and rules are in docs/superpowers/specs/2026-11-30-desk-from-repository-design.md.
 
 ### 7.6 How it relates to the menu
 
