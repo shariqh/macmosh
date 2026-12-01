@@ -191,6 +191,21 @@ extension HostScriptTests {
         #expect(views(h, of: desk).count == 16)
     }
 
+    /// Ending a view's spare shell must not touch what the person's own tmux hooks run. A session-created
+    /// hook runs at the very moment a view is made; its job is a child of the desk server too, with no
+    /// terminal, and it finishes.
+    @Test func openingATabLeavesAHooksJobAlone() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        let (desk, _) = try deskWithWindows(h, "website", 1)
+        let proof = h.home.appendingPathComponent("hook-ran")
+        #expect(h.tmux(["set-hook", "-g", "session-created", "run-shell -b 'sleep 1; touch \"\(proof.path)\"'"]).exitCode == 0)
+        try openTab(h, "one", ["--new-window", "website"])
+        try wait(h) { views(h, of: desk).count == 1 }
+        try wait(h, seconds: 10) { FileManager.default.fileExists(atPath: proof.path) }
+        #expect(h.shellsWithoutAPane() == [])
+    }
+
     @Test func attachNewWindowAddsAWindowAndOpensATabOnIt() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         _ = h.run(["start"])

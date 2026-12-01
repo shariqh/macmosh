@@ -985,7 +985,10 @@ mm_valid_label() {
 # process and has a terminal: the spare shell of the view just made. The children are listed before the
 # panes, so a pane that another call made meanwhile is either not among them or is named as a pane. With
 # nothing in $1 it does nothing: a desk has a shell, so an empty list means the children could not be read.
-# A hang-up that reaches a spare shell already on its way out changes nothing.
+# A hang-up that reaches a spare shell already on its way out changes nothing. A new child with no terminal
+# is asked again for a tenth of a second: a spare shell that has not had its turn yet shows none until it
+# has, while a job the server runs for a hook (a session-created hook runs at this very moment) never has
+# one and is left alone.
 mm_server_children() {
     local server
     server=$(mm_tmux display-message -p '#{pid}' 2>/dev/null)
@@ -996,7 +999,7 @@ mm_server_children() {
 }
 
 mm_end_spare_shells() {
-    local before now panes pid tty
+    local before now panes pid tty tries
     [ -n "$1" ] || return 0
     before=" $(echo $1) "
     now=$(mm_server_children)
@@ -1006,11 +1009,22 @@ mm_end_spare_shells() {
     for pid in $now; do
         case "$before" in *" $pid "*) continue ;; esac
         case "$panes" in *" $pid "*) continue ;; esac
-        tty=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
-        case "$tty" in
-            ''|'??') continue ;;
-        esac
-        kill -HUP "$pid" 2>/dev/null
+        tries=0
+        while :; do
+            tty=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
+            case "$tty" in
+                '') break ;;
+                '??')
+                    tries=$((tries + 1))
+                    [ "$tries" -lt 5 ] || break
+                    sleep 0.02
+                    ;;
+                *)
+                    kill -HUP "$pid" 2>/dev/null
+                    break
+                    ;;
+            esac
+        done
     done
     return 0
 }
