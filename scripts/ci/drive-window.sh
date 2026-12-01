@@ -95,6 +95,10 @@
 # below the bottom of settings.spare.remove.about), with a picture of the panel (window-settings-NN-about); in
 # "no-workhorses", "with no workhorse Settings still has About"; in "unreadable-list", "with an unreadable list Settings
 # still has About".
+# Look step 7 (issue 200): a state line clicked in the menu shows its Mac's page. In "two-workhorses" each fails: in the
+# open window, in the window after the person closed it (two-workhorses-NN-closed-state-line-page), and in the window
+# it opens after a fresh start. In "window-settings", with Spare's name typed and not sent and Finder brought forward,
+# Attic's state line fails when the name is not saved with its log line first; whether MacMosh was inactive is told.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -594,7 +598,67 @@ two_workhorses() {
     else
         result NOT-SHOWN "a click on the second workhorse shows its page" "no sidebar row for Spare"
     fi
+    # Look step 7 (issue 200): with the window open on Spare's page, a click on Workhorse's Ready line in the menu shows
+    # Workhorse's page there.
+    # After the owner's look the Ready Mac's line is its name alone, so it is found as "Workhorse".
+    menu_line_page "Workhorse" "Workhorse · Ready" "the Ready line shows its Mac's page in the open window" ready-line-page
+    # The window closed by the person, then Spare's state line: the window opens again on Spare's page, not on
+    # Workhorse's, the page it showed when it closed (Review Focus 3).
+    local cx cy check="after the window was closed, the state line opens it on its Mac's page"
+    read -r _ cx cy <<< "$(wax close | grep '^close' | tail -n 1)"
+    if [ -n "${cy:-}" ]; then
+        say "click on the close button at $cx,$cy"
+        tool click "$cx" "$cy" > /dev/null
+    fi
+    if [ -n "${cy:-}" ] && [ "$(wait_windows 0 5)" -eq 0 ]; then
+        sleep 2
+        menu_line_page "Spare" "Spare · Locked after a restart" "$check" closed-state-line-page opens
+    else
+        result NOT-SHOWN "$check" "the window did not close"
+    fi
     stop_app
+    # With the window closed, a click on Spare's state line opens it on Spare's page (its own first page would be
+    # Workhorse's, the first saved).
+    start_app two-workhorses || return
+    menu_line_page "Spare" "Spare · Locked after a restart" \
+        "the state line opens the window on its Mac's page" state-line-page opens
+    stop_app
+}
+
+# menu_line_page <line> <headline> <check> <step> [opens]: opens the menu, clicks its top-level line whose accessibility
+# name starts <line> (since look step 7 after the owner's look, a Mac's name: its line starts with it), and checks
+# that the window's page.headline then reads <headline>; with "opens", also that the click opened the window.
+menu_line_page() {
+    local since idx x y name n v
+    if ! open_menu; then
+        result FAIL "$3" "no menu window within 6 s of the click on the menu-bar item"
+        return 1
+    fi
+    read -r idx x y name <<< "$(max find top "$1" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+    if [ -z "${y:-}" ]; then
+        result FAIL "$3" "no line [$1] in the menu"
+        close_menu
+        return 1
+    fi
+    since=$(moment)
+    say "click on line $idx [$name] at $x,$y"
+    tool click "$x" "$y" > /dev/null
+    if [ "${5:-}" = opens ]; then
+        n=$(wait_windows 1 10)
+        if ! wait_log "$since" "window opened" 10 || [ "${n:-0}" -lt 1 ]; then
+            result FAIL "$3" "windows=${n:-0}; 'window opened' in the log: $(applog "$since" | grep -cF "window opened")"
+            snap "$4"
+            return 1
+        fi
+    fi
+    sleep 1.5
+    v=$(val page.headline)
+    if [ "$v" = "$2" ]; then
+        result PASS "$3" "headline: $v"
+    else
+        result FAIL "$3" "headline: ${v:-none}"
+    fi
+    snap "$4"
 }
 
 # The "window-sidebar" sample (look step 3): five Macs in five states. Each sidebar row is a button read as its name
@@ -2636,6 +2700,29 @@ PY
     v=$((signals + $(applog "$rest_since" | grep -cE "menu opened|menu tracking")))
     result "$([ "$v" -eq 0 ] && echo PASS || echo FAIL)" "the page sets off no menu-open signal, to its last step" \
         "$v 'menu opened' or 'menu tracking' line(s), leaving out the menu that opened the window again"
+
+    # Look step 7: text typed and not sent, MacMosh put behind another app, then a Mac's state line clicked in the
+    # menu. The field sends what it holds before the page changes, as it does for a click in the sidebar. Finder is
+    # brought forward with open, as try-select.sh does, on a GitHub runner only.
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then
+        local front
+        into_view settings.spare.name
+        clear_field "settings.spare.name" && tool type "Den" > /dev/null
+        sleep 0.5
+        lim 15 open -a Finder >> "$LOG" 2>&1
+        sleep 2
+        front=$(wax front | grep '^front' | tail -n 1)
+        result "$([[ "$front" == *"active=false"* ]] && echo PASS || echo DIFFERS)" \
+            "with Finder brought forward MacMosh is not the active app" "${front:-no answer}"
+        settings_step "a value typed and not sent is sent when a state line shows another page" workhorses.json \
+            "spare.name=Den" ok menu_line_page "Attic" "Attic · Ready" \
+            "with MacMosh behind another app, a state line shows its Mac's page" typed-then-state-line
+        lim 15 osascript -e 'tell application "Finder" to close every window' >> "$LOG" 2>&1 \
+            || say "Finder's windows were not closed"
+    else
+        result NOT-SHOWN "a value typed and not sent is sent when a state line shows another page" \
+            "not on a GitHub runner, so no other app is brought forward"
+    fi
     stop_app
 }
 

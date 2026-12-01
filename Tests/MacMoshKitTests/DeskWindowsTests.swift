@@ -91,7 +91,10 @@ private let a = "aaaaaaaaaaaaaaaa", b = "bbbbbbbbbbbbbbbb", c = "ccccccccccccccc
         #expect(WindowLinesGate.passes(atticResult([desk]), desk: desk, terminal: .iterm2))
         #expect(windowsOf(desk) == nil)
         let menu = MenuModel.build([.checked(atticResult([desk]))], tabs: TabsOnThisMac(), now: windowsNow)
-        #expect(entry(menu.entries, "desk:attic:blog")?.title == "blog (1 window: zsh)")
+        // Changed on purpose after the owner's look (look step 7, issue 200): the row's words after the name are its
+        // submenu's first line.
+        #expect(entry(menu.entries, "desk:attic:blog")?.title == "blog")
+        #expect(entry(menu.entries, "desk:attic:blog:about")?.title == "1 window: zsh")
     }
 
     /// A closed permanent desk has no windows to detail: the script's version and the connection are enough.
@@ -388,44 +391,54 @@ private let a = "aaaaaaaaaaaaaaaa", b = "bbbbbbbbbbbbbbbb", c = "ccccccccccccccc
 /// today's shape, and the rules that hold over the whole tree.
 @Suite struct MenuWindowsTests {
     private func submenu(_ menu: MenuLines, _ id: String) -> [MenuEntry] { entry(menu.entries, id)?.submenu ?? [] }
+    /// A desk's submenu after its first line (what the row said after the name, look step 7 after the owner's look)
+    /// and the separator under it: its lines as they were.
+    private func lines(_ menu: MenuLines, _ id: String) -> [MenuEntry] { Array(submenu(menu, id).dropFirst(2)) }
 
     /// From script 0.8.0, as the design draws it: 0.11.0 adds only "Name a window…" (MenuStoredCopyTests).
     @Test func theDesignsExampleReadsAsTheDesignDrawsIt() {
         let menu = windowSampleInputs(version: "0.8.0")[0].menu
+        // Changed on purpose after the owner's look (look step 7, issue 200): the Mac's line is its name, each desk's
+        // its name; what a desk's row said after its name is its submenu's first line, then a separator.
         let block = menu.entries[0]
         #expect(([block] + block.children).map(\.title) == [
-            "Attic · Ready",
-            "website · 3 windows, 2 in tabs", "api · 2 windows", "notes · 1 window, in a tab", "blog · 1 window",
-            "shop · 2 windows, 1 in a tab", "garden (closed)", "New desk…",
+            "Attic", "website", "api", "notes", "blog", "shop", "garden", "New desk…",
         ])
-        #expect(submenu(menu, "desk:attic:website").map(\.title) == [
+        #expect(["website", "api", "notes", "blog", "shop", "garden"].map { submenu(menu, "desk:attic:\($0)").first?.title } == [
+            "3 windows, 2 in tabs", "2 windows", "1 window, in a tab", "1 window", "2 windows, 1 in a tab", "closed",
+        ])
+        #expect(lines(menu, "desk:attic:website").map(\.title) == [
             "Open the 1 window not in a tab", "", "claude (in a tab)", "zsh (in a tab)", "vim", "", "New window", "",
             "Rename website…", "Remove website…", "kept running, permanent",
         ])
         #expect(submenu(menu, "desk:attic:website").map(\.id) == [
-            "open", "sep1", "win:@1", "win:@2", "win:@3", "sep2", "window", "sep3", "rename", "remove", "flags",
+            "about", "sep1", "open", "sep2", "win:@1", "win:@2", "win:@3", "sep3", "window", "sep4", "rename", "remove",
+            "flags",
         ].map { "desk:attic:website:\($0)" })
-        #expect(submenu(menu, "desk:attic:api").map(\.title) == [
+        #expect(lines(menu, "desk:attic:api").map(\.title) == [
             "Open api in 2 tabs", "", "server", "tests", "", "New window", "", "Rename api…", "Remove api…",
         ])
-        #expect(submenu(menu, "desk:attic:notes").map(\.title) == ["Go to notes", "", "New window", "", "Rename notes…", "Remove notes…"])
-        #expect(submenu(menu, "desk:attic:blog").map(\.title) == ["Open blog", "", "New window", "", "Rename blog…", "Remove blog…"])
-        #expect(submenu(menu, "desk:attic:shop").map(\.title) == [
+        #expect(lines(menu, "desk:attic:notes").map(\.title) == ["Go to notes", "", "New window", "", "Rename notes…", "Remove notes…"])
+        #expect(lines(menu, "desk:attic:blog").map(\.title) == ["Open blog", "", "New window", "", "Rename blog…", "Remove blog…"])
+        #expect(lines(menu, "desk:attic:shop").map(\.title) == [
             "Open the 1 window not in a tab", "", "web (open in another tab)", "db", "", "New window", "",
             "Rename shop…", "Remove shop…",
         ])
-        #expect(submenu(menu, "desk:attic:garden").map(\.title) == ["Open garden", "", "Rename garden…", "Remove garden…", "permanent"])
+        #expect(lines(menu, "desk:attic:garden").map(\.title) == ["Open garden", "", "Rename garden…", "Remove garden…", "permanent"])
         // The flags are grey text; New window opens a tab of its own.
         #expect(entry(menu.entries, "desk:attic:website:flags")?.action == MenuAction.none)
         #expect(entry(menu.entries, "desk:attic:blog:window")?.action == .tab(["connect", "attic", "blog", "--new-window"]))
     }
 
-    /// A desk's row does what its submenu's first line does, whatever that line is.
+    /// A desk's row does what its submenu's first line that does something does, whatever that line is. Changed on
+    /// purpose after the owner's look (look step 7, issue 200): the submenu's first line says what the row said after
+    /// its name and does nothing; the line after its separator is the one the row does.
     @Test func everyDeskRowDoesWhatItsFirstLineDoes() {
         var seen = 0
         for input in windowSampleInputs() {
             for e in allEntries(input.menu.entries) where e.opensSubmenu && e.id.hasPrefix("desk:") {
-                #expect(e.action != .none && e.submenu.first?.action == e.action, "\(e.id)")
+                #expect(e.submenu.first?.action == MenuAction.none && e.submenu.dropFirst().first?.isSeparator == true)
+                #expect(e.action != .none && e.submenu.dropFirst(2).first?.action == e.action, "\(e.id)")
                 seen += 1
             }
         }
@@ -441,17 +454,21 @@ private let a = "aaaaaaaaaaaaaaaa", b = "bbbbbbbbbbbbbbbb", c = "ccccccccccccccc
                                     now: windowsNow).menu
         #expect(inputs[1].menu == today)
         #expect(inputs[2].menu == today)
-        #expect(entry(today.entries, "desk:attic:website")?.title == "website (3 windows: claude, zsh, vim, kept running, permanent)")
+        // Changed on purpose after the owner's look (look step 7): the brackets' words are the submenu's first line.
+        #expect(entry(today.entries, "desk:attic:website")?.title == "website")
+        #expect(entry(today.entries, "desk:attic:website:about")?.title == "3 windows: claude, zsh, vim, kept running, permanent")
         #expect(entry(today.entries, "desk:attic:website:window")?.action == .run(["desk", "window", "attic", "website"]))
         #expect(entry(today.entries, "desk:attic:garden")?.action == .tab(["connect", "attic", "garden"]))
         // Tabs mode outside iTerm2 is mosh, so the gate passes.
-        #expect(inputs[3].menu.entries[0].children.map(\.title) == inputs[0].menu.entries[0].children.map(\.title))
+        #expect(allEntries(inputs[3].menu.entries).map(\.title) == allEntries(inputs[0].menu.entries).map(\.title))
     }
 
     /// A tab opened a minute ago that the report doesn't list yet already counts for the window it asked for.
     @Test func aTabOpenedAMomentAgoCountsBeforeTheReportHasIt() {
         let menu = windowSampleInputs()[4].menu
-        #expect(entry(menu.entries, "desk:attic:api")?.title == "api · 2 windows, 1 in a tab")
+        // Changed on purpose after the owner's look (look step 7): the row's words after the name, in its submenu.
+        #expect(entry(menu.entries, "desk:attic:api:about")?.title == "2 windows, 1 in a tab")
+        #expect(entry(menu.entries, "desk:attic:api")?.mark == .openInTab)
         #expect(entry(menu.entries, "desk:attic:api:win:@5")?.action
                 == .focus(label: "9f3a1c2e5b7d4a60", orOpen: ["connect", "attic", "api", "--window", "@5"]))
         #expect(entry(menu.entries, "desk:attic:api:open")?.title == "Open the 1 window not in a tab")
@@ -460,8 +477,9 @@ private let a = "aaaaaaaaaaaaaaaa", b = "bbbbbbbbbbbbbbbb", c = "ccccccccccccccc
     /// Two workhorses, one past the gate and one not, each have their own shape.
     @Test func eachWorkhorseHasItsOwnGate() {
         let menu = windowSampleInputs()[5].menu
-        #expect(entry(menu.entries, "desk:attic:website")?.title == "website · 3 windows, 2 in tabs")
-        #expect(entry(menu.entries, "desk:spare:website")?.title == "website (2 windows: zsh, vim, open in 1 tab)")
+        // Changed on purpose after the owner's look (look step 7): what each row said after the name, in its submenu.
+        #expect(entry(menu.entries, "desk:attic:website:about")?.title == "3 windows, 2 in tabs")
+        #expect(entry(menu.entries, "desk:spare:website:about")?.title == "2 windows: zsh, vim, open in 1 tab")
     }
 
     /// Input no report or record file could carry still gives plain words in every action and unique ids: a
