@@ -480,9 +480,9 @@ enum FormMarks {
     // New desk from a repository (issue #218).
     static let repository = "form.repository"
     static let address = "form.repository.address"
-    static let macs = "form.repository.macs"
-    static func mac(_ id: String) -> String { "form.repository.mac.\(id)" }
-    static func notChoosable(_ id: String) -> String { "form.repository.notChoosable.\(id)" }
-    static let cloneInto = "form.repository.cloneInto"
+    /// The Mac's pop-up button, and the message under it.
+    static let mac = "form.repository.mac"
+    static let macMessage = "form.repository.mac.message"
+    static let repositoryFolder = "form.repository.folder"
     static let repositoryName = "form.repository.name"
 }

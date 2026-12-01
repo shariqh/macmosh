@@ -199,9 +199,21 @@ private final class Macs: @unchecked Sendable {
     @Test func aFolderThatIsThereKeepsTheFormOpenWithTheSentence() async throws {
         let rig = try await Rig(ssh: FakeRunner { _ in FakeRunner.failed(8) })
         let result = await rig.runner.newDeskFromRepository(try await rig.form("git@example.com:alex/orchard.git"))
-        #expect(result == .failed("~/Development/orchard is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder."))
+        #expect(result == .refused(.folderExists, "~/Development/orchard is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder."))
         await rig.runner.idle()
         #expect(rig.refresher.results["attic"] == "The desk orchard wasn't made. ~/Development/orchard is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder.")
+    }
+
+    /// Exit 9: no git. The form puts it under Mac; the page's result line keeps the long sentence.
+    @Test func noGitIsRefusedForTheFormToShowUnderMac() async throws {
+        let rig = try await Rig(ssh: FakeRunner { _ in FakeRunner.failed(9) })
+        var f = try await rig.form("git@example.com:alex/orchard.git")
+        let result = await rig.runner.newDeskFromRepository(f)
+        guard case .refused(.gitMissing, let why) = result else { Issue.record("\(result)"); return }
+        #expect(why.hasPrefix("git isn't installed on Attic, so nothing was made."))
+        f.refuse(.gitMissing)
+        #expect(f.macMessage == "Git isn't installed on Attic.")
+        await rig.runner.idle()
     }
 
     @Test func openItInATabNowOpensTheChosenMacsDesk() async throws {

@@ -402,7 +402,7 @@ private func windowSide(_ action: MenuAction) -> BoardAction {
 private func isWindowOnly(_ action: BoardAction) -> Bool {
     switch action {
     case .window(.openAllWithoutTab), .window(.startAgain), .window(.forget): return true
-    // New desk from a repository… is the window's only (issue #218): the menu has no such line.
+    // Clone Repository… is the window's only (issue #218): the menu has no such line.
     case .window(.newDeskFromRepository): return true
     default: return false
     }

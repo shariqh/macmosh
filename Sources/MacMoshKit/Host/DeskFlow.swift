@@ -106,6 +106,8 @@ public struct DeskResult: Error, Sendable, Equatable {
     public var output: [String]
     /// The desk `newDesk` made, so a command that goes on to open it knows which one.
     public var desk: DeskName?
+    /// What a new desk from a repository was refused for, when the Clone Repository form shows it under a field.
+    public var refusal: CloneRefusal?
 
     public static let success = DeskResult(code: 0, reason: nil, output: [])
     public static func failure(_ reason: String) -> DeskResult { DeskResult(code: 1, reason: reason, output: []) }
@@ -238,7 +240,13 @@ public struct DeskFlow: Sendable {
                                        keep: false, permanent: request.permanent, command: nil,
                                        windowName: firstWindow.name(for: name), clone: repository)
         } catch {
-            return .failure(DeskFormat.cloneMessage(error, workhorse: w, folder: folder, desk: name.value, for: wording))
+            var failure = DeskResult.failure(DeskFormat.cloneMessage(error, workhorse: w, folder: folder, desk: name.value, for: wording))
+            switch error as? HostCommandError {
+            case .folderExists: failure.refusal = .folderExists
+            case .gitMissing: failure.refusal = .gitMissing
+            default: break
+            }
+            return failure
         }
         DeskFormat.createdWithClone(name, on: w).forEach(ui.say)
         return DeskResult(code: 0, reason: nil, output: [], desk: name)

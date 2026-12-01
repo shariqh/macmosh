@@ -25,6 +25,14 @@ public enum WindowActionResult: Sendable, Equatable {
     case failed(String)
 }
 
+/// How Clone ended: like `WindowActionResult`, with `refused` for what one field of the form can show, which the form
+/// puts under that field; the words are the same as the page's result line.
+public enum RepositoryDeskResult: Sendable, Equatable {
+    case done(String)
+    case failed(String)
+    case refused(CloneRefusal, String)
+}
+
 /// What is running on one workhorse's page, for `WorkhorsePage`: the desks with an action running and which,
 /// whether a New desk is being made, and the desks marked "Updating…" until the check after their action lands.
 public struct WindowActivity: Sendable, Equatable {
@@ -181,7 +189,7 @@ public final class WindowActionRunner: ObservableObject {
 
     /// Makes the desk the form describes on the chosen Mac, whose desk then clones the repository in its first
     /// window. Nothing is saved for the next form. The address is in the call's arguments only, never in the log.
-    public func newDeskFromRepository(_ form: RepositoryDeskForm) async -> WindowActionResult {
+    public func newDeskFromRepository(_ form: RepositoryDeskForm) async -> RepositoryDeskResult {
         guard let mac = form.chosenMac else { return .failed(form.makeReason ?? RepositoryDeskForm.Words.chooseAMacFirst) }
         let id = mac.id
         if making.contains(id) { return .failed("A new desk is being made on \(mac.name). Wait for it to finish.") }
@@ -194,7 +202,10 @@ public final class WindowActionRunner: ObservableObject {
         making.remove(id)
         log(MenuLog.windowAction(.newDeskFromRepository, ok: result.code == 0))
         guard result.code == 0 else {
-            return failed(.newDeskFromRepository, id: id, desk: name.value, reason: result.reason, on: check.workhorse)
+            let failure = failed(.newDeskFromRepository, id: id, desk: name.value, reason: result.reason, on: check.workhorse)
+            guard case .failed(let why) = failure else { return .failed(result.reason ?? "It didn't work.") }
+            if let refusal = result.refusal { return .refused(refusal, why) }
+            return .failed(why)
         }
         let line = DeskFormat.windowDone(.newDeskFromRepository, desk: name, to: nil, on: check.workhorse)
         let open = form.openInTab ? ButtonRules.connect(workhorse: id, desk: name.value) : nil
