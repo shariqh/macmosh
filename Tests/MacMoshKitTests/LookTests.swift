@@ -9,7 +9,7 @@ import Testing
         #expect(abs(Contrast.ratio(LookRGB(0xFFFFFF), LookRGB(0x000000)) - 21) < 0.001)
         #expect(abs(Contrast.ratio(LookRGB(0x767676), LookRGB(0xFFFFFF)) - 4.54) < 0.01)
         #expect(abs(Contrast.ratio(LookRGB(0x777777), LookRGB(0xFFFFFF)) - 4.48) < 0.01)
-        #expect(Contrast.ratio(LookRGB(0x1D1C1A), LookRGB(0xF0EFED)) == Contrast.ratio(LookRGB(0xF0EFED), LookRGB(0x1D1C1A)))
+        #expect(Contrast.ratio(LookRGB(0x1B1A1F), LookRGB(0xEFEFF2)) == Contrast.ratio(LookRGB(0xEFEFF2), LookRGB(0x1B1A1F)))
         #expect(Contrast.luminance(LookRGB(0x000000)) == 0 && Contrast.luminance(LookRGB(0xFFFFFF)) == 1)
         // WCAG 2.2's threshold is 0.04045: 10 / 255 (0.0392) is under both it and the older 0.03928, 11 / 255 (0.0431)
         // over both, so the two agree on every 8-bit value. The linear part below it is c / 12.92.
@@ -27,15 +27,16 @@ import Testing
     }
 
     /// The design's values; a value the contrast tests move is changed here too, and listed in the pull request.
-    /// No light or dark value moved. `art`'s dark value is look step 3's (the design marks it "proposed").
+    /// No light or dark value moved. These are Borealis (1 December 2026); `art`'s two values were tuned for the quiet
+    /// the art had before (`theArtIsAsQuietOnTheGroundInDarkAsInLight`).
     @Test func theTokensAreTheDesigns() {
         let design: [(LookToken, UInt32, UInt32)] = [
-            (.ink, 0x1D1C1A, 0xF3F1EE), (.ink2, 0x55524E, 0xB9B5AE), (.ink3, 0x6B6762, 0x9D9992),
-            (.ground, 0xF0EFED, 0x1B1A19), (.surface, 0xFFFFFF, 0x2A2928), (.surface2, 0xF7F6F4, 0x222120),
-            (.hairline, 0xE0DEDA, 0x3A3836), (.accent, 0xE4572E, 0xFF7A4D), (.accentText, 0xB93F12, 0xFF7A4D),
-            (.glow, 0xF7C948, 0xF7C948), (.cell, 0xD5D2CD, 0x4A4744), (.cellOutline, 0xA9A49D, 0x8A867F),
-            (.art, 0xD4846F, 0x8A5142), (.green, 0x2A7230, 0x7BC67E), (.amber, 0x8A5300, 0xF0B44C),
-            (.red, 0xB3261E, 0xFF8A7A), (.onPrimary, 0xFFFFFF, 0x1B1A19)]
+            (.ink, 0x1B1A1F, 0xF1F0F5), (.ink2, 0x535159, 0xB5B3BD), (.ink3, 0x68666F, 0x99979F),
+            (.ground, 0xEFEFF2, 0x18181C), (.surface, 0xFFFFFF, 0x28272E), (.surface2, 0xF6F6F9, 0x201F25),
+            (.hairline, 0xDDDCE3, 0x38373F), (.accent, 0x6D4FD6, 0xA994FF), (.accentText, 0x5438B8, 0xB7A6FF),
+            (.glow, 0x86F3C4, 0x86F3C4), (.cell, 0xD2D1DA, 0x46454F), (.cellOutline, 0xA6A4AE, 0x8A8792),
+            (.art, 0x9D90D1, 0x635597), (.green, 0x2A7230, 0x7BC67E), (.amber, 0x8A5300, 0xF0B44C),
+            (.red, 0xB3261E, 0xFF8A7A), (.onPrimary, 0xFFFFFF, 0x18181C)]
         #expect(design.map(\.0) == LookToken.allCases)
         for (t, light, dark) in design {
             #expect(Look.value(t, in: .light) == LookRGB(light) && Look.value(t, in: .dark) == LookRGB(dark), "\(t)")
@@ -43,7 +44,7 @@ import Testing
     }
 
     /// Design 5.1: text greys step up one token, hairlines become ink-3, the rest stay; a moved value replaces its line.
-    /// ink-3 in light with increased contrast is ink-2 moved 3 per cent toward black (#55524E to #52504C), for 7:1 on
+    /// ink-3 in light with increased contrast is ink-2 moved 2 per cent toward black (#535159 to #514F57), for 7:1 on
     /// the ground.
     @Test func increasedContrastStepsTextAndHairlinesUp() {
         for (plain, more) in [(LookAppearance.light, LookAppearance.lightIncreased), (.dark, .darkIncreased)] {
@@ -56,7 +57,7 @@ import Testing
                 #expect(Look.value(t, in: more) == Look.value(t, in: plain), "\(t)")
             }
         }
-        #expect(Look.value(.ink3, in: .lightIncreased) == LookRGB(0x52504C))
+        #expect(Look.value(.ink3, in: .lightIncreased) == LookRGB(0x514F57))
     }
 
     /// The "builder computes" tokens (design 5.1): each started as its plain value and moved, toward black in light and
@@ -64,7 +65,7 @@ import Testing
     /// again in step 2, from #9A211A to #952019, for 7:1 on a pressed tile (`aPressedButtonKeepsItsContrast`).
     @Test func theBuilderComputedTheIncreasedColours() {
         let computed: [(LookToken, UInt32, UInt32)] = [
-            (.accentText, 0x8E310E, 0xFF9A78), (.green, 0x225B26, 0x7BC67E),
+            (.accentText, 0x5337B6, 0xB8A7FF), (.green, 0x225B26, 0x7BC67E),
             (.amber, 0x804D00, 0xF0B44C), (.red, 0x952019, 0xFF998B)]
         for (t, light, dark) in computed {
             #expect(Look.value(t, in: .lightIncreased) == LookRGB(light) && Look.value(t, in: .darkIncreased) == LookRGB(dark),
@@ -91,8 +92,8 @@ import Testing
     @Test func eachRoleHasItsToken() {
         #expect(TextRole.allCases.map(\.token) == [.ink, .ink2, .ink3, .green, .amber, .red, .onPrimary, .accentText])
         #expect(BackgroundRole.allCases.map(\.token) == [.ground, .surface, .surface2, .ink])
-        #expect(LookRGB(0xB93F12).description == "#B93F12")
-        #expect(LookRGB(0xB93F12) == LookRGB(0xB93F12) && LookRGB(0xB93F12).red == 0xB9 && LookRGB(0xB93F12).blue == 0x12)
+        #expect(LookRGB(0x5438B8).description == "#5438B8")
+        #expect(LookRGB(0x5438B8) == LookRGB(0x5438B8) && LookRGB(0x5438B8).red == 0x54 && LookRGB(0x5438B8).blue == 0xB8)
     }
 
     /// Design 6.4: one primary button per page, Restart… set apart, red words for what removes or forgets.
@@ -193,7 +194,7 @@ import Testing
     }
 
     /// The art is decoration, not text (design 5.1, "not text"): its contrast to the ground is stated, not held to 4.5:1.
-    /// Dark #8A5142 (look step 3) is as quiet on the dark ground as the light value is on the light ground.
+    /// Dark #635597 is as quiet on the dark ground as the light value is on the light ground.
     @Test func theArtIsAsQuietOnTheGroundInDarkAsInLight() {
         let art = LookMark(token: .art, background: .ground)
         #expect(abs(Look.ratio(art, in: .light) - 2.49) < 0.01 && abs(Look.ratio(art, in: .dark) - 2.76) < 0.01)
@@ -215,7 +216,7 @@ import Testing
     /// their pair's contrast on the darkened fill.
     @Test func aPressedButtonKeepsItsContrast() {   // Review Focus 4
         #expect(LookSize.pressedOverlay == 0.08 && Look.pressed(LookRGB(0xFFFFFF)) == LookRGB(0xEBEBEB))
-        #expect(LookRGB(red: 0xB9, green: 0x3F, blue: 0x12) == LookRGB(0xB93F12))
+        #expect(LookRGB(red: 0x54, green: 0x38, blue: 0xB8) == LookRGB(0x5438B8))
         for k in [ButtonKind.primary, .secondary, .setApart, .destructive] {
             for a in LookAppearance.allCases {
                 let r = Contrast.ratio(Look.value(k.words.text.token, in: a), Look.pressed(Look.value(k.words.background.token, in: a)))

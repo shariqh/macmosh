@@ -1,7 +1,7 @@
 import Foundation
 
 /// A colour as plain numbers, 0 to 255 for red, green and blue, in sRGB: written as the design writes it,
-/// `LookRGB(0xF0EFED)`.
+/// `LookRGB(0xEFEFF2)`.
 public struct LookRGB: Sendable, Equatable, CustomStringConvertible {
     public let red, green, blue: UInt8
 
@@ -11,14 +11,14 @@ public struct LookRGB: Sendable, Equatable, CustomStringConvertible {
         blue = UInt8(hex & 0xFF)
     }
 
-    /// By channels: `LookRGB(red: 0xB9, green: 0x3F, blue: 0x12)` is `LookRGB(0xB93F12)`.
+    /// By channels: `LookRGB(red: 0x54, green: 0x38, blue: 0xB8)` is `LookRGB(0x5438B8)`.
     public init(red: UInt8, green: UInt8, blue: UInt8) {
         self.red = red
         self.green = green
         self.blue = blue
     }
 
-    /// "#F0EFED".
+    /// "#EFEFF2".
     public var description: String { String(format: "#%02X%02X%02X", red, green, blue) }
 }
 
@@ -98,28 +98,31 @@ public enum Look {
     /// light increased once more.
     private static func table(_ token: LookToken) -> (UInt32, UInt32, UInt32, UInt32) {
         switch token {
-        case .ink: return (0x1D1C1A, 0xF3F1EE, 0x1D1C1A, 0xF3F1EE)
-        case .ink2: return (0x55524E, 0xB9B5AE, 0x1D1C1A, 0xF3F1EE)
-        // Light increased: ink-2 (#55524E) is 6.76:1 on the ground; moved 3 per cent toward black.
-        case .ink3: return (0x6B6762, 0x9D9992, 0x52504C, 0xB9B5AE)
-        case .ground: return (0xF0EFED, 0x1B1A19, 0xF0EFED, 0x1B1A19)
-        case .surface: return (0xFFFFFF, 0x2A2928, 0xFFFFFF, 0x2A2928)
-        case .surface2: return (0xF7F6F4, 0x222120, 0xF7F6F4, 0x222120)
-        case .hairline: return (0xE0DEDA, 0x3A3836, 0x6B6762, 0x9D9992)
-        case .accent: return (0xE4572E, 0xFF7A4D, 0xE4572E, 0xFF7A4D)
-        case .accentText: return (0xB93F12, 0xFF7A4D, 0x8E310E, 0xFF9A78)
-        case .glow: return (0xF7C948, 0xF7C948, 0xF7C948, 0xF7C948)
-        case .cell: return (0xD5D2CD, 0x4A4744, 0xD5D2CD, 0x4A4744)
-        case .cellOutline: return (0xA9A49D, 0x8A867F, 0xA9A49D, 0x8A867F)
-        // Light is the design's. Dark, "proposed" in the design, is look step 3's: the light hue made darker, 2.76:1 on
-        // the dark ground against light's 2.49:1, so the art is as quiet in dark as in light.
-        case .art: return (0xD4846F, 0x8A5142, 0xD4846F, 0x8A5142)
+        case .ink: return (0x1B1A1F, 0xF1F0F5, 0x1B1A1F, 0xF1F0F5)
+        case .ink2: return (0x535159, 0xB5B3BD, 0x1B1A1F, 0xF1F0F5)
+        // Light increased: ink-2 (#535159) is 6.81:1 on the ground; moved 2 per cent toward black.
+        case .ink3: return (0x68666F, 0x99979F, 0x514F57, 0xB5B3BD)
+        case .ground: return (0xEFEFF2, 0x18181C, 0xEFEFF2, 0x18181C)
+        case .surface: return (0xFFFFFF, 0x28272E, 0xFFFFFF, 0x28272E)
+        case .surface2: return (0xF6F6F9, 0x201F25, 0xF6F6F9, 0x201F25)
+        case .hairline: return (0xDDDCE3, 0x38373F, 0x68666F, 0x99979F)
+        case .accent: return (0x6D4FD6, 0xA994FF, 0x6D4FD6, 0xA994FF)
+        // Light increased: #5438B8 is 6.95:1 on the ground; moved 1 per cent toward black. Dark increased: #B7A6FF is
+        // 6.98:1 on a tile; moved 1 per cent toward white.
+        case .accentText: return (0x5438B8, 0xB7A6FF, 0x5337B6, 0xB8A7FF)
+        case .glow: return (0x86F3C4, 0x86F3C4, 0x86F3C4, 0x86F3C4)
+        case .cell: return (0xD2D1DA, 0x46454F, 0xD2D1DA, 0x46454F)
+        case .cellOutline: return (0xA6A4AE, 0x8A8792, 0xA6A4AE, 0x8A8792)
+        // Decoration, never text. The two starting values were tuned in small steps, #A99BE0 toward black and #5A4B91
+        // toward white, until the art is as quiet on the ground as it was before Borealis: 2.49:1 in light, 2.76:1 in
+        // dark.
+        case .art: return (0x9D90D1, 0x635597, 0x9D90D1, 0x635597)
         case .green: return (0x2A7230, 0x7BC67E, 0x225B26, 0x7BC67E)
         case .amber: return (0x8A5300, 0xF0B44C, 0x804D00, 0xF0B44C)
-        // Light increased: #9A211A was 7.01:1 on the ground but 6.76:1 on a pressed tile (#EBEBEB, look step 2); moved
+        // Light increased: #9A211A was 7.02:1 on the ground but 6.76:1 on a pressed tile (#EBEBEB, look step 2); moved
         // 3 per cent toward black, 7.05:1 there.
         case .red: return (0xB3261E, 0xFF8A7A, 0x952019, 0xFF998B)
-        case .onPrimary: return (0xFFFFFF, 0x1B1A19, 0xFFFFFF, 0x1B1A19)
+        case .onPrimary: return (0xFFFFFF, 0x18181C, 0xFFFFFF, 0x18181C)
         }
     }
 
