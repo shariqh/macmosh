@@ -127,7 +127,7 @@ public enum IconArt {
         }
     }
 
-    /// The small M's colour, top to bottom: one ember in light, the lit cells' colours in dark.
+    /// The small M's colour, top to bottom: one accent in light, the lit cells' colours in dark.
     public static func smallM(_ appearance: IconAppearance) -> [IconStop] {
         switch appearance {
         case .light: [IconStop(0, 0xE2552C), IconStop(1, 0xE2552C)]

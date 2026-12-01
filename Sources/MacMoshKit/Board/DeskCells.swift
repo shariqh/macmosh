@@ -1,6 +1,6 @@
 import Foundation
 
-/// One cell on a desk's tile (look design 6.5): a window in a tab (lit, ember), one not in a tab (unlit, clay), or the
+/// One cell on a desk's tile (look design 6.5): a window in a tab (lit, accent), one not in a tab (unlit, cell), or the
 /// one hollow cell of a closed desk.
 public enum DeskCell: Sendable, Equatable {
     case lit, unlit, hollow

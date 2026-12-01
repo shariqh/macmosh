@@ -27,14 +27,14 @@ import Testing
     }
 
     /// The design's values; a value the contrast tests move is changed here too, and listed in the pull request.
-    /// No light or dark value moved. `clayArt`'s dark value is look step 3's (the design marks it "proposed").
+    /// No light or dark value moved. `art`'s dark value is look step 3's (the design marks it "proposed").
     @Test func theTokensAreTheDesigns() {
         let design: [(LookToken, UInt32, UInt32)] = [
             (.ink, 0x1D1C1A, 0xF3F1EE), (.ink2, 0x55524E, 0xB9B5AE), (.ink3, 0x6B6762, 0x9D9992),
             (.ground, 0xF0EFED, 0x1B1A19), (.surface, 0xFFFFFF, 0x2A2928), (.surface2, 0xF7F6F4, 0x222120),
-            (.hairline, 0xE0DEDA, 0x3A3836), (.ember, 0xE4572E, 0xFF7A4D), (.emberText, 0xB93F12, 0xFF7A4D),
-            (.glow, 0xF7C948, 0xF7C948), (.clayCell, 0xD5D2CD, 0x4A4744), (.clayOutline, 0xA9A49D, 0x8A867F),
-            (.clayArt, 0xD4846F, 0x8A5142), (.green, 0x2A7230, 0x7BC67E), (.amber, 0x8A5300, 0xF0B44C),
+            (.hairline, 0xE0DEDA, 0x3A3836), (.accent, 0xE4572E, 0xFF7A4D), (.accentText, 0xB93F12, 0xFF7A4D),
+            (.glow, 0xF7C948, 0xF7C948), (.cell, 0xD5D2CD, 0x4A4744), (.cellOutline, 0xA9A49D, 0x8A867F),
+            (.art, 0xD4846F, 0x8A5142), (.green, 0x2A7230, 0x7BC67E), (.amber, 0x8A5300, 0xF0B44C),
             (.red, 0xB3261E, 0xFF8A7A), (.onPrimary, 0xFFFFFF, 0x1B1A19)]
         #expect(design.map(\.0) == LookToken.allCases)
         for (t, light, dark) in design {
@@ -51,7 +51,7 @@ import Testing
                 where !(plain == .light && t == .ink3) {
                 #expect(Look.value(t, in: more) == Look.value(from, in: plain), "\(t)")
             }
-            for t in [LookToken.ink, .ground, .surface, .surface2, .ember, .glow, .clayCell, .clayOutline, .clayArt,
+            for t in [LookToken.ink, .ground, .surface, .surface2, .accent, .glow, .cell, .cellOutline, .art,
                       .onPrimary] {
                 #expect(Look.value(t, in: more) == Look.value(t, in: plain), "\(t)")
             }
@@ -64,7 +64,7 @@ import Testing
     /// again in step 2, from #9A211A to #952019, for 7:1 on a pressed tile (`aPressedButtonKeepsItsContrast`).
     @Test func theBuilderComputedTheIncreasedColours() {
         let computed: [(LookToken, UInt32, UInt32)] = [
-            (.emberText, 0x8E310E, 0xFF9A78), (.green, 0x225B26, 0x7BC67E),
+            (.accentText, 0x8E310E, 0xFF9A78), (.green, 0x225B26, 0x7BC67E),
             (.amber, 0x804D00, 0xF0B44C), (.red, 0x952019, 0xFF998B)]
         for (t, light, dark) in computed {
             #expect(Look.value(t, in: .lightIncreased) == LookRGB(light) && Look.value(t, in: .darkIncreased) == LookRGB(dark),
@@ -89,7 +89,7 @@ import Testing
 
     /// Each role names its token; the primary button's background is ink.
     @Test func eachRoleHasItsToken() {
-        #expect(TextRole.allCases.map(\.token) == [.ink, .ink2, .ink3, .green, .amber, .red, .onPrimary, .emberText])
+        #expect(TextRole.allCases.map(\.token) == [.ink, .ink2, .ink3, .green, .amber, .red, .onPrimary, .accentText])
         #expect(BackgroundRole.allCases.map(\.token) == [.ground, .surface, .surface2, .ink])
         #expect(LookRGB(0xB93F12).description == "#B93F12")
         #expect(LookRGB(0xB93F12) == LookRGB(0xB93F12) && LookRGB(0xB93F12).red == 0xB9 && LookRGB(0xB93F12).blue == 0x12)
@@ -195,7 +195,7 @@ import Testing
     /// The art is decoration, not text (design 5.1, "not text"): its contrast to the ground is stated, not held to 4.5:1.
     /// Dark #8A5142 (look step 3) is as quiet on the dark ground as the light value is on the light ground.
     @Test func theArtIsAsQuietOnTheGroundInDarkAsInLight() {
-        let art = LookMark(token: .clayArt, background: .ground)
+        let art = LookMark(token: .art, background: .ground)
         #expect(abs(Look.ratio(art, in: .light) - 2.49) < 0.01 && abs(Look.ratio(art, in: .dark) - 2.76) < 0.01)
     }
 

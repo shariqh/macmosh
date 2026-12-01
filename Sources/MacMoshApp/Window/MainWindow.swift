@@ -67,7 +67,7 @@ struct MainWindow: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        // The sidebar and the page share the look's warm ground, with a one-point hairline between them (look design
+        // The sidebar and the page share the look's ground, with a one-point hairline between them (look design
         // 6.1).
         .background(LookColor.background(.ground))
         .frame(minWidth: 700, minHeight: 440)

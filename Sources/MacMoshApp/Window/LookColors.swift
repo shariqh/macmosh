@@ -27,7 +27,7 @@ enum LookColor {
 
     static func background(_ role: BackgroundRole) -> Color { colors[role.token] ?? .clear }
 
-    /// A colour that is not text: ember and clay for cells, hairline for rings and lines, green, amber and red for marks.
+    /// A colour that is not text: accent and cell for cells, hairline for rings and lines, green, amber and red for marks.
     static func mark(_ token: LookToken) -> Color { colors[token] ?? .clear }
 
     /// The four appearances the tables cover, in the names `LookAppearance.of(appearanceName:)` reads.

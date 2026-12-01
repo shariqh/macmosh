@@ -40,7 +40,7 @@ public enum LookAppearance: Sendable, CaseIterable {
 }
 
 /// A named colour of the look (design 5.1). The views use these, never a raw value, so each appearance is one table.
-/// The art's colour (`clayArt`) came with the art in step 3.
+/// The art's colour (`art`) came with the art in step 3.
 public enum LookToken: String, Sendable, CaseIterable {
     /// Names, headings, body text; the primary button's fill.
     case ink
@@ -57,17 +57,17 @@ public enum LookToken: String, Sendable, CaseIterable {
     /// Row lines, borders of tiles in dark, the set-apart outline.
     case hairline
     /// Lit cells and art; never small text.
-    case ember
-    /// Warm words, if any.
-    case emberText
+    case accent
+    /// Accent words, if any.
+    case accentText
     /// The top of the dark icon's lit tiles; never text.
     case glow
     /// Unlit cells.
-    case clayCell
+    case cell
     /// The outline of a closed desk's hollow cell.
-    case clayOutline
+    case cellOutline
     /// The dotted mountain on the Add a Mac page (design 6.10); decoration, never text.
-    case clayArt
+    case art
     /// Ready, "In 1 tab".
     case green
     /// States that need the person.
@@ -93,7 +93,7 @@ public enum Look {
     /// Light, dark, light increased, dark increased. The light and dark columns are the design's (5.1). Increased:
     /// ink-2 takes ink's value, ink-3 ink-2's, the hairline ink-3's, and every other token keeps its own, except
     /// where `LookTests` moved a value until its pairs reach 7:1 (toward black in light, toward white in dark, in
-    /// 1 per cent steps): ink-3 in light; and the tokens the design leaves to the builder, ember-text, green, amber
+    /// 1 per cent steps): ink-3 in light; and the tokens the design leaves to the builder, accent-text, green, amber
     /// and red. Step 2 holds a pressed button's words to the same thresholds on its darkened fill, which moved red in
     /// light increased once more.
     private static func table(_ token: LookToken) -> (UInt32, UInt32, UInt32, UInt32) {
@@ -106,14 +106,14 @@ public enum Look {
         case .surface: return (0xFFFFFF, 0x2A2928, 0xFFFFFF, 0x2A2928)
         case .surface2: return (0xF7F6F4, 0x222120, 0xF7F6F4, 0x222120)
         case .hairline: return (0xE0DEDA, 0x3A3836, 0x6B6762, 0x9D9992)
-        case .ember: return (0xE4572E, 0xFF7A4D, 0xE4572E, 0xFF7A4D)
-        case .emberText: return (0xB93F12, 0xFF7A4D, 0x8E310E, 0xFF9A78)
+        case .accent: return (0xE4572E, 0xFF7A4D, 0xE4572E, 0xFF7A4D)
+        case .accentText: return (0xB93F12, 0xFF7A4D, 0x8E310E, 0xFF9A78)
         case .glow: return (0xF7C948, 0xF7C948, 0xF7C948, 0xF7C948)
-        case .clayCell: return (0xD5D2CD, 0x4A4744, 0xD5D2CD, 0x4A4744)
-        case .clayOutline: return (0xA9A49D, 0x8A867F, 0xA9A49D, 0x8A867F)
+        case .cell: return (0xD5D2CD, 0x4A4744, 0xD5D2CD, 0x4A4744)
+        case .cellOutline: return (0xA9A49D, 0x8A867F, 0xA9A49D, 0x8A867F)
         // Light is the design's. Dark, "proposed" in the design, is look step 3's: the light hue made darker, 2.76:1 on
         // the dark ground against light's 2.49:1, so the art is as quiet in dark as in light.
-        case .clayArt: return (0xD4846F, 0x8A5142, 0xD4846F, 0x8A5142)
+        case .art: return (0xD4846F, 0x8A5142, 0xD4846F, 0x8A5142)
         case .green: return (0x2A7230, 0x7BC67E, 0x225B26, 0x7BC67E)
         case .amber: return (0x8A5300, 0xF0B44C, 0x804D00, 0xF0B44C)
         // Light increased: #9A211A was 7.01:1 on the ground but 6.76:1 on a pressed tile (#EBEBEB, look step 2); moved
