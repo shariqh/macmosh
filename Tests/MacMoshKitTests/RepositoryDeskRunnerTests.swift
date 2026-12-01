@@ -228,7 +228,7 @@ private final class Macs: @unchecked Sendable {
     @Test func theKindsWordsAreTheDesigns() {
         let attic = Workhorse.sample(id: "attic", name: "Attic", user: "alex")
         let garden = DeskName("garden")!
-        #expect(WindowActionKind.newDeskFromRepository.progress == "Making…")
+        #expect(WindowActionKind.newDeskFromRepository.progress == "Cloning…")
         #expect(DeskFormat.windowDone(.newDeskFromRepository, desk: garden, to: nil, on: attic)
                 == "Created the desk garden on Attic. The clone is running in it.")
         #expect(DeskFormat.windowFailed(.newDeskFromRepository, desk: "garden", reason: "Why.") == "The desk garden wasn't made. Why.")

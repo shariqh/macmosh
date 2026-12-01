@@ -1894,7 +1894,7 @@ repository_sample() {
     tool keys 36 1 100 > /dev/null
     sleep 0.5
     v=$(val "form.make")
-    result "$([ "$v" = "Making…" ] && echo PASS || echo DIFFERS)" "the Clone button says Making… while the desk is made" "form.make reads: ${v:-nothing}"
+    result "$([ "$v" = "Cloning…" ] && echo PASS || echo DIFFERS)" "the Clone button says Cloning… while the desk is made" "form.make reads: ${v:-nothing}"
     snap repository-making
     expect_line "Clone sends the exact arguments" "$since" \
         "sample ssh: to=alex@192.168.1.20 batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host desk-new garden '~/Development/garden' --reopen --window-name garden --clone git@example.com:alex/garden.git"

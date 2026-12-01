@@ -71,7 +71,7 @@ struct RepositoryDeskSheet: View {
                     .keyboardShortcut(.cancelAction)
                     .disabled(making)
                     .accessibilityIdentifier(FormMarks.cancel)
-                Button { make() } label: { Text(verbatim: making ? NewDeskForm.Words.making : RepositoryDeskForm.Words.clone) }
+                Button { make() } label: { Text(verbatim: making ? RepositoryDeskForm.Words.cloning : RepositoryDeskForm.Words.clone) }
                     .buttonStyle(LookButtonStyle(kind: FormButton.makeDesk.kind))
                     .keyboardShortcut(.defaultAction)
                     .disabled(!form.canMake || making)

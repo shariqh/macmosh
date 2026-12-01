@@ -24,6 +24,8 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
         public static let openInATab = "Open in a tab"
         public static let cancel = "Cancel"
         public static let clone = "Clone"
+        /// What the Clone button reads while the desk is made.
+        public static let cloning = "Cloning…"
         /// The grey example text inside the empty fields.
         public static let repositoryExample = "https://github.com/owner/repo.git"
         public static let folderExample = "~/Development/repo"

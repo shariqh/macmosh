@@ -9,7 +9,8 @@ public enum WindowActionKind: String, Sendable, Equatable {
     /// What the action's button reads while it runs.
     public var progress: String {
         switch self {
-        case .newDesk, .newDeskFromRepository: return NewDeskForm.Words.making
+        case .newDesk: return NewDeskForm.Words.making
+        case .newDeskFromRepository: return RepositoryDeskForm.Words.cloning
         case .rename: return RenameForm.Words.renaming
         case .remove: return RemoveConfirmation.removing
         case .nameWindow: return WindowNameForm.Words.naming
