@@ -93,7 +93,7 @@ macOS asks once per terminal app, the first time MacMosh opens a tab there, and 
 
 ## How it is built
 
-MacMosh is built in the open: every change is a pull request, and most have their own GitHub issue. An AI coding agent does the building under the author's direction. [docs/build-log.md](docs/build-log.md) is the author's build diary. The design is [docs/superpowers/specs/2026-11-18-macmosh-v1-design.md](docs/superpowers/specs/2026-11-18-macmosh-v1-design.md).
+MacMosh is built in the open: every change is a pull request, and most have their own GitHub issue. An AI coding agent does the building under the author's direction. [docs/build-log.md](docs/build-log.md) is the author's build diary. The design is [docs/superpowers/specs/2026-11-18-macmosh-v1-design.md](docs/superpowers/specs/2026-11-18-macmosh-v1-design.md). The landing page is [marketing/index.html](marketing/index.html); section 10 of [docs/releasing.md](docs/releasing.md) says how each release keeps it in step and how to preview it.
 
 ## Licence
 
