@@ -37,16 +37,32 @@ private final class HeldRunner: CommandRunner, @unchecked Sendable {
     }
 }
 
-/// Attic (Ready, script 0.14.0, projects folder ~/Development) and Den (Ready, script 0.13.0) saved in a temporary
-/// store, a refresher that has checked both once, the stand-in ssh, the tabs, the log and the runner.
+/// Each Mac's script version and whether it is Locked, for the next check; a test changes them and checks again.
+private final class Macs: @unchecked Sendable {
+    private let lock = NSLock()
+    private var versions: [String: String]
+    private var locked: Set<String> = []
+    init(_ versions: [String: String]) { self.versions = versions }
+    func version(_ id: String) -> String { lock.withLock { versions[id] ?? "0.13.0" } }
+    func isLocked(_ id: String) -> Bool { lock.withLock { locked.contains(id) } }
+    func set(_ id: String, version: String) { lock.withLock { versions[id] = version } }
+    func setLocked(_ id: String) { lock.withLock { _ = locked.insert(id) } }
+}
+
+/// Attic (Ready, script 0.14.0, projects folder ~/Development) and Den (Ready, script 0.13.0 unless `den` says
+/// otherwise) saved in a temporary store, a refresher that has checked both once, the stand-in ssh, the tabs, the log
+/// and the runner.
 @MainActor private struct Rig {
     let store: WorkhorseStore
     let refresher: MenuRefresher
     let tabs: RecordingTabs
     let lines: Lines
     let runner: WindowActionRunner
+    let macs: Macs
 
-    init(ssh: CommandRunner) async throws {
+    init(ssh: CommandRunner, den: String = "0.13.0") async throws {
+        let macs = Macs(["attic": "0.14.0", "den": den])
+        self.macs = macs
         let paths = try temporaryPaths()
         store = WorkhorseStore(paths: paths)
         var attic = Workhorse.sample(id: "attic", name: "Attic", user: "alex", projectsFolder: "~/Development")
@@ -60,7 +76,8 @@ private final class HeldRunner: CommandRunner, @unchecked Sendable {
         refresher = MenuRefresher(load: { try store.load() }, gather: { list in
             list.map { w in
                 var status = board
-                status.scriptVersion = w.id == "attic" ? "0.14.0" : "0.13.0"
+                status.scriptVersion = macs.version(w.id)
+                if macs.isLocked(w.id) { return .checked(.sample(.locked, workhorse: w)) }
                 return .checked(.sample(.ready(signIns: true), workhorse: w, status: status, answeredAt: "192.168.1.20"))
             }
         }, save: { _ in }, log: { lines.add($0) }, pause: { _ in })
@@ -138,6 +155,45 @@ private final class HeldRunner: CommandRunner, @unchecked Sendable {
         _ = await made.value
         await rig.runner.idle()
         #expect(ssh.calls == 1)
+    }
+
+    /// The page whose desk buttons go off is the chosen Mac's, not the page the form came from (design section 5).
+    @Test func theChosenMacIsTheOneBeingMadeOn() async throws {
+        let ssh = HeldRunner()
+        let rig = try await Rig(ssh: ssh, den: "0.14.0")
+        var f = try await rig.form("git@example.com:alex/plot.git")
+        f.choose("den")
+        #expect(f.chosen == "den")
+        let made = Task { await rig.runner.newDeskFromRepository(f) }
+        #expect(await ssh.waitFor(1))
+        #expect(rig.runner.activity("den").making && !rig.runner.activity("attic").making)
+        ssh.release()
+        #expect(await made.value == .done("Created the desk plot on Den. The clone is running in it."))
+        await rig.runner.idle()
+    }
+
+    /// The form is a snapshot: Make desk reads the chosen Mac's check again, and DeskFlow checks the gate and the
+    /// script's version before any ssh (design section 5).
+    @Test func makeDeskReadsTheChosenMacsCheckAgain() async throws {
+        let ssh = FakeRunner { _ in FakeRunner.ok() }
+        let rig = try await Rig(ssh: ssh, den: "0.14.0")
+        var older = try await rig.form()
+        older.choose("den")
+        rig.macs.set("den", version: "0.13.0")
+        await rig.refresher.refresh()
+        #expect(rig.refresher.latest["den"]?.status?.scriptVersion == "0.13.0")
+        let refused = await rig.runner.newDeskFromRepository(older)
+        #expect(refused == .failed(
+            "Making a desk from a repository needs the MacMosh script 0.14.0 or newer, and Den has 0.13.0. Run the checklist… on its page to see how to update it."), "\(refused)")
+        await rig.runner.idle()   // the check that follows a refusal, so the next refresh is not folded into it
+        let locked = try await rig.form()
+        rig.macs.setLocked("attic")
+        await rig.refresher.refresh()
+        #expect(rig.refresher.latest["attic"]?.state == .locked)
+        let result = await rig.runner.newDeskFromRepository(locked)
+        #expect(result == .failed(DeskFormat.notReady(try #require(rig.refresher.latest["attic"]), for: .window)), "\(result)")
+        await rig.runner.idle()
+        #expect(ssh.calls.isEmpty)
     }
 
     @Test func aFolderThatIsThereKeepsTheFormOpenWithTheSentence() async throws {

@@ -70,7 +70,8 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
     public private(set) var folder = ""
     public private(set) var name = ""
     public var openInTab = true
-    /// Clone into and Name follow the address and the chosen Mac until the person edits them; cleared, they follow again.
+    /// Clone into and Name follow the address and the chosen Mac until the person edits them; cleared, they follow again
+    /// at the next change of the address or the Mac, as NewDeskForm's name does, never under the person's keys.
     private var folderFollows = true
     private var nameFollows = true
 
@@ -98,13 +99,11 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
     public mutating func setFolder(_ text: String) {
         folderFollows = text.isEmpty || text == followedFolder
         folder = text
-        follow()
     }
 
     public mutating func setName(_ text: String) {
         nameFollows = text.isEmpty || text == followedName
         name = text
-        follow()
     }
 
     private mutating func follow() {
@@ -162,7 +161,8 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
 
     public var folderProblem: String? { Self.folderRule(sentFolder) }
     public var folderLine: String { folderLineIsProblem ? folderProblem ?? cloneIntoHelp : cloneIntoHelp }
-    public var folderLineIsProblem: Bool { !sentAddress.isEmpty && folderProblem != nil }
+    /// Not while the address is refused: then only the address is wrong, as with the name's line.
+    public var folderLineIsProblem: Bool { !sentAddress.isEmpty && addressProblem == nil && folderProblem != nil }
 
     /// Checked against the chosen Mac's desks; with none chosen, against none.
     public var nameProblem: String? {
