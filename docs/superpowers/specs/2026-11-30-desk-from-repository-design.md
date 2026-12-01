@@ -14,7 +14,7 @@ A second button on each remote Mac's page in the MacMosh window, `Clone Reposito
 2. In the MacMosh window, open the page of a Ready remote Mac, say Attic, and click `Clone Repository…`. A form opens with Attic in the Mac pop-up.
 3. Paste the address into Repository. Folder fills itself with Attic's projects folder and the repository's name (`~/Development/garden`), and Name with `garden`. Change either if you want. The grey text in an empty field is only an example.
 4. To use another Mac, open the Mac pop-up and choose it. Folder follows that Mac's projects folder unless you changed it. A Mac that cannot be chosen is in the pop-up in grey with two or three words after its name, such as `needs update` or `locked`.
-5. Leave `Open in a tab` ticked and press `Clone` (or Return). The button reads `Making…` for a few seconds; then the form closes, the page says `Created the desk garden on Attic. The clone is running in it.`, and a tab opens on the desk.
+5. Leave `Open in a tab` ticked and press `Clone` (or Return). The button reads `Cloning…` for a few seconds; then the form closes, the page says `Created the desk garden on Attic. The clone is running in it.`, and a tab opens on the desk.
 6. In the tab you see git's own output and then a prompt in the new folder. If git asks something (a host key, a password), answer it there.
 
 **If something's off**
@@ -76,7 +76,7 @@ A was chosen because it is the only one that works for a private repository whos
 
 **The sheet** is titled `Clone Repository`, 560 points wide like `New desk…`'s. **Revised 2026-12-01 (the owner's second sketch, "far fewer words").** The pattern of today's clone forms: a short label, grey example text inside the empty field, a pop-up to choose, a button named for the action, and a message only when something is wrong. There is no help line under any field and nothing states the normal case. The sheet is built from text fields, a pop-up `Picker`, text, a checkbox and buttons; the pop-up is allowed because the owner asked for "what we see as standard in today's apps" (main window design, section 7.2, amended 2026-12-01).
 
-**The words on the form when nothing is wrong** (12 against 76 before): `Clone Repository` (title); labels `Repository`, `Mac`, `Folder`, `Name`; `Open in a tab`; buttons `Cancel` and `Clone`; example text `https://github.com/owner/repo.git` in Repository, `~/Development/repo` in Folder and `repo` in Name. `Clone` is the primary button and is off until the form can be sent. While it runs it reads `Making…` and every field, Cancel and closing the sheet are off.
+**The words on the form when nothing is wrong** (12 against 76 before): `Clone Repository` (title); labels `Repository`, `Mac`, `Folder`, `Name`; `Open in a tab`; buttons `Cancel` and `Clone`; example text `https://github.com/owner/repo.git` in Repository, `~/Development/repo` in Folder and `repo` in Name. `Clone` is the primary button and is off until the form can be sent. While it runs it reads `Cloning…` and every field, Cancel and closing the sheet are off.
 
 **The form is a snapshot.** It is built once, when it opens, from each saved Mac's last check (`refresher.latest`), like `New desk…` today. A Mac that turns Ready while the form is open stays disabled in the pop-up until the form is opened again. Clone reads the chosen Mac's last check again, and `DeskFlow` checks the gate and the 0.14.0 floor again before any ssh (section 9), so a Mac that stopped being ready, or whose script is found older, is refused and nothing is sent.
 
