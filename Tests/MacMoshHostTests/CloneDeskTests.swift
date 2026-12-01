@@ -127,33 +127,63 @@ extension HostScriptTests {
         }
     }
 
+    /// The script's reason for each verdict name of the shared table. It has one reason for a user name in an
+    /// https address and a password in an ssh one.
+    private static let reasons: [String: String] = [
+        "pasteFirst": "can't be empty", "invisible": "can't contain a space or a control character",
+        "leadingDash": "can't start with -", "dashedPart": "can't have a user or host that starts with -",
+        "shape": "must start with https://, ssh:// or file://, or be user@host:path",
+        "userInHTTPS": "can't hold a user name or a password", "passwordInSSH": "can't hold a user name or a password",
+    ]
+
+    /// Every row of the table the app's rule is tested on too (RepositoryAddressTests):
+    /// `Tests/MacMoshKitTests/Fixtures/address/repository-addresses.txt`.
     @Test func theScriptsAddressRuleMatchesTheDesign() throws {
         let h = try harness(); defer { h.cleanUp() }
         try noGit(h)   // a good address then stops at git (exit 9), after the address rule passed
         _ = h.run(["start"])
-        let reasons: [(String, String?)] = [
-            ("https://example.com/alex/garden.git", nil), ("https://example.com:8443/alex/garden", nil),
-            ("ssh://git@example.com/alex/garden.git", nil), ("ssh://example.com:2222/srv/garden.git/", nil),
-            ("git@example.com:alex/garden.git", nil), ("alex@den.local:projects/My.Garden.git", nil),
-            ("file:///Users/alex/src/garden.git", nil), ("https://example.com/alex/gärden.git", nil),
-            ("alex@-x:garden", "can't have a user or host that starts with -"),
-            ("ssh://-x@example.com/garden", "can't have a user or host that starts with -"),
-            ("alex@example.com::garden", "must start with https://, ssh:// or file://, or be user@host:path"),
-            ("HTTPS://example.com/alex/garden.git", "must start with https://, ssh:// or file://, or be user@host:path"),
-            ("https://example.com", "must start with https://, ssh:// or file://, or be user@host:path"),
-            ("https://example.com/", "must start with https://, ssh:// or file://, or be user@host:path"),
-            ("ssh://example.com:22x/garden", "must start with https://, ssh:// or file://, or be user@host:path"),
-            ("https://alex@example.com/alex/garden.git", "can't hold a user name or a password"),
-            ("--upload-pack=touch x", "can't start with -"),
-        ]
-        for (address, reason) in reasons {
-            let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", address])
-            if let reason {
-                #expect(r.exitCode == 6 && r.stderr == "macmosh-host: a repository address \(reason)\n", "\(address): \(r.stderr)")
+        let table = HostHarness.repoRoot().appendingPathComponent("Tests/MacMoshKitTests/Fixtures/address/repository-addresses.txt")
+        let rows = addressRows(try String(contentsOf: table, encoding: .utf8))
+        #expect(rows.count >= 60)
+        for row in rows {
+            let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", row.address])
+            if row.verdict == "accepted" {
+                #expect(r.exitCode == 9, "line \(row.line): \(r.stderr)")
             } else {
-                #expect(r.exitCode == 9, "\(address): \(r.stderr)")
+                let reason = Self.reasons[row.verdict]
+                #expect(reason != nil, "line \(row.line): no verdict called \(row.verdict)")
+                #expect(r.exitCode == 6 && r.stderr == "macmosh-host: a repository address \(reason ?? "")\n",
+                        "line \(row.line): \(r.stderr)")
             }
         }
+    }
+
+    /// The shared table's rows: verdict, a tab, the address with `\u{hex}` decoded; a row with no tab is the empty
+    /// address. RepositoryAddressTests (MacMoshKitTests) has the same reader, since the targets share no code.
+    private func addressRows(_ text: String) -> [(line: Int, verdict: String, address: String)] {
+        var rows: [(line: Int, verdict: String, address: String)] = []
+        for (index, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            if raw.isEmpty || raw.hasPrefix("#") { continue }
+            #expect(raw.unicodeScalars.allSatisfy { $0 == "\t" || (0x20...0x7E).contains($0.value) }, "line \(index + 1)")
+            let fields = raw.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            var address = String.UnicodeScalarView()
+            var rest = fields.count > 1 ? fields[1].unicodeScalars[...] : Substring.UnicodeScalarView()
+            while let first = rest.first {
+                if first == "\\", rest.dropFirst().starts(with: "u{".unicodeScalars),
+                   let close = rest.firstIndex(of: "}"),
+                   let value = UInt32(String(String.UnicodeScalarView(rest[rest.index(rest.startIndex, offsetBy: 3)..<close])), radix: 16),
+                   let scalar = Unicode.Scalar(value) {
+                    address.append(scalar)
+                    rest = rest[rest.index(after: close)...]
+                } else {
+                    #expect(first != "\\", "line \(index + 1): a backslash that isn't \\u{hex}")
+                    address.append(first)
+                    rest = rest.dropFirst()
+                }
+            }
+            rows.append((index + 1, String(fields[0]), String(address)))
+        }
+        return rows
     }
 
     @Test func cloneCantGoWithACommandOrKeep() throws {

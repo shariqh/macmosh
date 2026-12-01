@@ -1,0 +1,106 @@
+# One table of repository addresses for both address rules (issue #218, design section 8): the app's
+# RepositoryAddress (read by RepositoryAddressTests) and the script's mm_valid_clone_address (read by
+# CloneDeskTests.theScriptsAddressRuleMatchesTheDesign). Both rules must give every row the same verdict.
+#
+# A row is: verdict, a tab, the address, and for some accepted rows a tab and the desk name the app suggests.
+# The verdicts are "accepted" or the refusal's name in RepositoryAddress.Words: pasteFirst, invisible,
+# leadingDash, dashedPart, shape, userInHTTPS, passwordInSSH. The script prints one reason for both
+# userInHTTPS and passwordInSSH.
+#
+# The file itself holds printable ASCII, tabs between fields and new lines only, so nothing in it is invisible.
+# Every other character in an address is written \u{hex} (one Unicode code point, as in Swift), and both
+# readers decode it; a backslash is written \u{5C}. A row with no tab is a verdict for the empty address (a tab at
+# the end of a line is easily lost).
+# Lines that start with # and empty lines are comments.
+
+# The design's table, section 8, row by row.
+accepted	https://example.com/alex/garden.git	garden
+accepted	https://example.com:8443/alex/garden	garden
+accepted	ssh://git@example.com/alex/garden.git	garden
+accepted	ssh://example.com:2222/srv/garden.git/	garden
+accepted	git@example.com:alex/garden.git	garden
+accepted	alex@den.local:projects/My.Garden.git	My-Garden
+accepted	file:///Users/alex/src/garden.git	garden
+pasteFirst
+invisible	https://example.com/alex/my garden.git
+invisible	https://example.com/alex/\u{9}garden.git
+leadingDash	--upload-pack=touch x
+dashedPart	ssh://-oProxyCommand=x/garden
+dashedPart	alex@-x:garden
+shape	ext::sh
+shape	fd::3
+shape	alex@example.com::garden
+shape	http://example.com/alex/garden.git
+shape	git://example.com/alex/garden.git
+shape	ftp://example.com/alex/garden.git
+shape	HTTPS://example.com/alex/garden.git
+shape	/Users/alex/src/garden.git
+shape	example.com:alex/garden.git
+shape	https://example.com
+shape	file://example.com/srv/garden.git
+userInHTTPS	https://alex@example.com/alex/garden.git
+userInHTTPS	https://alex:token@example.com/alex/garden.git
+passwordInSSH	ssh://alex:secret@example.com/garden.git
+
+# The rows the two suites kept apart before this table.
+accepted	alex@den.local:garden	garden
+accepted	alex@den.local:garden/	garden
+# Letters outside ASCII are refused by neither rule (design section 8).
+accepted	https://example.com/alex/g\u{E4}rden.git
+invisible	git@example.com:alex/garden.git\u{A}
+# The space is found before the ::.
+invisible	ext::sh -c x
+shape	https://example.com/
+shape	ssh://example.com:22x/garden
+dashedPart	ssh://-x@example.com/garden
+userInHTTPS	https://x-access-token:token@example.com/alex/garden.git
+
+# A combining mark (U+0301) after a character the rules look for. Both rules read code points, so the mark is a
+# character of its own and the ':', '@', '-' or '/' before it still counts. The script decides each verdict: it
+# is the last guard, and bash matches code points in a UTF-8 locale and bytes under LC_ALL=C, which agree here
+# because no byte of a character outside ASCII is an ASCII byte.
+# The ':' and the '@' still mark a user and a token.
+userInHTTPS	https://alex:\u{301}token@\u{301}example.com/alex/garden.git
+passwordInSSH	ssh://alex:\u{301}secret@example.com/garden.git
+# The first character is still '-'.
+leadingDash	-\u{301}x@example.com:garden
+# After the "//" the host starts with the mark: not empty and not '-', so the shape holds; git fails in the
+# desk with its own words, as for any host that isn't there.
+accepted	https://\u{301}example.com/alex/garden.git
+accepted	ssh://\u{301}git@example.com/alex/garden.git
+# file:/// with one more character, as the script's file:///?* asks.
+accepted	file:///\u{301}
+# The mark splits the "::": no "::" is left, so the address is read as user@host:path. "ext" has no '@', so it
+# is no user@host; "alex@example.com" is, and its path starts with the mark. git's own <transport>:: needs the
+# two colons side by side, and GIT_ALLOW_PROTOCOL stops it anyway.
+shape	ext:\u{301}:sh
+accepted	alex@example.com:\u{301}:garden
+# The ':' of user@host:path is still the first ':'; the path starts with the mark.
+accepted	alex@example.com:\u{301}garden
+# A port is the digits 0 to 9 only.
+shape	https://example.com:8443\u{301}/alex/garden
+
+# Fullwidth '@' (U+FF20) and ':' (U+FF1A) are letters of the host, user or path to both rules, not '@' and
+# ':'. git and curl split on the ASCII ones too, so no user name or password is read from them.
+accepted	https://alex\u{FF20}example.com/alex/garden.git
+accepted	https://example.com\u{FF1A}8443/alex/garden
+accepted	ssh://alex\u{FF1A}secret@example.com/garden.git
+shape	git\u{FF20}example.com:alex/garden.git
+shape	git@example.com\u{FF1A}alex/garden.git
+# Fullwidth digits are not a port.
+shape	https://example.com:\u{FF18}\u{FF14}\u{FF14}\u{FF13}/alex/garden
+
+# A zero-width joiner and a no-break space are above U+0020 and not U+007F, so neither rule refuses them
+# (design section 8: git fails in the desk with its own words).
+accepted	https://exa\u{200D}mple.com/alex/garden.git
+accepted	https://exa\u{A0}mple.com/alex/garden.git
+accepted	git@exa\u{A0}mple.com:alex/garden.git
+# A C1 control (U+0085, next line) is above U+007F: the script tests bytes under LC_ALL=C, and its bytes C2 85
+# are no control there.
+accepted	https://exa\u{85}mple.com/alex/garden.git
+
+# Scheme letters must be lower case: any upper-case letter makes the address one of git's other shapes.
+shape	Https://example.com/alex/garden.git
+shape	hTTPS://alex:token@example.com/alex/garden.git
+shape	SSH://git@example.com/alex/garden.git
+shape	File:///Users/alex/src/garden.git

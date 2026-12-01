@@ -36,24 +36,33 @@ public enum RepositoryAddress {
     }
 
     /// Why `address` (exactly as given, no trimming) can't be cloned, or nil when it can.
+    ///
+    /// The rule reads code points (Unicode scalars), never Swift's Characters, because the script's rule does: a
+    /// Character joins a combining mark to the ':', '@', '-' or '/' before it, so "https://alex:\u{301}token@\u{301}…"
+    /// would hold no ':' or '@' here while the script still sees a user and a token. Every test below is on
+    /// scalars: the prefixes, "::", "://", the '@', ':' and '/' splits, the port's digits and the file:/// length.
     public static func problem(_ address: String) -> String? {
-        if address.isEmpty { return Words.pasteFirst }
+        let a = Substring(address).unicodeScalars
+        if a.isEmpty { return Words.pasteFirst }
         // A leading dash is named before a space inside: the design's table gives `--upload-pack=touch x` the dash's
         // sentence, which says the more dangerous thing.
-        if address.hasPrefix("-") { return Words.leadingDash }
-        if address.unicodeScalars.contains(where: isRefusedScalar) { return Words.invisible }
-        if address.contains("::") { return Words.shape }
-        if address.hasPrefix("https://") { return https(String(address.dropFirst("https://".count))) }
-        if address.hasPrefix("ssh://") { return ssh(String(address.dropFirst("ssh://".count))) }
-        if address.hasPrefix("file://") {
-            return address.hasPrefix("file:///") && address.count > "file:///".count ? nil : Words.shape
+        if a.first == "-" { return Words.leadingDash }
+        if a.contains(where: isRefusedScalar) { return Words.invisible }
+        if a.holds("::") { return Words.shape }
+        if a.starts(with: "https://".unicodeScalars) { return https(a.dropFirst("https://".unicodeScalars.count)) }
+        if a.starts(with: "ssh://".unicodeScalars) { return ssh(a.dropFirst("ssh://".unicodeScalars.count)) }
+        if a.starts(with: "file://".unicodeScalars) {
+            let prefix = "file:///".unicodeScalars
+            return a.starts(with: prefix) && a.count > prefix.count ? nil : Words.shape
         }
-        if address.contains("://") { return Words.shape }
-        return scp(address)
+        if a.holds("://") { return Words.shape }
+        return scp(a)
     }
 
+    private typealias Scalars = Substring.UnicodeScalarView
+
     /// `<host>[:<port>]/<path>`, after `https://`.
-    private static func https(_ rest: String) -> String? {
+    private static func https(_ rest: Scalars) -> String? {
         guard let slash = rest.firstIndex(of: "/") else { return Words.shape }
         let authority = rest[..<slash]
         if authority.contains("@") { return Words.userInHTTPS }
@@ -61,34 +70,34 @@ public enum RepositoryAddress {
     }
 
     /// `[<user>@]<host>[:<port>]/<path>`, after `ssh://`.
-    private static func ssh(_ rest: String) -> String? {
+    private static func ssh(_ rest: Scalars) -> String? {
         guard let slash = rest.firstIndex(of: "/") else { return Words.shape }
         var authority = rest[..<slash]
         if let at = authority.firstIndex(of: "@") {
             let user = authority[..<at]
             if user.contains(":") { return Words.passwordInSSH }
             if user.isEmpty { return Words.shape }
-            if user.hasPrefix("-") { return Words.dashedPart }
+            if user.first == "-" { return Words.dashedPart }
             authority = authority[authority.index(after: at)...]
             if authority.contains("@") { return Words.shape }
         }
         return hostPortAndPath(authority, path: rest[rest.index(after: slash)...])
     }
 
-    private static func hostPortAndPath(_ authority: Substring, path: Substring) -> String? {
-        let parts = authority.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-        let host = parts[0]
+    private static func hostPortAndPath(_ authority: Scalars, path: Scalars) -> String? {
+        let colon = authority.firstIndex(of: ":")
+        let host = authority[..<(colon ?? authority.endIndex)]
         if host.isEmpty { return Words.shape }
-        if host.hasPrefix("-") { return Words.dashedPart }
-        if parts.count == 2 {
-            let port = parts[1]
-            if port.isEmpty || !port.allSatisfy({ $0.isASCII && $0.isNumber }) { return Words.shape }
+        if host.first == "-" { return Words.dashedPart }
+        if let colon {
+            let port = authority[authority.index(after: colon)...]
+            if port.isEmpty || !port.allSatisfy({ ("0"..."9").contains($0) }) { return Words.shape }
         }
         return path.isEmpty ? Words.shape : nil
     }
 
     /// `<user>@<host>:<path>`: user and host non-empty and free of `/`, `@` and `:`; a non-empty path.
-    private static func scp(_ address: String) -> String? {
+    private static func scp(_ address: Scalars) -> String? {
         guard let colon = address.firstIndex(of: ":") else { return Words.shape }
         let left = address[..<colon]
         let path = address[address.index(after: colon)...]
@@ -96,7 +105,7 @@ public enum RepositoryAddress {
         guard sides.count == 2, !sides[0].isEmpty, !sides[1].isEmpty, !left.contains("/"), !path.isEmpty else {
             return Words.shape
         }
-        if sides[0].hasPrefix("-") || sides[1].hasPrefix("-") { return Words.dashedPart }
+        if sides[0].first == "-" || sides[1].first == "-" { return Words.dashedPart }
         return nil
     }
 
@@ -116,5 +125,15 @@ public enum RepositoryAddress {
         }
         if last.hasSuffix(".git") { last = last.dropLast(4) }
         return NewDeskForm.name(fromFolder: String(last))
+    }
+}
+
+private extension Substring.UnicodeScalarView {
+    /// Whether `needle`'s scalars appear side by side anywhere in these scalars.
+    func holds(_ needle: String) -> Bool {
+        let n = Array(needle.unicodeScalars)
+        let hay = Array(self)
+        guard hay.count >= n.count else { return false }
+        return (0...(hay.count - n.count)).contains { Array(hay[$0..<($0 + n.count)]) == n }
     }
 }
