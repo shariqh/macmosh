@@ -74,7 +74,7 @@ extension HostScriptTests {
                 }
 
                 """)
-            #expect(out.stdout.contains("notarize.sh: Apple's notary log lists 1 issue(s):\n  warning: MacMosh.app/Contents/Helpers/macmosh: stand-in warning\n"))
+            #expect(out.stdout.contains("notarize.sh: Apple's notary log lists no issues.\n"))
             // Log lines 3 and 4 of the approval script (plan Task 10).
             #expect(out.stdout.contains("\nnotarize.sh: Apple accepted submission \(id)\n"))
             #expect(lastLine(out.stdout) == "notarize.sh: stapled and validated dist/c/MacMosh.app") }
@@ -105,6 +105,24 @@ extension HostScriptTests {
             if fault == "json-upload-fails" {
                 #expect(lines.dropLast().last == "notarize.sh: notarytool said: Error: stand-in upload failure for key APPLE_NOTARY_KEY_ID, issuer APPLE_NOTARY_ISSUER_ID") }
             #expect(!h.calls.contains { $0.hasPrefix("xcrun stapler") }) }
+
+        /// Apple's log holds JSON null (ticketContents, and issues on an accepted app), shows the submission ID in upper
+        /// case in Apple's example, and may list issues or none. Each is read the same with the macos-15 runner's
+        /// plutil (ci.yml runs these tests there) and with errors on stdout.
+        @Test(arguments: [
+            (nil, "notarize.sh: Apple's notary log lists no issues.\n"),
+            ("log-no-issues", "notarize.sh: Apple's notary log lists no issues.\n"),
+            ("log-upper-job", "notarize.sh: Apple's notary log lists no issues.\n"),
+            ("log-issues", "notarize.sh: Apple's notary log lists 1 issue(s):\n  warning: MacMosh.app/Contents/Helpers/macmosh: stand-in warning\n"),
+        ] as [(String?, String)])
+        func readsEveryShapeOfAnAcceptedLog(_ fault: String?, _ issues: String) throws {
+            for extra in [nil, "plutil-errors-on-stdout"] as [String?] {
+                let h = try harness(); defer { h.cleanUp() }
+                let faults = [fault, extra].compactMap { $0 }.joined(separator: " ")
+                let out = notarize(h, fault: faults.isEmpty ? nil : faults)
+                #expect(out.exitCode == 0, "\(faults): \(out.stderr)")
+                #expect(out.stdout.contains(issues), "\(faults): \(out.stdout)")
+                #expect(out.stdout.contains("\nnotarize.sh: Apple accepted submission \(id)\n"), "\(faults)") } }
 
         @Test func retriesAPassingStapleFault() throws {
             let once = try harness(); defer { once.cleanUp() }

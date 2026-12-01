@@ -167,7 +167,25 @@ extension HostScriptTests {
             #expect(none.exitCode == 1 && none.stderr == "no artifact matches any of the names or patterns provided\n")
             try FileManager.default.createDirectory(at: h.replies.appendingPathComponent("logs"), withIntermediateDirectories: true)
             try "a\tb\tc d\n".write(to: h.replies.appendingPathComponent("logs/5001.txt"), atomically: true, encoding: .utf8)
-            #expect(h.standIn("gh", ["run", "view", "--job", "5001", "--log", "--repo", "sample/macmosh"]).stdout == "a\tb\tc d\n") }
+            try "{\"jobs\": [{\"id\": 5001}]}\n".write(to: h.replies.appendingPathComponent("GET_actions_runs_1001_jobs.json"), atomically: true, encoding: .utf8)
+            // As gh 2.105.0: no job's log through run view while the run waits, even for a finished job.
+            try "{\"status\": \"waiting\"}\n".write(to: h.replies.appendingPathComponent("GET_actions_runs_1001.json"), atomically: true, encoding: .utf8)
+            let waiting = h.standIn("gh", ["run", "view", "--job", "5001", "--log", "--repo", "sample/macmosh"])
+            #expect(waiting.exitCode == 1 && waiting.stdout.isEmpty
+                    && waiting.stderr == "run 1001 is still in progress; logs will be available when it is complete\n", "\(waiting.stderr)")
+            try "{\"status\": \"completed\"}\n".write(to: h.replies.appendingPathComponent("GET_actions_runs_1001.json"), atomically: true, encoding: .utf8)
+            #expect(h.standIn("gh", ["run", "view", "--job", "5001", "--log", "--repo", "sample/macmosh"]).stdout == "a\tb\tc d\n")
+            // The job-logs endpoint answers while the run waits, but prints a log's escape sequences only when allowed.
+            let refused = h.standIn("gh", ["api", "repos/sample/macmosh/actions/jobs/5001/logs"])
+            #expect(refused.exitCode == 1 && refused.stdout.isEmpty
+                    && refused.stderr == "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway\n")
+            let log = h.standIn("gh", ["api", "repos/sample/macmosh/actions/jobs/5001/logs", "--allow-escape-sequences"])
+            #expect(log.exitCode == 0 && log.stdout.hasSuffix("a\tb\tc d\n"), "\(log.stderr)")
+            // The harness's text decoding drops a byte order mark, so its bytes are read in a script.
+            let bytes = h.root.appendingPathComponent("bom.sh")
+            try "gh api repos/sample/macmosh/actions/jobs/5001/logs --allow-escape-sequences | head -c 3 | od -An -tx1 | tr -d ' \\n'\n"
+                .write(to: bytes, atomically: true, encoding: .utf8)
+            #expect(h.runFile(bytes).stdout == "efbbbf") }
 
         @Test func everyReplyFileParses() throws {
             let names = try ApprovalReplies.files()

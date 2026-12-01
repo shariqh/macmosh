@@ -30,7 +30,7 @@ private func approve(_ h: ReleaseHarness, _ stage: ApprovalStage, sourceLocation
     let out = h.run(["1001", stage.rawValue], script: script)
     for call in h.calls where call.hasPrefix("gh ") {
         let allowed = call.hasPrefix("gh api repos/sample/macmosh/") || call.hasPrefix("gh api --paginate repos/sample/macmosh/")
-            || call.hasPrefix("gh run download ") || (call.hasPrefix("gh run view --job ") && call.contains(" --log"))
+            || call.hasPrefix("gh run download ")
         let writes = [" --method", " -X ", " -f ", " -F ", " --input", " --field", " --raw-field"].contains { call.contains($0) }
         #expect(allowed && !writes, "\(call)", sourceLocation: sourceLocation)
     }
@@ -334,7 +334,7 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "sign: a later line in the log names another version", stage: .sign, change: { h, c in
         try noArtifacts(h)
         let url = reply(h, "logs/5002.txt")
-        let later = "Verify handoff\tUNKNOWN STEP\t2026-11-28T10:00:01.000000Z release-tag-gate.sh: release v0.1.0 at \(c.commit) (version 0.1.1)\n"
+        let later = "2026-11-28T10:00:01.0000000Z release-tag-gate.sh: release v0.1.0 at \(c.commit) (version 0.1.1)\n"
         try (try String(contentsOf: url, encoding: .utf8) + later).write(to: url, atomically: true, encoding: .utf8) },
              sentence: { _ in "verify-handoff's context says version 0.1.1, not 0.1.0." }),
     Mismatch(name: "notarize: a step missing", stage: .notarize, change: { h, _ in try setJob(h, "Sign", dropStep: "Check team") },
@@ -562,8 +562,7 @@ extension HostScriptTests {
                 for name in read.split(separator: "\n") { reached.insert(String(name)); reached.insert(String(name) + ".status") }
                 for call in h.calls {
                     let words = call.split(separator: " ").map(String.init)
-                    if call.hasPrefix("gh run download "), let n = words.firstIndex(of: "-n") { reached.insert("artifacts/\(words[3])/\(words[n + 1])") }
-                    if call.hasPrefix("gh run view --job ") { reached.insert("logs/\(words[4]).txt") } } }
+                    if call.hasPrefix("gh run download "), let n = words.firstIndex(of: "-n") { reached.insert("artifacts/\(words[3])/\(words[n + 1])") } } }
             let c = try #require(commits)
             for name in try ApprovalReplies.files() {
                 let filled = ApprovalReplies.fill(name, c)

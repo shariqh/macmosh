@@ -124,7 +124,8 @@ if ! xcrun notarytool log "$id" "$log" --key "$key" --key-id "$APPLE_NOTARY_KEY_
 fi
 zip_sha=$(shasum -a 256 "$zip" | sed 's/ .*//')
 logged_sha=$(json sha256 "$log" | tr 'A-F' 'a-f')
-if [ "$(json jobId "$log")" != "$id" ] || [ "$(json archiveFilename "$log")" != "$zip_name" ] || [ "$logged_sha" != "$zip_sha" ]; then
+# Apple's documented log shows the submission ID in upper case, and submit prints it in lower case.
+if [ "$(json jobId "$log" | tr 'A-F' 'a-f')" != "$(tr 'A-F' 'a-f' <<< "$id")" ] || [ "$(json archiveFilename "$log")" != "$zip_name" ] || [ "$logged_sha" != "$zip_sha" ]; then
     fail "Apple's notary log is not for submission $id of $zip_name (job ID, file name or SHA-256 differ), so nothing was stapled."
 fi
 issues=$(json issues "$log")
