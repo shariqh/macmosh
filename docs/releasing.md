@@ -202,7 +202,7 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/artifacts" --jq '.artifacts[]
 gh api --method DELETE "repos/{owner}/{repo}/actions/artifacts/<artifact id>"
 ```
 
-**Afterwards.** It reads the public release (published, latest, two files, the notes) and the table of the `check-download` job. Then, on your own Mac, it downloads the zip from the public address, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`. For the first release, that is the "done when" of issue #36. Then it sends you one announcement.
+**Afterwards.** It reads the public release (published, latest, two files, the notes) and the table of the `check-download` job. Then, on your own Mac, it downloads the zip from the public address, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`. For the first release, that is the "done when" of issue #36. Then it updates the Homebrew cask: in the tap `bundlellc/homebrew-tap`, `Casks/macmosh.rb` takes the new `version` and the zip's `sha256` (the release run writes that file as `macmosh.rb` in its `final-notarized-release` artifact), pushed as one commit. Then it sends you one announcement.
 
 ## 5. Recovery
 
