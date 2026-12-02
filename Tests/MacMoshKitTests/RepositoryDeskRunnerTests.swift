@@ -201,10 +201,11 @@ private final class Macs: @unchecked Sendable {
         let result = await rig.runner.newDeskFromRepository(try await rig.form("git@example.com:alex/orchard.git"))
         #expect(result == .refused(.folderExists, "~/Development/orchard is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder."))
         await rig.runner.idle()
-        #expect(rig.refresher.results["attic"] == "The desk orchard wasn't made. ~/Development/orchard is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder.")
+        // The form says it under Folder; the page behind it says nothing.
+        #expect(rig.refresher.results["attic"] == nil)
     }
 
-    /// Exit 9: no git. The form puts it under Mac; the page's result line keeps the long sentence.
+    /// Exit 9: no git. The form puts it under Mac; the page behind it says nothing.
     @Test func noGitIsRefusedForTheFormToShowUnderMac() async throws {
         let rig = try await Rig(ssh: FakeRunner { _ in FakeRunner.failed(9) })
         var f = try await rig.form("git@example.com:alex/orchard.git")
@@ -214,6 +215,7 @@ private final class Macs: @unchecked Sendable {
         f.refuse(.gitMissing)
         #expect(f.macMessage == "Git isn't installed on Attic.")
         await rig.runner.idle()
+        #expect(rig.refresher.results["attic"] == nil)
     }
 
     @Test func openItInATabNowOpensTheChosenMacsDesk() async throws {

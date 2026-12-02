@@ -20,7 +20,7 @@ A second button on each remote Mac's page in the MacMosh window, `Clone Reposito
 **If something's off**
 
 - A red line shows under a field only when something is wrong with it, in one short sentence. `That folder already exists.` under Folder: pick another folder, or close the form and use `New desk…` to make a desk in the folder that exists.
-- `Git isn't installed on Attic.` under Mac: at that Mac, run `xcode-select --install` in Terminal, finish Apple's installer, and try again. Nothing was made. (The page's result line says the same with the command.)
+- `Git isn't installed on Attic.` under Mac: at that Mac, run `xcode-select --install` in Terminal, finish Apple's installer, and try again. Nothing was made. (The page behind the form says nothing: the form's own line is the message.)
 - `Remove the password from the address.` under Repository: an address with a user name and password or a token in it is always refused; the remote Mac must sign in to the repository with its own saved sign-in (its ssh key, or a password saved in its keychain).
 - The clone fails in the desk (no access, wrong address): git's own words stay on screen, followed by one MacMosh line saying where the window is and the command to try again. The window stays open in the parent folder.
 - A Mac is in the pop-up in grey with `needs update`: open its page, click `Run the checklist…`, and follow it to update the script.
@@ -96,7 +96,7 @@ Every message is one short red sentence in sentence case with a full stop, under
 **After Clone.**
 
 - It worked: the sheet closes; the chosen Mac's page and the menu's notice say `Created the desk garden on Attic. The clone is running in it.` **Coordinator's choice 7.** With `Open in a tab` ticked a tab opens on the desk. The new desk's row reads `Updating…` until the next check. The window shows the chosen Mac's page (section 13, point 3).
-- It didn't: the sheet stays open, and the page and notice say `The desk garden wasn't made. <reason>`. The folder that is there and no git show as one short red line under Folder and Mac (section 5); every other reason shows in red under the buttons. The reasons, in the window's words (the page's result line and the notice keep these long sentences):
+- It didn't: the sheet stays open. The folder that is there and no git show as one short red line under Folder and Mac (section 5), and the page and the notice say nothing for those two, so the same thing is not said twice. For every other reason the page and notice say `The desk garden wasn't made. <reason>`; every other reason shows in red under the buttons. The reasons, in the window's words (the page's result line and the notice keep these long sentences):
   - folder there (exit 8): `~/Development/garden is already there on Attic, so nothing was made. Choose another folder, or use New desk… to make a desk in that folder.`
   - no git (exit 9): `git isn't installed on Attic, so nothing was made. At Attic, run xcode-select --install in Terminal to install Apple's command line developer tools, then try again.`
   - bad input (exit 6): `Attic didn't accept the address, the name or the folder, so nothing was made.`

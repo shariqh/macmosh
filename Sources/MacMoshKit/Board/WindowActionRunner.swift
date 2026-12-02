@@ -26,8 +26,9 @@ public enum WindowActionResult: Sendable, Equatable {
     case failed(String)
 }
 
-/// How Clone ended: like `WindowActionResult`, with `refused` for what one field of the form can show, which the form
-/// puts under that field; the words are the same as the page's result line.
+/// How Clone ended: like `WindowActionResult`, with `refused` for what one field of the form can show. The form puts
+/// its own short line under that field, and the page records no result line for it; the words carried here are the
+/// script's long sentence, for the terminal and for tests.
 public enum RepositoryDeskResult: Sendable, Equatable {
     case done(String)
     case failed(String)
@@ -203,9 +204,11 @@ public final class WindowActionRunner: ObservableObject {
         making.remove(id)
         log(MenuLog.windowAction(.newDeskFromRepository, ok: result.code == 0))
         guard result.code == 0 else {
+            // What one field of the form can show stays in the form, which is still open: one short line under that
+            // field. The page behind it says nothing, so the same thing is not said twice.
+            if let refusal = result.refusal { return .refused(refusal, result.reason ?? "It didn't work.") }
             let failure = failed(.newDeskFromRepository, id: id, desk: name.value, reason: result.reason, on: check.workhorse)
             guard case .failed(let why) = failure else { return .failed(result.reason ?? "It didn't work.") }
-            if let refusal = result.refusal { return .refused(refusal, why) }
             return .failed(why)
         }
         let line = DeskFormat.windowDone(.newDeskFromRepository, desk: name, to: nil, on: check.workhorse)
