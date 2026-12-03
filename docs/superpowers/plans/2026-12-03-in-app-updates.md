@@ -261,13 +261,13 @@ public enum UpdateFetch {
 /// feeds the stream. Not run by any test.
 public final class URLSessionUpdateNetwork: UpdateNetwork, @unchecked Sendable { public init() }
 
-public enum CheckOutcome: Sendable, Equatable {
+public enum UpdateCheckOutcome: Sendable, Equatable {
     case answered(UpdateOffer?)   // GitHub answered with a JSON object; the offer has its sha256
     case failed                   // no answer: transport, a status other than 200, a body over the limit, not an object,
                                   // or a checksum file that could not be fetched or read
 }
 public protocol UpdateChecking: Sendable {
-    func check(running: UpdateVersion, highestVerified: UpdateVersion?) async -> CheckOutcome
+    func check(running: UpdateVersion, highestVerified: UpdateVersion?) async -> UpdateCheckOutcome
 }
 public struct ReleaseChecker: UpdateChecking {
     public init(network: UpdateNetwork, appVersion: String)
