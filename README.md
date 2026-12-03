@@ -60,9 +60,15 @@ In Apple's Terminal, each tab opens as a window. Use Mosh unless you have a reas
 
 ## Install
 
-A signed download is on its way: the first release is being prepared. When it is out, the download goes here, and that is how to install MacMosh.
+MacMosh needs a Mac with Apple silicon and macOS 15 or later.
 
-Until then, you can build it from source.
+Download the zip from the [latest release](https://github.com/shariqh/macmosh/releases/latest), open it and move `MacMosh.app` to Applications. The app is signed and notarized.
+
+Or install with Homebrew: `brew install --cask bundlellc/tap/macmosh`
+
+To check a download first, put the release's `.sha256` file beside the zip and run `shasum -a 256 -c` on that file.
+
+You can also build it from source.
 
 ## Build it from source
 
