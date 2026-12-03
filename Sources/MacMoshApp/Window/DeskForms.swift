@@ -406,32 +406,32 @@ struct WindowNameSheet: View {
 /// https://developer.apple.com/documentation/swiftui/textfield/init(text:prompt:label:)): "prompt: A Text
 /// representing the prompt of the text field which provides users with guidance on what to type into the
 /// text field." "label: A view that describes the purpose of the text field."
-fileprivate func plainField(_ title: String, text: Binding<String>) -> some View {
+func plainField(_ title: String, text: Binding<String>) -> some View {
     TextField(text: text, prompt: Text(verbatim: "")) { Text(verbatim: title) }
         .labelsHidden()
 }
 
 /// A sheet's title: 13 points semibold, in ink on the ground (look design 5.2 and 6.8).
-fileprivate func sheetTitle(_ words: String) -> some View {
+func sheetTitle(_ words: String) -> some View {
     Text(verbatim: words)
         .font(.system(size: LookSize.bodyFont, weight: .semibold))
         .foregroundStyle(LookColor.text(.primary, on: .ground))
 }
 
 /// A field's label, in ink on the ground.
-fileprivate func formLabel(_ words: String) -> some View {
+func formLabel(_ words: String) -> some View {
     Text(verbatim: words).foregroundStyle(LookColor.text(.primary, on: .ground))
 }
 
 /// A line under a field (look design 6.8): its help at 11 points in ink-3, or why it can't be used in red words.
-fileprivate func helpLine(_ words: String, isProblem: Bool) -> some View {
+func helpLine(_ words: String, isProblem: Bool) -> some View {
     Text(verbatim: words)
         .font(.system(size: LookSize.tagFont))
         .foregroundStyle(LookColor.text(isProblem ? .cannot : .tertiary, on: .ground))
 }
 
 /// Why the last try didn't work, in red words under the buttons; the sheet stays open with it.
-fileprivate func failureLine(_ words: String) -> some View {
+func failureLine(_ words: String) -> some View {
     Text(verbatim: words)
         .font(.system(size: LookSize.bodyFont))
         .foregroundStyle(LookColor.text(.cannot, on: .ground))
@@ -445,7 +445,7 @@ extension View {
     /// https://developer.apple.com/documentation/swiftui/view/presentationbackground(_:)): "Sets the presentation
     /// background of the enclosing sheet using a shape style." and "Sheet presentations on macOS do not support
     /// translucency or transparency — the background is always opaque."
-    fileprivate func lookSheetGround() -> some View {
+    func lookSheetGround() -> some View {
         presentationBackground(LookColor.background(.ground))
     }
 }
@@ -477,4 +477,12 @@ enum FormMarks {
     static let useProgramsName = "form.useProgramsName"
     static let nameButton = "form.nameButton"
     static func folder(_ name: String) -> String { "form.folder.\(name)" }
+    // New desk from a repository (issue #218).
+    static let repository = "form.repository"
+    static let address = "form.repository.address"
+    /// The Mac's pop-up button, and the message under it.
+    static let mac = "form.repository.mac"
+    static let macMessage = "form.repository.mac.message"
+    static let repositoryFolder = "form.repository.folder"
+    static let repositoryName = "form.repository.name"
 }

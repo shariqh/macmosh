@@ -51,8 +51,10 @@ public enum DeskFormat {
             // The script's exit 6. The window's forms check the name, the path's form and the command before
             // they send, so what is left is a folder that isn't there (issue #147).
             return "\(w.name) didn't accept the name or the folder. The folder must exist on \(w.name)."
-        case .nobodyLoggedIn:
+        case .nobodyLoggedIn, .gitMissing:
             return terminalMessage(error, workhorse: w)
+        case .folderExists:
+            return "The folder is already there on \(w.name), so nothing was made."
         case .failed(_, let message):
             return withoutCommand(message)
         }
@@ -91,8 +93,64 @@ public enum DeskFormat {
             return "Nobody is logged in at \(w.name)'s screen, so desks can't start. Log in at that Mac first."
         case .serverDidNotStart:
             return "The desk server on \(w.name) didn't start. Run: macmosh prepare \(w.id) --fix"
+        case .folderExists:
+            return "The folder is already there on \(w.name), so nothing was made."
+        case .gitMissing:
+            return gitMissing(w)
         case .failed(_, let message):
             return message
+        }
+    }
+
+    // MARK: A new desk from a repository (issue #218)
+
+    /// What `desk new --clone` says when it worked.
+    public static func createdWithClone(_ name: DeskName, on w: Workhorse) -> [String] {
+        ["Created the desk \(name.value) on \(w.name). The clone is running in it.",
+         "Open it from the menu, or run: macmosh connect \(w.id) \(name.value)"]
+    }
+
+    /// A script older than 0.14.0 has no `desk-new --clone`; an empty `version` says "an older one".
+    public static func cloneNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
+        let has = version.isEmpty ? "an older one" : version
+        let first = "Making a desk from a repository needs the MacMosh script \(DeskFlow.cloneNeeds) or newer, and \(w.name) has \(has)."
+        return wording == .window
+            ? first + " Run the checklist… on its page to see how to update it."
+            : first + " Update it with: macmosh prepare \(w.id) --fix"
+    }
+
+    public static func noNameFromAddress(_ w: Workhorse) -> String {
+        "MacMosh can't make a desk name from that address. Give one: macmosh desk new \(w.id) <name> --clone <address>"
+    }
+
+    static func gitMissing(_ w: Workhorse) -> String {
+        "git isn't installed on \(w.name), so nothing was made. At \(w.name), run xcode-select --install in Terminal to install Apple's command line developer tools, then try again."
+    }
+
+    /// The script's line for an option it doesn't know, through `HostCommands.scriptMessage`: a script older than the
+    /// app's last check said, sent `--clone`.
+    static let unknownCloneOption = "Unknown option --clone."
+
+    /// Why a desk from a repository wasn't made, in the reader's words. `folder` is the folder as sent.
+    public static func cloneMessage(_ error: Error, workhorse w: Workhorse, folder: String, desk: String,
+                                    for wording: Wording) -> String {
+        guard let known = error as? HostCommandError else { return "\(error)" }
+        switch known {
+        case .folderExists:
+            let first = "\(folder) is already there on \(w.name), so nothing was made."
+            return wording == .window
+                ? first + " Choose another folder, or use New desk… to make a desk in that folder."
+                : first + " Give another folder with --folder, or make a desk in that folder with: macmosh desk new \(w.id) \(desk) --folder \(ShellQuote.posix(folder))"
+        case .gitMissing:
+            return gitMissing(w)
+        case .badInput:
+            return wording == .window
+                ? "\(w.name) didn't accept the address, the name or the folder, so nothing was made."
+                : "\(w.name) didn't accept that, so nothing was made. A desk name uses letters, digits, - and _ only; the folder must be a full path or start with ~; the address must be one MacMosh takes."
+        case .failed(2, unknownCloneOption):
+            return cloneNeedsNewerScript(w, version: "", for: wording)
+        default:
+            return message(known, workhorse: w, for: wording)
         }
     }
 
@@ -126,6 +184,7 @@ public enum DeskFormat {
     public static func windowDone(_ kind: WindowActionKind, desk: DeskName, to new: DeskName?, on w: Workhorse) -> String {
         switch kind {
         case .newDesk: return "Created the desk \(desk.value) on \(w.name)."
+        case .newDeskFromRepository: return "Created the desk \(desk.value) on \(w.name). The clone is running in it."
         case .rename: return "Renamed \(desk.value) to \(new?.value ?? desk.value) on \(w.name)."
         case .remove: return "Removed the desk \(desk.value) from \(w.name)."
         case .nameWindow: return "Named a window of \(desk.value) on \(w.name)."   // the runner says which (windowNamed)
@@ -140,7 +199,7 @@ public enum DeskFormat {
     /// The window's line after an action failed: what did not happen, then why.
     public static func windowFailed(_ kind: WindowActionKind, desk: String, reason: String) -> String {
         switch kind {
-        case .newDesk: return "The desk \(desk) wasn't made. \(reason)"
+        case .newDesk, .newDeskFromRepository: return "The desk \(desk) wasn't made. \(reason)"
         case .rename: return "\(desk) wasn't renamed. \(reason)"
         case .remove: return "\(desk) wasn't removed. \(reason)"
         case .nameWindow: return "The window of \(desk) wasn't named. \(reason)"
@@ -155,7 +214,7 @@ public enum DeskFormat {
         let seconds = Int(HostCommands.timeLimit.components.seconds)
         let done: String
         switch kind {
-        case .newDesk: done = "made"
+        case .newDesk, .newDeskFromRepository: done = "made"
         case .rename: done = "renamed"
         case .remove: done = "removed"
         case .nameWindow: done = "named"

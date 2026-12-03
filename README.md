@@ -24,6 +24,7 @@ The pictures show made-up sample data. The menu under the M in the menu bar show
 ## What it does
 
 - **Desks that keep running.** [mosh](https://mosh.org) (a replacement for ssh, the usual way to type commands on another Mac, that survives Wi-Fi drops and a closed lid) carries the connection. [tmux](https://github.com/tmux/tmux/wiki) (a program on the remote Mac that keeps each desk alive while nobody is connected) keeps the work going. A desk can come back by itself after the remote Mac restarts and someone logs in.
+- **A desk from a repository.** `Clone Repository…` on a remote Mac's page takes a repository's address, the remote Mac and the folder, and makes a desk whose first window clones it there. The remote Mac signs in to the repository with its own saved sign-in; MacMosh never keeps a password, a token or the address.
 - **The remote Mac's state in plain words**, in the menu and the window: `Ready`, `Ready, sign-ins off`, `Waiting for login`, `Locked after a restart`, `Can't verify it` or `Can't reach it`, and, while a Mac is being set up, states such as `Not paired` and `Needs setting up`.
 - **Getting back in after a restart, on your home network.** With FileVault (macOS disk encryption) on, a restarted Mac waits at a locked disk. The `Unlock disk…` button opens a terminal tab where you type the Mac's password into ssh; MacMosh never sees it. Then `Log in…` opens Screen Sharing at the login window. Away from home, a restarted remote Mac is out of reach until someone logs in at it. A guide for unlocking it from anywhere is planned.
 - **Lid-closed mode** for a remote Mac that is a laptop. It changes a power setting Apple doesn't document. The setting was tested by hand on one MacBook Pro: with the lid closed, on power and with no display, it stayed awake and reachable for 43 minutes. The menu button itself was not part of that test. Read [docs/lid-closed.md](docs/lid-closed.md) before you depend on it.
@@ -87,7 +88,7 @@ You need a Mac with Xcode and [Homebrew](https://brew.sh). The package asks for 
 3. **In the tab**, type the remote Mac's address and its user name. Compare the key fingerprint with the one at the remote Mac, type `yes`, then type the remote Mac's password into ssh. The tab says `Paired.`
 4. **Choose `Finish setting up…`** while the remote Mac shows `Needs setting up`. Its tab installs mosh and tmux with Homebrew and puts MacMosh's small script and its login agent on the remote Mac.
 5. **Run any `Fix: run macmosh …` line** the tab prints, using the full path `/Applications/MacMosh.app/Contents/Helpers/macmosh`. These fixes need a password, such as keeping the remote Mac awake on power: the command shows what it runs, and you type the password into ssh.
-6. **When the remote Mac shows `Ready`**, `New desk…` makes your first desk.
+6. **When the remote Mac shows `Ready`**, `New desk…` makes your first desk. Or use `Clone Repository…` to clone a repository into a new desk.
 
 macOS asks once per terminal app, the first time MacMosh opens a tab there, and once the first time MacMosh reaches the remote Mac on your home network. Choose Allow.
 

@@ -140,13 +140,20 @@ public struct WorkhorsePage: Sendable, Equatable {
         checkNow = BoardButton(ButtonRules.checkNow)
         let isDeskButton: (BoardButton) -> Bool = {
             switch $0.action {
-            case .window(.newDesk), .window(.openAllWithoutTab): return true
+            case .window(.newDesk), .window(.newDeskFromRepository), .window(.openAllWithoutTab): return true
             default: return false
             }
         }
         let buttons = w.buttons.map { b -> BoardButton in
-            guard activity.making, case .window(.newDesk) = b.action else { return b }
-            return BoardButton(title: WindowActionKind.newDesk.progress, note: b.note, action: b.action, isEnabled: false)
+            guard activity.making else { return b }
+            switch b.action {
+            case .window(.newDesk):
+                return BoardButton(title: WindowActionKind.newDesk.progress, note: b.note, action: b.action, isEnabled: false)
+            case .window(.newDeskFromRepository):
+                return BoardButton(title: b.title, note: b.note, action: b.action, isEnabled: false)
+            default:
+                return b
+            }
         }
         if let first = buttons.firstIndex(where: isDeskButton) {
             let last = buttons.lastIndex(where: isDeskButton) ?? first

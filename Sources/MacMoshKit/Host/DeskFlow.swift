@@ -20,10 +20,12 @@ public struct NewDeskRequest: Sendable, Equatable {
     /// name when the script can take it (0.12.0); with an older one nothing is sent, as before. False for the window's
     /// form and for Start again.
     public var firstWindowAfterDesk: Bool
+    /// A repository's address to clone into the folder, in the desk's first window (issue #218). Never saved or logged.
+    public var clone: String?
 
     public init(name: String? = nil, folder: String? = nil, reopen: Bool = true, keep: Bool = false,
                 permanent: Bool = false, command: String? = nil, firstWindow: FirstWindow? = nil,
-                firstWindowAfterDesk: Bool = false) {
+                firstWindowAfterDesk: Bool = false, clone: String? = nil) {
         self.name = name
         self.folder = folder
         self.reopen = reopen
@@ -32,17 +34,25 @@ public struct NewDeskRequest: Sendable, Equatable {
         self.command = command
         self.firstWindow = firstWindow
         self.firstWindowAfterDesk = firstWindowAfterDesk
+        self.clone = clone
     }
 
     /// Reads `macmosh desk new`'s flags. `--no-reopen` turns reopening off; `--reopen` is still accepted
     /// and means the same as leaving both out. Giving both is a mistake. `--window-name` names the first window:
     /// exactly `-` leaves it to the program running in it; left out, the window gets the desk's name (look step 4).
+    /// `--clone` (issue #218) makes the desk from a repository: never with `--command` or `--keep`, and never empty.
     public static func fromFlags(name: String?, folder: String?, reopen: Bool, noReopen: Bool, keep: Bool,
-                                 permanent: Bool, command: String?, windowName: String? = nil) throws -> NewDeskRequest {
+                                 permanent: Bool, command: String?, windowName: String? = nil,
+                                 clone: String? = nil) throws -> NewDeskRequest {
+        if let clone {
+            if RepositoryAddress.trimmed(clone).isEmpty { throw DeskUsageError.cloneEmpty }
+            if command != nil || keep { throw DeskUsageError.cloneWithCommand }
+        }
         if reopen && noReopen { throw DeskUsageError.reopenAndNoReopen }
         let firstWindow: FirstWindow? = windowName.map { $0 == "-" ? .afterItsProgram : .named($0) }
         return NewDeskRequest(name: name, folder: folder, reopen: !noReopen, keep: keep, permanent: permanent,
-                              command: command, firstWindow: firstWindow, firstWindowAfterDesk: windowName == nil)
+                              command: command, firstWindow: firstWindow, firstWindowAfterDesk: windowName == nil,
+                              clone: clone)
     }
 
     /// `macmosh desk new --window-name`'s help.
@@ -51,8 +61,14 @@ public struct NewDeskRequest: Sendable, Equatable {
         + "questions run, they ask for it. With a MacMosh script older than 0.12.0, only - or leaving it out works, and "
         + "the window is named after the program running in it."
 
-    /// The form that asks questions. Everything given in the arguments is taken as it is; it never asks.
-    public var isInteractive: Bool { name == nil || folder == nil }
+    /// `macmosh desk new --clone`'s help (issue #218).
+    public static let cloneHelp = "Clone this repository into the desk's folder, in the desk's first window. The folder "
+        + "must not exist yet; left out, it is the projects folder plus the repository's name, and the name is the "
+        + "repository's. Nothing is asked. Not with --command or --keep."
+
+    /// The form that asks questions. Everything given in the arguments is taken as it is; it never asks. A desk
+    /// from a repository never asks: its name and folder come from the address when they are not given.
+    public var isInteractive: Bool { clone == nil && (name == nil || folder == nil) }
 }
 
 /// What `desk name-window` was given for the name: a name as typed (checked by `WindowName` before anything is
@@ -65,11 +81,19 @@ public enum WantedWindowName: Sendable, Equatable {
 /// A mistake in how `macmosh desk new` was typed. The text says what to type instead.
 public enum DeskUsageError: Error, Equatable, CustomStringConvertible {
     case reopenAndNoReopen
+    /// `--clone` with `--command` or `--keep` (issue #218).
+    case cloneWithCommand
+    /// `--clone ""`, or an address that is empty once trimmed (issue #218).
+    case cloneEmpty
 
     public var description: String {
         switch self {
         case .reopenAndNoReopen:
             return "Choose one: a new desk comes back after a restart unless you add --no-reopen. --reopen is the same as leaving both out."
+        case .cloneWithCommand:
+            return "--clone can't be used with --command or --keep: the clone runs in the desk's first window, and then it is a plain shell."
+        case .cloneEmpty:
+            return "--clone needs an address."
         }
     }
 }
@@ -82,6 +106,8 @@ public struct DeskResult: Error, Sendable, Equatable {
     public var output: [String]
     /// The desk `newDesk` made, so a command that goes on to open it knows which one.
     public var desk: DeskName?
+    /// What a new desk from a repository was refused for, when the Clone Repository form shows it under a field.
+    public var refusal: CloneRefusal?
 
     public static let success = DeskResult(code: 0, reason: nil, output: [])
     public static func failure(_ reason: String) -> DeskResult { DeskResult(code: 1, reason: reason, output: []) }
@@ -105,6 +131,7 @@ public struct DeskFlow: Sendable {
     // MARK: - The commands
 
     public func newDesk(_ check: CheckResult, request: NewDeskRequest, ui: Interaction) async -> DeskResult {
+        if let clone = request.clone { return await newDesk(check, request: request, clone: clone, ui: ui) }
         let address: String
         switch Self.gate(check, wording: wording) {
         case .failure(let result): return result
@@ -165,6 +192,63 @@ public struct DeskFlow: Sendable {
             return .failure(DeskFormat.message(error, workhorse: w, for: wording))
         }
         DeskFormat.created(name, on: w).forEach(ui.say)
+        return DeskResult(code: 0, reason: nil, output: [], desk: name)
+    }
+
+    /// A new desk from a repository (issue #218, design section 5): one call, `desk-new ... --clone <address>`, and the
+    /// desk's first window clones it. Nothing is asked: the name and the folder default as in the window's form. The
+    /// script's version, the address, the name and the folder are checked before any ssh.
+    private func newDesk(_ check: CheckResult, request: NewDeskRequest, clone: String, ui: Interaction) async -> DeskResult {
+        let address: String
+        switch Self.gate(check, wording: wording) {
+        case .failure(let result): return result
+        case .success(let found): address = found
+        }
+        let w = check.workhorse
+        let version = check.status?.scriptVersion ?? ""
+        guard HostInstaller.isAtLeast(version, Self.cloneNeeds) else {
+            return .failure(DeskFormat.cloneNeedsNewerScript(w, version: version, for: wording))
+        }
+        guard request.command == nil, !request.keep else { return .failure(DeskUsageError.cloneWithCommand.description) }
+        let repository = RepositoryAddress.trimmed(clone)
+        if let problem = RepositoryAddress.problem(repository) { return .failure(problem) }
+        let repositoryName = RepositoryAddress.deskName(of: repository)
+
+        let given = request.name ?? repositoryName
+        if request.name == nil && given.isEmpty { return .failure(DeskFormat.noNameFromAddress(w)) }
+        guard let name = DeskNameRule.newName(given) else {
+            return .failure(DeskNameRule.newNameProblem(given) ?? DeskFormat.nameRule)
+        }
+
+        let folder: String
+        if let typed = request.folder {
+            folder = RepositoryDeskForm.cleaned(folder: typed)
+        } else {
+            let projects = w.projectsFolder.flatMap { $0.isEmpty ? nil : $0 } ?? NewDeskForm.Words.projectsFolderDefault
+            folder = Self.join(projects, repositoryName.isEmpty ? name.value : repositoryName)
+        }
+        if let problem = RepositoryDeskForm.folderRule(folder) { return .failure(problem) }
+
+        // The first window gets the desk's name unless --window-name says otherwise (the script is 0.14.0, so it can).
+        let firstWindow = request.firstWindow ?? .deskName
+        if case .named(let text) = firstWindow, let problem = FirstWindow.problem(text, desk: name.value) {
+            return .failure(problem)
+        }
+
+        do {
+            try await commands.newDesk(on: w, address: address, name: name, folder: folder, reopen: request.reopen,
+                                       keep: false, permanent: request.permanent, command: nil,
+                                       windowName: firstWindow.name(for: name), clone: repository)
+        } catch {
+            var failure = DeskResult.failure(DeskFormat.cloneMessage(error, workhorse: w, folder: folder, desk: name.value, for: wording))
+            switch error as? HostCommandError {
+            case .folderExists: failure.refusal = .folderExists
+            case .gitMissing: failure.refusal = .gitMissing
+            default: break
+            }
+            return failure
+        }
+        DeskFormat.createdWithClone(name, on: w).forEach(ui.say)
         return DeskResult(code: 0, reason: nil, output: [], desk: name)
     }
 
@@ -378,6 +462,9 @@ public struct DeskFlow: Sendable {
 
     /// `desk-new --window-name` is in the workhorse script from this version on (issue 163).
     public static let firstWindowNameNeeds = "0.12.0"
+
+    /// `desk-new --clone` is in the workhorse script from this version on (issue #218).
+    public static let cloneNeeds = "0.14.0"
 
     static func firstWindowQuestion(_ desk: DeskName) -> String {
         "First window's name (Enter: same name as the desk, \(desk.value); -: named after the program running in it): "

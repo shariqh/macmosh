@@ -132,6 +132,41 @@ import Testing
         }
     }
 
+    // MARK: the repository sample (issue #218)
+
+    @Test func theRepositorySampleHasAReadyNewMacAnOldOneAndALockedOne() async throws {
+        let run = try #require(SampleRun.named("window-repository"))
+        #expect(run.workhorses.map(\.id) == ["attic", "den", "spare"])
+        #expect(try run.load().map(\.id) == ["attic", "den", "spare"])
+        #expect(run.paths.supportDir == SampleRepository.paths.supportDir)
+        let checks = SampleWindow.repository.gathered(check: 0).compactMap { g -> CheckResult? in
+            if case .checked(let r) = g { return r }
+            return nil
+        }
+        #expect(checks.map(\.workhorse.id) == ["attic", "den", "spare"])
+        #expect(checks[0].state == .ready(signIns: true) && checks[0].status?.scriptVersion == "0.14.0")
+        #expect(checks[1].state == .ready(signIns: true) && checks[1].status?.scriptVersion == "0.13.0")
+        #expect(checks[2].state == .locked)
+        let form = RepositoryDeskForm(macs: zip(checks, SampleRepository.workhorses).map { .init(check: $0, saved: $1) }, from: "attic")
+        #expect(form.choosable.map(\.id) == ["attic"] && form.notChoosable.map(\.id) == ["den", "spare"])
+
+        let attic = SampleDesks(version: "0.14.0")
+        #expect(attic.run(["desk-new", "garden", "~/Development/garden", "--reopen", "--window-name", "garden", "--clone", "git@example.com:alex/garden.git"]).0 == 0)
+        let exists = attic.run(["desk-new", "plot", "~/Development/recipes", "--reopen", "--window-name", "plot", "--clone", "git@example.com:alex/recipes.git"])
+        #expect(exists.0 == 8 && exists.1 == "macmosh-host: the folder /Users/alex/Development/recipes is already there; a clone needs a new folder\n")
+        let den = SampleDesks(version: "0.13.0")
+        let old = den.run(["desk-new", "garden", "~/Development/garden", "--reopen", "--clone", "git@example.com:alex/garden.git"])
+        #expect(old.0 == 2 && old.1 == "macmosh-host: unknown option --clone\n")
+
+        // A call to Den's address reaches Den's desks, not Attic's.
+        let atticDesks = SampleDesks(version: "0.14.0"), denDesks = SampleDesks(version: "0.13.0")
+        let ssh = SampleSSH(desks: atticDesks, byTarget: ["alex@192.168.1.21": denDesks])
+        let toDen = await ssh.run("ssh", ["-o", "BatchMode=yes", "--", "alex@192.168.1.21",
+                                          "~/.macmosh/macmosh-host desk-new garden '~/Development/garden' --reopen --clone x@y:z"],
+                                  environment: [:], stdin: nil, timeout: .seconds(15))
+        #expect(toDen.exitCode == 2)
+    }
+
     // MARK: the forms sample (step 4)
 
     /// The stand-in reads the remote command back as the workhorse's shell would.
