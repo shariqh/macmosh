@@ -1,0 +1,69 @@
+import Foundation
+
+// Design 4.1 step 2: the check is one request to GitHub's latest-release address. Only a 200 answer whose
+// body is a JSON object counts as an answer; when the zip's digest is null, the checksum file is fetched
+// (redirects by hand, design 4.2 step 2) before the check counts as answered, so the next hourly look
+// tries again when it cannot be read. Both bodies are read only up to their caps.
+
+public enum UpdateCheckOutcome: Sendable, Equatable {
+    /// GitHub answered with a JSON object; the offer has its sha256.
+    case answered(UpdateOffer?)
+    /// No answer: transport, a status other than 200, a body over the limit, not an object, or a checksum file that
+    /// could not be fetched or read.
+    case failed
+}
+
+public protocol UpdateChecking: Sendable {
+    func check(running: UpdateVersion, highestVerified: UpdateVersion?) async -> UpdateCheckOutcome
+}
+
+public struct ReleaseChecker: UpdateChecking {
+    private let network: UpdateNetwork
+    private let appVersion: String
+
+    public init(network: UpdateNetwork, appVersion: String) {
+        self.network = network
+        self.appVersion = appVersion
+    }
+
+    public func check(running: UpdateVersion, highestVerified: UpdateVersion?) async -> UpdateCheckOutcome {
+        guard let response = try? await network.get(ReleaseFeed.latestAddress,
+                                                     headers: ReleaseFeed.headers(appVersion: appVersion),
+                                                     timeout: ReleaseFeed.checkTimeout),
+              response.status == 200,
+              let body = await Self.read(response.body, limit: ReleaseFeed.answerLimit) else { return .failed }
+
+        switch ReleaseFeed.read(body, running: running, highestVerified: highestVerified) {
+        case .unreadable:
+            return .failed
+        case .noOffer:
+            return .answered(nil)
+        case .offer(let offer):
+            return .answered(offer)
+        case .needsChecksum(var offer):
+            guard let address = offer.checksumAddress,
+                  let stream = try? await UpdateFetch.follow(address, network: network,
+                                                             headers: ["User-Agent": "MacMosh/\(appVersion)"],
+                                                             timeout: ReleaseFeed.checkTimeout),
+                  let file = await Self.read(stream, limit: ReleaseFeed.checksumLimit),
+                  let sha256 = ReleaseFeed.checksum(fromFile: file) else { return .failed }
+            offer.sha256 = sha256
+            return .answered(offer)
+        }
+    }
+
+    /// The whole body, or nil when the transfer breaks or the body grows past `limit` bytes. Reading stops at
+    /// the first piece that goes over, and dropping the stream ends the transfer.
+    static func read(_ body: AsyncThrowingStream<Data, Error>, limit: Int) async -> Data? {
+        var data = Data()
+        do {
+            for try await piece in body {
+                guard piece.count <= limit - data.count else { return nil }
+                data.append(piece)
+            }
+        } catch {
+            return nil
+        }
+        return data
+    }
+}

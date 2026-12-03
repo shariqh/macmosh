@@ -2,31 +2,8 @@ import Foundation
 import Testing
 @testable import MacMoshKit
 
-@Suite struct ReleaseFeedTests {
+@Suite struct ReleaseFeedTests: FeedSamples {
     let v100 = UpdateVersion(1, 0, 0)
-    static let base = "https://github.com/shariqh/macmosh/releases/download/v1.1.0/"
-    static let page = "https://github.com/shariqh/macmosh/releases/tag/v1.1.0"
-    static let digest = "sha256:" + String(repeating: "ab", count: 32)
-
-    /// An asset as GitHub writes it; `digest: nil` leaves the key out, `NSNull()` writes null.
-    func zip(name: String = "MacMosh-1.1.0.zip", size: Any = 12_345_678,
-             url: String = base + "MacMosh-1.1.0.zip", digest: Any? = digest) -> [String: Any] {
-        var asset: [String: Any] = ["name": name, "size": size, "browser_download_url": url]
-        if let digest { asset["digest"] = digest }
-        return asset
-    }
-
-    func sum(url: String = base + "MacMosh-1.1.0.zip.sha256") -> [String: Any] {
-        ["name": "MacMosh-1.1.0.zip.sha256", "size": 100, "browser_download_url": url, "digest": NSNull()]
-    }
-
-    func answer(tag: Any = "v1.1.0", draft: Any = false, prerelease: Any = false, html: Any? = page,
-                assets: [[String: Any]]? = nil) -> Data {
-        var root: [String: Any] = ["tag_name": tag, "draft": draft, "prerelease": prerelease,
-                                   "assets": assets ?? [zip()]]
-        if let html { root["html_url"] = html }
-        return try! JSONSerialization.data(withJSONObject: root)
-    }
 
     func read(_ body: Data, running: UpdateVersion? = nil, floor: UpdateVersion? = nil) -> FeedReading {
         ReleaseFeed.read(body, running: running ?? v100, highestVerified: floor)

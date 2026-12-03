@@ -1,0 +1,32 @@
+import Foundation
+@testable import MacMoshKit
+
+/// GitHub's latest-release answer as the update suites write it (design 4.1). A suite that conforms gets
+/// `answer()`, `zip()` and `sum()`, and the addresses of release 1.1.0 as `Self.base` and `Self.page`.
+protocol FeedSamples {}
+
+extension FeedSamples {
+    static var base: String { "https://github.com/shariqh/macmosh/releases/download/v1.1.0/" }
+    static var page: String { "https://github.com/shariqh/macmosh/releases/tag/v1.1.0" }
+    static var digest: String { "sha256:" + String(repeating: "ab", count: 32) }
+
+    /// An asset as GitHub writes it; `digest: nil` leaves the key out, `NSNull()` writes null.
+    func zip(name: String = "MacMosh-1.1.0.zip", size: Any = 12_345_678,
+             url: String = Self.base + "MacMosh-1.1.0.zip", digest: Any? = Self.digest) -> [String: Any] {
+        var asset: [String: Any] = ["name": name, "size": size, "browser_download_url": url]
+        if let digest { asset["digest"] = digest }
+        return asset
+    }
+
+    func sum(url: String = Self.base + "MacMosh-1.1.0.zip.sha256") -> [String: Any] {
+        ["name": "MacMosh-1.1.0.zip.sha256", "size": 100, "browser_download_url": url, "digest": NSNull()]
+    }
+
+    func answer(tag: Any = "v1.1.0", draft: Any = false, prerelease: Any = false, html: Any? = Self.page,
+                assets: [[String: Any]]? = nil) -> Data {
+        var root: [String: Any] = ["tag_name": tag, "draft": draft, "prerelease": prerelease,
+                                   "assets": assets ?? [zip()]]
+        if let html { root["html_url"] = html }
+        return try! JSONSerialization.data(withJSONObject: root)
+    }
+}
