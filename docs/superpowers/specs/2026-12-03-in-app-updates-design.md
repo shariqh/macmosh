@@ -1,6 +1,6 @@
 # In-app updates: design
 
-Issue #231. Written on 3 December 2026 for MacMosh 1.1.0. Status: for the owner's approval; nothing is built.
+Issue #231. Written on 3 December 2026 for MacMosh 1.1.0. Status: approved by the owner on 3 December 2026 ("Build it as designed"); the plan is `docs/superpowers/plans/2026-12-03-in-app-updates.md`.
 
 ## 0. What was asked, and what is decided
 
