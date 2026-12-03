@@ -583,7 +583,9 @@ extension HostScriptTests {
         let fresh = try sid(h, "website")
         #expect(windowIDs(h, fresh).count == 1)
         try openTab(h, "two", ["--new-window", "website"])
-        try wait(h) { views(h, of: fresh).count == 1 }
+        // The tab's view exists before its new window does: the script tags the view first and makes the
+        // window a moment later, so wait for the tab itself to be attached before counting windows.
+        try wait(h) { views(h, of: fresh).count == 1 && h.clients().count == 2 }
         #expect(windowIDs(h, fresh).count == 2)
         #expect(windowIDs(h, desk) == ids)
         #expect(views(h, of: desk).count == 1)
