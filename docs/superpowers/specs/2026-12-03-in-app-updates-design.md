@@ -135,7 +135,7 @@ Each step names the type that owns it (section 7).
 ### 4.2 Download (on the person's click)
 
 1. Feasibility first (section 6). When this copy cannot update itself, the button opens the release page and nothing below happens.
-2. Fetch the zip from its exact address with redirects followed by hand: at most five, HTTPS only, no credentials, and only to `release-assets.githubusercontent.com` or `objects.githubusercontent.com`. The builder confirms the hosts GitHub uses today with one real request and records them in the pull request.
+2. Fetch the zip from its exact address with redirects followed by hand: at most five, HTTPS only, no credentials, and only to `release-assets.githubusercontent.com` or `objects.githubusercontent.com`. Checked with real requests on 3 December 2026 against the 1.0.0 release: the zip's and the checksum file's addresses each answer with one redirect to `release-assets.githubusercontent.com`; the latest-release answer, asked without credentials, carries both assets with their exact addresses, sizes and a `sha256:` digest, and counts against a limit of 60 an hour.
 3. Stream into a new folder made for this download, mode 0700, under `Application Support/MacMosh/Updates/`. The size from the release is a hard cap while streaming.
 4. When the stream ends: the byte count must equal `size` and the SHA-256 must equal the release's. Only then is the file renamed to `MacMosh-X.Y.Z.zip` in that folder. Any failure removes the folder.
 5. `Cancel` stops the stream and removes the folder.
@@ -256,7 +256,6 @@ In `MacMoshApp`: the About section's new rows and the menu's one line, drawn fro
 - The names of types and files beyond section 7, and how the About section lays out its rows within the look's sizes.
 - How progress is drawn, with the look's existing controls.
 - The log lines, without addresses, digests or paths.
-- The exact redirect hosts, from a real request (4.2).
 
 ## 12. Sources
 
