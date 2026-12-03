@@ -4,12 +4,13 @@ import Foundation
 /// The window's desk actions, in the log's words (main window design, section 7.3), naming a window among them
 /// (issue 144), and Start again and Forget on an ended desk (step 5).
 public enum WindowActionKind: String, Sendable, Equatable {
-    case newDesk, rename, remove, nameWindow, startAgain, forget
+    case newDesk, newDeskFromRepository, rename, remove, nameWindow, startAgain, forget
 
     /// What the action's button reads while it runs.
     public var progress: String {
         switch self {
         case .newDesk: return NewDeskForm.Words.making
+        case .newDeskFromRepository: return RepositoryDeskForm.Words.cloning
         case .rename: return RenameForm.Words.renaming
         case .remove: return RemoveConfirmation.removing
         case .nameWindow: return WindowNameForm.Words.naming
@@ -23,6 +24,15 @@ public enum WindowActionKind: String, Sendable, Equatable {
 public enum WindowActionResult: Sendable, Equatable {
     case done(String)
     case failed(String)
+}
+
+/// How Clone ended: like `WindowActionResult`, with `refused` for what one field of the form can show. The form puts
+/// its own short line under that field, and the page records no result line for it; the words carried here are the
+/// script's long sentence, for the terminal and for tests.
+public enum RepositoryDeskResult: Sendable, Equatable {
+    case done(String)
+    case failed(String)
+    case refused(CloneRefusal, String)
 }
 
 /// What is running on one workhorse's page, for `WorkhorsePage`: the desks with an action running and which,
@@ -161,6 +171,47 @@ public final class WindowActionRunner: ObservableObject {
         let command = form.commandToSave, store = self.store
         await Task.detached { try? store.update(id: id) { $0.lastDeskCommand = command } }.value
         let line = DeskFormat.windowDone(.newDesk, desk: name, to: nil, on: check.workhorse)
+        let open = form.openInTab ? ButtonRules.connect(workhorse: id, desk: name.value) : nil
+        follow(id, marking: name.value, isNew: true, line: line, open: open, title: "Open \(name.value)")
+        return .done(line)
+    }
+
+    // MARK: New desk from a repository (issue #218)
+
+    /// The New desk from a repository form opened from that workhorse's page: one `Mac` per saved Mac, in the saved
+    /// list's order, from its last check. A snapshot: Make desk reads the chosen Mac's check again. nil when the saved
+    /// list can't be read or lacks `id`.
+    public func repositoryDeskForm(_ id: String) async -> RepositoryDeskForm? {
+        let store = self.store
+        guard let list = await Task.detached(operation: { try? store.load() }).value, list.contains(where: { $0.id == id }) else {
+            return nil
+        }
+        return RepositoryDeskForm(macs: list.map { RepositoryDeskForm.Mac(check: refresher.latest[$0.id], saved: $0) }, from: id)
+    }
+
+    /// Makes the desk the form describes on the chosen Mac, whose desk then clones the repository in its first
+    /// window. Nothing is saved for the next form. The address is in the call's arguments only, never in the log.
+    public func newDeskFromRepository(_ form: RepositoryDeskForm) async -> RepositoryDeskResult {
+        guard let mac = form.chosenMac else { return .failed(form.makeReason ?? RepositoryDeskForm.Words.chooseAMacFirst) }
+        let id = mac.id
+        if making.contains(id) { return .failed("A new desk is being made on \(mac.name). Wait for it to finish.") }
+        guard let request = form.request, let name = DeskName(form.name) else {
+            return .failed(form.problems.first ?? DeskFormat.nameRule)
+        }
+        guard let check = refresher.latest[id] else { return .failed(Self.noCheck(mac.name)) }
+        making.insert(id)
+        let result = await flow.newDesk(check, request: request, ui: QuietInteraction())
+        making.remove(id)
+        log(MenuLog.windowAction(.newDeskFromRepository, ok: result.code == 0))
+        guard result.code == 0 else {
+            // What one field of the form can show stays in the form, which is still open: one short line under that
+            // field. The page behind it says nothing, so the same thing is not said twice.
+            if let refusal = result.refusal { return .refused(refusal, result.reason ?? "It didn't work.") }
+            let failure = failed(.newDeskFromRepository, id: id, desk: name.value, reason: result.reason, on: check.workhorse)
+            guard case .failed(let why) = failure else { return .failed(result.reason ?? "It didn't work.") }
+            return .failed(why)
+        }
+        let line = DeskFormat.windowDone(.newDeskFromRepository, desk: name, to: nil, on: check.workhorse)
         let open = form.openInTab ? ButtonRules.connect(workhorse: id, desk: name.value) : nil
         follow(id, marking: name.value, isNew: true, line: line, open: open, title: "Open \(name.value)")
         return .done(line)
@@ -334,7 +385,8 @@ public final class WindowActionRunner: ObservableObject {
             // It may have worked there: neither done nor failed until the next check shows which.
             refresher.finishWindowAction(id: id, result: unsure, kind: .unknown)
             // A desk made by New desk or Start again has no row to mark until a check brings it.
-            follow(id, marking: kind == .newDesk || kind == .startAgain ? nil : desk, line: nil, expecting: marked)
+            follow(id, marking: [.newDesk, .newDeskFromRepository, .startAgain].contains(kind) ? nil : desk, line: nil,
+                   expecting: marked)
             return .failed(unsure)
         }
         if let marked { refresher.stopExpecting(id: id, desk: marked) }

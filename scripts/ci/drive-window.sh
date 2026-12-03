@@ -95,6 +95,7 @@
 # below the bottom of settings.spare.remove.about), with a picture of the panel (window-settings-NN-about); in
 # "no-workhorses", "with no workhorse Settings still has About"; in "unreadable-list", "with an unreadable list Settings
 # still has About".
+# Clone Repository (issue #218) adds the "window-repository" sample; repository_sample says what fails.
 # Look step 7 (issue 200): a state line clicked in the menu shows its Mac's page. In "two-workhorses" each fails: in the
 # open window, in the window after the person closed it (two-workhorses-NN-closed-state-line-page), and in the window
 # it opens after a fresh start. In "window-settings", with Spare's name typed and not sent and Finder brought forward,
@@ -555,9 +556,32 @@ smallest_window() {
     else
         result DIFFERS "the window's smallest size is 700 wide" "asked for 600 by 300: ${s:-no answer}; ${f:-no frame}"
     fi
+    page_fits_window "$f"
     snap minimum-size
     wax size 880 680 > /dev/null
     sleep 1
+}
+
+# page_fits_window <frame line>: at this size the sidebar's first row starts inside the window and the Desks heading
+# starts no further left than the page's headline (issue #218: three desk buttons once pushed the page wider than the
+# window, which cut the sidebar off at the left and hid the heading under it).
+page_fits_window() {
+    local wx sb hl dc
+    wx=$(awk '{ print $2 }' <<< "$1")
+    sb=$(box "sidebar.workhorse" | awk 'NF == 4 { print $1 }')
+    hl=$(box "page.headline" | awk 'NF == 4 { print $1 }')
+    # The heading has no identifier: its centre from the dump, less half the word's width (about 40 points).
+    dc=$(wax dump | grep -E '^ *AXStaticText \[Desks\] at ' | head -n 1 | awk '{ print $(NF - 1) - 20 }')
+    if [ -n "$wx" ] && [ -n "$sb" ] && [ "$sb" -ge "$wx" ]; then
+        result PASS "at the smallest window the sidebar starts inside it" "sidebar.workhorse starts at $sb, the window at $wx"
+    else
+        result FAIL "at the smallest window the sidebar starts inside it" "sidebar.workhorse starts at ${sb:-?}, the window at ${wx:-?}"
+    fi
+    if [ -n "$hl" ] && [ -n "$dc" ] && [ "$dc" -ge $((hl - 8)) ]; then
+        result PASS "at the smallest window the Desks heading lines up with the headline" "Desks starts near $dc, the headline at $hl"
+    else
+        result FAIL "at the smallest window the Desks heading lines up with the headline" "Desks starts near ${dc:-?}, the headline at ${hl:-?}"
+    fi
 }
 
 ready_then_locked() {
@@ -792,6 +816,7 @@ long_folder_smallest() {
             "row ends at ${r:-?}, state starts at ${s:-?}, Open ends at ${o:-?}, window ends at ${w:-?} (${f:-no frame})"
     fi
     same_end "at the smallest window the long folder's state stands in the column" "website-redesign" "notes"
+    page_fits_window "$f"
     snap long-folder-minimum-size
     wax size 880 680 > /dev/null
     sleep 1
@@ -1778,6 +1803,119 @@ forms_older_script() {
     stop_app
 }
 
+# no_messages <check>: none of the form's four message lines is on the sheet (a message shows only while something is
+# wrong, under the field it is about).
+no_messages() {
+    local v
+    v=$(val "form.repository.address.message")$(val "form.repository.mac.message")$(val "form.repository.folder.message")$(val "form.repository.name.message")
+    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "$1" "the message lines read: ${v:-nothing}"
+}
+
+# Clone Repository (issue #218), the "window-repository" sample: Attic (Ready, script 0.14.0, ~/Development), Den (Ready,
+# script 0.13.0) and Spare (Locked after a restart). It fails when Attic's page has no Clone Repository… button or the
+# button does not open the form, the form does not start with Attic in the Mac pop-up or shows a message while nothing is
+# wrong, a pasted address does not fill Folder and Name, an address with a token is not refused with its short sentence
+# under Repository or leaves Clone on, a folder that is there does not show its short sentence under Folder, Clone does
+# not send exactly the clone's arguments to Attic, the form does not close, or the page does not say what happened. How a
+# picture looks never fails it. The seven pictures: page, repository-empty, repository-filled, repository-refused,
+# repository-exists, repository-made and, in smallest_window, minimum-size. The pop-up is not opened here: an opened
+# pop-up logs a menu signal and nothing in this drive can tell an open menu from a closed sheet (an Escape would close
+# the sheet), so which Macs are disabled in it, and their words, are pinned by the unit tests and not driven.
+repository_sample() {
+    local since v started
+    started=$(moment)
+    start_app window-repository || return
+    if ! open_window; then stop_app; return; fi
+    sleep 2
+    click_id "sidebar.attic" > /dev/null
+    sleep 1
+    snap page
+    if ! click_id "button.newDeskFromRepository" || ! wait_id "form.repository" 6; then
+        result FAIL "Clone Repository… opens its form" "no form.repository sheet"
+        snap no-form
+        stop_app
+        return
+    fi
+    result PASS "Clone Repository… opens its form" "form.repository found"
+    sleep 1
+    snap repository-empty
+    no_messages "an empty form shows no message"
+    v=$(val "form.repository.mac")
+    result "$([ "$v" = Attic ] && echo PASS || echo FAIL)" "the Mac pop-up starts with the page's Mac" "form.repository.mac reads: ${v:-no answer}"
+    v=$(wax enabled "form.make" | grep '^enabled' | tail -n 1)
+    result "$([ "$v" = "enabled false" ] && echo PASS || echo FAIL)" "Clone is off while the address is empty" "form.make: ${v:-no answer}"
+
+    click_id "form.repository.address" > /dev/null
+    sleep 0.4
+    tool type "git@example.com:alex/garden.git" > /dev/null
+    # shellcheck disable=SC2088 # the field's own text, a tilde and all
+    expect_value "a pasted address fills Folder" "form.repository.folder" "~/Development/garden" 3
+    expect_value "a pasted address fills Name" "form.repository.name" "garden" 3
+    no_messages "a form that can be sent shows no message"
+    snap repository-filled
+
+    clear_field "form.repository.address"
+    tool type "https://alex:token@example.com/alex/garden.git" > /dev/null
+    expect_value "an address with a token is refused with its short sentence" "form.repository.address.message" \
+        "Remove the password from the address." 3
+    v=$(wax enabled "form.make" | grep '^enabled' | tail -n 1)
+    result "$([ "$v" = "enabled false" ] && echo PASS || echo FAIL)" "Clone is off while the address is refused" "form.make: ${v:-no answer}"
+    v=$(val "form.repository.folder.message")$(val "form.repository.name.message")
+    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "a refused address leaves the folder and the name without a message" "they read: ${v:-nothing}"
+    snap repository-refused
+
+    clear_field "form.repository.address"
+    tool type "git@example.com:alex/garden.git" > /dev/null
+    # Folder deleted one key at a time stays empty under the keys and then holds exactly what is typed (the first
+    # run, when an emptied field filled again at once, sent '~/Develo~/Development/recipes').
+    clear_field "form.repository.folder"
+    expect_value "Folder deleted key by key stays empty" "form.repository.folder" "" 3
+    # shellcheck disable=SC2088 # the text typed into the field, a tilde and all
+    tool type "~/Development/recipes" > /dev/null
+    # shellcheck disable=SC2088 # the field's own text, a tilde and all
+    expect_value "Folder holds exactly what was typed after deleting" "form.repository.folder" "~/Development/recipes" 3
+    since=$(moment)
+    tool keys 36 1 100 > /dev/null
+    expect_value "a folder that is there shows its short sentence under Folder" "form.repository.folder.message" \
+        "That folder already exists." 10
+    snap repository-exists
+
+    # Cleared, Folder follows the address again at the next change of the address: the address's last letter
+    # deleted and typed again.
+    clear_field "form.repository.folder"
+    click_id "form.repository.address" > /dev/null
+    sleep 0.4
+    tool keys 124 70 5 > /dev/null
+    tool keys 51 1 100 > /dev/null
+    tool type "t" > /dev/null
+    # shellcheck disable=SC2088 # the field's own text, a tilde and all
+    expect_value "a cleared Folder follows the address again at its next change" "form.repository.folder" "~/Development/garden" 3
+    since=$(moment)
+    tool keys 36 1 100 > /dev/null
+    sleep 0.5
+    v=$(val "form.make")
+    result "$([ "$v" = "Cloning…" ] && echo PASS || echo DIFFERS)" "the Clone button says Cloning… while the desk is made" "form.make reads: ${v:-nothing}"
+    snap repository-making
+    expect_line "Clone sends the exact arguments" "$since" \
+        "sample ssh: to=alex@192.168.1.20 batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host desk-new garden '~/Development/garden' --reopen --window-name garden --clone git@example.com:alex/garden.git"
+    if gone_id "form.repository" 8; then
+        result PASS "the form closes once the desk is made" "form.repository gone"
+    else
+        result FAIL "the form closes once the desk is made" "the sheet is still there"
+    fi
+    v=$(val "desk.garden.status")
+    result "$([ "$v" = "Updating…" ] && echo PASS || echo DIFFERS)" "the new desk's row says Updating… until the check lands" "it reads: ${v:-nothing}"
+    expect_value "the page says the desk was made and the clone runs in it" "page.result" \
+        "Created the desk garden on Attic. The clone is running in it." 10
+    expect_log "Clone writes its log line" "$since" "window action: newDeskFromRepository ok"
+    # Every app line since the sample started, less the debug stand-in's "sample ssh:" lines (design section 10).
+    v=$(applog "$started" | grep -vF "sample ssh:" | grep -cF "example.com")
+    result "$([ "$v" -eq 0 ] && echo PASS || echo FAIL)" "the app's own log lines never hold the address" "$v line(s) with it"
+    sleep 1
+    snap repository-made
+    stop_app
+}
+
 # Command-W and Command-Q with the window in front, and Command-W with the menu-bar menu open (issue #147).
 # Command-W closes the window and the app keeps running with its menu; with the menu open it closes nothing.
 # Command-Q comes last: what it does is reported, and the app is stopped after it either way.
@@ -2739,6 +2877,7 @@ lim 10 "$TOOL" move 600 500 > /dev/null
 
 forms_sample
 forms_older_script
+repository_sample
 window_keys
 window_names_sample
 six_desks

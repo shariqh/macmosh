@@ -10,7 +10,7 @@ enum HostScriptSource {
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.13.1
+MACMOSH_HOST_VERSION=0.14.0
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -322,11 +322,26 @@ mm_shell_quote() {
 # automatic-rename off ("automatically disabled for an individual window when a name is specified ...
 # later with rename-window"), so the name stays while the program in the window changes. When the name
 # doesn't take, the call fails, and desk-new ends the session made here.
+#
+# A clone (desk-new --clone, issue #218, 0.14.0) gives the first window a program of the script's own,
+# "first-window clone <folder> <address>", with respawn-pane: new-session can't take it, because of "-n and
+# shell-command are invalid if -t is used." man tmux (3.8): "the new-window, new-session, split-window,
+# respawn-window, respawn-pane and display-popup commands allow shell-command to be given as multiple arguments
+# and executed directly (without 'sh -c')", and respawn-pane's "-k is given, in which case any existing command is
+# killed". So the address is one argument, never quoted and never typed. If that program then can't start (say the
+# script file was moved in between), the pane ends, and the desk ends with it under the last-shell rule; the call
+# can't see this, and the program is the same file that runs the call, so it is accepted.
+#
+# A desk whose folder has gone (from 0.14.0) opens in the nearest folder above it that is there, inside the home
+# folder, else in the home folder. A desk with no startup command also gets "first-window missing <folder>", which
+# says so on screen; one with a command keeps today's way apart from the folder, because keys typed while another
+# program owns the window could be lost.
 MM_GROUP_COUNT=0
 mm_create_session() {
     # $1 name, $2 folder, $3 startup command (may be empty), $4 keep: 1 or 0 (optional),
-    # $5 the first window's name (optional; checked by the caller)
-    local folder="$2" typed="$3" window_name="${5:-}" sid next group wid now
+    # $5 the first window's name (optional; checked by the caller), $6 a repository's address to clone
+    # (optional), $7 the folder to clone into (with $6)
+    local folder="$2" typed="$3" window_name="${5:-}" clone="${6:-}" into="${7:-}" missing="" sid next group wid now pane
     MM_NEW_SID=""
     MM_GROUP_COUNT=$((MM_GROUP_COUNT + 1))
     next=$(mm_tmux display-message -p '#{next_session_id}' 2>/dev/null)
@@ -334,13 +349,15 @@ mm_create_session() {
     if [ -z "$next" ] || mm_name_in_use "$group"; then group="macmosh+g$$-$(date +%s)-$MM_GROUP_COUNT"; fi
     if mm_name_in_use "$group"; then return 1; fi
     if [ ! -d "$folder" ]; then
-        mm_log "create-desk" "$1: folder is gone, using the home folder"
-        folder="$HOME"
+        mm_log "create-desk" "$1: folder is gone, using the nearest folder that is there"
+        missing="$folder"
+        folder=$(mm_nearest_folder "$folder")
     fi
     if [ "${4:-0}" = 1 ] && [ -n "$typed" ]; then
         typed="$(mm_shell_quote "$(mm_self_path)") keep $1"
     fi
-    sid=$(mm_tmux new-session -d -P -F '#{session_id}' -s "$1" -t "$group" -c "$folder" 2>/dev/null) || return 1
+    sid=$(mm_tmux new-session -d -P -F '#{session_id}' -s "$1" -t "$group" -c "$(mm_tmux_word "$folder")" 2>/dev/null) ||
+        return 1
     MM_NEW_SID="$sid"
     [ -n "$sid" ] || return 1
     if [ -n "$window_name" ]; then
@@ -351,11 +368,67 @@ mm_create_session() {
             awk -F '\t' -v w="$wid" '($1 "") == (w "") { sub(/^[^\t]*\t/, ""); print; exit }')
         [ "$now" = "$window_name" ] || return 1
     fi
+    if [ -n "$clone" ] || { [ -n "$missing" ] && [ -z "$typed" ]; }; then
+        pane=$(mm_tmux list-panes -t "$sid:" -F '#{pane_id}' 2>/dev/null | head -n 1)
+        [ -n "$pane" ] || return 1
+        if [ -n "$clone" ]; then
+            mm_tmux respawn-pane -k -t "$pane" -c "$(mm_tmux_word "$folder")" -- "$(mm_self_path)" first-window clone \
+                "$(mm_tmux_word "$into")" "$(mm_tmux_word "$clone")" >/dev/null 2>&1 || return 1
+        else
+            mm_tmux respawn-pane -k -t "$pane" -c "$(mm_tmux_word "$folder")" -- "$(mm_self_path)" first-window missing \
+                "$(mm_tmux_word "$missing")" >/dev/null 2>&1 || return 1
+        fi
+    fi
     if [ -n "$typed" ]; then
         mm_tmux send-keys -t "$sid:" -l -- "$typed" || return 1
         mm_tmux send-keys -t "$sid:" Enter || return 1
     fi
     return 0
+}
+
+# One argument for a tmux command, so that it arrives as given. tmux reads a trailing ";" as the end of the command
+# even in an argument of its own: man tmux (3.8), "However, a trailing semicolon is also interpreted as a command
+# separator", and "Individual semicolons or trailing semicolons that should be interpreted as arguments should be
+# escaped twice". The script hands tmux its arguments with no shell in between, so one backslash before that last
+# ";" is enough: tmux removes it and keeps the ";" (seen with tmux 3.8, and CloneDeskTests). Any other argument is
+# given unchanged.
+mm_tmux_word() {
+    case "$1" in
+        *\;) printf '%s\\;' "${1%;}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# The nearest folder above $1 that is there, when it is the home folder or inside it; else the home folder.
+mm_nearest_folder() {
+    local d="$1"
+    while :; do
+        d=$(dirname -- "$d")
+        case "$d" in
+            "$HOME" | "$HOME"/*) ;;
+            *) printf '%s' "$HOME"; return 0 ;;
+        esac
+        if [ -d "$d" ]; then printf '%s' "$d"; return 0; fi
+    done
+}
+
+# A folder as a person reads it: the home folder as ~.
+mm_tilde_path() {
+    case "$1" in
+        "$HOME") printf '%s' '~' ;;
+        "$HOME"/*) printf '%s/%s' '~' "${1#"$HOME"/}" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# A word for the retry line: bare when it holds only letters, digits and @%+=:,./_-, else quoted for a shell. ~
+# is not in the bare set, so a part that starts with ~ is not expanded by the person's shell.
+mm_retry_word() {
+    if ( LC_ALL=C; case "$1" in '' | *[!A-Za-z0-9@%+=:,./_-]*) exit 1 ;; esac; exit 0 ); then
+        printf '%s' "$1"
+    else
+        mm_shell_quote "$1"
+    fi
 }
 
 # Recreates the desks marked reopen. Called by start, only when it has just started the server.
@@ -470,6 +543,131 @@ mm_require_server() {
     exit 5
 }
 
+# --- New desk from a repository (desk-new --clone, issue #218, 0.14.0).
+
+# Checks a repository's address, exactly as given. Returns 0, or prints the bare reason (no prefix, no new line)
+# and returns 1; desk-new and first-window each add their own start. The same rule as the app's RepositoryAddress
+# (design section 8): https://<host>[:<port>]/<path>, ssh://[<user>@]<host>[:<port>]/<path>, <user>@<host>:<path>
+# and file:///<path>; never a password or a token, never a part that starts with -, never git's <transport>::.
+# The address itself is never printed.
+# The body is a subshell that sets LC_ALL=C first, so every test reads bytes whatever the caller's locale: in some
+# locales bash's [0-9] takes other digits (U+2185 in en_US.UTF-8), and in a two-byte one (ja_JP.SJIS) a byte of a
+# character outside ASCII can swallow the '@' or ':' after it. Bytes are the app's code points for every ASCII test.
+# git decodes %XX in an ssh:// address and drops the [ ] around a host, so %3A, %40 and %2D count as ':', '@' and '-'
+# where they would mark a user, a password or a leading dash (also after a %40 in an ssh:// address), and a '['
+# before a user or host is looked past.
+mm_valid_clone_address() (
+    local a="$1" rest auth user host port path left
+    LC_ALL=C
+    if [ -z "$a" ]; then printf '%s' "can't be empty"; return 1; fi
+    case "$a" in
+        -*) printf '%s' "can't start with -"; return 1 ;;
+    esac
+    # [[:cntrl:]] is the bytes below 0x20 and 0x7F, as the app's rule; letters outside ASCII pass.
+    case "$a" in
+        *[[:cntrl:]]* | *' '*) printf '%s' "can't contain a space or a control character"; return 1 ;;
+    esac
+    local shape="must start with https://, ssh:// or file://, or be user@host:path"
+    local secret="can't hold a user name or a password" dashed="can't have a user or host that starts with -"
+    case "$a" in
+        *::*) printf '%s' "$shape"; return 1 ;;
+        https://* | ssh://*)
+            rest="${a#*://}"
+            case "$rest" in
+                */*) ;;
+                *) printf '%s' "$shape"; return 1 ;;
+            esac
+            auth="${rest%%/*}"
+            path="${rest#*/}"
+            case "$a$TAB$auth" in
+                https://*"$TAB"*@* | https://*"$TAB"*%40* | https://*"$TAB"*%3[Aa]*) printf '%s' "$secret"; return 1 ;;
+                ssh://*"$TAB"*%3[Aa]*) printf '%s' "$secret"; return 1 ;;
+                ssh://*"$TAB"*%40-* | ssh://*"$TAB"*%40%2[Dd]* | ssh://*"$TAB"*%40'['-* | ssh://*"$TAB"*%40'['%2[Dd]*)
+                    printf '%s' "$dashed"; return 1 ;;
+            esac
+            case "$auth" in
+                *@*)
+                    user="${auth%%@*}"
+                    auth="${auth#*@}"
+                    case "$user" in
+                        *:*) printf '%s' "$secret"; return 1 ;;
+                        '') printf '%s' "$shape"; return 1 ;;
+                    esac
+                    if mm_clone_part_dashed "$user"; then printf '%s' "$dashed"; return 1; fi
+                    case "$auth" in
+                        *@*) printf '%s' "$shape"; return 1 ;;
+                    esac
+                    ;;
+            esac
+            host="${auth%%:*}"
+            if [ -z "$host" ]; then printf '%s' "$shape"; return 1; fi
+            if mm_clone_part_dashed "$host"; then printf '%s' "$dashed"; return 1; fi
+            if [ "$host" != "$auth" ]; then
+                port="${auth#*:}"
+                case "$port" in
+                    '' | *[!0-9]*) printf '%s' "$shape"; return 1 ;;
+                esac
+            fi
+            if [ -z "$path" ]; then printf '%s' "$shape"; return 1; fi
+            return 0
+            ;;
+        file:///?*) return 0 ;;
+        *://*) printf '%s' "$shape"; return 1 ;;
+    esac
+    # <user>@<host>:<path>: git reads it so "only if there are no slashes before the first colon" (man git-clone).
+    case "$a" in
+        *:*) ;;
+        *) printf '%s' "$shape"; return 1 ;;
+    esac
+    left="${a%%:*}"
+    path="${a#*:}"
+    case "$left" in
+        */* | *@*@* | @* | *@) printf '%s' "$shape"; return 1 ;;
+        *@*) ;;
+        *) printf '%s' "$shape"; return 1 ;;
+    esac
+    if [ -z "$path" ]; then printf '%s' "$shape"; return 1; fi
+    case "$left" in
+        *%3[Aa]*) printf '%s' "$secret"; return 1 ;;
+    esac
+    user="${left%%@*}"
+    host="${left#*@}"
+    if mm_clone_part_dashed "$user" || mm_clone_part_dashed "$host"; then printf '%s' "$dashed"; return 1; fi
+    return 0
+)
+
+# Whether a user or host of a repository address starts with -, also written %2D or after a '[' (git undoes both).
+# Called inside mm_valid_clone_address, under its LC_ALL=C.
+mm_clone_part_dashed() {
+    case "$1" in
+        -* | %2[Dd]* | '['-* | '['%2[Dd]*) return 0 ;;
+    esac
+    return 1
+}
+
+# The git to use: prints its path and returns 0, or returns 1. It never runs any git. Apple puts a /usr/bin/git on
+# every Mac, also without the developer tools: man xcode-select lists /usr/bin/git among the tools that run "the
+# matching BSD tool from with the active developer directory". That one counts only when xcode-select -p ("Prints the
+# path to the currently selected developer directory.") succeeds and prints a folder that exists. xcode-select is
+# called by its bare name, so the tests' stand-in, earlier on PATH, is found (design section 7).
+# MACMOSH_GIT_PLACES (folders, separated by spaces) and MACMOSH_GIT_PLACEHOLDER are for the tests only.
+mm_find_git() {
+    local places="${MACMOSH_GIT_PLACES:-/usr/bin /opt/homebrew/bin /usr/local/bin}"
+    local placeholder="${MACMOSH_GIT_PLACEHOLDER:-/usr/bin/git}" place git dev
+    # shellcheck disable=SC2086  # the places are split on spaces on purpose
+    for place in $places; do
+        git="$place/git"
+        [ -f "$git" ] && [ -x "$git" ] || continue
+        if [ "$git" = "$placeholder" ]; then
+            dev=$(xcode-select -p 2>/dev/null) || continue
+            [ -n "$dev" ] && [ -d "$dev" ] || continue
+        fi
+        printf '%s' "$git"
+        return 0
+    done
+    return 1
+}
+
 # A usage error: a message, a log line and exit 2.
 mm_usage_error() {
     # $1 subcommand, $2 message
@@ -486,6 +684,7 @@ mm_usage_error() {
 # that comes back after a restart is one fresh window that tmux names, as with window-name.
 cmd_desk_new() {
     local name="" folder="" reopen=1 keep=0 permanent=0 command="" window_name="" named=0 npos=0 file tmp old
+    local clone="" cloning=0 parent="" reason
     while [ $# -gt 0 ]; do
         case "$1" in
             # A new desk comes back after a restart unless told not to. --reopen is still accepted.
@@ -504,6 +703,13 @@ cmd_desk_new() {
                 named=1
                 shift
                 ;;
+            # The folder to clone into is <folder>; it must not exist yet (issue #218, 0.14.0).
+            --clone)
+                [ $# -ge 2 ] || mm_usage_error desk-new "--clone needs a value"
+                clone="$2"
+                cloning=1
+                shift
+                ;;
             --*) mm_usage_error desk-new "unknown option $1" ;;
             *)
                 npos=$((npos + 1))
@@ -516,7 +722,10 @@ cmd_desk_new() {
         esac
         shift
     done
-    [ "$npos" -eq 2 ] || mm_usage_error desk-new "usage: desk-new <name> <folder> [--no-reopen] [--permanent] [--keep] [--command <text>] [--window-name <name>]"
+    if [ "$cloning" = 1 ] && { [ -n "$command" ] || [ "$keep" = 1 ]; }; then
+        mm_usage_error desk-new "--clone can't be used with --command or --keep"
+    fi
+    [ "$npos" -eq 2 ] || mm_usage_error desk-new "usage: desk-new <name> <folder> [--no-reopen] [--permanent] [--keep] [--command <text>] [--window-name <name>] [--clone <address>]"
 
     if ! mm_valid_desk_name "$name"; then
         echo "macmosh-host: a desk name uses letters, digits, - and _ only, up to 64 characters" >&2
@@ -539,6 +748,11 @@ cmd_desk_new() {
         mm_log desk-new "refused: keep without a command"
         return 6
     fi
+    if [ "$cloning" = 1 ] && ! reason=$(mm_valid_clone_address "$clone"); then
+        echo "macmosh-host: a repository address $reason" >&2
+        mm_log desk-new "refused: bad address"
+        return 6
+    fi
     folder=$(mm_expand_tilde "$folder")
     case "$folder" in
         /*) ;;
@@ -548,7 +762,29 @@ cmd_desk_new() {
             return 6
             ;;
     esac
-    if [ ! -d "$folder" ]; then
+    if [ "$cloning" = 1 ]; then
+        # The folder is written to desks.tsv and its last part is the retry line's folder, so trailing slashes go
+        # (not from a lone /); with a . or .. part, git would clone somewhere other than the folder recorded.
+        while [ "${#folder}" -gt 1 ] && [ "${folder%/}" != "$folder" ]; do folder="${folder%/}"; done
+        case "/$folder/" in
+            */./* | */../*)
+                echo "macmosh-host: the folder can't have . or .. as one of its parts" >&2
+                mm_log desk-new "refused: dot in folder"
+                return 6
+                ;;
+        esac
+        if [ -e "$folder" ] || [ -L "$folder" ]; then
+            echo "macmosh-host: the folder $folder is already there; a clone needs a new folder" >&2
+            mm_log desk-new "refused: folder is already there"
+            return 8
+        fi
+        if ! mm_find_git >/dev/null; then
+            echo "macmosh-host: git isn't installed" >&2
+            mm_log desk-new "refused: no git"
+            return 9
+        fi
+        parent=$(dirname -- "$folder")
+    elif [ ! -d "$folder" ]; then
         echo "macmosh-host: no such folder: $folder" >&2
         mm_log desk-new "refused: no such folder"
         return 6
@@ -572,6 +808,14 @@ cmd_desk_new() {
         mm_log desk-new "refused: $name already exists"
         return 7
     fi
+    # A clone's parent folder is made when missing (a fresh Mac may have no ~/Development yet). A parent made here
+    # stays if a later step fails; it is empty.
+    if [ "$cloning" = 1 ] && ! mkdir -p -- "$parent" 2>/dev/null; then
+        mm_release_lock
+        echo "macmosh-host: could not make the folder $parent" >&2
+        mm_log desk-new "failed: could not make the parent folder"
+        return 1
+    fi
     # Save the definition first. The desk's shell may run "keep <desk>" the moment the session exists,
     # and keep reads this line. If the session can't be made, the line is taken back out.
     file=$(mm_desks_file)
@@ -586,7 +830,14 @@ cmd_desk_new() {
         mm_log desk-new "failed: $name could not be saved"
         return 1
     fi
-    if ! mm_create_session "$name" "$folder" "$command" "$keep" "$window_name"; then
+    # A clone's desk is made in the parent folder; its first window gets the clone (mm_create_session).
+    if [ "$cloning" = 1 ]; then
+        mm_create_session "$name" "$parent" "" 0 "$window_name" "$clone" "$folder"
+    else
+        mm_create_session "$name" "$folder" "$command" "$keep" "$window_name"
+    fi
+    # shellcheck disable=SC2181  # the two calls above share one rollback
+    if [ $? -ne 0 ]; then
         if [ -n "$MM_NEW_SID" ]; then mm_tmux kill-session -t "$MM_NEW_SID" >/dev/null 2>&1; fi
         mm_drop_def_line "$name"
         mm_release_lock
@@ -595,7 +846,11 @@ cmd_desk_new() {
         return 1
     fi
     mm_release_lock
-    mm_log desk-new "created $name"
+    if [ "$cloning" = 1 ]; then
+        mm_log desk-new "created $name with a clone"
+    else
+        mm_log desk-new "created $name"
+    fi
     return 0
 }
 
@@ -1501,6 +1756,75 @@ cmd_attach() {
     exec tmux -L "$MACMOSH_SOCKET" "$@"
 }
 
+# first-window clone <folder> <address> | missing <folder>: the program in a desk's first window, put there by
+# mm_create_session (issue #218, 0.14.0); left out of the usage text, because only this script runs it. It never
+# trusts its caller, prints its lines on the window, and then replaces itself with the person's login shell.
+cmd_first_window() {
+    local mode="${1:-}" folder parent address reason git code retry
+    case "$mode:$#" in
+        clone:3 | missing:2) ;;
+        *) mm_usage_error first-window "usage: first-window clone <folder> <address> | missing <folder>" ;;
+    esac
+    folder="$2"
+    if [ "$mode" = missing ]; then
+        echo "MacMosh: the folder $(mm_tilde_path "$folder") is missing, so this desk opened in $(mm_tilde_path "$(mm_nearest_folder "$folder")")."
+        mm_log first-window "folder missing"
+        mm_first_window_shell "$(mm_nearest_folder "$folder")"
+    fi
+    address="$3"
+    parent=$(dirname -- "$folder")
+    # Ctrl-C stops git but not this program, so the window stays. A handler, never trap '' INT: man execve, "Signals
+    # set to be ignored in the calling process are set to be ignored in the new process. Signals which are set to be
+    # caught in the calling process image are set to default action in the new process image." So the login shell
+    # started at the end gets normal Ctrl-C. Ctrl-\ (QUIT) is handled the same way, so it can't end the desk either.
+    trap ':' INT QUIT
+    if ! reason=$(mm_valid_clone_address "$address"); then
+        echo "MacMosh: that address can't be cloned: $reason."
+        mm_first_window_shell "$parent"
+    fi
+    if [ -e "$folder" ] || [ -L "$folder" ]; then
+        echo "MacMosh: $(mm_tilde_path "$folder") is already there, so nothing was cloned."
+        mm_first_window_shell "$parent"
+    fi
+    if ! git=$(mm_find_git); then
+        echo "MacMosh: git isn't installed on this Mac, so nothing was cloned."
+        mm_first_window_shell "$parent"
+    fi
+    # MacMosh prints nothing before or after a clone that works: git's own output is enough (the owner's rule of
+    # 1 December 2026). man git, GIT_ALLOW_PROTOCOL: "If set to a colon-separated list of protocols, behave as if
+    # protocol.allow is set to never, and each of the listed protocols has protocol.<name>.allow set to always".
+    # https is its own name, ssh covers user@host:path and ssh://, file covers file://; no <transport>:: helper runs.
+    GIT_ALLOW_PROTOCOL=https:ssh:file "$git" clone -- "$address" "$folder"
+    code=$?
+    if [ "$code" = 0 ]; then
+        mm_log first-window "clone finished"
+        mm_first_window_shell "$folder"
+    fi
+    # One line, what to do next: git's own words above it say what went wrong. A last part that starts with - is
+    # written ./<part>, so a copied line can't give git an option.
+    case "${folder##*/}" in -*) retry="./${folder##*/}" ;; *) retry="${folder##*/}" ;; esac
+    echo "MacMosh: this window is in $(mm_tilde_path "$parent"). To try again, run: git clone $(mm_retry_word "$address") $(mm_retry_word "$retry")"
+    mm_log first-window "clone failed: exit $code"
+    mm_first_window_shell "$parent"
+}
+
+# Replaces this program with the person's login shell, in $1 (or the home folder when $1 can't be entered): the desk
+# server's default-shell, else $SHELL, else /bin/zsh. man tmux, default-command: "The default is an empty string,
+# which instructs tmux to create a login shell using the value of the default-shell option." man bash, exec: "If the
+# -l option is supplied, the shell places a dash at the beginning of the zeroth arg passed to command. This is what
+# login(1) does." The shell inherits what this script exports (MACMOSH_HOME, MACMOSH_SOCKET, and a PATH with
+# Homebrew's folders at its end), and this one pane skips a default-command from the person's ~/.tmux.conf; both
+# are harmless.
+mm_first_window_shell() {
+    local shell
+    if ! cd -- "$1" 2>/dev/null; then cd -- "$HOME" 2>/dev/null || :; fi
+    shell=$(mm_tmux show-options -gv default-shell 2>/dev/null)
+    if [ -z "$shell" ] || [ ! -x "$shell" ]; then shell="${SHELL:-}"; fi
+    if [ -z "$shell" ] || [ ! -x "$shell" ]; then shell=/bin/zsh; fi
+    trap - INT QUIT
+    exec -l "$shell"
+}
+
 # Runs the desk's startup command, and again each time it ends. It runs inside the desk's own shell
 # (the desk types "<this script> keep <desk>"), so it reads the definition and starts nothing else:
 # it never needs the desk server and never starts one.
@@ -2192,6 +2516,8 @@ usage: macmosh-host <subcommand>
             a new desk comes back after a restart unless --no-reopen, and is removed
             when its last shell exits unless --permanent; --window-name names its first
             window, by the window-name rule or the desk's own name, until a restart
+  desk-new <name> <folder> --clone <address> [--no-reopen] [--permanent] [--window-name <name>]
+            clones the repository into <folder>, which must not exist yet, in the desk's first window
   desk-remove <name> [--kill]
   desk-rename <name> <new name>
             the desk keeps its windows, what runs in them and its settings
@@ -2253,6 +2579,10 @@ main() {
         keep)
             shift
             cmd_keep "$@"
+            ;;
+        first-window)
+            shift
+            cmd_first_window "$@"
             ;;
         folders)
             shift

@@ -87,9 +87,14 @@ public enum BoardModel {
     }
 
     /// The block's buttons as the window takes them (`BoardAction`), with "Open the N not in a tab" just
-    /// before New desk… when there is a tab to open (`notInATab`). N is the number of tabs it opens.
+    /// before New desk… when there is a tab to open (`notInATab`). N is the number of tabs it opens. New desk from a
+    /// repository… follows New desk… (issue #218), so it is on a Ready page only; the menu has no such line.
     private static func buttons(_ block: WorkhorseBlock, desks: [DeskLine], workhorse id: String) -> [BoardButton] {
         var buttons = block.buttons.map(BoardButton.init)
+        if let newDesk = block.newDesk, let at = block.buttons.firstIndex(of: newDesk) {
+            buttons.insert(BoardButton(title: RepositoryDeskForm.Words.button,
+                                       action: .window(.newDeskFromRepository(workhorse: id))), at: at + 1)
+        }
         let tabs = notInATab(desks, workhorse: id)
         if !tabs.isEmpty, let newDesk = block.newDesk, let at = block.buttons.firstIndex(of: newDesk) {
             buttons.insert(BoardButton(title: "Open the \(tabs.count) not in a tab",

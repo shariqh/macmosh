@@ -3,6 +3,8 @@ import Foundation
 /// A form the window opens in place of the menu's terminal tab (main window design, section 7.2).
 public enum WindowForm: Sendable, Equatable {
     case newDesk(workhorse: String)
+    /// New desk from a repository (issue #218).
+    case newDeskFromRepository(workhorse: String)
     case rename(workhorse: String, desk: String)
     case remove(workhorse: String, desk: String)
     /// The sheet that names one window of a desk, by the window's id (issue 144).
@@ -24,8 +26,8 @@ public enum WindowRun {
             return action
         case .window(.openAllWithoutTab(_, let tabs)):
             return .tabs(tabs)
-        case .window(.newDesk), .window(.rename), .window(.remove), .window(.startAgain), .window(.forget),
-             .window(.nameWindow):
+        case .window(.newDesk), .window(.newDeskFromRepository), .window(.rename), .window(.remove),
+             .window(.startAgain), .window(.forget), .window(.nameWindow):
             return nil
         }
     }
@@ -34,6 +36,7 @@ public enum WindowRun {
     public static func form(for action: BoardAction) -> WindowForm? {
         switch action {
         case .window(.newDesk(let id)): return .newDesk(workhorse: id)
+        case .window(.newDeskFromRepository(let id)): return .newDeskFromRepository(workhorse: id)
         case .window(.rename(let id, let desk)): return .rename(workhorse: id, desk: desk)
         case .window(.remove(let id, let desk)): return .remove(workhorse: id, desk: desk)
         case .window(.nameWindow(let id, let desk, let window)): return .nameWindow(workhorse: id, desk: desk, window: window)

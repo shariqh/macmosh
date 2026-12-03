@@ -174,13 +174,24 @@ final class SampleDesks: @unchecked Sendable {
                 if args.contains("--window-name"), !HostInstaller.isAtLeast(version, DeskFlow.firstWindowNameNeeds) {
                     return (2, "macmosh-host: unknown option --window-name\n")
                 }
+                // `--clone` (0.14.0, issue #218): an older script doesn't know it; a folder of the projects folder is
+                // already there (exit 8); otherwise the desk is made with no command, its first window cloning.
+                if args.contains("--clone") {
+                    if !HostInstaller.isAtLeast(version, DeskFlow.cloneNeeds) {
+                        return (2, "macmosh-host: unknown option --clone\n")
+                    }
+                    let into = args[2].hasPrefix("~/") ? "/Users/alex" + args[2].dropFirst(1) : args[2]
+                    if SampleForms.folders.contains(where: { "/Users/alex/Development/" + $0 == into }) {
+                        return (8, "macmosh-host: the folder \(into) is already there; a clone needs a new folder\n")
+                    }
+                }
                 if let named, named != name, !WindowName.keepsScriptRule(named) {
                     return (6, "macmosh-host: a window name is 1 to 32 characters, each a letter, a digit, a space, -, _ or a full stop, and it can't start or end with a space\n")
                 }
                 if taken(name) { return (7, "macmosh-host: the desk \(name) already exists\n") }
                 all.removeAll { $0.name == name }
                 let started = args.firstIndex(of: "--command").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? ""
-                let program = started.split(separator: " ").first.map(String.init) ?? "zsh"
+                let program = started.split(separator: " ").first.map(String.init) ?? (args.contains("--clone") ? "git" : "zsh")
                 let home = "/Users/alex"
                 let folder = args[2].hasPrefix("~/") ? home + args[2].dropFirst(1) : args[2]
                 all.append(Desk(name: name, windows: [Window(id: "@\(nextWindow)", name: named ?? program, program: program)], folder: folder,
@@ -221,6 +232,8 @@ final class SampleDesks: @unchecked Sendable {
 struct SampleSSH: CommandRunner {
     /// The desks it changes: the `window-forms` sample's, or another sample's (`SampleEnded`).
     var desks: SampleDesks = SampleForms.desks
+    /// Other Macs' desks, by the call's `to` (`alex@<address>`), for a sample with more than one (`SampleRepository`).
+    var byTarget: [String: SampleDesks] = [:]
 
     func run(_ executable: String, _ arguments: [String], environment: [String: String],
              stdin: Data?, timeout: Duration) async -> CommandResult {
@@ -234,7 +247,7 @@ struct SampleSSH: CommandRunner {
             return CommandResult(exitCode: 0, stdout: SampleForms.folders.joined(separator: "\n") + "\n", stderr: "", timedOut: false)
         }
         if args.first == "desk-new" { try? await Task.sleep(for: SampleForms.makingTakes) }
-        let (code, stderr) = desks.run(Array(args))
+        let (code, stderr) = (byTarget[to] ?? desks).run(Array(args))
         return CommandResult(exitCode: code, stdout: "", stderr: stderr, timedOut: false)
     }
 

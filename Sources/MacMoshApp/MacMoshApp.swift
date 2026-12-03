@@ -127,9 +127,10 @@ struct MacMoshApp: App {
                 }
                 // AppKit says when a menu starts being tracked, which is when a person opens it.
                 // The app has one menu, this one. (The menu content's `onAppear` runs once, when
-                // the app starts, so it can't tell.) The window has no pop-up, context menu, `Menu` or
-                // toolbar (main window design 7.2), but a right-click in a text field would still show
-                // the system's edit menu and count here: the tracking line logs which object came.
+                // the app starts, so it can't tell.) The window has no context menu, `Menu` or toolbar, and a
+                // pop-up only for the Clone Repository sheet's Mac (main window design 7.2, amended 2026-12-01), but a
+                // right-click in a text field or that pop-up would still show a menu and count here: the tracking line
+                // logs which object came.
                 // Only the main menu bar is recognised yet; the menu-bar item's own menu is read on a
                 // real Mac in a later sitting.
                 // On the trial's runners one begin came per opening and none when a submenu opened.

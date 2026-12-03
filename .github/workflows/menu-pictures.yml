@@ -37,6 +37,11 @@ name: Menu pictures
 # page's two settings and its button at the smallest window.
 # scripts/ci/drive-menu.sh says what it checks.
 # Look step 6 (issue 183): scripts/ci/drive-menu-bar.sh pictures the menu bar in light (pictures) and dark (window-dark).
+# Clone Repository (issue #218): drive-window.sh opens the form in the "window-repository" sample (Attic with script
+# 0.14.0, Den with 0.13.0, Spare locked), checks that an empty and a filled form show no message, the Mac pop-up's
+# chosen Mac, a refused address and a folder that is there with their one short red line, and compares Clone's exact
+# remote command in the log. Its pictures: the button on Attic's page, the form empty and filled, an address with a token
+# refused, the folder that already exists, the desk made, and (smallest_window) the page at its smallest size.
 # Look step 7 (issue 200): drive-menu.sh checks the two-Mac menu's order and section titles and clicks state lines;
 # drive-window.sh checks that a state line shows its Mac's page, in an open window and in one it opens. After the
 # owner's look (30 November 2026) the two-Mac menu is one line per Mac with the marks' words, a desk's submenu starts

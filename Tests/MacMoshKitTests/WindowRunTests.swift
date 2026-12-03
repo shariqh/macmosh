@@ -27,6 +27,12 @@ import Testing
         #expect(WindowRun.form(for: .menu(.tab(["desk", "new", "attic"]))) == nil)
     }
 
+    @Test func theRepositoryButtonOpensItsForm() {   // issue #218
+        let action = BoardAction.window(.newDeskFromRepository(workhorse: "attic"))
+        #expect(WindowRun.form(for: action) == .newDeskFromRepository(workhorse: "attic"))
+        #expect(WindowRun.menuAction(for: action) == nil)
+    }
+
     /// The menu keeps its terminal tabs: its own New desk…, Rename… and Remove… lines are unchanged.
     @Test func theMenusOwnLinesStillOpenTheirTabs() {
         #expect(ButtonRules.newDesk("attic").action == .tab(["desk", "new", "attic"]))
