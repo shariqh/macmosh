@@ -23,7 +23,8 @@ public struct UpdateHTTPResponse: Sendable {
 
 public protocol UpdateNetwork: Sendable {
     /// One GET, never following a redirect, with no cookies, no credentials and no cache. `timeout` is the longest
-    /// silence allowed. Throws on a transport error; the body stream throws if the transfer breaks.
+    /// silence allowed. Throws on a transport error; the body stream throws if the transfer breaks. Dropping the body,
+    /// or cancelling the task reading it, ends the transfer.
     func get(_ url: URL, headers: [String: String], timeout: Duration) async throws -> UpdateHTTPResponse
 }
 
@@ -81,19 +82,27 @@ public enum UpdateFetch {
 /// `urlCredentialStorage = nil`, `urlCache = nil`, `requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData`), a
 /// delegate that answers `willPerformHTTPRedirection` with nil (so the 3xx is the response) and refuses every
 /// authentication challenge but server trust (`.performDefaultHandling`), and a data task whose `didReceive data`
-/// feeds the stream. Not run by any test.
+/// feeds the stream. Tests run it against a `URLProtocol` stand-in (`URLSessionUpdateNetworkTests`), never the network.
 public final class URLSessionUpdateNetwork: UpdateNetwork, @unchecked Sendable {
     // `URLSessionConfiguration` is not Sendable. It is set once here and afterwards only handed to
-    // `URLSession(configuration:)`, which takes a copy, so sharing it between requests is safe.
-    private let configuration: URLSessionConfiguration
+    // `URLSession(configuration:)`, which takes a copy (and read by tests), so sharing it between requests is safe.
+    let configuration: URLSessionConfiguration
 
-    public init() {
+    public convenience init() {
+        self.init(protocolClasses: [])
+    }
+
+    /// `protocolClasses` come before the system's, so a test can answer requests without the network.
+    init(protocolClasses: [AnyClass]) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        if !protocolClasses.isEmpty {
+            configuration.protocolClasses = protocolClasses + (configuration.protocolClasses ?? [])
+        }
         self.configuration = configuration
     }
 
@@ -103,21 +112,26 @@ public final class URLSessionUpdateNetwork: UpdateNetwork, @unchecked Sendable {
         request.httpMethod = "GET"
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
 
+        // The body stream is made here and only its continuation goes to the delegate, so the caller holds the
+        // only copy of the stream: when it drops the stream, or the task reading it is cancelled, the stream's
+        // `onTermination` runs and cancels the transfer. A second copy anywhere else would keep that from running.
+        let (body, feed) = AsyncThrowingStream<Data, Error>.makeStream()
         // One session per request: the session holds its delegate until `finishTasksAndInvalidate` lets the
         // task end, so nothing outlives the request.
-        let delegate = RequestDelegate()
+        let delegate = RequestDelegate(feed: feed)
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         let task = session.dataTask(with: request)
-        delegate.endTransferWhenBodyEnds(task)
-        return try await withTaskCancellationHandler {
+        feed.onTermination = { _ in task.cancel() }
+        let head = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { answer in
-                delegate.awaitAnswer(answer)
+                delegate.awaitHead(answer)
                 task.resume()
                 session.finishTasksAndInvalidate()
             }
         } onCancel: {
             task.cancel()
         }
+        return UpdateHTTPResponse(status: head.status, location: head.location, body: body)
     }
 
     /// `timeoutInterval` is the longest time without data, the meaning of `timeout`.
@@ -127,32 +141,33 @@ public final class URLSessionUpdateNetwork: UpdateNetwork, @unchecked Sendable {
     }
 }
 
-/// One request's delegate: hands back the response once, then feeds its body to the stream.
+/// What a response says before its body.
+private struct ResponseHead: Sendable {
+    var status: Int
+    var location: String?
+}
+
+/// One request's delegate: hands back the response's head once, then feeds its body to the stream. It holds the
+/// stream's continuation, never the stream itself (see `URLSessionUpdateNetwork.get`).
 private final class RequestDelegate: NSObject, URLSessionDataDelegate, Sendable {
-    /// The response, or a failure before it, goes back exactly once, whichever comes first: the caller
-    /// waiting for it, or the task ending (a task cancelled before it started can end before the caller waits).
+    /// The head, or a failure before it, goes back exactly once, whichever comes first: the caller waiting for
+    /// it, or the task ending (a task cancelled before it started can end before the caller waits).
     private enum Answer {
         case notYet
-        case awaited(CheckedContinuation<UpdateHTTPResponse, Error>)
-        case ready(Result<UpdateHTTPResponse, Error>)
+        case awaited(CheckedContinuation<ResponseHead, Error>)
+        case ready(Result<ResponseHead, Error>)
         case given
     }
 
     private let answer = OSAllocatedUnfairLock<Answer>(initialState: .notYet)
-    private let body: AsyncThrowingStream<Data, Error>
     private let feed: AsyncThrowingStream<Data, Error>.Continuation
 
-    override init() {
-        (body, feed) = AsyncThrowingStream<Data, Error>.makeStream()
+    init(feed: AsyncThrowingStream<Data, Error>.Continuation) {
+        self.feed = feed
     }
 
-    /// When the reader stops reading (it drops the stream or is cancelled), the transfer stops too.
-    func endTransferWhenBodyEnds(_ task: URLSessionDataTask) {
-        feed.onTermination = { _ in task.cancel() }
-    }
-
-    func awaitAnswer(_ continuation: CheckedContinuation<UpdateHTTPResponse, Error>) {
-        let ready: Result<UpdateHTTPResponse, Error>? = answer.withLock { state in
+    func awaitHead(_ continuation: CheckedContinuation<ResponseHead, Error>) {
+        let ready: Result<ResponseHead, Error>? = answer.withLock { state in
             guard case .ready(let result) = state else {
                 state = .awaited(continuation)
                 return nil
@@ -163,8 +178,8 @@ private final class RequestDelegate: NSObject, URLSessionDataDelegate, Sendable 
         if let ready { continuation.resume(with: ready) }
     }
 
-    private func give(_ result: Result<UpdateHTTPResponse, Error>) {
-        let waiting: CheckedContinuation<UpdateHTTPResponse, Error>? = answer.withLock { state in
+    private func give(_ result: Result<ResponseHead, Error>) {
+        let waiting: CheckedContinuation<ResponseHead, Error>? = answer.withLock { state in
             switch state {
             case .notYet:
                 state = .ready(result)
@@ -213,11 +228,10 @@ private final class RequestDelegate: NSObject, URLSessionDataDelegate, Sendable 
             completionHandler(.cancel)
             return
         }
-        // A redirect's own body is of no use: the stream is ended before it is handed back, and the transfer stops.
+        give(.success(ResponseHead(status: http.statusCode, location: http.value(forHTTPHeaderField: "Location"))))
+        // A redirect's own body is of no use: its stream ends empty and the transfer stops.
         let isRedirect = (300...399).contains(http.statusCode)
         if isRedirect { feed.finish() }
-        give(.success(UpdateHTTPResponse(
-            status: http.statusCode, location: http.value(forHTTPHeaderField: "Location"), body: body)))
         completionHandler(isRedirect ? .cancel : .allow)
     }
 

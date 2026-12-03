@@ -53,7 +53,7 @@ public struct ReleaseChecker: UpdateChecking {
     }
 
     /// The whole body, or nil when the transfer breaks or the body grows past `limit` bytes. Reading stops at
-    /// the first piece that goes over, and dropping the stream ends the transfer.
+    /// the first piece that goes over; the stream is then dropped, which ends the transfer (`UpdateNetwork.get`).
     static func read(_ body: AsyncThrowingStream<Data, Error>, limit: Int) async -> Data? {
         var data = Data()
         do {
