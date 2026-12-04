@@ -105,6 +105,13 @@ public final class WindowActionRunner: ObservableObject {
                        arriving: arriving[id] ?? [])
     }
 
+    /// True while any action the window started is running, on any workhorse: a desk being made or cloned (`making`),
+    /// or a rename, removal, window name or Start again (`busy`). In-app updates switch Install and Restart off meanwhile
+    /// (issue #231), so the app never quits under a running action. The follow-up after an action is not counted.
+    public var anyActionRunning: Bool {
+        !making.isEmpty || busy.values.contains { !$0.isEmpty }
+    }
+
     /// Waits until everything that follows the actions so far has finished. For tests.
     public func idle() async {
         while let next = followUps.values.first {

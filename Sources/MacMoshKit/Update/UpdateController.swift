@@ -98,6 +98,10 @@ public final class UpdateController: ObservableObject {
     /// A check of either kind is running. An automatic check leaves the phase as it is, so this flag, not the phase,
     /// keeps a download from starting beside it.
     private var checking = false
+    /// The running check answers a Check Now: it started as one, or Check Now took over the automatic check.
+    private var checkIsManual = false
+    /// A Check Now that took over the running check, and a Download clicked during it, wait here for its end.
+    private var waitingForCheck: [CheckedContinuation<Void, Never>] = []
     /// When the last Check Now that ran started.
     private var lastCheckNow: Date?
     /// The download and its staging while they run; `cancelDownload` cancels it.
@@ -116,9 +120,12 @@ public final class UpdateController: ObservableObject {
 
     // MARK: Check (design 4.1)
 
-    /// Ignores the Settings box and the last check's time, but never runs twice within `checkNowGap`.
+    /// Ignores the Settings box and the last check's time, but never runs twice within `checkNowGap`. Clicked while an
+    /// automatic check runs, it takes that check over: the phase is checking at once, and that check's answer is shown
+    /// as this click's, a failure included, with no second request (the button looks enabled during an automatic check,
+    /// so the click is not lost).
     public func checkNow() async {
-        guard canCheck else { return }
+        guard phaseAllowsCheck, !(checking && checkIsManual) else { return }
         let now = parts.now()
         if let last = lastCheckNow {
             let elapsed = now.timeIntervalSince(last)
@@ -126,13 +133,18 @@ public final class UpdateController: ObservableObject {
         }
         lastCheckNow = now
         phase = .checking
-        await check(manual: true)
+        if checking {
+            checkIsManual = true
+            await checkEnded()
+        } else {
+            await check(manual: true)
+        }
     }
 
     /// The automatic check: only with the Settings box on, and only when no answered check is on record, the record
     /// is later than now (the clock moved back), or it is at least `due` old. The phase stays as it is while it runs.
     public func checkIfDue() async {
-        guard canCheck, parts.automatic() else { return }
+        guard !checking, phaseAllowsCheck, parts.automatic() else { return }
         if let last = parts.state.load().lastCheck {
             let now = parts.now()
             guard last > now || now.timeIntervalSince(last) >= Self.due else { return }
@@ -149,25 +161,33 @@ public final class UpdateController: ObservableObject {
         }
     }
 
-    private var canCheck: Bool {
-        guard !checking else { return false }
+    /// No check while a download, a staged update or an install is under way.
+    private var phaseAllowsCheck: Bool {
         switch phase {
-        case .downloading, .ready, .installing: return false
-        default: return true
+        case .downloading, .ready, .installing: false
+        default: true
         }
     }
 
     private func check(manual: Bool) async {
         checking = true
-        defer { checking = false }
+        checkIsManual = manual
+        defer {
+            checking = false
+            let waiting = waitingForCheck
+            waitingForCheck = []
+            waiting.forEach { $0.resume() }
+        }
         parts.log(UpdateLog.checkStarted(manual: manual))
         let outcome = await parts.checker.check(running: parts.runningVersion,
                                                 highestVerified: parts.state.load().highestVerified)
+        // Read after the request: Check Now may have taken this automatic check over meanwhile.
+        let answersCheckNow = checkIsManual
         switch outcome {
         case .failed:
             // Design 4.1 step 5: a failure is shown only after Check Now; the next hourly look tries again.
             parts.log(UpdateLog.checkFailed)
-            if manual { phase = .failed(.couldntCheck, nil) }
+            if answersCheckNow { phase = .failed(.couldntCheck, nil) }
         case .answered(let offer):
             let now = parts.now()
             write { $0.lastCheck = now }
@@ -180,9 +200,14 @@ public final class UpdateController: ObservableObject {
                 }
             } else {
                 // Being up to date is said only when asked (design 1).
-                phase = manual ? .upToDate : .idle
+                phase = answersCheckNow ? .upToDate : .idle
             }
         }
+    }
+
+    /// Returns when the running check has ended.
+    private func checkEnded() async {
+        await withCheckedContinuation { waitingForCheck.append($0) }
     }
 
     /// Changes the state file; a write that fails is logged and changes nothing else, as the state only remembers.
@@ -205,9 +230,12 @@ public final class UpdateController: ObservableObject {
 
     /// From an offer that is available, cannot be installed here, or failed. A copy that cannot update itself opens
     /// the release page instead and downloads nothing (design 4.2 step 1), so a build that is not a Developer ID
-    /// build never downloads.
+    /// build never downloads. Clicked while an automatic check runs, it waits for that check to end and then goes on
+    /// with the phase the check left: a download while an offer stands, the page when this copy cannot update itself,
+    /// and nothing when no offer is left. A download never runs beside a check.
     public func download() async {
-        guard !checking, work == nil else { return }
+        while checking { await checkEnded() }
+        guard work == nil else { return }
         let offer: UpdateOffer
         switch phase {
         case .available(let o), .cannotUpdateHere(let o, _), .failed(_, let o?): offer = o

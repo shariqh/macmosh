@@ -68,6 +68,8 @@ Or install with Homebrew: `brew install --cask bundlellc/tap/macmosh`
 
 To check a download first, put the release's `.sha256` file beside the zip and run `shasum -a 256 -c` on that file.
 
+MacMosh checks GitHub once a day for a newer release; you can switch that off in Settings.
+
 You can also build it from source.
 
 ## Build it from source

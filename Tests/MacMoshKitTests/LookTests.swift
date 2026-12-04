@@ -83,9 +83,9 @@ import Testing
     }
 
     @Test func everyTextRoleIsDrawnOnSomeBackground() {
-        for role in TextRole.allCases where role != .warm { #expect(Look.pairs.contains { $0.text == role }, "\(role)") }
+        for role in TextRole.allCases { #expect(Look.pairs.contains { $0.text == role }, "\(role)") }
         #expect(Set(Look.pairs).count == Look.pairs.count)
-        #expect(Look.reservedPairs == [LookPair(text: .warm, background: .ground), LookPair(text: .warm, background: .surface)])
+        #expect(Look.reservedPairs == [LookPair(text: .warm, background: .ground)])
     }
 
     /// Each role names its token; the primary button's background is ink.

@@ -276,4 +276,52 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         await screen.closing?.value
         #expect(screen.shown.notice == "no screen sharing")
     }
+
+    @Test func theUpdateLineIsShownWhileTheMenuIsClosed() async {
+        let (r, screen) = make([[ready()]])
+        await r.refresh()
+        let offers = PassthroughSubject<UpdateVersion?, Never>()
+        screen.follow(updateOffers: offers)
+        #expect(screen.shown.update == nil)
+        offers.send(UpdateVersion(1, 1, 0))
+        #expect(screen.shown.update == "Update to 1.1.0…")
+        #expect(screen.shown.menu == r.menu)
+        offers.send(nil)
+        #expect(screen.shown.update == nil)
+    }
+
+    /// The update line is one more part of what the menu shows, so it waits like a new menu (issue #107);
+    /// and a menu held at the same time is kept, not dropped by the line.
+    @Test func theUpdateLineIsHeldWhileASubmenuIsOpen() async {
+        let log = Lines()
+        let moments = Moments()
+        let (r, screen) = make([[ready()], [ready("Renamed")]], log: log, moments: moments)
+        await r.refresh()
+        let offers = PassthroughSubject<UpdateVersion?, Never>()
+        screen.follow(updateOffers: offers)
+        let first = screen.shown
+        screen.menuBegan()
+        await r.menuOpened()
+        offers.send(UpdateVersion(1, 1, 0))
+        #expect(screen.shown == first)
+        screen.menuEnded()
+        #expect(screen.shown == first)   // not in the close notice
+        #expect(log.all == ["menu held a change: open with a submenu"])
+        moments.end(0)
+        await screen.closing?.value
+        #expect(screen.shown.update == "Update to 1.1.0…")
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
+        #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
+    }
+
+    @Test func aNewMenuKeepsTheUpdateLine() async {
+        let (r, screen) = make([[ready()], [locked()]])
+        await r.refresh()
+        let offers = PassthroughSubject<UpdateVersion?, Never>()
+        screen.follow(updateOffers: offers)
+        offers.send(UpdateVersion(1, 1, 0))
+        await r.refresh()
+        #expect(headlines(screen.shown.menu).first == "MacBook Pro · Locked after a restart")
+        #expect(screen.shown.update == "Update to 1.1.0…")
+    }
 }

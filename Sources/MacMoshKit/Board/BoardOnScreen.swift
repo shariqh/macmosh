@@ -31,7 +31,7 @@ public final class BoardOnScreen: ObservableObject {
     /// "publishing occurs in the property's willSet block, meaning subscribers receive the new value before it's
     /// actually set on the property", so a view that read it, or cleared it, in its `onReceive` would see the old
     /// value or have its clear overwritten. A stored `let`, built once in init, so the view keeps one subscription.
-    public let pagesAsked: AnyPublisher<WindowSelection, Never>
+    public let pagesAsked: AnyPublisher<PageAsk, Never>
     private let asks: PageAsks
 
     /// Checks the workhorses and does what a button asks; the same one the menu uses.
@@ -134,9 +134,16 @@ public final class BoardOnScreen: ObservableObject {
     }
 
     /// Asks the window to show `page` (`pagesAsked`). A window watching gets it at once; with none watching, the next
-    /// one to start watching gets it first, once. A later ask while none watches replaces an earlier one.
+    /// one to start watching gets it first, once. A later ask while none watches replaces an earlier one. The page
+    /// is shown from its top.
     public func ask(_ page: WindowSelection) {
-        asks.ask(page)
+        asks.ask(PageAsk(page))
+    }
+
+    /// Asks the window for the Settings page at its About panel, as `ask` does: for the menu's update line, so the
+    /// update rows are in view (in-app updates design, section 1: the line "opens the window on Settings").
+    public func askAbout() {
+        asks.ask(PageAsk(.settings, atAbout: true))
     }
 
     /// The page for the workhorse with that id, laid out with the time and time zone passed in; nil when
@@ -192,6 +199,18 @@ public final class BoardOnScreen: ObservableObject {
     }
 }
 
+/// A page asked of the window (`BoardOnScreen.pagesAsked`). `atAbout`: Settings is shown at its About panel, for the
+/// menu's update line (`BoardOnScreen.askAbout`); every other ask shows its page from the top.
+public struct PageAsk: Sendable, Equatable {
+    public var page: WindowSelection
+    public var atAbout: Bool
+
+    public init(_ page: WindowSelection, atAbout: Bool = false) {
+        self.page = page
+        self.atAbout = atAbout
+    }
+}
+
 /// The pages asked of the window, and the one held while no window watches (`BoardOnScreen.pagesAsked`).
 ///
 /// Apple, PassthroughSubject (https://developer.apple.com/documentation/combine/passthroughsubject): "Unlike
@@ -207,19 +226,19 @@ public final class BoardOnScreen: ObservableObject {
 /// `MainActor.assumeIsolated` "will crash" if that is ever not so.
 @MainActor
 private final class PageAsks {
-    private let subject = PassthroughSubject<WindowSelection, Never>()
-    private var held: WindowSelection?
+    private let subject = PassthroughSubject<PageAsk, Never>()
+    private var held: PageAsk?
     private var watchers = 0
 
-    func ask(_ page: WindowSelection) {
+    func ask(_ page: PageAsk) {
         if watchers > 0 { subject.send(page) } else { held = page }
     }
 
     /// A new watcher takes the held page, if any, first; then every ask as it comes.
-    var publisher: AnyPublisher<WindowSelection, Never> {
+    var publisher: AnyPublisher<PageAsk, Never> {
         let subject = subject
         return Deferred { [weak self] in
-            let first = MainActor.assumeIsolated { () -> WindowSelection? in
+            let first = MainActor.assumeIsolated { () -> PageAsk? in
                 defer { self?.held = nil }
                 return self?.held
             }
