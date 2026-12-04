@@ -13,8 +13,6 @@ enum ApprovalStage: String, CaseIterable {
     }
 }
 
-enum ApprovalKind { case release, trial }
-
 /// The commits of the throwaway repository the recorded replies name, and two made-up checksums.
 struct ApprovalCommits {
     let commit: String, tagObject: String, between: String, workflowSHA: String
@@ -79,22 +77,10 @@ enum ApprovalReplies {
     }
 
     /// Writes every fixture into `h.replies`, filled, as GitHub would answer while run 1001 waits at `stage`: the jobs
-    /// before it succeeded, its job waits, the later ones have not started. A trial's producer run is a hand-started
-    /// run on main, and its contexts and record say trial.
-    static func write(_ h: ReleaseHarness, _ c: ApprovalCommits, stage: ApprovalStage, kind: ApprovalKind) throws {
+    /// before it succeeded, its job waits, the later ones have not started.
+    static func write(_ h: ReleaseHarness, _ c: ApprovalCommits, stage: ApprovalStage) throws {
         for name in try files() {
             var text = fill(try String(contentsOf: fixtures.appendingPathComponent(name), encoding: .utf8), c)
-            if kind == .trial {
-                text = text.replacingOccurrences(of: "\"kind\": \"release\"", with: "\"kind\": \"trial\"")
-                    .replacingOccurrences(of: "\"tag\": \"v0.1.0\",\n  \"version\"", with: "\"tag\": \"\",\n  \"version\"")
-                    .replacingOccurrences(of: "\"tag_object\": \"\(c.tagObject)\"", with: "\"tag_object\": \"\"")
-                if name == "logs/5002.txt" {
-                    // release-tag-gate.sh's context line for a trial.
-                    text = text.replacingOccurrences(of: "release-tag-gate.sh: release v0.1.0 at ", with: "release-tag-gate.sh: trial main at ") }
-                if name == "GET_actions_runs_2001.json" {
-                    text = text.replacingOccurrences(of: "\"event\": \"push\"", with: "\"event\": \"workflow_dispatch\"")
-                        .replacingOccurrences(of: "\"head_branch\": \"v0.1.0\"", with: "\"head_branch\": \"main\"") }
-            }
             if name == "GET_actions_runs_1001_jobs.json" { text = try waiting(text, at: stage) }
             let url = h.replies.appendingPathComponent(fill(name, c))
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
