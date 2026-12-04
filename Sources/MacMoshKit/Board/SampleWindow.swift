@@ -39,12 +39,23 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     /// Issue #218: Attic (Ready, script 0.14.0), Den (Ready, script 0.13.0) and Spare (Locked after a restart), for the
     /// New desk from a repository form; its Make desk goes to a stand-in ssh (`SampleRepository`).
     case repository = "window-repository"
+    /// Issue #231: Attic, Ready, for the About section of Settings in each update state (`SampleUpdates`): Check Now
+    /// offers the running version's next minor with Release Notes, Download runs and stages it, and Install and Restart
+    /// fails with the swap's line, without a swap or a quit.
+    case updates = "window-updates"
+    /// Issue #231: Attic, Ready, started as if the offered version had not been installed; Check Now finds nothing newer,
+    /// and the box saves into the sample's own settings.json.
+    case updatesCurrent = "window-updates-current"
+    /// Issue #231: Attic, Ready, offered a version this copy can't install, as from a disk image: Download opens the
+    /// release's page, which in a sample is a log line.
+    case updatesElsewhere = "window-updates-elsewhere"
 
     var workhorses: [Workhorse] {
         switch self {
         case .unreadableList: return []
         case .forms, .formsOlderScript, .ended: return [SampleForms.attic]
         case .settings: return [SampleSettings.attic, SampleSettings.spare]
+        case .updates, .updatesCurrent, .updatesElsewhere: return [SampleSettings.attic]
         case .repository: return SampleRepository.workhorses
         case .sidebar: return [SampleMenu.main, Self.attic, SampleMenu.spare, Self.den, Self.loft, Self.annex, Self.shed]
         default: return [SampleMenu.main]
@@ -81,7 +92,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             return [.checked(SampleForms.result(SampleForms.attic, desks: SampleForms.olderDesks))]
         case .ended:
             return [.checked(SampleEnded.result(SampleForms.attic))]
-        case .settings:
+        case .settings, .updates, .updatesCurrent, .updatesElsewhere:
             return workhorses.map { .checked(SampleForms.result($0)) }
         case .repository:
             return SampleRepository.gathered(workhorses)
@@ -174,15 +185,21 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     /// stand-in, the forms sample's saved list for that sample, or for any other a folder of its own with the
     /// sample's workhorses (`SampleSettings.paths(forSample:list:)`). Never the person's.
     public let settingsPaths: Paths
+    /// What the About section of Settings shows about updates (issue #231): the update samples' own stand-ins, or for any
+    /// other sample one that finds nothing newer (`SampleUpdates`). Its state file is in `settingsPaths`.
+    public let updates: UpdateController
+    /// What start-up found, as `UpdateStartup.run()` says it; a sample never runs that, so this is made up with the rest.
+    public let updateStartup: StartupResult
 
     /// The sample with that name, or nil when there is none.
     public static func named(_ name: String) -> SampleRun? {
         if let menu = SampleMenu(rawValue: name) {
             let list = menu.workhorses
+            let settingsPaths = SampleSettings.paths(forSample: menu.rawValue, list: list)
             return SampleRun(startedLine: menu.startedLine, workhorses: list, load: { list },
                              refresher: menu.refresher(), actions: SampleMenu.actions, ssh: SampleNoCommands(),
-                             paths: SampleForms.paths,
-                             settingsPaths: SampleSettings.paths(forSample: menu.rawValue, list: list))
+                             paths: SampleForms.paths, settingsPaths: settingsPaths,
+                             updates: SampleUpdates.quiet(paths: settingsPaths), updateStartup: .carryOn)
         }
         if let window = SampleWindow(rawValue: name) {
             let paths: Paths
@@ -197,9 +214,12 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             case .unreadableList: settingsPaths = SampleSettings.paths(forSample: window.rawValue, list: nil)
             default: settingsPaths = SampleSettings.paths(forSample: window.rawValue, list: window.workhorses)
             }
+            let stand = SampleUpdates.stand(window)
             return SampleRun(startedLine: "sample menu: \(window.rawValue)", workhorses: window.workhorses,
                              load: { try window.load() }, refresher: window.refresher(), actions: SampleMenu.actions,
-                             ssh: Self.ssh(window), paths: paths, settingsPaths: settingsPaths)
+                             ssh: Self.ssh(window), paths: paths, settingsPaths: settingsPaths,
+                             updates: SampleUpdates.controller(stand, paths: settingsPaths),
+                             updateStartup: SampleUpdates.startup(stand))
         }
         return nil
     }

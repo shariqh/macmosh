@@ -100,6 +100,10 @@
 # open window, in the window after the person closed it (two-workhorses-NN-closed-state-line-page), and in the window
 # it opens after a fresh start. In "window-settings", with Spare's name typed and not sent and Finder brought forward,
 # Attic's state line fails when the name is not saved with its log line first; whether MacMosh was inactive is told.
+# In-app updates (issue #231) adds three samples, run after window-settings, in which the About section of Settings goes
+# through the update states with stand-ins (SampleUpdates): window-updates, window-updates-current and
+# window-updates-elsewhere. updates_sample, updates_current_sample and updates_elsewhere_sample say what fails. Their
+# pictures are named updates-<state>; the version offered is the running one's next minor (offered_version).
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -2397,14 +2401,16 @@ ended_sample() {
 }
 
 ############################################################ the Settings page (issue 157)
-# settings_file <name>: the window-settings sample's own saved file (workhorses.json or settings.json), in the
-# temporary folder named after the app's process (SampleSettings.paths); nothing, and false, when it is not there.
+# settings_file <name> [<sample>]: the window-settings sample's own saved file (workhorses.json or settings.json), in the
+# temporary folder named after the app's process (SampleSettings.paths); with a sample's name, that sample's own folder
+# (SampleSettings.paths(forSample:list:), "macmosh-sample-settings-<pid>-<sample>"); nothing, and false, when it is not
+# there.
 settings_file() {
-    local d
+    local d folder="macmosh-sample-settings-$app_pid${2:+-$2}"
     for d in "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)" "${TMPDIR:-}"; do
         [ -n "$d" ] || continue
-        if [ -d "${d%/}/macmosh-sample-settings-$app_pid/support" ]; then
-            echo "${d%/}/macmosh-sample-settings-$app_pid/support/$1"
+        if [ -d "${d%/}/$folder/support" ]; then
+            echo "${d%/}/$folder/support/$1"
             return 0
         fi
     done
@@ -2864,6 +2870,253 @@ PY
     stop_app
 }
 
+############################################################ in-app updates (issue #231)
+# offered_version: the version the update samples offer, the running version's next minor (1.0.0 offers 1.1.0), as
+# SampleUpdates.offered works it out. The running version is read as build-app.sh reads it.
+offered_version() {
+    local v major minor
+    v=$(sed -n 's/^ *public static let version = "\([0-9][0-9.]*\)".*/\1/p' "$root/Sources/MacMoshKit/MacMoshKit.swift")
+    IFS=. read -r major minor _ <<< "$v"
+    if [ -z "${major:-}" ] || [ -z "${minor:-}" ]; then
+        say "no version in Sources/MacMoshKit/MacMoshKit.swift"
+        return 1
+    fi
+    echo "$major.$((minor + 1)).0"
+}
+
+# updates_settings: opens Settings from the sidebar and scrolls to the About panel's last line, as settings_sample does,
+# so the version row, the lines and the box above it are in the window; false, with a failed check and a picture, when
+# the page does not open.
+updates_settings() {
+    if ! click_id "sidebar.settings" || ! wait_id "settings.heading" 6; then
+        result FAIL "Settings in the sidebar opens the page" "no settings.heading"
+        snap no-settings
+        return 1
+    fi
+    sleep 1
+    # A section still out of view fails the checks that read it, not this step.
+    into_view settings.about.credit.1
+    return 0
+}
+
+# The "window-updates" sample: Attic, Ready, whose About section goes through the update states with stand-ins
+# (SampleUpdates): Check Now offers the next minor version with Release Notes, its download takes ten steps 0.6 s apart and
+# half a second of staging, and Install and Restart fails after 6 s with the swap's line. It fails when a state's button,
+# line or box is not exactly design section 1's, the menu has no "Update to N…" line or it does not show Settings, Release
+# Notes or Download does not reach the stand-in, Install and Restart quits the app, or a click in the window sets off the
+# menu-open signal.
+updates_sample() {
+    local n page_since rest_since signals since install_since v idx x y name shown=no
+    if ! n=$(offered_version); then
+        sample=window-updates
+        result FAIL "the offered version is worked out" "no version in Sources/MacMoshKit/MacMoshKit.swift"
+        return
+    fi
+    start_app window-updates || return
+    if ! open_window; then stop_app; return; fi
+    sleep 1
+    page_since=$(moment)
+    if ! updates_settings; then stop_app; return; fi
+    expect_value "with nothing new the button is Check Now" "settings.about.update.button" "Check Now" 3
+    v=$(checked settings.about.update.automatic)
+    result "$([ "$v" = "checked 1" ] && echo PASS || echo FAIL)" "the box is ticked when nothing was saved" \
+        "settings.about.update.automatic: ${v:-no answer}"
+    rest_on_title
+    snap updates-nothing
+
+    into_view settings.about.update.button
+    click_id "settings.about.update.button" > /dev/null
+    expect_value "Check Now finds the newer version" "settings.about.update.line.0" "Version $n is available." 5
+    expect_value "a newer version's button is Download" "settings.about.update.button" "Download" 3
+    expect_value "a newer version has its Release Notes link" "settings.about.update.releaseNotes" "Release Notes" 3
+    rest_on_title
+    snap updates-available
+
+    # The menu's one line, above Open MacMosh, shows Settings: clicked while the window shows Attic's page, so it is the
+    # line that brings Settings back. The menu it opens is left out of the menu-open count. When the line is missing or
+    # does not show Settings, the sidebar does, so the checks after it still read the About section.
+    click_id "sidebar.attic" > /dev/null
+    sleep 1.5
+    signals=$(applog "$page_since" | grep -cE "menu opened|menu tracking")
+    if ! open_menu; then
+        result FAIL "the menu has the update line" "no menu window within 6 s of the click on the menu-bar item"
+    else
+        read -r idx x y name <<< "$(max find top "Update to $n" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+        if [ -z "${y:-}" ]; then
+            result FAIL "the menu has the update line" "no line starting [Update to $n] in the menu"
+            snap_screen updates-menu
+            close_menu
+        else
+            result "$([ "$name" = "Update to ${n}…" ] && echo PASS || echo FAIL)" "the menu has the update line" \
+                "line $idx reads: $name"
+            snap_screen updates-menu
+            say "click on line $idx [$name] at $x,$y"
+            tool click "$x" "$y" > /dev/null
+            if wait_id "settings.heading" 6; then
+                result PASS "the menu's update line shows Settings" "settings.heading found"
+                shown=yes
+            else
+                result FAIL "the menu's update line shows Settings" "no settings.heading; page.headline reads: $(val page.headline)"
+            fi
+        fi
+    fi
+    sleep 2.5
+    # What the click alone shows, before any into_view below: Settings scrolled so the About panel is in view.
+    if [ "$shown" = yes ]; then
+        rest_on_title
+        snap updates-from-menu
+    fi
+    if [ "$shown" != yes ]; then
+        close_menu
+        if ! updates_settings; then stop_app; return; fi
+    fi
+    rest_since=$(moment)
+    into_view settings.about.update.releaseNotes
+
+    since=$(moment)
+    click_id "settings.about.update.releaseNotes" > /dev/null
+    expect_log "Release Notes opens the release's page" "$since" "sample update opened: v$n"
+
+    # The stand-in's download ends about 6.5 s after the click (ten steps 0.6 s apart, then 0.5 s of staging), so the
+    # bar is read and pictured first, about 3 s in.
+    into_view settings.about.update.button
+    click_id "settings.about.update.button" > /dev/null
+    # No run has shown yet whether a SwiftUI ProgressView's identifier reaches the accessibility tree, so a bar not found
+    # is a finding (the picture shows it); Cancel and the states after it are the checks that fail.
+    if wait_id "settings.about.update.progress" 3; then
+        result PASS "Download shows the progress bar" "settings.about.update.progress found"
+    else
+        result DIFFERS "Download shows the progress bar" "no settings.about.update.progress within 3 s"
+    fi
+    expect_value "the download has Cancel" "settings.about.update.cancel" "Cancel" 2
+    snap updates-downloading
+    expect_value "the download ends ready" "settings.about.update.line.0" "Version $n is ready." 14
+    expect_value "a ready update's button is Install and Restart" "settings.about.update.button" "Install and Restart" 3
+    if gone_id "settings.about.update.automatic" 2; then
+        result PASS "a ready update has no box" "no settings.about.update.automatic"
+    else
+        result FAIL "a ready update has no box" "settings.about.update.automatic is there"
+    fi
+    rest_on_title
+    snap updates-ready
+
+    # The stand-in's install fails 6 s after the click, so Installing… is read and pictured first. expect_value counts
+    # whole seconds, so its 3 s wait ends between 2 and 3 s after the click, well before the failure.
+    into_view settings.about.update.button
+    install_since=$(moment)
+    click_id "settings.about.update.button" > /dev/null
+    expect_value "Install and Restart reads Installing… while it runs" "settings.about.update.button" "Installing…" 3
+    snap updates-installing
+    expect_value "a swap that failed says so" "settings.about.update.line.0" \
+        "Couldn't replace MacMosh. The old version is still here." 12
+    expect_value "after a failed swap the button is Download" "settings.about.update.button" "Download" 3
+    rest_on_title
+    snap updates-failed
+    v=$(applog "$install_since" | grep -cF "app quitting")
+    if kill -0 "$app_pid" 2>/dev/null && [ "$v" -eq 0 ]; then
+        result PASS "Install and Restart in the sample never quits" "pid $app_pid is running; no 'app quitting' line"
+    else
+        result FAIL "Install and Restart in the sample never quits" "running: $(kill -0 "$app_pid" 2>/dev/null && echo yes || echo no); $v 'app quitting' line(s)"
+    fi
+
+    v=$((signals + $(applog "$rest_since" | grep -cE "menu opened|menu tracking")))
+    result "$([ "$v" -eq 0 ] && echo PASS || echo FAIL)" "the About section's clicks set off no menu-open signal" \
+        "$v 'menu opened' or 'menu tracking' line(s), leaving out the menu that showed the update line"
+    stop_app
+}
+
+# The "window-updates-current" sample: Attic, Ready, started as if the offered version had not been installed. It fails
+# when that line is not there at first, Check Now with nothing newer does not say MacMosh is up to date (and drop the
+# line), the words stay after the page was left, or the box does not save checksForUpdates false into the sample's own
+# settings.json with the page's log line.
+updates_current_sample() {
+    local n v since file
+    if ! n=$(offered_version); then
+        sample=window-updates-current
+        result FAIL "the offered version is worked out" "no version in Sources/MacMoshKit/MacMoshKit.swift"
+        return
+    fi
+    start_app window-updates-current || return
+    if ! open_window; then stop_app; return; fi
+    sleep 1
+    if ! updates_settings; then stop_app; return; fi
+    expect_value "a version that was not installed says so" "settings.about.update.line.0" "Version $n wasn't installed." 3
+    expect_value "after a version that was not installed the button is Check Now" "settings.about.update.button" "Check Now" 3
+    rest_on_title
+    snap updates-not-installed
+
+    into_view settings.about.update.button
+    click_id "settings.about.update.button" > /dev/null
+    expect_value "Check Now with nothing newer says MacMosh is up to date" "settings.about.update.beside" \
+        "MacMosh is up to date." 5
+    if gone_id "settings.about.update.line.0" 2; then
+        result PASS "being up to date drops the not-installed line" "no settings.about.update.line.0"
+    else
+        result FAIL "being up to date drops the not-installed line" "line.0 reads: $(val settings.about.update.line.0)"
+    fi
+    rest_on_title
+    snap updates-up-to-date
+
+    click_id "sidebar.attic" > /dev/null
+    sleep 1.5
+    if ! updates_settings; then stop_app; return; fi
+    if wait_id "settings.about.update.button" 3 && gone_id "settings.about.update.beside" 2; then
+        result PASS "MacMosh is up to date goes when the page is left" "no settings.about.update.beside"
+    else
+        result FAIL "MacMosh is up to date goes when the page is left" "beside reads: $(val settings.about.update.beside)"
+    fi
+
+    into_view settings.about.update.automatic
+    since=$(moment)
+    click_id "settings.about.update.automatic" > /dev/null
+    expect_log "the box logs its save as a setting" "$since" "window action: setting ok"
+    v=""
+    if file=$(settings_file settings.json window-updates-current); then
+        v=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("checksForUpdates"))' "$file" 2>/dev/null)
+    fi
+    result "$([ "$v" = False ] && echo PASS || echo FAIL)" "the box saves into the sample's settings.json" \
+        "checksForUpdates: ${v:-nothing} in ${file:-no settings.json of the sample}"
+    v=$(checked settings.about.update.automatic)
+    result "$([ "$v" = "checked 0" ] && echo PASS || echo FAIL)" "the box shows what was saved" \
+        "settings.about.update.automatic: ${v:-no answer}"
+    stop_app
+}
+
+# The "window-updates-elsewhere" sample: Attic, Ready, offered a version this copy can't install (as from a disk image).
+# It fails when Check Now does not show the offer with the grey line that says why, or Download does not open the
+# release's page (the stand-in's log line) or shows a progress bar.
+updates_elsewhere_sample() {
+    local n since
+    if ! n=$(offered_version); then
+        sample=window-updates-elsewhere
+        result FAIL "the offered version is worked out" "no version in Sources/MacMoshKit/MacMoshKit.swift"
+        return
+    fi
+    start_app window-updates-elsewhere || return
+    if ! open_window; then stop_app; return; fi
+    sleep 1
+    if ! updates_settings; then stop_app; return; fi
+    into_view settings.about.update.button
+    click_id "settings.about.update.button" > /dev/null
+    expect_value "Check Now finds the newer version" "settings.about.update.line.0" "Version $n is available." 5
+    expect_value "a copy outside Applications says why it can't update itself" "settings.about.update.line.1" \
+        "Move MacMosh to Applications to update from here." 3
+    expect_value "it still offers Download" "settings.about.update.button" "Download" 3
+    rest_on_title
+    snap updates-elsewhere
+
+    into_view settings.about.update.button
+    since=$(moment)
+    click_id "settings.about.update.button" > /dev/null
+    expect_log "Download where the app can't update itself opens the release's page" "$since" "sample update opened: v$n"
+    if wax find "settings.about.update.progress" | grep -q '^found'; then
+        result FAIL "Download where the app can't update itself downloads nothing" "settings.about.update.progress is there"
+    else
+        result PASS "Download where the app can't update itself downloads nothing" "no settings.about.update.progress"
+    fi
+    stop_app
+}
+
 ############################################################ the run
 say "driving the window of $APP on $os ($(sw_vers -productVersion))"
 # The bottom of the main screen's visible part, above the Dock, from menutool's "display main bounds=(0.0, 0.0, 1024.0,
@@ -2890,6 +3143,9 @@ unreadable_list
 no_workhorses
 ended_sample
 settings_sample
+updates_sample
+updates_current_sample
+updates_elsewhere_sample
 
 applog "$run_since" > "$OUT/app-log.txt"
 # Any crash report of the app from this job, the menu's step included.

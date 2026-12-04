@@ -1,6 +1,6 @@
 # In-app updates: design
 
-Issue #231. Written on 3 December 2026 for MacMosh 1.1.0. Status: approved by the owner on 3 December 2026 ("Build it as designed"); the plan is `docs/superpowers/plans/2026-12-03-in-app-updates.md`.
+Issue #231. Written on 3 December 2026 for MacMosh 1.1.0. Status: approved by the owner on 3 December 2026 ("Build it as designed"); the plan is `docs/superpowers/plans/2026-12-03-in-app-updates.md`. Built in three pull requests, listed on the issue: the logic (#234), what a person sees, and the cask's line.
 
 ## 0. What was asked, and what is decided
 
@@ -33,7 +33,7 @@ Version 1.1.0 is available. Release Notes
 [x] Check for updates automatically
 ```
 
-`Release Notes` is a link to that release's page on GitHub. The menu also gets one line, above `Open MacMosh`: `Update to 1.1.0…`, which opens the window on Settings. It is the only sign outside Settings.
+`Release Notes` is a link to that release's page on GitHub. The menu also gets one line, above `Open MacMosh`: `Update to 1.1.0…`, which opens the window on Settings with the About section scrolled into view (with several remote Macs the section is otherwise below the fold). It is the only sign outside Settings.
 
 **Downloading.** The button becomes a progress bar with `Cancel`.
 
@@ -121,7 +121,7 @@ Each step names the type that owns it (section 7).
 
 ### 4.1 Check
 
-1. When: an automatic check is due once 24 hours have passed since the last check that got an answer (`lastCheck` in the state file), so restarting the app does not add requests. Whether one is due is looked at 30 seconds after the app starts and then every hour, if `Check for updates automatically` is on (the default). `Check Now` always checks, but never twice within 10 seconds.
+1. When: an automatic check is due once 24 hours have passed since the last check that got an answer (`lastCheck` in the state file), so restarting the app does not add requests. Whether one is due is looked at 30 seconds after the app starts and then every hour, if `Check for updates automatically` is on (the default). `Check Now` always checks, but never twice within 10 seconds. A click that lands while the automatic check is running is not lost: `Check Now` takes that check over, so its answer is shown as if the person had asked, and `Download` waits for it to end and then goes ahead.
 2. Request: `GET https://api.github.com/repos/shariqh/macmosh/releases/latest`, headers `Accept: application/vnd.github+json` and `User-Agent: MacMosh/<version>`, a 15-second limit, no credentials, no cookies. GitHub documents it as usable without authentication for public resources, and "latest" as the most recent release that is neither a draft nor a prerelease [S8].
 3. Read from the answer: `tag_name`, `draft`, `prerelease`, `html_url` and, for each asset, `name`, `size`, `browser_download_url`, `digest` [S8].
 4. An offer exists only when all of this holds:

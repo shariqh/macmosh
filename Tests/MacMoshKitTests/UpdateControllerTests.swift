@@ -297,7 +297,8 @@ import Testing
         await r.controller.checkIfDue()
         #expect(r.checker.calls.count == 1)
 
-        // A check held (automatic, so the offer stays on screen): Download does nothing, nor does a second check.
+        // A check held (automatic, so the offer stays on screen): no second automatic check, and a Download clicked
+        // meanwhile starts nothing beside it (the tests below say what it does once the check ends).
         let checking = Gate()
         let s = try rig(FakeChecker([.answered(Self.offer())], gate: checking, gatedCall: 2))
         await s.controller.checkNow()
@@ -305,15 +306,85 @@ import Testing
         let check = Task { await s.controller.checkIfDue() }
         #expect(await checking.reached())
         #expect(s.phase == .available(Self.offer()))
-        await s.controller.download()
-        await s.controller.checkNow()
+        await s.controller.checkIfDue()
+        let click = Task { await s.controller.download() }
+        try await Task.sleep(for: .milliseconds(100))
         #expect(s.downloader.calls == 0)
         #expect(s.checker.calls.count == 2)
-        #expect(s.phase == .available(Self.offer()))
         await checking.open()
         await check.value
-        await s.controller.download()
+        await click.value
         #expect(s.downloader.calls == 1)
+    }
+
+    // MARK: A click during an automatic check (final review F2)
+
+    /// Check Now while an automatic check runs makes that check its own: Checking at once, no second request, and the
+    /// answer shown as Check Now's, a failure included. The 10-second gap counts from this click.
+    @Test(.timeLimit(.minutes(1)), arguments: [(UpdateCheckOutcome.answered(nil), UpdatePhase.upToDate),
+                                                (.failed, .failed(.couldntCheck, nil))])
+    func checkNowDuringAnAutomaticCheckIsAnsweredByIt(_ outcome: UpdateCheckOutcome, _ shown: UpdatePhase)
+        async throws {
+        let gate = Gate()
+        let r = try rig(FakeChecker([outcome], gate: gate))
+        let automatic = Task { await r.controller.checkIfDue() }
+        #expect(await gate.reached())
+        #expect(r.phase == .idle)
+        let click = Task { await r.controller.checkNow() }
+        for _ in 0..<500 where r.phase != .checking {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(r.phase == .checking)
+        await gate.open()
+        await automatic.value
+        await click.value
+        #expect(r.checker.calls.count == 1)
+        #expect(r.phase == shown)
+        #expect(r.phases.value == [.idle, .checking, shown])
+        r.clock.advance(5)
+        await r.controller.checkNow()
+        #expect(r.checker.calls.count == 1)
+        r.clock.advance(5)
+        await r.controller.checkNow()
+        #expect(r.checker.calls.count == 2)
+    }
+
+    /// Download while an automatic check runs waits for it; the check answers the same offer, so the download starts.
+    @Test(.timeLimit(.minutes(1))) func downloadDuringAnAutomaticCheckStartsWhenTheOfferStands() async throws {
+        let gate = Gate()
+        let r = try rig(FakeChecker([.answered(Self.offer())], gate: gate, gatedCall: 2))
+        await r.controller.checkNow()
+        r.clock.advance(86_400)
+        let automatic = Task { await r.controller.checkIfDue() }
+        #expect(await gate.reached())
+        let click = Task { await r.controller.download() }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(r.downloader.calls == 0)
+        await gate.open()
+        await automatic.value
+        await click.value
+        #expect(r.checker.calls.count == 2)
+        #expect(r.downloader.calls == 1)
+        #expect(r.phase == .ready(Self.offer(), r.staged))
+    }
+
+    /// Download while an automatic check runs that finds no offer any more: nothing is downloaded or opened.
+    @Test(.timeLimit(.minutes(1))) func downloadDuringAnAutomaticCheckThatFindsNoOfferDoesNothing() async throws {
+        let gate = Gate()
+        let r = try rig(FakeChecker([.answered(Self.offer()), .answered(nil)], gate: gate, gatedCall: 2))
+        await r.controller.checkNow()
+        r.clock.advance(86_400)
+        let automatic = Task { await r.controller.checkIfDue() }
+        #expect(await gate.reached())
+        let click = Task { await r.controller.download() }
+        try await Task.sleep(for: .milliseconds(100))
+        await gate.open()
+        await automatic.value
+        await click.value
+        #expect(r.checker.calls.count == 2)
+        #expect(r.downloader.calls == 0)
+        #expect(r.opened.value.isEmpty)
+        #expect(r.phase == .idle)
     }
 
     // MARK: Install (design 4.4)
