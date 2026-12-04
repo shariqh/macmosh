@@ -32,17 +32,20 @@ extension FeedSamples {
 }
 
 /// A stand-in `SignatureChecker` (design section 5, rules 2 and 3) that answers `developerID` for the running app and
-/// `accepts` for every staged app, and records what it was asked.
+/// `accepts` for every staged app, and records what it was asked. `probe`, when given, is called with each staged app
+/// at the moment it is asked, so a test can look at the disk then.
 final class StubSignature: SignatureChecker, @unchecked Sendable {
     private let accepts: Bool
     private let developerID: Bool
+    private let probe: (@Sendable (URL) -> Void)?
     private let lock = NSLock()
     private var apps: [URL] = []
     private var runningCount = 0
 
-    init(accepts: Bool = true, developerID: Bool = true) {
+    init(accepts: Bool = true, developerID: Bool = true, probe: (@Sendable (URL) -> Void)? = nil) {
         self.accepts = accepts
         self.developerID = developerID
+        self.probe = probe
     }
 
     /// The apps `satisfiesRunningApp` was asked about, oldest first.
@@ -57,19 +60,23 @@ final class StubSignature: SignatureChecker, @unchecked Sendable {
 
     func satisfiesRunningApp(_ app: URL) -> Bool {
         lock.withLock { apps.append(app) }
+        probe?(app)
         return accepts
     }
 }
 
 /// A stand-in `GatekeeperChecker` (design section 5, rule 4) that records the apps it was asked about. Its answer
 /// names the app's path, as `spctl` does, so a test can see the log hide it; a refusal exits 3, `spctl`'s denial.
+/// `probe`, when given, is called with each app at the moment it is asked.
 final class StubGatekeeper: GatekeeperChecker, @unchecked Sendable {
     private let accepts: Bool
+    private let probe: (@Sendable (URL) -> Void)?
     private let lock = NSLock()
     private var apps: [URL] = []
 
-    init(accepts: Bool = true) {
+    init(accepts: Bool = true, probe: (@Sendable (URL) -> Void)? = nil) {
         self.accepts = accepts
+        self.probe = probe
     }
 
     /// The apps `assess` was asked about, oldest first.
@@ -77,6 +84,7 @@ final class StubGatekeeper: GatekeeperChecker, @unchecked Sendable {
 
     func assess(_ app: URL) async -> GatekeeperAnswer {
         lock.withLock { apps.append(app) }
+        probe?(app)
         return accepts
             ? GatekeeperAnswer(accepted: true, exitCode: 0, output: "\(app.path): accepted\n")
             : GatekeeperAnswer(accepted: false, exitCode: 3, output: "\(app.path): rejected\n")

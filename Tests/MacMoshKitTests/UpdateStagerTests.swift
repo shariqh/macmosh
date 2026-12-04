@@ -277,8 +277,9 @@ import Testing
 
     // MARK: Crafted zips (design 4.3 step 2 and section 5 rule 5)
 
-    /// Entries `./` (a directory of mode 0777), `MacMosh.app/` and `MacMosh.app/Contents/ok.txt`. On macOS 27.3
-    /// `ditto -x -k` exits 0 and sets the target folder's own mode to 0777.
+    /// Entries `./` (a directory of mode 0777), `MacMosh.app/` and `MacMosh.app/Contents/ok.txt`. Seen on macOS 27.3:
+    /// `ditto -x -k` exits 0 and sets the target folder's own mode to 0777, the reason the stager checks the folder
+    /// again after unpacking. Other versions of macOS may not apply the mode; no test depends on which.
     static let dotmodeZip = "UEsDBBQAAAAAAAAAIQAAAAAAAAAAAAAAAAACAAAALi9QSwMEFAAAAAAAAAAhAAAAAAAAAAAAAAAAAAwAAABNYWNNb3NoLmFwcC9QSwMEFAAAAAAAAAAhAEfd3HkCAAAAAgAAABsAAABNYWNNb3NoLmFwcC9Db250ZW50cy9vay50eHRva1BLAQIUAxQAAAAAAAAAIQAAAAAAAAAAAAAAAAACAAAAAAAAAAAAEAD/QQAAAAAuL1BLAQIUAxQAAAAAAAAAIQAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAEADtQSAAAABNYWNNb3NoLmFwcC9QSwECFAMUAAAAAAAAACEAR93ceQIAAAACAAAAGwAAAAAAAAAAAAAApIFKAAAATWFjTW9zaC5hcHAvQ29udGVudHMvb2sudHh0UEsFBgAAAAADAAMAswAAAIUAAAAAAA=="
     /// Entries `MacMosh.app/Contents/ok.txt`, `../escaped-dotdot.txt` and `MacMosh.app/../../escaped-nested.txt`. On
     /// macOS 27.3 `ditto -x -k` exits 0 and keeps every file inside the target, dropping the climbing parts.
@@ -310,36 +311,46 @@ import Testing
         }
     }
 
-    /// What the zip does to a folder on this macOS, without the stager: the reason the stager checks the folder
-    /// again after unpacking.
-    @Test func dittoLetsAZipOpenTheTargetFolder() async throws {
-        let folder = try temporaryFolder().appendingPathComponent("target", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
-        let zip = folder.deletingLastPathComponent().appendingPathComponent("dotmode.zip")
-        try #require(Data(base64Encoded: Self.dotmodeZip)).write(to: zip)
-        let result = await ProcessRunner().run("/usr/bin/ditto", ["-x", "-k", zip.path, folder.path],
-                                               environment: [:], stdin: nil, timeout: .seconds(60))
-        #expect(result.exitCode == 0)
-        #expect(try mode(folder) == 0o777)
-    }
-
-    @Test func aZipThatOpensTheStagedFolderIsRefusedBeforeAnyCheck() async throws {
-        // The crafted zip itself, and the same `./` entry in front of an app every later step would accept, so only
-        // the folder's mode can be what refuses it.
+    @Test func aZipCannotHaveTheStagedFolderOpenWhileItIsChecked() async throws {
+        // The crafted zip itself: it holds no Info.plist, so it ends in `.mismatch` with no checker asked on any macOS.
         let l = try await layout()
         try await refuseCrafted(l, try #require(Data(base64Encoded: Self.dotmodeZip)), "dotmode")
 
+        // The same `./` entry in front of an app every later step would accept. Rule 5 itself is pinned, not one
+        // outcome: whatever `ditto` does with the entry's mode, no checker is asked while the folder is not 0700.
         let m = try await layout()
         let info = try PropertyListSerialization.data(fromPropertyList: [
             "CFBundleIdentifier": Self.bundleID, "CFBundleShortVersionString": "1.1.0",
         ], format: .xml, options: 0)
-        try await refuseCrafted(m, CraftedZip.make([
+        try CraftedZip.make([
             .init(name: "./", mode: S_IFDIR | 0o777),
             .init(name: "MacMosh.app/", mode: S_IFDIR | 0o755),
             .init(name: "MacMosh.app/Contents/", mode: S_IFDIR | 0o755),
             .init(name: "MacMosh.app/Contents/Info.plist", mode: S_IFREG | 0o644, data: info),
-        ]), "dotmode with a good app")
+        ]).write(to: m.zip)
+        // The staged folder's mode, from `lstat`, at the moment each checker is asked (nil when it cannot be read).
+        let modes = Box<[mode_t?]>([])
+        let probe: @Sendable (URL) -> Void = { app in
+            var folder = stat()
+            modes.value.append(lstat(app.deletingLastPathComponent().path, &folder) == 0 ? folder.st_mode & 0o7777 : nil)
+        }
+        let signature = StubSignature(probe: probe), gatekeeper = StubGatekeeper(probe: probe), log = Box<[String]>([])
+
+        do {
+            // A macOS whose `ditto` does not apply the entry's mode: a good app in a folder that stayed 0700.
+            let staged = try await stager(m, signature, gatekeeper, log: log).stage(zip: m.zip, offer: offer)
+            #expect(try mode(staged.folder) == 0o700)
+            #expect(modes.value.count == 2)
+        } catch {
+            // This Mac (macOS 27.3), where `ditto` opens the folder to 0777: refused before any checker.
+            #expect(error as? UpdateFailure == .mismatch)
+            #expect(signature.asked.isEmpty && gatekeeper.asked.isEmpty)
+            #expect(log.value == [UpdateLog.staged(.mismatch)])
+            #expect(m.stagedFolders.isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: m.download.path))
+            #expect(TestApps.version(of: m.installed) == "1.0.0")
+        }
+        #expect(modes.value.allSatisfy { $0 == 0o700 }, "modes when asked: \(modes.value)")
     }
 
     @Test func zipsThatClimbOutOfTheStagedFolderAreRefusedAndWriteNothingOutside() async throws {
