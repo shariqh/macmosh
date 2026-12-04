@@ -1,0 +1,117 @@
+import Foundation
+import Security
+
+// Design section 5, rules 2 to 4: the update is trusted because Apple's signature says so, never because of where
+// it came from.
+// - Rule 2: the running app must itself be a Developer ID build (`SecCodeCopySelf`, `SecCodeCheckValidity`) [S4][S5];
+//   an ad hoc or unsigned build from source never offers to update itself (section 6).
+// - Rule 3: the staged app must satisfy the running app's own designated requirement, read from the running app's
+//   signature (`SecCodeCopyDesignatedRequirement`), so no certificate name or team identifier is written here
+//   [S4][S5]; checked with all architectures, nested code and strict validation [S6].
+// - Rule 4: Gatekeeper must accept the staged app, `spctl --assess --type execute` exiting 0 [S7]; its output is
+//   kept for the log and never parsed.
+// Every check fails closed: an error status, a nil result or a requirement that does not compile is a "no".
+// Sources: [S4] Security framework (SecCode.h, SecStaticCode.h, SecRequirement.h), [S5] TN3127, [S6] SecStaticCode.h
+// flags, [S7] `man spctl`; design section 12.
+
+public protocol SignatureChecker: Sendable {
+    /// Rule 2: SecCodeCopySelf, then SecCodeCheckValidity against `developerIDRequirement`.
+    func runningIsDeveloperID() -> Bool
+    /// Rule 3: SecStaticCodeCreateWithPath(app), then SecStaticCodeCheckValidityWithErrors(flags, requirement), the
+    /// requirement being the running app's designated one (SecCodeCopyDesignatedRequirement on SecCodeCopySelf).
+    func satisfiesRunningApp(_ app: URL) -> Bool
+}
+
+public struct CodeSignatureChecker: SignatureChecker {
+    /// Issued by Apple through a Developer ID Application certificate; it names no team [S5].
+    public static let developerIDRequirement = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+    /// The validation flags of rule 3 [S6].
+    public static let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+
+    /// What a staged app must satisfy: the running app's designated requirement, or, in tests only, a written one.
+    public enum Requirement: Sendable { case runningApp; case text(String) }
+
+    private let requirement: Requirement
+
+    public init(requirement: Requirement = .runningApp) {
+        self.requirement = requirement
+    }
+
+    public func runningIsDeveloperID() -> Bool {
+        guard let me = Self.runningCode(), let developerID = Self.compile(Self.developerIDRequirement) else { return false }
+        return SecCodeCheckValidity(me, [], developerID) == errSecSuccess
+    }
+
+    public func satisfiesRunningApp(_ app: URL) -> Bool {
+        guard app.isFileURL, let wanted = wantedRequirement() else { return false }
+        var staticCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &staticCode) == errSecSuccess,
+              let staticCode else { return false }
+        return SecStaticCodeCheckValidityWithErrors(staticCode, Self.flags, wanted, nil) == errSecSuccess
+    }
+
+    /// Nil when the requirement cannot be had; the caller then refuses.
+    private func wantedRequirement() -> SecRequirement? {
+        switch requirement {
+        case .text(let text):
+            return Self.compile(text)
+        case .runningApp:
+            // SecCodeCopyDesignatedRequirement takes a static code; a running code is passed through its static
+            // code, as SecCode.h describes. Unsigned code has no designated requirement, so this returns nil.
+            guard let me = Self.runningCode() else { return nil }
+            var staticCode: SecStaticCode?
+            guard SecCodeCopyStaticCode(me, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
+            var designated: SecRequirement?
+            guard SecCodeCopyDesignatedRequirement(staticCode, [], &designated) == errSecSuccess else { return nil }
+            return designated
+        }
+    }
+
+    private static func runningCode() -> SecCode? {
+        var me: SecCode?
+        guard SecCodeCopySelf([], &me) == errSecSuccess else { return nil }
+        return me
+    }
+
+    private static func compile(_ text: String) -> SecRequirement? {
+        var compiled: SecRequirement?
+        guard SecRequirementCreateWithString(text as CFString, [], &compiled) == errSecSuccess else { return nil }
+        return compiled
+    }
+}
+
+/// What Gatekeeper said about one app. `output` is spctl's stdout then stderr, for the log only.
+public struct GatekeeperAnswer: Sendable, Equatable {
+    public var accepted: Bool
+    public var exitCode: Int32
+    public var output: String
+
+    public init(accepted: Bool, exitCode: Int32, output: String) {
+        self.accepted = accepted
+        self.exitCode = exitCode
+        self.output = output
+    }
+}
+
+public protocol GatekeeperChecker: Sendable {
+    func assess(_ app: URL) async -> GatekeeperAnswer
+}
+
+/// Rule 4 through `/usr/sbin/spctl`. Only exit 0 within the time limit accepts; 3 is a denial [S7], and every other
+/// status, or running out of time, is a "no" as well.
+public struct SpctlChecker: GatekeeperChecker {
+    public static let timeout: Duration = .seconds(60)
+
+    private let runner: CommandRunner
+
+    public init(runner: CommandRunner) {
+        self.runner = runner
+    }
+
+    public func assess(_ app: URL) async -> GatekeeperAnswer {
+        let result = await runner.run("/usr/sbin/spctl", ["--assess", "--type", "execute", app.path],
+                                      environment: [:], stdin: nil, timeout: Self.timeout)
+        return GatekeeperAnswer(accepted: result.exitCode == 0 && !result.timedOut, exitCode: result.exitCode,
+                                output: result.stdout + result.stderr)
+    }
+}
