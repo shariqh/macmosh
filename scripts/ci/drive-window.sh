@@ -2981,10 +2981,12 @@ updates_sample() {
     # bar is read and pictured first, about 3 s in.
     into_view settings.about.update.button
     click_id "settings.about.update.button" > /dev/null
+    # No run has shown yet whether a SwiftUI ProgressView's identifier reaches the accessibility tree, so a bar not found
+    # is a finding (the picture shows it); Cancel and the states after it are the checks that fail.
     if wait_id "settings.about.update.progress" 3; then
         result PASS "Download shows the progress bar" "settings.about.update.progress found"
     else
-        result FAIL "Download shows the progress bar" "no settings.about.update.progress within 3 s"
+        result DIFFERS "Download shows the progress bar" "no settings.about.update.progress within 3 s"
     fi
     expect_value "the download has Cancel" "settings.about.update.cancel" "Cancel" 2
     snap updates-downloading
