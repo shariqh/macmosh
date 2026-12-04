@@ -5,7 +5,8 @@ import Foundation
 // volume so the install can be a rename, at mode 0700 so nothing else can change the copy while it is checked (rule
 // 5). The checks run on that copy, never the zip, in this order, and the first refusal decides the outcome:
 //   1. the folder can be made at 0700                                         else .swapFailed
-//   2. `/usr/bin/ditto -x -k <zip> <folder>` exits 0                           else .mismatch
+//   2. `/usr/bin/ditto -x -k <zip> <folder>` exits 0, and the folder is still
+//      as made (a zip can set its mode)                                        else .mismatch
 //   3. the folder holds exactly one item, a real directory `MacMosh.app`      else .mismatch
 //   4. its Info.plist names the running app's identifier and the offered version   else .mismatch
 //   5. its signature satisfies the running app's designated requirement (rule 3)   else .notSigned
@@ -79,6 +80,13 @@ public struct UpdateStager: UpdateStaging {
         let unpacked = await runner.run("/usr/bin/ditto", ["-x", "-k", zip.path, staged.folder.path],
                                         environment: [:], stdin: nil, timeout: Self.dittoTimeout)
         guard unpacked.exitCode == 0, !unpacked.timedOut else { throw UpdateFailure.mismatch }
+        // Rule 5 again, before anything reads the copy: a zip entry `./` sets the folder's own mode (`ditto` on
+        // macOS 27.3 makes it 0777), so the folder must still be as `makeFolder` made it. One that changed is set back
+        // to 0700, so the removal that follows can empty it, and refused.
+        guard Self.isPrivateFolder(staged.folder) else {
+            Self.closeAgain(staged.folder)
+            throw UpdateFailure.mismatch
+        }
 
         let app = staged.app
         guard (try? FileManager.default.contentsOfDirectory(atPath: staged.folder.path)) == ["MacMosh.app"],
@@ -124,14 +132,26 @@ public struct UpdateStager: UpdateStaging {
         } catch {
             throw UpdateFailure.swapFailed
         }
-        var info = stat()
         guard (try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)) != nil,
-              lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_mode & 0o7777 == 0o700,
-              info.st_uid == getuid() else {
+              Self.isPrivateFolder(folder) else {
             Self.removeOwnedFolder(folder, isOurs: Self.isStagedName)
             throw UpdateFailure.swapFailed
         }
         return StagedUpdate(folder: folder)
+    }
+
+    /// `lstat` shows a real directory owned by this user at mode exactly 0700 (rule 5).
+    private static func isPrivateFolder(_ folder: URL) -> Bool {
+        var info = stat()
+        return lstat(folder.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+            && info.st_mode & 0o7777 == 0o700 && info.st_uid == getuid()
+    }
+
+    /// Sets `folder` back to 0700 when `lstat` shows a real directory owned by this user; `lchmod` never follows a link.
+    private static func closeAgain(_ folder: URL) {
+        var info = stat()
+        guard lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { return }
+        lchmod(folder.path, 0o700)
     }
 
     /// The file type bits of `url` as `lstat` reports them, a link being a link; nil when it cannot be read.

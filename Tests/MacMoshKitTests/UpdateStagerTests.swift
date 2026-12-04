@@ -275,6 +275,106 @@ import Testing
         #expect(log.value == [UpdateLog.staged(.swapFailed)])
     }
 
+    // MARK: Crafted zips (design 4.3 step 2 and section 5 rule 5)
+
+    /// Entries `./` (a directory of mode 0777), `MacMosh.app/` and `MacMosh.app/Contents/ok.txt`. On macOS 27.3
+    /// `ditto -x -k` exits 0 and sets the target folder's own mode to 0777.
+    static let dotmodeZip = "UEsDBBQAAAAAAAAAIQAAAAAAAAAAAAAAAAACAAAALi9QSwMEFAAAAAAAAAAhAAAAAAAAAAAAAAAAAAwAAABNYWNNb3NoLmFwcC9QSwMEFAAAAAAAAAAhAEfd3HkCAAAAAgAAABsAAABNYWNNb3NoLmFwcC9Db250ZW50cy9vay50eHRva1BLAQIUAxQAAAAAAAAAIQAAAAAAAAAAAAAAAAACAAAAAAAAAAAAEAD/QQAAAAAuL1BLAQIUAxQAAAAAAAAAIQAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAEADtQSAAAABNYWNNb3NoLmFwcC9QSwECFAMUAAAAAAAAACEAR93ceQIAAAACAAAAGwAAAAAAAAAAAAAApIFKAAAATWFjTW9zaC5hcHAvQ29udGVudHMvb2sudHh0UEsFBgAAAAADAAMAswAAAIUAAAAAAA=="
+    /// Entries `MacMosh.app/Contents/ok.txt`, `../escaped-dotdot.txt` and `MacMosh.app/../../escaped-nested.txt`. On
+    /// macOS 27.3 `ditto -x -k` exits 0 and keeps every file inside the target, dropping the climbing parts.
+    static let dotdotZip = "UEsDBBQAAAAAAFSpg11H3dx5AgAAAAIAAAAbAAAATWFjTW9zaC5hcHAvQ29udGVudHMvb2sudHh0b2tQSwMEFAAAAAAAVKmDXZlt6rkDAAAAAwAAABUAAAAuLi9lc2NhcGVkLWRvdGRvdC50eHRvdXRQSwMEFAAAAAAAVKmDXZlt6rkDAAAAAwAAACQAAABNYWNNb3NoLmFwcC8uLi8uLi9lc2NhcGVkLW5lc3RlZC50eHRvdXRQSwECFAMUAAAAAABUqYNdR93ceQIAAAACAAAAGwAAAAAAAAAAAAAAgAEAAAAATWFjTW9zaC5hcHAvQ29udGVudHMvb2sudHh0UEsBAhQDFAAAAAAAVKmDXZlt6rkDAAAAAwAAABUAAAAAAAAAAAAAAIABOwAAAC4uL2VzY2FwZWQtZG90ZG90LnR4dFBLAQIUAxQAAAAAAFSpg12Zbeq5AwAAAAMAAAAkAAAAAAAAAAAAAACAAXEAAABNYWNNb3NoLmFwcC8uLi8uLi9lc2NhcGVkLW5lc3RlZC50eHRQSwUGAAAAAAMAAwDeAAAAtgAAAAAA"
+    /// Entries `MacMosh.app/link` (a symbolic link to `../../outside`), then `MacMosh.app/link/escaped-through-link.txt`.
+    /// On macOS 27.3 `ditto -x -k` exits 1 and writes nothing through the link.
+    static let symlinkZip = "UEsDBBQAAAAAAAAAIQBASv+xDQAAAA0AAAAQAAAATWFjTW9zaC5hcHAvbGluay4uLy4uL291dHNpZGVQSwMEFAAAAAAAVKmDXZlt6rkDAAAAAwAAACkAAABNYWNNb3NoLmFwcC9saW5rL2VzY2FwZWQtdGhyb3VnaC1saW5rLnR4dG91dFBLAQIUAxQAAAAAAAAAIQBASv+xDQAAAA0AAAAQAAAAAAAAAAAAAAD/oQAAAABNYWNNb3NoLmFwcC9saW5rUEsBAhQDFAAAAAAAVKmDXZlt6rkDAAAAAwAAACkAAABNYWNNb3NoLmFwcC9saW5rL2VzY2FwZWQtdGhyb3VnaC1saW5rLnR4dG91dFBLBQYAAAAAAgACAJUAAACFAAAAAAA="
+
+    /// Stages `zip` with stand-ins that accept everything, and expects `.mismatch` with nothing left: no staged
+    /// folder, no download, the installed app as it was, and neither checker asked.
+    func refuseCrafted(_ l: Layout, _ zip: Data, _ name: String) async throws {
+        try zip.write(to: l.zip)
+        let signature = StubSignature(), gatekeeper = StubGatekeeper(), log = Box<[String]>([])
+        await #expect(throws: UpdateFailure.mismatch, "\(name)") {
+            _ = try await stager(l, signature, gatekeeper, log: log).stage(zip: l.zip, offer: offer)
+        }
+        #expect(signature.asked.isEmpty, "\(name)")
+        #expect(gatekeeper.asked.isEmpty, "\(name)")
+        #expect(log.value == [UpdateLog.staged(.mismatch)], "\(name)")
+        #expect(l.stagedFolders.isEmpty, "\(name)")
+        #expect(!FileManager.default.fileExists(atPath: l.download.path), "\(name)")
+        #expect(TestApps.version(of: l.installed) == "1.0.0", "\(name)")
+    }
+
+    /// The names starting `escaped-` in the staged folder's parent and in its parent.
+    func escaped(_ l: Layout) -> [String] {
+        [l.applications, l.root].flatMap { folder in
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("escaped-") }
+        }
+    }
+
+    /// What the zip does to a folder on this macOS, without the stager: the reason the stager checks the folder
+    /// again after unpacking.
+    @Test func dittoLetsAZipOpenTheTargetFolder() async throws {
+        let folder = try temporaryFolder().appendingPathComponent("target", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let zip = folder.deletingLastPathComponent().appendingPathComponent("dotmode.zip")
+        try #require(Data(base64Encoded: Self.dotmodeZip)).write(to: zip)
+        let result = await ProcessRunner().run("/usr/bin/ditto", ["-x", "-k", zip.path, folder.path],
+                                               environment: [:], stdin: nil, timeout: .seconds(60))
+        #expect(result.exitCode == 0)
+        #expect(try mode(folder) == 0o777)
+    }
+
+    @Test func aZipThatOpensTheStagedFolderIsRefusedBeforeAnyCheck() async throws {
+        // The crafted zip itself, and the same `./` entry in front of an app every later step would accept, so only
+        // the folder's mode can be what refuses it.
+        let l = try await layout()
+        try await refuseCrafted(l, try #require(Data(base64Encoded: Self.dotmodeZip)), "dotmode")
+
+        let m = try await layout()
+        let info = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleIdentifier": Self.bundleID, "CFBundleShortVersionString": "1.1.0",
+        ], format: .xml, options: 0)
+        try await refuseCrafted(m, CraftedZip.make([
+            .init(name: "./", mode: S_IFDIR | 0o777),
+            .init(name: "MacMosh.app/", mode: S_IFDIR | 0o755),
+            .init(name: "MacMosh.app/Contents/", mode: S_IFDIR | 0o755),
+            .init(name: "MacMosh.app/Contents/Info.plist", mode: S_IFREG | 0o644, data: info),
+        ]), "dotmode with a good app")
+    }
+
+    @Test func zipsThatClimbOutOfTheStagedFolderAreRefusedAndWriteNothingOutside() async throws {
+        let dotdot = try await layout()
+        try await refuseCrafted(dotdot, try #require(Data(base64Encoded: Self.dotdotZip)), "dotdot")
+        #expect(escaped(dotdot).isEmpty)
+
+        // An absolute name aimed at the staged folder's parent's parent, made here so the name is this test's own.
+        // The checksums are the ones the crafted fixtures carry for the same bytes.
+        #expect(CraftedZip.crc32(Data("ok".utf8)) == 0x79DC_DD47 && CraftedZip.crc32(Data("out".utf8)) == 0xB9EA_6D99)
+        let absolute = try await layout()
+        let target = absolute.root.appendingPathComponent("escaped-absolute.txt").path
+        try await refuseCrafted(absolute, CraftedZip.make([
+            .init(name: "MacMosh.app/Contents/ok.txt", mode: S_IFREG | 0o600, data: Data("ok".utf8)),
+            .init(name: target, mode: S_IFREG | 0o600, data: Data("out".utf8)),
+        ]), "absolute")
+        #expect(escaped(absolute).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: target))
+    }
+
+    @Test func aZipWithALinkOutOfTheStagedFolderIsRefusedAndWritesNothingThroughIt() async throws {
+        let l = try await layout()
+        // `../../outside` from `<staged>/MacMosh.app` is the staged folder's parent; both it and the parent's parent
+        // get an empty `outside`, so a write through the link would land in one of them.
+        let outsides = [l.applications, l.root].map { $0.appendingPathComponent("outside", isDirectory: true) }
+        for outside in outsides {
+            try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
+        }
+        try await refuseCrafted(l, try #require(Data(base64Encoded: Self.symlinkZip)), "symlink")
+        for outside in outsides {
+            #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty, "\(outside.path)")
+        }
+        #expect(escaped(l).isEmpty)
+    }
+
     @Test func onlyAFolderNamedLikeADownloadIsRemoved() async throws {
         // Success and a refusal alike leave a zip's folder alone unless its name is `download-<16 hex>`.
         for accepts in [true, false] {
@@ -286,5 +386,67 @@ import Testing
             #expect(FileManager.default.fileExists(atPath: l.zip.path), "accepts: \(accepts)")
             #expect(l.stagedFolders.count == (accepts ? 1 : 0), "accepts: \(accepts)")
         }
+    }
+}
+
+/// A zip written byte by byte, its entries stored uncompressed, for entries an archiver would not write: a `./`
+/// directory, an absolute name. Each entry's mode, type bits included, goes in the high half of the external
+/// attributes, where Info-ZIP puts it and `ditto` reads it.
+enum CraftedZip {
+    struct Entry {
+        var name: String
+        var mode: mode_t
+        var data = Data()
+    }
+
+    static func make(_ entries: [Entry]) -> Data {
+        var local = Data(), central = Data()
+        for entry in entries {
+            let name = Data(entry.name.utf8)
+            let crc = crc32(entry.data)
+            let offset = UInt32(local.count)
+            local.append(le: UInt32(0x0403_4B50))
+            local.append(le: UInt16(20)); local.append(le: UInt16(0)); local.append(le: UInt16(0))
+            local.append(le: UInt16(0)); local.append(le: UInt16(0x21))         // 1980-01-01 00:00
+            local.append(le: crc); local.append(le: UInt32(entry.data.count)); local.append(le: UInt32(entry.data.count))
+            local.append(le: UInt16(name.count)); local.append(le: UInt16(0))
+            local.append(name); local.append(entry.data)
+
+            let dosDirectory: UInt32 = entry.mode & S_IFMT == S_IFDIR ? 0x10 : 0
+            central.append(le: UInt32(0x0201_4B50))
+            central.append(le: UInt16(0x031E)); central.append(le: UInt16(20))  // made on Unix; version 2.0
+            central.append(le: UInt16(0)); central.append(le: UInt16(0))
+            central.append(le: UInt16(0)); central.append(le: UInt16(0x21))
+            central.append(le: crc); central.append(le: UInt32(entry.data.count)); central.append(le: UInt32(entry.data.count))
+            central.append(le: UInt16(name.count)); central.append(le: UInt16(0)); central.append(le: UInt16(0))
+            central.append(le: UInt16(0)); central.append(le: UInt16(0))
+            central.append(le: UInt32(entry.mode) << 16 | dosDirectory)
+            central.append(le: offset)
+            central.append(name)
+        }
+        var zip = local
+        zip.append(central)
+        zip.append(le: UInt32(0x0605_4B50))
+        zip.append(le: UInt16(0)); zip.append(le: UInt16(0))
+        zip.append(le: UInt16(entries.count)); zip.append(le: UInt16(entries.count))
+        zip.append(le: UInt32(central.count)); zip.append(le: UInt32(local.count))
+        zip.append(le: UInt16(0))
+        return zip
+    }
+
+    /// CRC-32 as zip uses it (polynomial 0xEDB88320, reflected).
+    static func crc32(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFF_FFFF
+        for byte in data {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 { crc = crc & 1 == 1 ? (crc >> 1) ^ 0xEDB8_8320 : crc >> 1 }
+        }
+        return ~crc
+    }
+}
+
+private extension Data {
+    mutating func append<T: FixedWidthInteger>(le value: T) {
+        Swift.withUnsafeBytes(of: value.littleEndian) { append(contentsOf: $0) }
     }
 }
