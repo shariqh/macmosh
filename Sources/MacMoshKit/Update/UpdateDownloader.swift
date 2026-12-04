@@ -40,10 +40,13 @@ public struct UpdateDownloader: UpdateDownloading {
         } catch let failure as UpdateFailure {
             log(UpdateLog.downloadEnded(failure))
             throw failure
-        } catch {
-            // `fetch` throws only an `UpdateFailure` or a `CancellationError`.
+        } catch is CancellationError {
             log(UpdateLog.downloadCancelled)
             throw CancellationError()
+        } catch {
+            // `fetch` throws only the two above today; anything else is a stop, never mistaken for a cancel.
+            log(UpdateLog.downloadEnded(.downloadStopped))
+            throw UpdateFailure.downloadStopped
         }
     }
 
