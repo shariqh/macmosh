@@ -29,11 +29,18 @@ public struct CodeSignatureChecker: SignatureChecker {
     public static let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
 
     /// What a staged app must satisfy: the running app's designated requirement, or, in tests only, a written one.
-    public enum Requirement: Sendable { case runningApp; case text(String) }
+    /// Internal, so no caller outside this module can relax rule 3 with a requirement of its own.
+    enum Requirement: Sendable { case runningApp; case text(String) }
 
     private let requirement: Requirement
 
-    public init(requirement: Requirement = .runningApp) {
+    /// Rule 3 against the running app's own designated requirement, always.
+    public init() {
+        self.init(requirement: .runningApp)
+    }
+
+    /// For tests (`@testable import`): a written requirement in place of the running app's.
+    init(requirement: Requirement) {
         self.requirement = requirement
     }
 

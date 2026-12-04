@@ -22,6 +22,13 @@ import Testing
         #expect(!CodeSignatureChecker().runningIsDeveloperID())
     }
 
+    @Test func theShippingCheckerRefusesAnAdHocApp() async throws {
+        // The branch the app uses: the running process's own designated requirement, which an ad hoc copy never meets.
+        let adHocApp = try freshApp()
+        try await TestApps.make(at: adHocApp, version: "1.1.0", sign: .adHoc)
+        #expect(!CodeSignatureChecker().satisfiesRunningApp(adHocApp))
+    }
+
     @Test func anUnsignedAppIsRefused() async throws {
         let app = try freshApp()
         try await TestApps.make(at: app, version: "1.1.0")
