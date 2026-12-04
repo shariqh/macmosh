@@ -149,11 +149,12 @@ public struct UpdateStager: UpdateStaging {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// `.MacMosh-update-` and 16 lower-case hex characters.
-    private static func isStagedName(_ name: String) -> Bool { isPrefixAndHex16(name, folderPrefix) }
+    /// `.MacMosh-update-` and 16 lower-case hex characters. Also the start-up clean-up's test (design 4.5).
+    static func isStagedName(_ name: String) -> Bool { isPrefixAndHex16(name, folderPrefix) }
 
-    /// `download-` and 16 lower-case hex characters, as the downloader names its folders (design 4.2).
-    private static func isDownloadName(_ name: String) -> Bool { isPrefixAndHex16(name, downloadPrefix) }
+    /// `download-` and 16 lower-case hex characters, as the downloader names its folders (design 4.2). Also the
+    /// start-up clean-up's test (design 4.5).
+    static func isDownloadName(_ name: String) -> Bool { isPrefixAndHex16(name, downloadPrefix) }
 
     private static func isPrefixAndHex16(_ name: String, _ prefix: String) -> Bool {
         guard name.hasPrefix(prefix) else { return false }
