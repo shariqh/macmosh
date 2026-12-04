@@ -38,6 +38,12 @@ import Testing
                 "MacMosh checks GitHub once a day for a newer release; you can switch that off in Settings.")
     }
 
+    /// The README says what the automatic check does in the sentence `UpdateWords.readme` holds, once.
+    @Test func theReadmeHasTheSentenceOnce() throws {
+        let readme = try String(contentsOf: repoRoot().appendingPathComponent("README.md"), encoding: .utf8)
+        #expect(readme.components(separatedBy: UpdateWords.readme).count - 1 == 1)
+    }
+
     @Test func theWordsUseStraightApostrophesAndOneEllipsisCharacter() {
         let all = [UpdateWords.installing, UpdateWords.menuLine(v), UpdateWords.cannot(.cannotReplace),
                    UpdateWords.failure(.couldntCheck), UpdateWords.failure(.notSigned)]
