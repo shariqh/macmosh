@@ -88,7 +88,7 @@ You never start a release, approve a stage, publish, write notes, keep a notary 
 
 You may still approve a stage by hand on the run's page on GitHub (Review deployments, then Approve and deploy), but nothing waits for you.
 
-- Publish a release by hand, or one that is not marked latest. A release that is not marked latest is invisible to the in-app updater.
+A release made any other way would not reach people who already have MacMosh: the app's own updater only sees the release that GitHub marks as latest, and this way always marks it.
 
 Two things stay yours:
 
