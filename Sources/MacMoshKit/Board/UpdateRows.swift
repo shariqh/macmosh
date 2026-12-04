@@ -40,6 +40,14 @@ public enum UpdateWords {
     }
 }
 
+extension UpdatePhase {
+    /// True while the app is being replaced, from the click on Install and Restart until it quits a second or two later
+    /// (in-app updates design 4.4): the window starts no action of its own meanwhile.
+    public var isInstalling: Bool {
+        if case .installing = self { true } else { false }
+    }
+}
+
 /// What the About section of Settings shows for the updater's phase (design section 1): which button, which lines in
 /// which tone, whether there is a progress value, and whether the checkbox is there. The view draws it and adds no
 /// words of its own.

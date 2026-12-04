@@ -150,10 +150,15 @@ struct MainWindow: View {
         }
     }
 
+    /// True while Install and Restart replaces the app (issue #231). Install and Restart waits for a window action to
+    /// end, but an action started after its click would have the app quit under it, so the window starts none: a click
+    /// does nothing, a second or two before the app quits.
+    private var installing: Bool { updates.phase.isInstalling }
+
     /// Opens the form a button names (`WindowRun.form`), or runs its action the way the menu runs its line:
-    /// the refresher's `perform` with the app's `MenuActionRunner`, then a check.
+    /// the refresher's `perform` with the app's `MenuActionRunner`, then a check. Nothing while `installing`.
     private func run(_ button: BoardButton) {
-        guard button.isEnabled else { return }
+        guard button.isEnabled, !installing else { return }
         if let form = WindowRun.form(for: button.action) {
             open(form)
             return
@@ -178,14 +183,21 @@ struct MainWindow: View {
         Task { await refresher.perform(action, title: title, from: .window, using: actions) }
     }
 
+    /// Opens a form. One that is read first does not open if Install and Restart was clicked meanwhile.
     private func open(_ form: WindowForm) {
         switch form {
         case .newDesk(let id):
             let forms = forms
-            Task { newDesk = await forms.newDeskForm(id) }
+            Task {
+                let read = await forms.newDeskForm(id)
+                if !installing { newDesk = read }
+            }
         case .newDeskFromRepository(let id):
             let forms = forms
-            Task { repositoryDesk = await forms.repositoryDeskForm(id) }
+            Task {
+                let read = await forms.repositoryDeskForm(id)
+                if !installing { repositoryDesk = read }
+            }
         case .rename(let id, let desk):
             renaming = forms.renameForm(id, desk: desk)
         case .remove(let id, let desk):
@@ -196,9 +208,11 @@ struct MainWindow: View {
         }
     }
 
-    /// The explicit yes the typed `yes` was: removes the desk the confirmation named, in a task of its own.
+    /// The explicit yes the typed `yes` was: removes the desk the confirmation named, in a task of its own; nothing
+    /// while `installing`.
     private func remove(_ confirmation: RemoveConfirmation) {
         removing = nil
+        guard !installing else { return }
         let forms = forms
         Task { _ = await forms.remove(confirmation) }
     }

@@ -133,6 +133,16 @@ import Testing
         #expect(r.box == box)
     }
 
+    /// The window starts no action of its own while the app is being replaced (final review F3).
+    @Test func onlyInstallingIsInstalling() {
+        let staged = StagedUpdate(folder: URL(fileURLWithPath: "/tmp/.MacMosh-update-0123456789abcdef"))
+        #expect(UpdatePhase.installing(offer()).isInstalling)
+        let others: [UpdatePhase] = [.idle, .checking, .upToDate, .available(offer()), .downloading(offer(), fraction: 1),
+                                     .ready(offer(), staged), .failed(.swapFailed, offer()), .failed(.couldntCheck, nil),
+                                     .cannotUpdateHere(offer(), .cannotReplace)]
+        #expect(others.allSatisfy { !$0.isInstalling })
+    }
+
     @Test func theBoxFollowsTheSetting() {
         #expect(rows(.idle, automatic: false).box == .init(title: "Check for updates automatically", isOn: false))
         #expect(rows(.idle, automatic: true).box == .init(title: "Check for updates automatically", isOn: true))
