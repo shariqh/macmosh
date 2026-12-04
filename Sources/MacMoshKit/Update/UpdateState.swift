@@ -1,6 +1,6 @@
 import Foundation
 
-/// An install in flight (design 6): written before the swap, cleared once the new app has started.
+/// An install in flight (design 4.4 and 7): written before the swap, cleared once the new app has started.
 public struct UpdateAttempt: Codable, Sendable, Equatable {
     public var from: UpdateVersion, to: UpdateVersion
     public var at: Date

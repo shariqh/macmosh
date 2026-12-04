@@ -5,7 +5,7 @@ import os
 // credentials and no cache, and a redirect is never followed by the network itself. `UpdateFetch.follow`
 // follows it by hand, at most five times, over HTTPS only and only to GitHub's two asset hosts, so a
 // redirect cannot take the download anywhere else. The network is a protocol so tests use a stand-in;
-// no test runs `URLSessionUpdateNetwork`.
+// `URLSessionUpdateNetwork` itself is tested only against a `URLProtocol` stand-in, never the network.
 
 public struct UpdateHTTPResponse: Sendable {
     public var status: Int
