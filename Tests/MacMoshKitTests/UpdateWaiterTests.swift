@@ -125,12 +125,57 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: box.opened.path))
     }
 
+    /// A stand-in `open` that records what the waiter handed it: its working folder, `PATH` and the marker
+    /// variable, in `seen.txt` (written first), then its argument in `opened.txt`.
+    func writeRecordingOpen(in box: Sandbox) throws -> String {
+        let path = box.root.appendingPathComponent("recording-open").path
+        let seen = ShellQuote.posix(box.root.appendingPathComponent("seen.txt").path)
+        let text = """
+        #!/bin/sh
+        { printf 'cwd=%s\\n' "$(pwd)"; printf 'PATH=%s\\n' "$PATH"; printf 'leak=%s\\n' "${MACMOSH_TEST_LEAK-unset}"; } > \(seen)
+        printf '%s\\n' "$1" >> \(ShellQuote.posix(box.opened.path))
+
+        """
+        try Data(text.utf8).write(to: URL(fileURLWithPath: path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        return path
+    }
+
+    /// `launch` returns while the waiter is still waiting, the waiter opens nothing while the process lives,
+    /// opens the installed app once it ends, and runs in `/` with only the waiter's own `PATH`.
     @Test func theLauncherStartsItDetached() async throws {
         let box = try Sandbox()
         defer { box.remove() }
-        let script = UpdateWaiter.script(open: box.open, exitPolls: 4, markerPolls: 4)
-        try ProcessWaiterLauncher().launch(script, arguments: [try endedPid(), box.installed, "-", "-"])
+        let open = try writeRecordingOpen(in: box)
+        setenv("MACMOSH_TEST_LEAK", "1", 1)
+        defer { unsetenv("MACMOSH_TEST_LEAK") }
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        sleeper.arguments = ["30"]
+        try sleeper.run()
+        defer {
+            if sleeper.isRunning { sleeper.terminate() }
+            sleeper.waitUntilExit()
+        }
+        let script = UpdateWaiter.script(open: open, exitPolls: 20, markerPolls: 4)
+
+        let started = Date()
+        try ProcessWaiterLauncher().launch(script, arguments: [String(sleeper.processIdentifier), box.installed, "-", "-"])
+        #expect(Date().timeIntervalSince(started) < 2)
+
+        // Two polls of the waiter pass with the process still alive: nothing is opened.
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(!FileManager.default.fileExists(atPath: box.opened.path))
+
+        // `kill -0` still succeeds on a process that has not been reaped, so the test reaps it.
+        sleeper.terminate()
+        sleeper.waitUntilExit()
         #expect(await box.waitForLines(1))
         #expect(box.lines == [box.installed])
+
+        let seen = try String(contentsOf: box.root.appendingPathComponent("seen.txt"), encoding: .utf8)
+        #expect(seen.contains("cwd=/\n"))
+        #expect(seen.contains("PATH=/usr/bin:/bin:/usr/sbin:/sbin\n"))
+        #expect(seen.contains("leak=unset\n"))
     }
 }
