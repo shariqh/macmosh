@@ -143,7 +143,7 @@ Each step names the type that owns it (section 7).
 ### 4.3 Stage and verify
 
 1. Make a folder beside the running app, on the same volume: `<folder of the app>/.MacMosh-update-<16 random hex>`, mode 0700.
-2. Unpack with `/usr/bin/ditto -x -k <zip> <folder>` [S10]. The folder must then hold exactly one item, a real directory named `MacMosh.app`, not a link.
+2. Unpack with `/usr/bin/ditto -x -k <zip> <folder>` [S10]. Then check the folder itself again, as when it was made: a real directory, this user's, mode 0700. A zip can carry an entry for `./` whose mode `ditto` applies to the target (seen on macOS 27.3: 0700 became 0777), so a folder that changed is set back and the update refused before anything in it is read. The folder must then hold exactly one item, a real directory named `MacMosh.app`, not a link.
 3. Read its `Info.plist`: `CFBundleIdentifier` must equal the running app's, and `CFBundleShortVersionString` must equal the offered version.
 4. The signature (section 5, rules 2 and 3).
 5. Gatekeeper (section 5, rule 4).
@@ -152,7 +152,7 @@ Each step names the type that owns it (section 7).
 
 ### 4.4 Install and restart (on the person's click)
 
-1. Feasibility again; the offered version must still be higher than the running one; and no action of the window is running (section 1).
+1. Feasibility again; the offered version must still be higher than the running one; and no action of the window is running (section 1). The staged copy is checked again too, because the click may come days after the download: the folder as it was made (a real directory, this user's, mode 0700), exactly one item, the identifier and the offered version, and rule 3 of section 5. Not Gatekeeper, which answered when the copy was staged.
 2. Write the attempt to the state file (section 7): from, to, the time, the installed app's path and the staged folder's path. Create the marker file `Application Support/MacMosh/Updates/installing`.
 3. Swap: `renamex_np(staged app, installed app, RENAME_SWAP)`, which swaps the two atomically [S11]. Afterwards the new app is at the installed path and the old one is in the staged folder, still named `MacMosh.app`. There is no second way of replacing the app. A call that fails has moved nothing, so both apps are where they were; and a volume that cannot swap two items in one step is one of section 6's cases, found before any download. (An earlier draft renamed three times on such a volume. The review of that code on 3 December 2026 showed that a failure half-way, followed by a failed undo, could leave no app at the installed path, so it was removed.)
 4. If the swap failed: clear the attempt and the marker, show `Couldn't replace MacMosh. The old version is still here.`, keep running.
@@ -168,7 +168,7 @@ Each step names the type that owns it (section 7).
 In this order, before the window or the menu shows anything about updates:
 
 1. **The new version started.** The state file holds an attempt and the running version equals its `to`: remove the marker and clear the attempt. Nothing is shown; it is the normal case.
-2. **The old version was started as the way back.** The state file holds an attempt, the running version equals its `from`, and this app's own path is the old app's path in the staged folder. If a MacMosh from the installed path is running after all, quit and do nothing. Otherwise swap back the same way as 4.4 step 3 (this running app is again the one that changes the bundle), remove the marker, record in the state file that `to` was not installed, start the waiter without the marker step, and quit.
+2. **The old version was started as the way back.** The state file holds an attempt, the running version equals its `from`, and this app is the old app in the staged folder: the same file by device and inode, not by the spelling of its path. The staged folder must have the stager's exact name and sit beside the installed path, and the installed path must hold a real directory whose `Info.plist` names this app's identifier; a record that fails any of this matches nothing and is cleared (step 3 below in the code's order), with a line in the log. If a MacMosh from the installed path is running after all, quit and do nothing. Otherwise swap back the same way as 4.4 step 3 (this running app is again the one that changes the bundle), remove the marker, record in the state file that `to` was not installed, start the waiter without the marker step, and quit.
 3. **An update was not installed.** The state file says `to` was not installed: show `Version X.Y.Z wasn't installed.` in Settings until the next check, and clear the record.
 4. **Clean up**, by exact name and only when owned by this user and not a link: download folders older than one hour, and staged folders older than one hour, found beside the running app and at the path the last attempt recorded. A staged folder holding the previous app goes the same way, so the way back lasts at least an hour after an update.
 
@@ -178,7 +178,7 @@ In this order, before the window or the menu shows anything about updates:
 2. **The running app is itself a valid Developer ID build.** `SecCodeCopySelf`, then `SecCodeCheckValidity` against the requirement "issued by Apple, with a Developer ID Application certificate": `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`, the two certificate fields Apple's note shows for Developer ID [S5]. It names no team. If this fails (an ad hoc or unsigned build from source), the app does not offer to update itself (section 6).
 3. **The new app satisfies the running app's designated requirement.** `SecCodeCopyDesignatedRequirement` on the running app gives it; for a Developer ID app it holds the identifier, "anchor apple generic" and the team's identifier [S5]. `SecStaticCodeCreateWithPath` on the staged app, then `SecStaticCodeCheckValidityWithErrors` with that requirement and the flags `kSecCSCheckAllArchitectures`, `kSecCSCheckNestedCode` and `kSecCSStrictValidate` [S4][S6]. Apple: with the default requirement, "Other teams can't sign an app that impersonates your app" [S5]. Nothing about the certificate is written in the source.
 4. **Gatekeeper accepts it.** `/usr/sbin/spctl --assess --type execute <staged app>` must exit 0; the manual gives 3 for a denial [S7]. The app carries no quarantine mark, so this is the Gatekeeper evaluation; since macOS 13 Gatekeeper also checks the integrity of notarized apps on first launch [S2]. What `spctl` prints is logged and not parsed: the manual does not describe it.
-5. **The staged copy is checked, never the zip or a mount**, inside a folder only this user can read, because Apple notes the signature check is only sound while the code is not being changed [S4].
+5. **The staged copy is checked, never the zip or a mount**, inside a folder only this user can read, because Apple notes the signature check is only sound while the code is not being changed [S4]. The folder is checked when it is made, again after the unpack, and again at the click; rule 3 is asked again at the click.
 6. **Never backwards.** The app keeps the highest version it has ever verified by rules 1 to 4 in its state file. An offer below it is no offer. With rule 4.1.4 the floor is the higher of that mark and the running version.
 
 What these rules do not cover, stated plainly: someone who controls the owner's Developer ID certificate, or the protected GitHub environment that holds it, can publish an update every MacMosh accepts. That is equally true of the release itself.
@@ -190,7 +190,7 @@ Checked without side effects on every check and again before download and before
 | Check | Result |
 |---|---|
 | The app's path contains `/AppTranslocation/`, or its volume is read-only | Move to Applications. Apple gives no supported way to detect a randomized path [S13], so this is a hint by path, and the write test below is what protects |
-| The app's folder is not a real directory this user can write and search, or the app is not owned by this user, or its volume does not say it supports swapping two items in one step (the URL's `volumeSupportsSwapRenaming` value [S16]; unknown counts as no) | This copy can't replace itself |
+| The app's folder is not a real directory this user can write and search, or the app is not owned by this user, or its volume does not say it supports swapping two items in one step (the URL's `volumeSupportsSwapRenaming` value [S16]; unknown counts as no), or the app is itself running from a staged folder (the old copy after a way back that could not finish) | This copy can't replace itself |
 | Rule 2 of section 5 fails | A build from source doesn't update itself |
 
 Applications is writable by administrators, so an administrator's own copy there passes. Apple's engineer notes that a non-admin user "will need to escalate privileges" to update there [S3]; this design does not escalate (section 2).
@@ -225,6 +225,7 @@ In `MacMoshApp`: the About section's new rows and the menu's one line, drawn fro
 - The downloader against a local stand-in: a redirect to a host not on the list, more than five redirects, a stream longer than `size`, a wrong digest, a cancel. Each leaves no file behind.
 - The stager with the real `ditto` and stand-ins for the two checkers: zero or two items in the zip, a link named `MacMosh.app`, a wrong identifier, a wrong version, a refusal from each checker.
 - The real signature checker on what a runner can make: an unsigned app and an ad hoc signed app are refused; an app changed after signing is refused.
+- The stager against crafted zips, with the real `ditto`: entries that climb with `../`, an absolute name, a file written through a symbolic-link entry, and a `./` entry that opens the target folder. Each is refused with nothing written outside the staged folder, and no checker is ever asked while that folder is not 0700. These run on each macOS that CI runs.
 - The installer in a temporary folder with two test apps: the atomic swap, a swap that fails with both apps left where they were, each row of section 6, and the way back of 4.5 (the old app started from the staged folder swaps itself back; it does nothing when the installed one is running).
 - The waiter's text with stand-ins for `open`: the process that never ends, the marker that goes, the marker that stays.
 - The controller's state machine, and the exact words of section 1.
