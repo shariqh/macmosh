@@ -31,7 +31,9 @@ public enum SampleUpdates {
         /// Before the install fails; the installer is synchronous, so its thread waits.
         var install: TimeInterval
 
-        static let drive = Pace(step: .milliseconds(400), staging: .milliseconds(500), install: 2)
+        /// The download ends about 6.5 s after Download and the install fails 6 s after Install and Restart, so each state
+        /// is read and pictured well before it changes, on a slow runner too.
+        static let drive = Pace(step: .milliseconds(600), staging: .milliseconds(500), install: 6)
     }
 
     /// The running version's next minor (1.0.0 offers 1.1.0), so the pictures stay right as the version moves on.
@@ -135,6 +137,8 @@ public enum SampleUpdates {
         let wait: TimeInterval
         func feasibility() -> Infeasible? { infeasible }
         func install(_ staged: StagedUpdate, from: UpdateVersion, to: UpdateVersion) -> InstallResult {
+            // `install` is synchronous (`UpdateInstalling`), and the controller runs it in a detached task, off the main
+            // thread, so blocking this thread for the wait holds up nothing the window draws.
             Thread.sleep(forTimeInterval: wait)
             return .failed
         }

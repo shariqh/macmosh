@@ -72,7 +72,7 @@ jobs:
   pictures:
     name: pictures (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 36
+    timeout-minutes: 44
     strategy:
       fail-fast: false
       matrix:
@@ -118,7 +118,7 @@ jobs:
       # It runs when the menu's step failed too, so one failure does not hide the other's pictures.
       - name: Drive the window
         if: ${{ !cancelled() && (steps.menu.outcome == 'success' || steps.menu.outcome == 'failure') }}
-        timeout-minutes: 24
+        timeout-minutes: 32
         env:
           MENU_OUT: ${{ runner.temp }}/menu-pictures/window
         run: scripts/ci/drive-window.sh
@@ -143,7 +143,7 @@ jobs:
   window-dark:
     name: window-dark (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 38
     strategy:
       fail-fast: false
       matrix:
@@ -182,7 +182,7 @@ jobs:
           [ "$style" = Dark ] || { echo "::error::The runner did not switch to dark; no dark pictures were taken."; exit 1; }
 
       - name: Drive the window in dark
-        timeout-minutes: 24
+        timeout-minutes: 32
         env:
           WINDOW_APPEARANCE: dark
           MENU_OUT: ${{ runner.temp }}/window-dark

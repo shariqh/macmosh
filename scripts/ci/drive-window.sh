@@ -2884,8 +2884,9 @@ offered_version() {
     echo "$major.$((minor + 1)).0"
 }
 
-# updates_settings: opens Settings from the sidebar and scrolls its About section into view; false, with a
-# failed check and a picture, when the page does not open.
+# updates_settings: opens Settings from the sidebar and scrolls to the About panel's last line, as settings_sample does,
+# so the version row, the lines and the box above it are in the window; false, with a failed check and a picture, when
+# the page does not open.
 updates_settings() {
     if ! click_id "sidebar.settings" || ! wait_id "settings.heading" 6; then
         result FAIL "Settings in the sidebar opens the page" "no settings.heading"
@@ -2894,18 +2895,18 @@ updates_settings() {
     fi
     sleep 1
     # A section still out of view fails the checks that read it, not this step.
-    into_view settings.about.heading
+    into_view settings.about.credit.1
     return 0
 }
 
 # The "window-updates" sample: Attic, Ready, whose About section goes through the update states with stand-ins
-# (SampleUpdates): Check Now offers the next minor version with Release Notes, its download takes ten steps 0.4 s apart and
-# half a second of staging, and Install and Restart fails after 2 s with the swap's line. It fails when a state's button,
+# (SampleUpdates): Check Now offers the next minor version with Release Notes, its download takes ten steps 0.6 s apart and
+# half a second of staging, and Install and Restart fails after 6 s with the swap's line. It fails when a state's button,
 # line or box is not exactly design section 1's, the menu has no "Update to N…" line or it does not show Settings, Release
 # Notes or Download does not reach the stand-in, Install and Restart quits the app, or a click in the window sets off the
 # menu-open signal.
 updates_sample() {
-    local n page_since rest_since signals since install_since v idx x y name
+    local n page_since rest_since signals since install_since v idx x y name shown=no
     if ! n=$(offered_version); then
         sample=window-updates
         result FAIL "the offered version is worked out" "no version in Sources/MacMoshKit/MacMoshKit.swift"
@@ -2923,6 +2924,7 @@ updates_sample() {
     rest_on_title
     snap updates-nothing
 
+    into_view settings.about.update.button
     click_id "settings.about.update.button" > /dev/null
     expect_value "Check Now finds the newer version" "settings.about.update.line.0" "Version $n is available." 5
     expect_value "a newer version's button is Download" "settings.about.update.button" "Download" 3
@@ -2931,7 +2933,8 @@ updates_sample() {
     snap updates-available
 
     # The menu's one line, above Open MacMosh, shows Settings: clicked while the window shows Attic's page, so it is the
-    # line that brings Settings back. The menu it opens is left out of the menu-open count.
+    # line that brings Settings back. The menu it opens is left out of the menu-open count. When the line is missing or
+    # does not show Settings, the sidebar does, so the checks after it still read the About section.
     click_id "sidebar.attic" > /dev/null
     sleep 1.5
     signals=$(applog "$page_since" | grep -cE "menu opened|menu tracking")
@@ -2941,20 +2944,27 @@ updates_sample() {
         read -r idx x y name <<< "$(max find top "Update to $n" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
         if [ -z "${y:-}" ]; then
             result FAIL "the menu has the update line" "no line starting [Update to $n] in the menu"
+            snap_screen updates-menu
             close_menu
         else
             result "$([ "$name" = "Update to $n…" ] && echo PASS || echo FAIL)" "the menu has the update line" \
                 "line $idx reads: $name"
+            snap_screen updates-menu
             say "click on line $idx [$name] at $x,$y"
             tool click "$x" "$y" > /dev/null
             if wait_id "settings.heading" 6; then
                 result PASS "the menu's update line shows Settings" "settings.heading found"
+                shown=yes
             else
                 result FAIL "the menu's update line shows Settings" "no settings.heading; page.headline reads: $(val page.headline)"
             fi
         fi
     fi
     sleep 2.5
+    if [ "$shown" != yes ]; then
+        close_menu
+        if ! updates_settings; then stop_app; return; fi
+    fi
     rest_since=$(moment)
     into_view settings.about.update.releaseNotes
 
@@ -2962,7 +2972,8 @@ updates_sample() {
     click_id "settings.about.update.releaseNotes" > /dev/null
     expect_log "Release Notes opens the release's page" "$since" "sample update opened: v$n"
 
-    # The stand-in's download ends about 4.5 s after the click, so the bar is read and pictured first.
+    # The stand-in's download ends about 6.5 s after the click (ten steps 0.6 s apart, then 0.5 s of staging), so the
+    # bar is read and pictured first, about 3 s in.
     into_view settings.about.update.button
     click_id "settings.about.update.button" > /dev/null
     if wait_id "settings.about.update.progress" 3; then
@@ -2972,7 +2983,7 @@ updates_sample() {
     fi
     expect_value "the download has Cancel" "settings.about.update.cancel" "Cancel" 2
     snap updates-downloading
-    expect_value "the download ends ready" "settings.about.update.line.0" "Version $n is ready." 10
+    expect_value "the download ends ready" "settings.about.update.line.0" "Version $n is ready." 14
     expect_value "a ready update's button is Install and Restart" "settings.about.update.button" "Install and Restart" 3
     if gone_id "settings.about.update.automatic" 2; then
         result PASS "a ready update has no box" "no settings.about.update.automatic"
@@ -2982,14 +2993,15 @@ updates_sample() {
     rest_on_title
     snap updates-ready
 
-    # The stand-in's install fails 2 s after the click, so Installing… is read and pictured first.
+    # The stand-in's install fails 6 s after the click, so Installing… is read and pictured first. expect_value counts
+    # whole seconds, so its 3 s wait ends between 2 and 3 s after the click, well before the failure.
     into_view settings.about.update.button
     install_since=$(moment)
     click_id "settings.about.update.button" > /dev/null
-    expect_value "Install and Restart reads Installing… while it runs" "settings.about.update.button" "Installing…" 2
+    expect_value "Install and Restart reads Installing… while it runs" "settings.about.update.button" "Installing…" 3
     snap updates-installing
     expect_value "a swap that failed says so" "settings.about.update.line.0" \
-        "Couldn't replace MacMosh. The old version is still here." 8
+        "Couldn't replace MacMosh. The old version is still here." 12
     expect_value "after a failed swap the button is Download" "settings.about.update.button" "Download" 3
     rest_on_title
     snap updates-failed
@@ -3026,6 +3038,7 @@ updates_current_sample() {
     rest_on_title
     snap updates-not-installed
 
+    into_view settings.about.update.button
     click_id "settings.about.update.button" > /dev/null
     expect_value "Check Now with nothing newer says MacMosh is up to date" "settings.about.update.beside" \
         "MacMosh is up to date." 5
@@ -3076,6 +3089,7 @@ updates_elsewhere_sample() {
     if ! open_window; then stop_app; return; fi
     sleep 1
     if ! updates_settings; then stop_app; return; fi
+    into_view settings.about.update.button
     click_id "settings.about.update.button" > /dev/null
     expect_value "Check Now finds the newer version" "settings.about.update.line.0" "Version $n is available." 5
     expect_value "a copy outside Applications says why it can't update itself" "settings.about.update.line.1" \
@@ -3084,6 +3098,7 @@ updates_elsewhere_sample() {
     rest_on_title
     snap updates-elsewhere
 
+    into_view settings.about.update.button
     since=$(moment)
     click_id "settings.about.update.button" > /dev/null
     expect_log "Download where the app can't update itself opens the release's page" "$since" "sample update opened: v$n"
