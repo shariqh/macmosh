@@ -3,21 +3,21 @@
 #
 #   scripts/release-tag-gate.sh context --ref <ref> --sha <commit> --output <file> [--zip <MacMosh-unsigned.zip>]
 #       in the producer ("Release inputs") and again in the protected workflow's hand-off checks: refuses a ref that
-#       is neither refs/tags/vX.Y.Z (a release) nor refs/heads/main (a trial), a checkout not at <commit>, a release
-#       tag that is lightweight or names another commit, a version in Sources/MacMoshKit/MacMoshKit.swift that is not
-#       the tag's, and uncommitted changes; with --zip, a zip that does not hold exactly the app's six files. Then it
-#       writes the release context to <file>.
+#       is not refs/tags/vX.Y.Z, a checkout not at <commit>, a release tag that is lightweight or names another
+#       commit, a version in Sources/MacMoshKit/MacMoshKit.swift that is not the tag's, and uncommitted changes; with
+#       --zip, a zip that does not hold exactly the app's six files. Then it writes the release context to <file>.
 #   scripts/release-tag-gate.sh authorize --context <file> --event <event> --head-branch <branch> --head-sha <commit>
 #                                         --main <ref> --workflow-sha <commit> --evidence <file>
-#       in the protected workflow's first job, from main's workflow commit: the kind comes from the producer run's
-#       event alone; the context must be one this gate wrote, of that kind and commit; a release's annotated tag must
-#       be the one the producer read; the commit must be on main's first-parent history. It prints six lines,
+#       in the protected workflow's first job, from main's workflow commit: the producer run's event must be a push
+#       of a vX.Y.Z tag, and any other run is refused; the context must be one this gate wrote, of a release and that
+#       commit; the release's annotated tag must be the one the producer read; the commit must be on main's
+#       first-parent history. It prints six lines,
 #       kind=, tag=, version=, commit=, ref= and workflow_sha=, for $GITHUB_OUTPUT, and writes its record to
 #       <file>. Its other lines go to stderr, the last of them "release-tag-gate.sh: workflow commit <sha>", which
 #       scripts/release-approve.sh reads.
 #
 # The context (release-context.json) has exactly this shape, keys in this order, two-space indent, one key per line,
-# ending in a newline; zip_sha256 only with --zip; a trial's tag and tag_object are empty strings:
+# ending in a newline; zip_sha256 only with --zip; kind is always "release":
 #   {
 #     "schema": 1,
 #     "kind": "release",
@@ -161,27 +161,24 @@ context_mode() {
 
     local kind tag="" version head peeled tag_object="" zip_sha="" changes difference
     case "$ref" in
-        refs/heads/main) kind=trial ;;
         refs/tags/v*)
             tag=${ref#refs/tags/}
-            is_version "${tag#v}" || fail "the ref $ref is neither refs/tags/vX.Y.Z nor refs/heads/main."
+            is_version "${tag#v}" || fail "the ref $ref is not refs/tags/vX.Y.Z."
             kind=release
             ;;
-        *) fail "the ref $ref is neither refs/tags/vX.Y.Z nor refs/heads/main." ;;
+        *) fail "the ref $ref is not refs/tags/vX.Y.Z." ;;
     esac
     is_hex "$sha" 40 || fail "$sha is not a full commit SHA."
     head=$(git rev-parse HEAD)
     [ "$head" = "$sha" ] || fail "the checkout is at $head, not $sha."
-    if [ "$kind" = release ]; then
-        git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null || fail "the tag $tag is not in this checkout."
-        [ "$(git cat-file -t "refs/tags/$tag")" = tag ] || fail "$tag is a lightweight tag; a release tag is annotated (git tag -a)."
-        peeled=$(git rev-parse "refs/tags/$tag^{commit}")
-        [ "$peeled" = "$sha" ] || fail "the tag $tag names $peeled, not $sha."
-        tag_object=$(git rev-parse "refs/tags/$tag")
-    fi
+    git rev-parse --quiet --verify "refs/tags/$tag" > /dev/null || fail "the tag $tag is not in this checkout."
+    [ "$(git cat-file -t "refs/tags/$tag")" = tag ] || fail "$tag is a lightweight tag; a release tag is annotated (git tag -a)."
+    peeled=$(git rev-parse "refs/tags/$tag^{commit}")
+    [ "$peeled" = "$sha" ] || fail "the tag $tag names $peeled, not $sha."
+    tag_object=$(git rev-parse "refs/tags/$tag")
     version=$(app_version)
     [ -n "$version" ] || fail "could not read the app's version from Sources/MacMoshKit/MacMoshKit.swift."
-    if [ "$kind" = release ] && [ "$version" != "${tag#v}" ]; then
+    if [ "$version" != "${tag#v}" ]; then
         fail "the tag says ${tag#v}, but Sources/MacMoshKit/MacMoshKit.swift says $version."
     fi
     if ! changes=$(git status --porcelain) || [ -n "$changes" ]; then
@@ -196,11 +193,7 @@ context_mode() {
 
     case "$output" in */*) mkdir -p "${output%/*}" ;; esac
     write_context "$kind" "$tag" "$version" "$sha" "$tag_object" "$zip_sha" > "$output"
-    if [ "$kind" = release ]; then
-        echo "release-tag-gate.sh: release $tag at $sha (version $version)"
-    else
-        echo "release-tag-gate.sh: trial main at $sha (version $version)"
-    fi
+    echo "release-tag-gate.sh: release $tag at $sha (version $version)"
     if [ "$zip_given" -eq 1 ]; then
         echo "release-tag-gate.sh: zip sha256 $zip_sha"
     fi
@@ -222,9 +215,6 @@ is_context() {
         release)
             [ "$tag" = "v$version" ] || return 1
             is_hex "$tag_object" 40 || return 1
-            ;;
-        trial)
-            [ -z "$tag" ] && [ -z "$tag_object" ] || return 1
             ;;
         *) return 1 ;;
     esac
@@ -270,10 +260,8 @@ authorize_mode() {
     if [ "$event" = push ] && [ "${branch#v}" != "$branch" ] && is_version "${branch#v}"; then
         kind=release
         tag=$branch
-    elif [ "$event" = workflow_dispatch ] && [ "$branch" = main ]; then
-        kind=trial
     else
-        fail "the producer run's event $event on $branch is neither a pushed release tag nor a hand-started run on main."
+        fail "the producer run's event $event on $branch is not a pushed release tag."
     fi
     is_context "$context" || fail "$context is not a release context this gate wrote."
     ctx_kind=$(read_key kind "$context")
@@ -283,15 +271,13 @@ authorize_mode() {
     ctx_object=$(read_key tag_object "$context")
     [ "$ctx_kind" = "$kind" ] || fail "the context says $ctx_kind, but the event makes this a $kind."
     [ "$ctx_commit" = "$head_sha" ] || fail "the context names $ctx_commit, but the producer ran on $head_sha."
-    if [ "$kind" = release ]; then
-        if [ "$ctx_tag" != "$tag" ] || [ "$ctx_version" != "${tag#v}" ]; then
-            fail "the context names $ctx_tag $ctx_version, but the producer ran for $branch."
-        fi
-        if [ "$(git cat-file -t "refs/tags/$tag" 2> /dev/null || true)" != tag ] ||
-            [ "$(git rev-parse --quiet --verify "refs/tags/$tag" || true)" != "$ctx_object" ] ||
-            [ "$(git rev-parse --quiet --verify "refs/tags/$tag^{commit}" || true)" != "$head_sha" ]; then
-            fail "the tag $tag here is not the annotated tag the producer read (tag object or commit differs)."
-        fi
+    if [ "$ctx_tag" != "$tag" ] || [ "$ctx_version" != "${tag#v}" ]; then
+        fail "the context names $ctx_tag $ctx_version, but the producer ran for $branch."
+    fi
+    if [ "$(git cat-file -t "refs/tags/$tag" 2> /dev/null || true)" != tag ] ||
+        [ "$(git rev-parse --quiet --verify "refs/tags/$tag" || true)" != "$ctx_object" ] ||
+        [ "$(git rev-parse --quiet --verify "refs/tags/$tag^{commit}" || true)" != "$head_sha" ]; then
+        fail "the tag $tag here is not the annotated tag the producer read (tag object or commit differs)."
     fi
     first_parent=$(git rev-list --first-parent "$main" 2> /dev/null || true)
     grep -qxF -- "$head_sha" <<< "$first_parent" || fail "the commit $head_sha is not on main's first-parent history."
@@ -310,14 +296,9 @@ authorize_mode() {
         printf '  "workflow_sha": "%s"\n' "$workflow_sha"
         printf '}\n'
     } > "$evidence"
-    local ref=refs/heads/main
-    [ "$kind" = release ] && ref="refs/tags/$tag"
+    local ref="refs/tags/$tag"
     printf '%s\n' "kind=$kind" "tag=$tag" "version=$ctx_version" "commit=$head_sha" "ref=$ref" "workflow_sha=$workflow_sha"
-    if [ "$kind" = release ]; then
-        echo "release-tag-gate.sh: release $tag at $head_sha is the annotated tag the producer read, on main's first-parent history" >&2
-    else
-        echo "release-tag-gate.sh: trial at $head_sha is on main's first-parent history" >&2
-    fi
+    echo "release-tag-gate.sh: release $tag at $head_sha is the annotated tag the producer read, on main's first-parent history" >&2
     echo "release-tag-gate.sh: workflow commit $workflow_sha" >&2
 }
 
