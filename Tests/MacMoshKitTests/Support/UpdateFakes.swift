@@ -82,3 +82,38 @@ final class StubGatekeeper: GatekeeperChecker, @unchecked Sendable {
             : GatekeeperAnswer(accepted: false, exitCode: 3, output: "\(app.path): rejected\n")
     }
 }
+
+/// A `BundleRenamer` (design 4.4 step 3) that passes every rename to `wrapping`, except that `swap` throws the given
+/// failure instead when one is set, and the move numbered `failMoveNumber` (counting from 1, undo moves included)
+/// throws `.failed(EIO)` without renaming anything. It records how many swaps and moves it was asked for.
+final class FailingRenamer: BundleRenamer, @unchecked Sendable {
+    private let wrapped: BundleRenamer
+    private let swapFailure: RenameFailure?
+    private let failMoveNumber: Int?
+    private let lock = NSLock()
+    private var swaps = 0
+    private var moves = 0
+
+    init(wrapping wrapped: BundleRenamer, swap: RenameFailure?, failMoveNumber: Int?) {
+        self.wrapped = wrapped
+        self.swapFailure = swap
+        self.failMoveNumber = failMoveNumber
+    }
+
+    /// How many times `swap` was asked for.
+    var swapCount: Int { lock.withLock { swaps } }
+    /// How many times `move` was asked for, the failed one included.
+    var moveCount: Int { lock.withLock { moves } }
+
+    func swap(_ a: URL, _ b: URL) throws {
+        lock.withLock { swaps += 1 }
+        if let swapFailure { throw swapFailure }
+        try wrapped.swap(a, b)
+    }
+
+    func move(_ from: URL, to: URL) throws {
+        let number = lock.withLock { moves += 1; return moves }
+        if number == failMoveNumber { throw RenameFailure.failed(EIO) }
+        try wrapped.move(from, to: to)
+    }
+}
