@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import MacMoshKit
 import Testing
 
 /// The two release workflows, read from the checkout (issue #36; plan Tasks 12 to 14). Nobody may run them, so these
@@ -691,6 +692,22 @@ extension HostScriptTests {
             try "not a checksum\n".write(to: h.repo.appendingPathComponent("dist/final/MacMosh-0.1.0.zip.sha256"), atomically: true, encoding: .utf8)
             let bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0", "GH_REPO": "sample/macmosh"])
             #expect(bad.exitCode == 1 && bad.stderr.hasPrefix("notarize: FAILED: "), "\(bad.stderr)") }
+
+        /// The names the in-app updater relies on (design section 8), on both sides: what the publish step uploads and
+        /// marks latest, the cask's download address, and what `ReleaseFeed` builds from a version.
+        @Test func theUpdaterFindsWhatAReleasePublishes() throws {
+            let file = try ReleaseWorkflows.protected()
+            let publish = try #require(ReleaseWorkflows.step(file, job: "publish", named: "Publish through a draft this run owns")).run ?? ""
+            for text in ["[ \"$RELEASE_TAG\" != \"v$RELEASE_VERSION\" ]", "zip_name=\"MacMosh-$RELEASE_VERSION.zip\"",
+                         "\"$handoff/$zip_name\" \"$handoff/$zip_name.sha256\"", "make_latest=true"] {
+                #expect(publish.contains(text), "the publish step lost \(text)") }
+            let cask = try #require(ReleaseWorkflows.step(file, job: "notarize", named: "Write the notes and the cask")).run ?? ""
+            #expect(cask.contains("https://github.com/$GH_REPO/releases/download/v#{version}/MacMosh-#{version}.zip"))
+            let version = UpdateVersion(1, 2, 3)
+            #expect(ReleaseFeed.zipName(version) == "MacMosh-1.2.3.zip")
+            #expect(ReleaseFeed.checksumName(version) == "MacMosh-1.2.3.zip.sha256")
+            #expect(ReleaseFeed.assetAddress("MacMosh-1.2.3.zip", version).absoluteString
+                    == "https://github.com/shariqh/macmosh/releases/download/v1.2.3/MacMosh-1.2.3.zip") }
 
         @Test func authorizeKeepsItsRecord() throws {
             let file = try ReleaseWorkflows.protected()
