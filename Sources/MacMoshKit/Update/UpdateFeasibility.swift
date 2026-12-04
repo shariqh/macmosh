@@ -1,0 +1,61 @@
+import Darwin
+import Foundation
+
+// Design section 6, "When a copy cannot update itself", checked without side effects, in the order of its table:
+//   1. the app's path contains `/AppTranslocation/`, or its volume is read-only      .moveToApplications
+//      Apple gives no supported way to detect a randomized path [S13], so the path is a hint and the write test in
+//      the next row is what protects.
+//   2. the app's folder is not a real directory (`lstat`: a directory, not a link) this user can write and search,
+//      or the app is not owned by this user                                         .cannotReplace
+//      A non-admin user "will need to escalate privileges" to update in a folder only administrators write [S3];
+//      this design does not escalate (section 2), so such a copy says so instead.
+//   3. section 5 rule 2 fails (the running app is not Developer ID signed)          .fromSource
+
+/// What the feasibility check reads from the file system, behind closures so a test can answer for it.
+public struct FileFacts: Sendable {
+    /// `URLResourceValues.volumeIsReadOnly`; false when it is unknown.
+    public var volumeIsReadOnly: @Sendable (URL) -> Bool
+    /// `lstat`'s `st_uid`, so a link is not followed; nil when it cannot be read.
+    public var ownerOf: @Sendable (URL) -> uid_t?
+    /// The user this app runs as: `getuid()`.
+    public var me: uid_t
+
+    public static let system = FileFacts(
+        volumeIsReadOnly: { url in
+            (try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
+        },
+        ownerOf: { url in
+            var info = stat()
+            return lstat(url.path, &info) == 0 ? info.st_uid : nil
+        },
+        me: getuid())
+}
+
+public struct UpdateFeasibility: Sendable {
+    private let installedApp: URL
+    private let signature: SignatureChecker
+    private let facts: FileFacts
+
+    public init(installedApp: URL, signature: SignatureChecker, facts: FileFacts = .system) {
+        self.installedApp = installedApp
+        self.signature = signature
+        self.facts = facts
+    }
+
+    /// nil when this copy can update itself. No side effects.
+    public func check() -> Infeasible? {
+        if installedApp.path.contains("/AppTranslocation/") || facts.volumeIsReadOnly(installedApp) {
+            return .moveToApplications
+        }
+        let folder = installedApp.deletingLastPathComponent()
+        if !isRealDirectory(folder) || access(folder.path, W_OK | X_OK) != 0 || facts.ownerOf(installedApp) != facts.me {
+            return .cannotReplace
+        }
+        return signature.runningIsDeveloperID() ? nil : .fromSource
+    }
+
+    private func isRealDirectory(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+    }
+}
