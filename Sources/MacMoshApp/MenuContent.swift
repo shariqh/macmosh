@@ -2,7 +2,7 @@ import MacMoshKit
 import SwiftUI
 
 /// The menu: the notice line, the rows `MenuLines.rows` gives (look step 7: one line per Mac, its desks under it),
-/// Open MacMosh and Quit. It observes only
+/// the update line while an update is offered, Open MacMosh and Quit. It observes only
 /// `MenuOnScreen`, which changes when `HoldStill` lets a different menu through (issue #107). Every
 /// choice about a row is made in `MenuRow`, where it is tested; this only draws it.
 struct MenuContent: View {
@@ -10,6 +10,8 @@ struct MenuContent: View {
     let actions: MenuActionRunner
     /// Asks the window for that Mac's page (`BoardOnScreen.ask`), for a state line's click (look step 7).
     let showPage: @MainActor (String) -> Void
+    /// Asks the window for the Settings page, for the update line (issue #231).
+    let showSettings: @MainActor () -> Void
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -21,6 +23,11 @@ struct MenuContent: View {
             }
             MenuRows(rows: screen.shown.menu.rows, run: run)
             Divider()
+            // `Update to 1.1.0…` while an update is offered, the only sign outside Settings (in-app updates design,
+            // section 1); it opens the window on Settings, as a state line opens its Mac's page.
+            if let update = screen.shown.update {
+                Button { showSettings(); openMacMosh() } label: { Text(verbatim: update) }
+            }
             // A plain button like Quit, not a line of the menu's model, so the menu's lines and the log's
             // "lines=" count do not change (main window design 7.2).
             Button { openMacMosh() } label: { Text(verbatim: WindowWords.openLine) }

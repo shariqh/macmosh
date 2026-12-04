@@ -19,6 +19,8 @@ struct MacMoshApp: App {
     private let forms: WindowActionRunner
     /// The Settings page's saves (issue 157), the app's like `forms`.
     private let settings: SettingsRunner
+    /// The in-app updates (issue #231): the Settings page's About rows and the menu's update line follow it.
+    private let updates: UpdateController
     /// How the checks wait between two rounds: `PollSchedule`'s delay, or a second for a sample menu.
     private let pause: @Sendable (Duration) async -> Void
 
@@ -34,7 +36,11 @@ struct MacMoshApp: App {
             MenuLog.write(sample.startedLine)
             SampleMarkSheet.writeIfAsked()
             let refresher = sample.refresher
-            _screen = StateObject(wrappedValue: MenuOnScreen(refresher: refresher))
+            // The sample's updater, made with its own start-up result; a sample never runs `UpdateStartup`.
+            updates = sample.updates
+            let menuScreen = MenuOnScreen(refresher: refresher)
+            menuScreen.follow(updateOffers: sample.updates.$menuOffer)
+            _screen = StateObject(wrappedValue: menuScreen)
             let sampleBoard = BoardOnScreen(refresher: refresher, load: sample.load)
             board = sampleBoard
             actions = sample.actions
@@ -58,10 +64,26 @@ struct MacMoshApp: App {
             return
         }
         #endif
+        // In-app updates design 4.5: what an update left behind is met once, before anything about updates is shown.
+        // A way back that swapped the old app in again quits here, before any interface exists.
+        let runningVersion = UpdateVersion(MacMoshInfo.version)!
+        let bundleID = Bundle.main.bundleIdentifier ?? MacMoshInfo.bundleID
+        let startup = UpdateStartup(
+            paths: Paths.standard(), runningApp: Bundle.main.bundleURL, runningVersion: runningVersion,
+            bundleID: bundleID, renamer: SystemRenamer(), launcher: ProcessWaiterLauncher(),
+            installedIsRunning: { url in
+                NSRunningApplication.runningApplications(withBundleIdentifier: MacMoshInfo.bundleID).contains {
+                    $0.processIdentifier != getpid()
+                        && $0.bundleURL?.standardizedFileURL.path == url.standardizedFileURL.path
+                }
+            }).run()
+        if startup == .quit {
+            MenuLog.write(MenuLog.quitting)
+            exit(0)
+        }
         // The menu's object and the window's follow this one refresher. That relies on `@main` making
         // the app once: a second init would give the board a refresher nothing runs.
         let refresher = MenuRefresher.standard()
-        _screen = StateObject(wrappedValue: MenuOnScreen(refresher: refresher))
         let realBoard = BoardOnScreen(refresher: refresher, load: { try WorkhorseStore(paths: Paths.standard()).load() })
         board = realBoard
         actions = MenuActionRunner(
@@ -69,9 +91,22 @@ struct MacMoshApp: App {
             tabs: AppTabs(),
             runner: ProcessRunner(),
             records: TabRecordStore(paths: Paths.standard()))
-        forms = WindowActionRunner(refresher: refresher, commands: ProcessRunner(), paths: Paths.standard(),
-                                   menuActions: actions)
+        let realForms = WindowActionRunner(refresher: refresher, commands: ProcessRunner(), paths: Paths.standard(),
+                                           menuActions: actions)
+        forms = realForms
         settings = Self.settingsRunner(WorkhorseStore(paths: Paths.standard()), board: realBoard)
+        let realUpdates = UpdateController(
+            parts: .standard(installedApp: Bundle.main.bundleURL, runningVersion: runningVersion, bundleID: bundleID,
+                             paths: Paths.standard(),
+                             automatic: { AppSettings.checksAutomatically(in: WorkhorseStore(paths: Paths.standard())) },
+                             windowBusy: { realForms.anyActionRunning },
+                             open: { NSWorkspace.shared.open($0) },
+                             quit: { NSApplication.shared.terminate(nil) }),
+            startup: startup)
+        updates = realUpdates
+        let menuScreen = MenuOnScreen(refresher: refresher)
+        menuScreen.follow(updateOffers: realUpdates.$menuOffer)
+        _screen = StateObject(wrappedValue: menuScreen)
         pause = { try? await Task.sleep(for: $0) }
     }
 
@@ -117,13 +152,19 @@ struct MacMoshApp: App {
         // (https://developer.apple.com/documentation/swiftui/window): "If your app uses a single window
         // as its primary scene, the app quits when the window closes." The window is the second scene.
         MenuBarExtra(isInserted: inserted) {
-            MenuContent(screen: screen, actions: actions, showPage: { [board] id in board.ask(.workhorse(id)) })
+            MenuContent(screen: screen, actions: actions, showPage: { [board] id in board.ask(.workhorse(id)) },
+                        showSettings: { [board] in board.ask(.settings) })
         } label: {
             MenuBarLabel(icon: screen.shown.menu.icon)
                 // The label is on screen from launch, so this starts the checks at once. They then
                 // follow the schedule in `PollSchedule` and stop when the app does.
                 .task {
                     await screen.refresher.runInBackground(sleep: pause)
+                }
+                // The automatic update check's schedule (in-app updates design 4.1): a look 30 seconds after the
+                // start, then every hour, until the app stops.
+                .task {
+                    await updates.runSchedule(sleep: { try? await Task.sleep(for: $0) })
                 }
                 // AppKit says when a menu starts being tracked, which is when a person opens it.
                 // The app has one menu, this one. (The menu content's `onAppear` runs once, when
@@ -153,7 +194,7 @@ struct MacMoshApp: App {
         // window is already open when you call this action, the action brings the open window to the
         // front." (macOS 13.0, https://developer.apple.com/documentation/swiftui/window)
         Window(WindowWords.title, id: WindowWords.windowID) {
-            MainWindow(screen: board, actions: actions, forms: forms, settings: settings)
+            MainWindow(screen: board, actions: actions, forms: forms, settings: settings, updates: updates)
         }
         // "The scene will not present itself in the absence of any previously restored scenes."
         // (SceneLaunchBehavior.suppressed, macOS 15.0,

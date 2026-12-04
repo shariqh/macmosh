@@ -12,7 +12,8 @@ import SwiftUI
 /// options as a group of radio buttons." Apple, horizontalRadioGroupLayout() (macOS 10.15,
 /// https://developer.apple.com/documentation/swiftui/view/horizontalradiogrouplayout()): "Sets the style for radio
 /// group style pickers within this view to be horizontally positioned with the radio buttons inside the layout."
-/// Advanced opens with a plain button, not a menu.
+/// Advanced opens with a plain button, not a menu. The About panel adds a checkbox `Toggle` and, while an update
+/// downloads, the system's linear `ProgressView` (in-app updates, issue #231); neither is a menu.
 ///
 /// Look step 4 (look design 6.9): on the ground, one soft panel per Mac and one for This Mac, each with its name as
 /// the panel's heading; "Each change is saved as you make it." under the page's heading; a green tick before
@@ -22,6 +23,10 @@ import SwiftUI
 /// header that divides content into sections, like the title of a navigation bar."
 struct SettingsPageView: View {
     @ObservedObject var settings: SettingsRunner
+    /// The in-app updates' phase, which the About panel's rows follow (issue #231).
+    @ObservedObject var updates: UpdateController
+    /// True while the window runs an action of its own: Install and Restart is off meanwhile (`UpdateRows`).
+    let windowBusy: Bool
     /// Runs a tab button the way the menu runs its line (`MainWindow.run`).
     let run: (BoardButton) -> Void
     /// The workhorses whose Advanced part is open. Closed by default, and again when the window opens.
@@ -57,7 +62,10 @@ struct SettingsPageView: View {
                                           toggleAdvanced: { toggle(section.id) }, run: run)
                 }
                 // Last on the page, also with no workhorse or an unreadable list (look step 5b).
-                AboutPanel(about: page.about)
+                AboutPanel(about: page.about,
+                           rows: UpdateRows.build(updates.phase, automatic: settings.checksAutomatically,
+                                                  windowBusy: windowBusy),
+                           run: runUpdate, setAutomatic: setAutomatic)
             }
             .font(.system(size: LookSize.bodyFont))
             .padding(LookSize.pagePadding)
@@ -76,6 +84,28 @@ struct SettingsPageView: View {
                 advanced.formUnion(settings.page.workhorses.filter(\.opensAdvanced).map(\.id))
             }
         }
+        // "MacMosh is up to date." stands until the page is left (in-app updates design, section 1).
+        .onDisappear { updates.pageLeft() }
+    }
+
+    /// Runs an About panel button on the updater, in a task of its own: a download or an install goes on after the page
+    /// is left.
+    private func runUpdate(_ action: UpdateRows.Action) {
+        let updates = updates
+        Task {
+            switch action {
+            case .checkNow: await updates.checkNow()
+            case .download: await updates.download()
+            case .cancel: updates.cancelDownload()
+            case .install: await updates.install()
+            case .releaseNotes: updates.openReleaseNotes()
+            }
+        }
+    }
+
+    private func setAutomatic(_ on: Bool) {
+        let settings = settings
+        Task { await settings.setChecksForUpdates(on) }
     }
 
     private func thisMac(_ section: ThisMacSettings) -> some View {
@@ -400,4 +430,14 @@ enum SettingsMarks {
     static let aboutLicence = "settings.about.licence"
     /// A credit line: `settings.about.credit.0`, `settings.about.credit.1`.
     static func aboutCredit(_ index: Int) -> String { "settings.about.credit.\(index)" }
+    /// The About panel's update rows (issue #231): the one button (Check Now, Download, Install and Restart,
+    /// Installing…), Cancel and the bar while downloading, "MacMosh is up to date." beside the button, a line under the
+    /// version (`settings.about.update.line.0`), its Release Notes link, and the checkbox.
+    static let updateButton = "settings.about.update.button"
+    static let updateCancel = "settings.about.update.cancel"
+    static let updateProgress = "settings.about.update.progress"
+    static let updateBeside = "settings.about.update.beside"
+    static func updateLine(_ i: Int) -> String { "settings.about.update.line.\(i)" }
+    static let releaseNotes = "settings.about.update.releaseNotes"
+    static let updateAutomatic = "settings.about.update.automatic"
 }

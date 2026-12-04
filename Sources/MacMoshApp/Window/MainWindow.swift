@@ -20,6 +20,8 @@ struct MainWindow: View {
     @ObservedObject var forms: WindowActionRunner
     /// The Settings page's saves (issue 157). The app's, like `forms`.
     let settings: SettingsRunner
+    /// The in-app updates, which the Settings page's About panel draws (issue #231). The app's, like `forms`.
+    let updates: UpdateController
     /// What the person chose in the sidebar. A choice that is no longer on the board falls back as
     /// `WindowSelection.resolve` says. Lost when the window closes, which is harmless.
     @State private var chosen: WindowSelection?
@@ -59,7 +61,8 @@ struct MainWindow: View {
                     // "Adds an action to perform when this view detects data emitted by the given publisher." Apple,
                     // Publisher filter(_:) (https://developer.apple.com/documentation/combine/publisher/filter(_:)):
                     // "Republishes all elements that match a provided closure."
-                    SettingsPageView(settings: settings, run: run)
+                    // `forms` is observed here, so Install and Restart follows an action that starts or ends.
+                    SettingsPageView(settings: settings, updates: updates, windowBusy: forms.anyActionRunning, run: run)
                         .onReceive(screen.refresher.$isRefreshing.filter { $0 }) { _ in
                             let settings = settings
                             Task { await settings.reload() }
