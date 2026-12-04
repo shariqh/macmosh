@@ -8,8 +8,6 @@ on:
   push:
     tags:
       - "v*.*.*"
-  # Until the first real release only: a trial on main that can never publish (design section 8).
-  workflow_dispatch:
 
 permissions:
   contents: read

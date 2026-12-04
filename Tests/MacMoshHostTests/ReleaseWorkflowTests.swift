@@ -86,11 +86,12 @@ enum ReleaseWorkflows {
         return problems
     }
 
-    /// authorize's condition, whole: a successful producer run from this repository, of a push or a hand start.
+    /// authorize's condition, whole: a successful producer run from this repository, of a push and nothing else
+    /// (issue #231: no hand start).
     static func authorizeConditionHolds(_ file: WorkflowFile) -> Bool {
         file.jobs.first?.id == "authorize" && file.jobs.first?.condition == "github.event.workflow_run.conclusion == 'success' && "
             + "github.event.workflow_run.head_repository.full_name == github.repository && "
-            + "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')"
+            + "github.event.workflow_run.event == 'push'"
     }
 
     /// The jobs that set permissions of their own, whatever the shape.
@@ -104,7 +105,6 @@ enum ReleaseWorkflows {
     /// The only steps with an `if:`, and their conditions; no step or job anywhere continues on error.
     static let stepConditions: [String: String] = [
         "sign/Remove the signing keychain": "always()",
-        "check-download/Download the trial's zip": "needs.authorize.outputs.kind == 'trial'",
         "check-download/Download as a user would": "needs.authorize.outputs.kind == 'release'",
         "check-download/Write the table": "always()"]
 
@@ -149,38 +149,39 @@ enum ReleaseWorkflows {
         return problems
     }
 
-    /// check-download, the only job that runs the built app: its steps in the design's order, the two downloads by
-    /// kind, the placeholder quarantine flags, the three checks, and a table that is always written from each outcome.
+    /// check-download, the only job that runs the built app: its steps in the design's order, the public download of a
+    /// release, the placeholder quarantine flags, the three checks, and a table that is always written from each
+    /// outcome. Issue #231: no download of a run's artifact and no other kind.
     static func checkDownloadProblems(_ file: WorkflowFile) -> [String] {
         guard let job = file.jobs.first(where: { $0.id == "check-download" }) else { return ["no check-download"] }
-        let labels = ["Describe the runner", "Download the trial's zip", "Download as a user would", "Check the checksum",
+        let labels = ["Describe the runner", "Download as a user would", "Check the checksum",
                       "Mark the zip as downloaded", "Unpack it", "Record whether the quarantine flag came along", "Check the signature",
                       "Check the ticket", "Check Gatekeeper", "Run macmosh --version", "Write the table"]
         guard job.steps.map(label) == labels else { return ["steps \(job.steps.map(label))"] }
         var problems: [String] = []
         let s = job.steps
         func expect(_ ok: Bool, _ what: String) { if !ok { problems.append(what) } }
-        expect(s[1].condition == stepConditions["check-download/Download the trial's zip"]
-               && s[1].with == ["name": "final-notarized-release", "path": "dist/download"], "trial download")
-        expect(s[2].condition == stepConditions["check-download/Download as a user would"]
-               && (s[2].run ?? "").contains("curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \\\n"
+        expect(s[1].condition == stepConditions["check-download/Download as a user would"]
+               && (s[1].run ?? "").contains("curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \\\n"
                                             + "    --output \"dist/download/$name\" \"$base/$name\""), "release download")
-        expect((s[3].run ?? "").hasSuffix("cd dist/download\nshasum -a 256 -c \"MacMosh-$RELEASE_VERSION.zip.sha256\"\n"), "checksum")
-        expect(s[4].env["QUARANTINE_FLAGS"] == "0081"
+        expect((s[2].run ?? "").hasSuffix("cd dist/download\nshasum -a 256 -c \"MacMosh-$RELEASE_VERSION.zip.sha256\"\n"), "checksum")
+        expect(s[3].env["QUARANTINE_FLAGS"] == "0081"
                && file.text.contains("# Placeholder until the coordinator gives the flags of a browser download (plan open point 6).\n          QUARANTINE_FLAGS: \"0081\"")
-               && (s[4].run ?? "").contains("xattr -w com.apple.quarantine \"$QUARANTINE_FLAGS;"), "quarantine mark")
-        expect((s[5].run ?? "").contains("ditto -x -k \"dist/download/MacMosh-$RELEASE_VERSION.zip\" dist/download/unpacked\n"), "unpack")
-        expect((s[6].run ?? "").hasSuffix("exit 0\n"), "the quarantine record never stops the job")
-        expect(s[7].run == "codesign --verify --deep --strict --verbose=2 dist/download/unpacked/MacMosh.app\n", "signature")
-        expect(s[8].run == "xcrun stapler validate dist/download/unpacked/MacMosh.app\n", "ticket")
-        expect((s[9].run ?? "").contains("spctl --assess --type execute -vv dist/download/unpacked/MacMosh.app > dist/download/gatekeeper.txt 2>&1 || status=$?\n"
+               && (s[3].run ?? "").contains("xattr -w com.apple.quarantine \"$QUARANTINE_FLAGS;"), "quarantine mark")
+        expect((s[4].run ?? "").contains("ditto -x -k \"dist/download/MacMosh-$RELEASE_VERSION.zip\" dist/download/unpacked\n"), "unpack")
+        expect((s[5].run ?? "").hasSuffix("exit 0\n"), "the quarantine record never stops the job")
+        expect(s[6].run == "codesign --verify --deep --strict --verbose=2 dist/download/unpacked/MacMosh.app\n", "signature")
+        expect(s[7].run == "xcrun stapler validate dist/download/unpacked/MacMosh.app\n", "ticket")
+        expect((s[8].run ?? "").contains("spctl --assess --type execute -vv dist/download/unpacked/MacMosh.app > dist/download/gatekeeper.txt 2>&1 || status=$?\n"
                                          + "grep -m 1 '^source=' dist/download/gatekeeper.txt || true\nexit \"$status\"\n"), "gatekeeper")
-        expect(s[11].condition == "always()", "the table is always written")
-        let outcomes = ["DOWNLOAD_TRIAL": "download-trial", "DOWNLOAD_RELEASE": "download-release", "CHECKSUM": "checksum", "MARK": "mark",
+        expect(s[10].condition == "always()", "the table is always written")
+        let outcomes = ["DOWNLOAD_RELEASE": "download-release", "CHECKSUM": "checksum", "MARK": "mark",
                         "UNPACK": "unpack", "SIGNATURE": "signature", "TICKET": "ticket", "GATEKEEPER": "gatekeeper", "VERSION": "version"]
         for (name, id) in outcomes {
-            expect(s[11].env[name] == "${{ steps.\(id).outcome }}" && s.contains { $0.id == id }, "table \(name)") }
-        expect((s[11].run ?? "").contains("} | tee -a \"$GITHUB_STEP_SUMMARY\"\n"), "table summary")
+            expect(s[10].env[name] == "${{ steps.\(id).outcome }}" && s.contains { $0.id == id }, "table \(name)") }
+        expect(Set(s[10].env.keys) == Set(outcomes.keys).union(["KIND"]), "table env \(s[10].env.keys.sorted())")
+        expect((s[10].run ?? "").contains("download=$DOWNLOAD_RELEASE\n") && !(s[10].run ?? "").contains("DOWNLOAD_TRIAL"), "table download")
+        expect((s[10].run ?? "").contains("} | tee -a \"$GITHUB_STEP_SUMMARY\"\n"), "table summary")
         return problems
     }
 
@@ -368,14 +369,13 @@ extension HostScriptTests {
 
         // MARK: Task 13: the producer, "Release inputs"
 
-        /// Until the first real release (the coordinator's step 14 flips this test to forbid any hand start).
-        @Test func theProducerStartsFromATagOrAHandStartOnly() throws {
+        /// Issue #231: a pushed vX.Y.Z tag is the only start; the producer cannot be started by hand.
+        @Test func theProducerStartsFromATagOnly() throws {
             let file = try ReleaseWorkflows.producer()
             #expect(file.scalar("name") == "Release inputs")
-            #expect(file.keys("on") == ["push", "workflow_dispatch"])
+            #expect(file.keys("on") == ["push"])
             #expect(file.keys("on.push") == ["tags"] && file.list("on.push.tags") == ["v*.*.*"])
-            #expect(file.keys("on.workflow_dispatch").isEmpty && file.scalar("on.workflow_dispatch") == nil)
-            for banned in ["branches", "pull_request", "pull_request_target", "workflow_run", "schedule", "inputs"] {
+            for banned in ["workflow_dispatch", "branches", "pull_request", "pull_request_target", "workflow_run", "schedule", "inputs"] {
                 #expect(!file.text.contains(banned + ":"), "\(banned)") } }
 
         @Test func theProducerHasNoSecretsAndReadsOnly() throws {
@@ -473,7 +473,7 @@ extension HostScriptTests {
             #expect(file.keys("on.workflow_run") == ["workflows", "types"])
             #expect(file.list("on.workflow_run.workflows") == ["Release inputs"] && file.list("on.workflow_run.types") == ["completed"])
             #expect(ReleaseWorkflows.authorizeConditionHolds(file), "\(file.jobs.first?.condition ?? "")")
-            for banned in ["workflow_dispatch:", "pull_request", "pull_request_target", "push:"] { #expect(!file.text.contains(banned), "\(banned)") } }
+            for banned in ["workflow_dispatch", "pull_request", "pull_request_target", "push:"] { #expect(!file.text.contains(banned), "\(banned)") } }
 
         @Test func theDefaultsReadOnly() throws {
             let file = try ReleaseWorkflows.protected()
@@ -517,7 +517,7 @@ extension HostScriptTests {
 
         /// A step that continues on error would read as a success to release-approve.sh, which reads each step's
         /// conclusion; so no step continues on error, and only four steps have a condition.
-        @Test func onlyFourStepsHaveAConditionAndNoneContinuesOnError() throws {
+        @Test func onlyThreeStepsHaveAConditionAndNoneContinuesOnError() throws {
             for (path, file) in try ReleaseWorkflows.both() {
                 #expect(ReleaseWorkflows.conditionProblems(file) == [], "\(path)") } }
 
@@ -549,10 +549,15 @@ extension HostScriptTests {
             file = try changed(protectedText, "    name: Verify handoff\n", "    name: Verify handoff\n    environment:\n      name: macos-release\n")
             #expect(ReleaseWorkflows.jobsWithAnEnvironment(file) != ["sign=macos-release", "notarize=macos-release", "publish=macos-release"],
                     "an environment map on verify-handoff")
-            // authorize's condition loosened.
-            file = try changed(protectedText, "github.event.workflow_run.event == 'workflow_dispatch')\n",
-                               "github.event.workflow_run.event == 'workflow_dispatch') || true\n")
+            // authorize's condition loosened, or a hand start admitted again (issue #231).
+            file = try changed(protectedText, "github.event.workflow_run.event == 'push'\n",
+                               "github.event.workflow_run.event == 'push' || true\n")
             #expect(!ReleaseWorkflows.authorizeConditionHolds(file), "a loosened condition")
+            file = try changed(protectedText, "github.event.workflow_run.event == 'push'\n",
+                               "(github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')\n")
+            #expect(!ReleaseWorkflows.authorizeConditionHolds(file), "a hand start admitted")
+            file = try changed(producerText, "      - \"v*.*.*\"\n", "      - \"v*.*.*\"\n  workflow_dispatch:\n")
+            #expect(file.keys("on") != ["push"], "a hand start of the producer")
             // A check that continues on error.
             file = try changed(protectedText, "      - name: Check identity\n", "      - name: Check identity\n        continue-on-error: true\n")
             #expect(ReleaseWorkflows.conditionProblems(file) != [], "continue-on-error")
@@ -749,10 +754,13 @@ extension HostScriptTests {
             let zip = ReleaseWorkflows.step(file, job: "sign", named: "Zip the signed app")?.run ?? ""
             #expect(zip.contains("ditto -c -k --norsrc --noextattr --noacl --keepParent dist/app/MacMosh.app dist/signed/MacMosh-signed.zip")) }
 
+        /// Issue #231: check-download follows a published release only; nothing in the workflow names a trial.
         @Test func publishOnlyForARelease() throws {
-            let jobs = try ReleaseWorkflows.protected().jobs
+            let file = try ReleaseWorkflows.protected()
+            let jobs = file.jobs
             #expect(jobs.first { $0.id == "publish" }?.condition == "needs.authorize.outputs.kind == 'release'")
-            #expect(jobs.first { $0.id == "check-download" }?.condition == "always() && needs.verify-publication.result == 'success' && (needs.publish.result == 'success' || (needs.authorize.outputs.kind == 'trial' && needs.publish.result == 'skipped'))")
+            #expect(jobs.first { $0.id == "check-download" }?.condition == "always() && needs.verify-publication.result == 'success' && needs.publish.result == 'success'")
+            for banned in ["trial", "skipped", "download-trial", "DOWNLOAD_TRIAL"] { #expect(!file.text.contains(banned), "\(banned)") }
             for id in ["verify-handoff", "sign", "notarize", "verify-publication"] {
                 #expect(jobs.first { $0.id == id }?.condition == nil, "\(id)") } }
 
