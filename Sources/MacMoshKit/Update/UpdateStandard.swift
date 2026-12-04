@@ -17,9 +17,10 @@ extension UpdateParts {
             downloader: UpdateDownloader(network: network, paths: paths, appVersion: appVersion),
             stager: UpdateStager(installedApp: installedApp, bundleID: bundleID, runner: ProcessRunner(),
                                  signature: signature, gatekeeper: SpctlChecker(runner: ProcessRunner())),
-            installer: UpdateInstaller(installedApp: installedApp, paths: paths,
+            installer: UpdateInstaller(installedApp: installedApp, bundleID: bundleID, paths: paths,
                                        feasibility: UpdateFeasibility(installedApp: installedApp, signature: signature),
-                                       renamer: SystemRenamer(), launcher: ProcessWaiterLauncher()),
+                                       signature: signature, renamer: SystemRenamer(),
+                                       launcher: ProcessWaiterLauncher()),
             state: UpdateStateStore(paths: paths),
             automatic: automatic, windowBusy: windowBusy, open: open, quit: quit,
             now: { Date() }, log: { MenuLog.write($0) })

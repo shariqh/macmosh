@@ -27,20 +27,26 @@ public protocol UpdateInstalling: Sendable {
 
 public struct UpdateInstaller: UpdateInstalling {
     private let installedApp: URL
+    private let bundleID: String
     private let paths: Paths
     private let feasibilityCheck: UpdateFeasibility
+    private let signature: SignatureChecker
     private let renamer: BundleRenamer
     private let launcher: WaiterLauncher
     private let pid: Int32
     private let now: @Sendable () -> Date
     private let log: @Sendable (String) -> Void
 
-    public init(installedApp: URL, paths: Paths, feasibility: UpdateFeasibility, renamer: BundleRenamer,
-                launcher: WaiterLauncher, pid: Int32 = getpid(), now: @escaping @Sendable () -> Date = { Date() },
+    /// `bundleID` and `signature` are the ones the stager was given: the staged copy is checked again with them.
+    public init(installedApp: URL, bundleID: String, paths: Paths, feasibility: UpdateFeasibility,
+                signature: SignatureChecker, renamer: BundleRenamer, launcher: WaiterLauncher, pid: Int32 = getpid(),
+                now: @escaping @Sendable () -> Date = { Date() },
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) }) {
         self.installedApp = installedApp
+        self.bundleID = bundleID
         self.paths = paths
         self.feasibilityCheck = feasibility
+        self.signature = signature
         self.renamer = renamer
         self.launcher = launcher
         self.pid = pid
@@ -54,8 +60,12 @@ public struct UpdateInstaller: UpdateInstalling {
 
     public func install(_ staged: StagedUpdate, from: UpdateVersion, to: UpdateVersion) -> InstallResult {
         log(UpdateLog.installing(from: from, to: to))
-        // The stager made the folder so, but the click may come hours later.
-        guard Self.isStillAsStaged(staged) else {
+        // The stager made the folder so and checked its copy, but the click may come days later: the folder, then the
+        // stager's content checks (one app, this app's identifier at version `to`, rule 3's signature) are asked
+        // again. Gatekeeper is not.
+        guard Self.isStillAsStaged(staged),
+              (try? StagedCopy.check(folder: staged.folder, bundleID: bundleID, version: to,
+                                     signature: signature)) != nil else {
             log(UpdateLog.stagedChanged)
             return .failed
         }

@@ -41,11 +41,12 @@ import Testing
     }
 
     func installer(_ l: Layout, renamer: BundleRenamer, launcher: WaiterLauncher, log: Box<[String]>,
+                   signature: StubSignature = StubSignature(),
                    now: Date = UpdateInstallerTests.now) -> UpdateInstaller {
-        UpdateInstaller(installedApp: l.installed, paths: l.paths,
+        UpdateInstaller(installedApp: l.installed, bundleID: "io.github.shariqh.macmosh", paths: l.paths,
                         feasibility: UpdateFeasibility(installedApp: l.installed, signature: StubSignature(),
                                                        facts: usual),
-                        renamer: renamer, launcher: launcher, pid: Self.pid, now: { now },
+                        signature: signature, renamer: renamer, launcher: launcher, pid: Self.pid, now: { now },
                         log: { log.value.append($0) })
     }
 
@@ -226,5 +227,53 @@ import Testing
         #expect(launcher.launches.isEmpty)
         #expect(TestApps.version(of: l.installed) == "1.0.0" && TestApps.version(of: l.staged.app) == "1.1.0")
         #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to), UpdateLog.stagedChanged])
+    }
+
+    /// What can change in the staged folder while `.ready` stands, the folder itself still as staged (0700, this
+    /// user's): the stager's content checks run again just before the attempt is recorded.
+    enum ContentChange: CaseIterable { case signatureRefused, olderGenuineVersion, twoItems }
+
+    @Test(arguments: ContentChange.allCases)
+    func aStagedCopyWhoseContentChangedInstallsNothing(_ change: ContentChange) async throws {
+        let l = try await layout()
+        let fm = FileManager.default
+        var signature = StubSignature()
+        switch change {
+        case .signatureRefused:
+            // The right identifier and version, but a copy the running app's requirement refuses.
+            try fm.removeItem(at: l.staged.app)
+            try await TestApps.make(at: l.staged.app, version: "1.1.0")
+            signature = StubSignature(accepts: false)
+        case .olderGenuineVersion:
+            try fm.removeItem(at: l.staged.app)
+            try await TestApps.make(at: l.staged.app, version: "1.0.5")
+        case .twoItems:
+            try Data("notes\n".utf8).write(to: l.staged.folder.appendingPathComponent("notes.txt"))
+        }
+        let staged = TestApps.version(of: l.staged.app)
+        let renamer = FailingRenamer(wrapping: SystemRenamer(), swap: nil)
+        let launcher = RecordingLauncher(), log = Box<[String]>([])
+
+        let result = installer(l, renamer: renamer, launcher: launcher, log: log, signature: signature)
+            .install(l.staged, from: Self.from, to: Self.to)
+
+        #expect(result == .failed)
+        #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to), UpdateLog.stagedChanged])
+        #expect(l.store.load().attempt == nil)
+        #expect(!fm.fileExists(atPath: l.paths.updatesStateFile.path))
+        #expect(!l.markerExists)
+        #expect(renamer.swapCount == 0)
+        #expect(launcher.launches.isEmpty)
+        #expect(TestApps.version(of: l.installed) == "1.0.0" && TestApps.version(of: l.staged.app) == staged)
+        if change == .signatureRefused { #expect(signature.asked == [l.staged.app]) }
+    }
+
+    @Test func theStagedCopyIsAskedAboutBeforeAGoodInstall() async throws {
+        let l = try await layout()
+        let signature = StubSignature(), log = Box<[String]>([])
+        let result = installer(l, renamer: SystemRenamer(), launcher: RecordingLauncher(), log: log,
+                               signature: signature).install(l.staged, from: Self.from, to: Self.to)
+        #expect(result == .installed)
+        #expect(signature.asked == [l.staged.app])
     }
 }

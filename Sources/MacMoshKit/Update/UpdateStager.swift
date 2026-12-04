@@ -88,13 +88,9 @@ public struct UpdateStager: UpdateStaging {
             throw UpdateFailure.mismatch
         }
 
+        try StagedCopy.check(folder: staged.folder, bundleID: bundleID, version: offer.version, signature: signature)
+
         let app = staged.app
-        guard (try? FileManager.default.contentsOfDirectory(atPath: staged.folder.path)) == ["MacMosh.app"],
-              Self.kind(app) == S_IFDIR else { throw UpdateFailure.mismatch }
-        guard plistMatches(app, version: offer.version) else { throw UpdateFailure.mismatch }
-
-        guard signature.satisfiesRunningApp(app) else { throw UpdateFailure.notSigned }
-
         let answer = await gatekeeper.assess(app)
         guard answer.accepted else {
             log(UpdateLog.gatekeeper(exit: answer.exitCode, output: answer.output, app: app.path))
@@ -106,18 +102,6 @@ public struct UpdateStager: UpdateStaging {
         // cannot be read count as a mark.
         guard let values = try? app.resourceValues(forKeys: [.quarantinePropertiesKey]),
               values.quarantineProperties == nil else { throw UpdateFailure.gatekeeper }
-    }
-
-    /// `Contents/Info.plist`, a real file in a real `Contents` directory, names `bundleID` and `version`.
-    private func plistMatches(_ app: URL, version: UpdateVersion) -> Bool {
-        let contents = app.appendingPathComponent("Contents", isDirectory: true)
-        let plist = contents.appendingPathComponent("Info.plist")
-        guard Self.kind(contents) == S_IFDIR, Self.kind(plist) == S_IFREG,
-              let data = try? Data(contentsOf: plist),
-              let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
-        else { return false }
-        return info["CFBundleIdentifier"] as? String == bundleID
-            && info["CFBundleShortVersionString"] as? String == version.description
     }
 
     /// A new `.MacMosh-update-<16 hex>` beside the installed app, at 0700 whatever the umask; `.swapFailed` when it
@@ -154,13 +138,6 @@ public struct UpdateStager: UpdateStaging {
         lchmod(folder.path, 0o700)
     }
 
-    /// The file type bits of `url` as `lstat` reports them, a link being a link; nil when it cannot be read.
-    private static func kind(_ url: URL) -> mode_t? {
-        var info = stat()
-        guard lstat(url.path, &info) == 0 else { return nil }
-        return info.st_mode & S_IFMT
-    }
-
     /// Removes `folder` only when `isOurs` accepts its name and `lstat` shows a real directory owned by this user.
     private static func removeOwnedFolder(_ folder: URL, isOurs: (String) -> Bool) {
         var info = stat()
@@ -180,5 +157,40 @@ public struct UpdateStager: UpdateStaging {
         guard name.hasPrefix(prefix) else { return false }
         let rest = name.dropFirst(prefix.count).unicodeScalars
         return rest.count == 16 && rest.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
+}
+
+/// Steps 3 to 5 of the stager's order, on a staged folder. The stager runs them once after the unpack; the installer
+/// runs them again just before it records the attempt, because `.ready` can stand for days and rule 3 must hold for
+/// the copy that is swapped in, not only for the one that was checked (design 4.4 step 1, section 5 rules 3 and 5).
+enum StagedCopy {
+    /// Throws `.mismatch` unless `folder` holds exactly one item, a real directory `MacMosh.app` whose Info.plist
+    /// names `bundleID` and `version`; then `.notSigned` unless `signature` says it satisfies the running app's
+    /// designated requirement.
+    static func check(folder: URL, bundleID: String, version: UpdateVersion,
+                      signature: SignatureChecker) throws(UpdateFailure) {
+        let app = StagedUpdate(folder: folder).app
+        guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["MacMosh.app"],
+              kind(app) == S_IFDIR else { throw .mismatch }
+        let info = infoPlist(app)
+        guard info?["CFBundleIdentifier"] as? String == bundleID,
+              info?["CFBundleShortVersionString"] as? String == version.description else { throw .mismatch }
+        guard signature.satisfiesRunningApp(app) else { throw .notSigned }
+    }
+
+    /// `app`'s `Contents/Info.plist`, read only when `Contents` is a real directory and the plist a real file (`lstat`,
+    /// so a link is never followed); nil otherwise.
+    static func infoPlist(_ app: URL) -> [String: Any]? {
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        let plist = contents.appendingPathComponent("Info.plist")
+        guard kind(contents) == S_IFDIR, kind(plist) == S_IFREG, let data = try? Data(contentsOf: plist) else { return nil }
+        return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+    }
+
+    /// The file type bits of `url` as `lstat` reports them, a link being a link; nil when it cannot be read.
+    static func kind(_ url: URL) -> mode_t? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        return info.st_mode & S_IFMT
     }
 }
