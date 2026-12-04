@@ -425,6 +425,23 @@ import Testing
         }
     }
 
+    @Test func aStateFileThatCantBeWrittenIsLoggedAndThePhasesStay() async throws {
+        let r = try rig(progress: [0.5])
+        // The support folder becomes a plain file, so neither the check's time nor the mark can be saved.
+        let support = r.state.paths.supportDir
+        try FileManager.default.moveItem(at: support, to: support.appendingPathExtension("moved"))
+        try Data("not a folder".utf8).write(to: support)
+        let notWritten = { r.lines.value.filter { $0 == UpdateLog.stateNotWritten }.count }
+
+        await r.controller.checkNow()
+        #expect(r.phase == .available(Self.offer()))
+        #expect(notWritten() == 1)
+
+        await r.controller.download()
+        #expect(r.phase == .ready(Self.offer(), r.staged))
+        #expect(notWritten() == 2)
+    }
+
     @Test func theStandardPartsMakeNothing() throws {
         let paths = try temporaryPaths()
         let applications = try temporaryFolder().appendingPathComponent("Applications", isDirectory: true)

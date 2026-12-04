@@ -105,6 +105,19 @@ import Testing
         #expect(log.value == [UpdateLog.wayBack])
     }
 
+    @Test func aWaiterThatCantStartAfterTheSwapBackIsLoggedAndStillQuits() async throws {
+        let l = try await layout()
+        let launcher = RecordingLauncher(fails: true), log = Box<[String]>([])
+
+        let result = startup(l, running: l.stagedApp, version: Self.from, launcher: launcher, log: log).run()
+
+        #expect(result == .quit)
+        #expect(TestApps.version(of: l.installed) == "1.0.0" && TestApps.version(of: l.stagedApp) == "1.1.0")
+        #expect(l.store.load().notInstalled == Self.to)
+        #expect(launcher.launches.count == 1)
+        #expect(log.value == [UpdateLog.wayBack, UpdateLog.wayBackWaiterFailed])
+    }
+
     @Test func itDoesNothingWhenTheInstalledOneIsRunning() async throws {
         let l = try await layout()
         let before = try Data(contentsOf: l.paths.updatesStateFile)

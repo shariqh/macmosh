@@ -4,8 +4,8 @@ import Foundation
 // Design 7, `UpdateController`: the one state machine the window's About rows and the menu's line draw (design 1).
 // It runs the check (4.1), the download and its staging (4.2, 4.3) and the install (4.4), one at a time: a check never
 // overlaps a download or an install, and a second download never starts. The parts write their own log lines
-// (download, staging, install); the controller writes only what is its own: a check, its answer or failure, and that
-// this copy cannot update itself.
+// (download, staging, install); the controller writes only what is its own: a check, its answer or failure, that
+// this copy cannot update itself, and that the state file could not be written.
 
 /// What the About rows show (design 1). Each phase is something a person sees, so none claims more than happened.
 public enum UpdatePhase: Sendable, Equatable {
@@ -170,7 +170,7 @@ public final class UpdateController: ObservableObject {
             if manual { phase = .failed(.couldntCheck, nil) }
         case .answered(let offer):
             let now = parts.now()
-            try? parts.state.update { $0.lastCheck = now }
+            write { $0.lastCheck = now }
             parts.log(UpdateLog.answered(offer?.version))
             if let offer {
                 if let why = infeasible() {
@@ -182,6 +182,15 @@ public final class UpdateController: ObservableObject {
                 // Being up to date is said only when asked (design 1).
                 phase = manual ? .upToDate : .idle
             }
+        }
+    }
+
+    /// Changes the state file; a write that fails is logged and changes nothing else, as the state only remembers.
+    private func write(_ change: (inout UpdateState) -> Void) {
+        do {
+            try parts.state.update(change)
+        } catch {
+            parts.log(UpdateLog.stateNotWritten)
         }
     }
 
@@ -243,7 +252,7 @@ public final class UpdateController: ObservableObject {
         cancelRequested = false
         switch result {
         case .success(let staged) where !cancelled:
-            try? parts.state.update { $0.highestVerified = max($0.highestVerified ?? offer.version, offer.version) }
+            write { $0.highestVerified = max($0.highestVerified ?? offer.version, offer.version) }
             phase = .ready(offer, staged)
         case .failure(let failure as UpdateFailure) where !cancelled:
             phase = .failed(failure, offer)

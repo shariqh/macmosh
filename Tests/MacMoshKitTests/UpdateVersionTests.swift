@@ -61,6 +61,8 @@ import Testing
         #expect(UpdateLog.wayBack == "update: the new version did not start; swapping back")
         #expect(UpdateLog.installedRunning == "update: the installed app is running; quitting")
         #expect(UpdateLog.staleRecordCleared == "update: a record that matches no running copy was cleared")
+        #expect(UpdateLog.wayBackWaiterFailed == "update: swapped back; the waiter did not start")
+        #expect(UpdateLog.stateNotWritten == "update: the state file could not be written")
         #expect(UpdateLog.notInstalled(UpdateVersion(1, 1, 0)) == "update: 1.1.0 was not installed")
         #expect(UpdateLog.cleaned(2) == "update: cleaned 2 folders")
     }

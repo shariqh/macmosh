@@ -98,9 +98,13 @@ public struct UpdateStartup: Sendable {
                     }
                     // This copy's bundle on disk is now the new version, so it quits even when the waiter cannot
                     // start; the old app is installed again and shows the record when it is next opened.
-                    try? launcher.launch(UpdateWaiter.script(),
-                                         arguments: UpdateWaiter.arguments(pid: pid, installed: installed,
-                                                                           marker: nil, old: nil))
+                    do {
+                        try launcher.launch(UpdateWaiter.script(),
+                                            arguments: UpdateWaiter.arguments(pid: pid, installed: installed,
+                                                                              marker: nil, old: nil))
+                    } catch {
+                        log(UpdateLog.wayBackWaiterFailed)
+                    }
                     return .quit
                 }
             } else {

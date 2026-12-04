@@ -56,6 +56,8 @@ public enum UpdateLog {
     public static let wayBack = "update: the new version did not start; swapping back"
     public static let installedRunning = "update: the installed app is running; quitting"
     public static let staleRecordCleared = "update: a record that matches no running copy was cleared"
+    public static let wayBackWaiterFailed = "update: swapped back; the waiter did not start"
+    public static let stateNotWritten = "update: the state file could not be written"
 
     public static func notInstalled(_ v: UpdateVersion) -> String { "update: \(v) was not installed" }
 
