@@ -90,6 +90,8 @@ struct SettingsPageView: View {
             // its field, and a refused key file opens Advanced so its sentence is seen
             // (`WorkhorseSettings.opensAdvanced`).
             .onAppear {
+                // Also here, not only when the page is left: a window closed on Settings may never have said so.
+                updates.pageLeft()
                 let settings = settings
                 Task {
                     await settings.reload(clearingLines: true)
@@ -102,7 +104,8 @@ struct SettingsPageView: View {
             .onChange(of: atAbout) { _, asked in
                 if asked { showAbout(proxy) }
             }
-            // "MacMosh is up to date." stands until the page is left (in-app updates design, section 1).
+            // "MacMosh is up to date." stands until the page is left (in-app updates design, section 1), so it is
+            // never there unasked on a later visit.
             .onDisappear { updates.pageLeft() }
         }
     }
