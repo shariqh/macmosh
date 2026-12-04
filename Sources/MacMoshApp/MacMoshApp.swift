@@ -72,7 +72,7 @@ struct MacMoshApp: App {
             paths: Paths.standard(), runningApp: Bundle.main.bundleURL, runningVersion: runningVersion,
             bundleID: bundleID, renamer: SystemRenamer(), launcher: ProcessWaiterLauncher(),
             installedIsRunning: { url in
-                NSRunningApplication.runningApplications(withBundleIdentifier: MacMoshInfo.bundleID).contains {
+                NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains {
                     $0.processIdentifier != getpid()
                         && $0.bundleURL?.standardizedFileURL.path == url.standardizedFileURL.path
                 }
