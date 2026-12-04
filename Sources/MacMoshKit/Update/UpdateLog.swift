@@ -55,6 +55,7 @@ public enum UpdateLog {
 
     public static let wayBack = "update: the new version did not start; swapping back"
     public static let installedRunning = "update: the installed app is running; quitting"
+    public static let staleRecordCleared = "update: a record that matches no running copy was cleared"
 
     public static func notInstalled(_ v: UpdateVersion) -> String { "update: \(v) was not installed" }
 

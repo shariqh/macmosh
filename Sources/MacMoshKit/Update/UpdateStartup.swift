@@ -7,10 +7,11 @@ import Foundation
 //     version starts and clears the record (step 1);
 //   - the new version did not come up, so the waiter opened the old app from the staged folder: that app swaps itself
 //     back (step 2). It is the only rename at start-up, and it happens only when the attempt is on record, this app
-//     runs its `from` version, its own path is exactly the old app's path in the recorded staged folder, that folder
-//     has the stager's name and sits beside the recorded installed app, and no copy from the installed path runs;
+//     runs its `from` version, it is the old app in the recorded staged folder (by file identity, not by spelling),
+//     that folder has the stager's name and sits beside the recorded installed path, that path is a real directory
+//     naming this app's identifier, and no copy from the installed path runs;
 //   - anything else (a crash before the swap, an old copy started from elsewhere, a damaged record): the record is
-//     cleared and nothing is shown (step 3).
+//     cleared, one line is logged and nothing is shown (step 3).
 // Nothing here throws: a state file that cannot be written leaves the record as it was, and the start carries on.
 
 /// What the caller does after `UpdateStartup.run()`.
@@ -29,6 +30,7 @@ public struct UpdateStartup: Sendable {
     private let paths: Paths
     private let runningApp: URL
     private let runningVersion: UpdateVersion
+    private let bundleID: String
     private let renamer: BundleRenamer
     private let launcher: WaiterLauncher
     private let installedIsRunning: @Sendable (URL) -> Bool
@@ -37,13 +39,15 @@ public struct UpdateStartup: Sendable {
     private let now: @Sendable () -> Date
     private let log: @Sendable (String) -> Void
 
-    public init(paths: Paths, runningApp: URL, runningVersion: UpdateVersion, renamer: BundleRenamer,
-                launcher: WaiterLauncher, installedIsRunning: @escaping @Sendable (URL) -> Bool,
+    /// `bundleID` is the running app's identifier: the recorded installed app must name it before any swap back.
+    public init(paths: Paths, runningApp: URL, runningVersion: UpdateVersion, bundleID: String,
+                renamer: BundleRenamer, launcher: WaiterLauncher, installedIsRunning: @escaping @Sendable (URL) -> Bool,
                 facts: FileFacts = .system, pid: Int32 = getpid(), now: @escaping @Sendable () -> Date = { Date() },
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) }) {
         self.paths = paths
         self.runningApp = runningApp
         self.runningVersion = runningVersion
+        self.bundleID = bundleID
         self.renamer = renamer
         self.launcher = launcher
         self.installedIsRunning = installedIsRunning
@@ -69,7 +73,7 @@ public struct UpdateStartup: Sendable {
                 attemptStillRecorded = !change(store) { $0.attempt = nil }
                 log(UpdateLog.startedAsNew(attempt.to))
             } else if isTheWayBack(attempt) {
-                // Step 2.
+                // Step 2. The swap names the recorded staged app, which `isTheWayBack` found to be this running app.
                 let installed = URL(fileURLWithPath: attempt.installed)
                 if installedIsRunning(installed) {
                     log(UpdateLog.installedRunning)
@@ -77,7 +81,8 @@ public struct UpdateStartup: Sendable {
                 }
                 log(UpdateLog.wayBack)
                 do {
-                    try UpdateSwap.swap(staged: runningApp, installed: installed, renamer: renamer)
+                    try UpdateSwap.swap(staged: StagedUpdate(folder: URL(fileURLWithPath: attempt.staged)).app,
+                                        installed: installed, renamer: renamer)
                 } catch {
                     // Nothing moved: the new app stays installed and this copy keeps running (plan open point 5).
                     removeMarker()
@@ -102,6 +107,7 @@ public struct UpdateStartup: Sendable {
                 // Step 3: an attempt that matches neither copy.
                 removeMarker()
                 attemptStillRecorded = !change(store) { $0.attempt = nil }
+                log(UpdateLog.staleRecordCleared)
             }
         }
 
@@ -123,16 +129,23 @@ public struct UpdateStartup: Sendable {
         return result
     }
 
-    /// Every condition of the way back but the running check: this copy runs `from`, from exactly the old app's path
-    /// in the recorded staged folder, and that folder has the stager's name and sits beside the installed app, as the
-    /// stager and the installer left it. A record that says anything else never leads to a rename.
+    /// Every condition of the way back but the running check: this copy runs `from`; it is the old app in the recorded
+    /// staged folder; that folder has the stager's name and sits beside the recorded installed path; and that path is
+    /// a real directory whose Info.plist names this app's identifier, as the stager and the installer left them.
+    /// "Is" and "beside" are decided by file identity (`lstat`'s device and inode of real directories), so another
+    /// spelling of the same folder still matches and a link never does. A record that says anything else never leads
+    /// to a rename.
     private func isTheWayBack(_ attempt: UpdateAttempt) -> Bool {
         let staged = URL(fileURLWithPath: attempt.staged)
         let installed = URL(fileURLWithPath: attempt.installed)
-        return runningVersion == attempt.from
-            && runningApp.path == attempt.staged + "/MacMosh.app"
-            && UpdateStager.isStagedName(staged.lastPathComponent)
-            && staged.deletingLastPathComponent().path == installed.deletingLastPathComponent().path
+        guard runningVersion == attempt.from, UpdateStager.isStagedName(staged.lastPathComponent),
+              let running = FileID(directory: runningApp),
+              running == FileID(directory: StagedUpdate(folder: staged).app),
+              let folder = FileID(directory: staged.deletingLastPathComponent()),
+              folder == FileID(directory: installed.deletingLastPathComponent()),
+              StagedCopy.kind(installed) == S_IFDIR,
+              StagedCopy.infoPlist(installed)?["CFBundleIdentifier"] as? String == bundleID else { return false }
+        return true
     }
 
     /// `unlink`, so a link in the marker's place is removed and not followed.
@@ -173,17 +186,6 @@ public enum UpdateCleanup {
         return count
     }
 
-    /// A file's device and inode, so a folder holding `keep` is known whatever spelling of its path led to it.
-    private struct FileID: Hashable {
-        var device: dev_t
-        var inode: ino_t
-
-        init(_ info: stat) {
-            device = info.st_dev
-            inode = info.st_ino
-        }
-    }
-
     /// `keep` and every folder above it, as `stat` finds them.
     private static func identities(holding keep: URL) -> Set<FileID> {
         var ids = Set<FileID>()
@@ -205,5 +207,23 @@ public enum UpdateCleanup {
     private static func modified(_ info: stat) -> Date {
         Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec)
             + TimeInterval(info.st_mtimespec.tv_nsec) / 1_000_000_000)
+    }
+}
+
+/// A file's device and inode, so a folder is known whatever spelling of its path led to it.
+private struct FileID: Hashable {
+    var device: dev_t
+    var inode: ino_t
+
+    init(_ info: stat) {
+        device = info.st_dev
+        inode = info.st_ino
+    }
+
+    /// The identity of `url` when `lstat` shows a real directory; nil for anything else, a link included.
+    init?(directory url: URL) {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        self.init(info)
     }
 }

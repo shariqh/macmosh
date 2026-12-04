@@ -48,7 +48,8 @@ import Testing
     func startup(_ l: Layout, running app: URL, version: UpdateVersion, renamer: BundleRenamer = SystemRenamer(),
                  launcher: WaiterLauncher = RecordingLauncher(), installedIsRunning: Bool = false,
                  asked: Box<[URL]> = Box([]), log: Box<[String]> = Box([])) -> UpdateStartup {
-        UpdateStartup(paths: l.paths, runningApp: app, runningVersion: version, renamer: renamer, launcher: launcher,
+        UpdateStartup(paths: l.paths, runningApp: app, runningVersion: version, bundleID: "io.github.shariqh.macmosh",
+                      renamer: renamer, launcher: launcher,
                       installedIsRunning: { asked.value.append($0); return installedIsRunning },
                       pid: Self.pid, log: { log.value.append($0) })
     }
@@ -176,7 +177,7 @@ import Testing
         #expect(asked.value.isEmpty)
         #expect(launcher.launches.isEmpty)
         #expect(TestApps.version(of: l.installed) == "1.1.0" && TestApps.version(of: l.stagedApp) == "1.0.0")
-        #expect(log.value.isEmpty)
+        #expect(log.value == [UpdateLog.staleRecordCleared])
     }
 
     @Test func theOldVersionAtAnotherPathNeverSwaps() async throws {
@@ -202,9 +203,68 @@ import Testing
             #expect(l.store.load().attempt == nil)
             #expect(renamer.swapCount == 0)
             #expect(launcher.launches.isEmpty)
-            #expect(log.value.isEmpty)
+            #expect(log.value == [UpdateLog.staleRecordCleared])
         }
         #expect(TestApps.version(of: l.installed) == "1.0.0" && TestApps.version(of: l.stagedApp) == "1.1.0")
+    }
+
+    @Test func theWayBackHoldsWhenTheRunningAppIsSpelledThroughALink() async throws {
+        // The same folder by another path: a link to the staged folder. What decides is the file, not the spelling.
+        let l = try await layout()
+        let den = l.root.appendingPathComponent("Den")
+        try FileManager.default.createSymbolicLink(at: den, withDestinationURL: l.stagedFolder)
+        let launcher = RecordingLauncher(), log = Box<[String]>([])
+
+        let result = startup(l, running: den.appendingPathComponent("MacMosh.app"), version: Self.from,
+                             launcher: launcher, log: log).run()
+
+        #expect(result == .quit)
+        #expect(TestApps.version(of: l.installed) == "1.0.0" && TestApps.version(of: l.stagedApp) == "1.1.0")
+        #expect(l.store.load().attempt == nil)
+        #expect(l.store.load().notInstalled == Self.to)
+        #expect(launcher.launches.count == 1)
+        #expect(log.value == [UpdateLog.wayBack])
+    }
+
+    enum InstalledEntry: CaseIterable { case plainFile, folderWithoutInfoPlist, anotherApp }
+
+    @Test(arguments: InstalledEntry.allCases)
+    func anInstalledPathThatIsNotThisAppNeverSwaps(_ entry: InstalledEntry) async throws {
+        // Everything else matches the way back: this copy runs `from` from the recorded staged folder, beside the
+        // recorded installed path. Only what that path names is wrong.
+        let l = try await layout()
+        let installed: URL
+        switch entry {
+        case .plainFile:
+            installed = l.applications.appendingPathComponent("notes.txt")
+            try Data("notes\n".utf8).write(to: installed)
+        case .folderWithoutInfoPlist:
+            installed = l.applications.appendingPathComponent("Attic.app")
+            try FileManager.default.createDirectory(at: installed.appendingPathComponent("Contents"),
+                                                    withIntermediateDirectories: true)
+        case .anotherApp:
+            installed = l.applications.appendingPathComponent("Spare.app")
+            try await TestApps.make(at: installed, id: "io.github.alex.spare", version: "1.1.0")
+        }
+        var state = UpdateState()
+        state.attempt = UpdateAttempt(from: Self.from, to: Self.to, at: Self.at, installed: installed.path,
+                                      staged: l.stagedFolder.path)
+        try l.store.save(state)
+        let renamer = FailingRenamer(wrapping: SystemRenamer(), swap: nil)
+        let launcher = RecordingLauncher(), asked = Box<[URL]>([]), log = Box<[String]>([])
+
+        let result = startup(l, running: l.stagedApp, version: Self.from, renamer: renamer, launcher: launcher,
+                             asked: asked, log: log).run()
+
+        #expect(result == .carryOn)
+        #expect(renamer.swapCount == 0)
+        #expect(asked.value.isEmpty)
+        #expect(launcher.launches.isEmpty)
+        #expect(l.store.load().attempt == nil)
+        #expect(!l.markerExists)
+        #expect(log.value == [UpdateLog.staleRecordCleared])
+        #expect(TestApps.version(of: l.installed) == "1.1.0" && TestApps.version(of: l.stagedApp) == "1.0.0")
+        #expect(exists(installed))
     }
 
     @Test func aDamagedStateFileIsCarriedOn() async throws {
