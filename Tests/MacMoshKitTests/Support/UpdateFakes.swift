@@ -135,3 +135,148 @@ final class RecordingLauncher: WaiterLauncher, @unchecked Sendable {
         if fails { throw Failure() }
     }
 }
+
+// MARK: The controller's stand-ins (design 7)
+
+/// A stand-in `UpdateChecking` that answers from a queue, the last outcome repeating (`.answered(nil)` when none is
+/// given), and records each `(running, highestVerified)` it was asked with. With a `gate`, call number `gatedCall`
+/// holds on it, recorded, until the test opens it.
+final class FakeChecker: UpdateChecking, @unchecked Sendable {
+    struct Call: Equatable {
+        var running: UpdateVersion
+        var highestVerified: UpdateVersion?
+    }
+
+    private let gate: Gate?
+    private let gatedCall: Int
+    private let lock = NSLock()
+    private var outcomes: [UpdateCheckOutcome]
+    private var recorded: [Call] = []
+
+    init(_ outcomes: [UpdateCheckOutcome] = [], gate: Gate? = nil, gatedCall: Int = 1) {
+        self.outcomes = outcomes
+        self.gate = gate
+        self.gatedCall = gatedCall
+    }
+
+    /// The checks asked for, oldest first.
+    var calls: [Call] { lock.withLock { recorded } }
+
+    func check(running: UpdateVersion, highestVerified: UpdateVersion?) async -> UpdateCheckOutcome {
+        let call = lock.withLock {
+            recorded.append(Call(running: running, highestVerified: highestVerified))
+            return recorded.count
+        }
+        if let gate, call == gatedCall { await gate.hold() }
+        return lock.withLock { outcomes.count > 1 ? outcomes.removeFirst() : outcomes.first ?? .answered(nil) }
+    }
+}
+
+/// A stand-in `UpdateDownloading` that sends `progress` values in order, then returns `result` (the same on every
+/// call). With a `gate`, the first call holds on it after its progress, then throws `CancellationError` when its task
+/// was cancelled meanwhile, as the real downloader does. It counts its calls.
+final class FakeDownloader: UpdateDownloading, @unchecked Sendable {
+    private let fractions: [Double]
+    private let result: Result<URL, UpdateFailure>
+    private let gate: Gate?
+    private let lock = NSLock()
+    private var count = 0
+
+    init(progress: [Double] = [], result: Result<URL, UpdateFailure>, gate: Gate? = nil) {
+        self.fractions = progress
+        self.result = result
+        self.gate = gate
+    }
+
+    var calls: Int { lock.withLock { count } }
+
+    func download(_ offer: UpdateOffer, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        let first = lock.withLock { count += 1; return count == 1 }
+        fractions.forEach(progress)
+        if first, let gate { await gate.hold() }
+        try Task.checkCancellation()
+        return try result.get()
+    }
+}
+
+/// A stand-in `UpdateStaging` that returns `result` on every call and records the zips it was given. With a `gate`,
+/// the first call holds on it and then returns `result` whether or not its task was cancelled (a stager whose last
+/// step has run, or whose `ditto` was stopped, answers so).
+final class FakeStager: UpdateStaging, @unchecked Sendable {
+    private let result: Result<StagedUpdate, UpdateFailure>
+    private let gate: Gate?
+    private let lock = NSLock()
+    private var recorded: [URL] = []
+
+    init(_ result: Result<StagedUpdate, UpdateFailure>, gate: Gate? = nil) {
+        self.result = result
+        self.gate = gate
+    }
+
+    /// The zips `stage` was given, oldest first.
+    var zips: [URL] { lock.withLock { recorded } }
+
+    func stage(zip: URL, offer: UpdateOffer) async throws -> StagedUpdate {
+        let first = lock.withLock { recorded.append(zip); return recorded.count == 1 }
+        if first, let gate { await gate.hold() }
+        return try result.get()
+    }
+}
+
+/// A stand-in `UpdateInstalling` whose `feasibility()` gives `feasibility` in turn, the last one repeating, and whose
+/// `install` records the call, and whether it ran on the main thread, and returns `result`.
+final class FakeInstaller: UpdateInstalling, @unchecked Sendable {
+    struct Install: Equatable {
+        var staged: StagedUpdate
+        var from: UpdateVersion
+        var to: UpdateVersion
+        var onMainThread: Bool
+    }
+
+    private let result: InstallResult
+    private let lock = NSLock()
+    private var answers: [Infeasible?]
+    private var asked = 0
+    private var recorded: [Install] = []
+
+    init(feasibility: [Infeasible?] = [nil], result: InstallResult = .installed) {
+        self.answers = feasibility
+        self.result = result
+    }
+
+    var feasibilityAsked: Int { lock.withLock { asked } }
+    var installs: [Install] { lock.withLock { recorded } }
+
+    func feasibility() -> Infeasible? {
+        lock.withLock {
+            asked += 1
+            guard answers.count > 1 else { return answers.first ?? nil }
+            return answers.removeFirst()
+        }
+    }
+
+    func install(_ staged: StagedUpdate, from: UpdateVersion, to: UpdateVersion) -> InstallResult {
+        let main = Thread.isMainThread
+        lock.withLock { recorded.append(Install(staged: staged, from: from, to: to, onMainThread: main)) }
+        return result
+    }
+}
+
+/// A settable `now`. It starts on a whole second, as the state file keeps dates (`UpdateStateStore`).
+final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ start: Date = Date(timeIntervalSince1970: 1_800_000_000)) {
+        current = start
+    }
+
+    var now: Date {
+        get { lock.withLock { current } }
+        set { lock.withLock { current = newValue } }
+    }
+
+    func advance(_ seconds: TimeInterval) {
+        lock.withLock { current += seconds }
+    }
+}
