@@ -29,6 +29,10 @@ public struct Paths: Sendable {
 
     public var workhorsesFile: URL { supportDir.appendingPathComponent("workhorses.json") }
     public var settingsFile: URL { supportDir.appendingPathComponent("settings.json") }
+    /// Downloads and the install marker live here (in-app updates design 7).
+    public var updatesDir: URL { supportDir.appendingPathComponent("Updates", isDirectory: true) }
+    public var updatesStateFile: URL { supportDir.appendingPathComponent("updates.json") }
+    public var updatesMarker: URL { updatesDir.appendingPathComponent("installing") }
     public var knownHostsFile: URL { supportDir.appendingPathComponent("known_hosts") }
     /// One record per terminal tab opened with a window option (menu design 8.1).
     public var tabsDir: URL { supportDir.appendingPathComponent("tabs", isDirectory: true) }
