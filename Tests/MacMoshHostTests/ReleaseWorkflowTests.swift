@@ -668,6 +668,7 @@ extension HostScriptTests {
                   name "MacMosh"
                   desc "Menu bar app for mosh and tmux sessions on another Mac"
                   homepage "https://github.com/sample/macmosh"
+                  auto_updates true
                   depends_on arch: :arm64
                   depends_on macos: :sequoia
                   depends_on formula: "mosh"

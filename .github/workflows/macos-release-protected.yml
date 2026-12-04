@@ -326,6 +326,7 @@ jobs:
             '  name "MacMosh"' \
             '  desc "Menu bar app for mosh and tmux sessions on another Mac"' \
             "  homepage \"https://github.com/$GH_REPO\"" \
+            '  auto_updates true' \
             '  depends_on arch: :arm64' \
             '  depends_on macos: :sequoia' \
             '  depends_on formula: "mosh"' \
