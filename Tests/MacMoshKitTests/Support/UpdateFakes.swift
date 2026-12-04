@@ -30,3 +30,55 @@ extension FeedSamples {
         return try! JSONSerialization.data(withJSONObject: root)
     }
 }
+
+/// A stand-in `SignatureChecker` (design section 5, rules 2 and 3) that answers `developerID` for the running app and
+/// `accepts` for every staged app, and records what it was asked.
+final class StubSignature: SignatureChecker, @unchecked Sendable {
+    private let accepts: Bool
+    private let developerID: Bool
+    private let lock = NSLock()
+    private var apps: [URL] = []
+    private var runningCount = 0
+
+    init(accepts: Bool = true, developerID: Bool = true) {
+        self.accepts = accepts
+        self.developerID = developerID
+    }
+
+    /// The apps `satisfiesRunningApp` was asked about, oldest first.
+    var asked: [URL] { lock.withLock { apps } }
+    /// How many times `runningIsDeveloperID` was asked.
+    var runningAsked: Int { lock.withLock { runningCount } }
+
+    func runningIsDeveloperID() -> Bool {
+        lock.withLock { runningCount += 1 }
+        return developerID
+    }
+
+    func satisfiesRunningApp(_ app: URL) -> Bool {
+        lock.withLock { apps.append(app) }
+        return accepts
+    }
+}
+
+/// A stand-in `GatekeeperChecker` (design section 5, rule 4) that records the apps it was asked about. Its answer
+/// names the app's path, as `spctl` does, so a test can see the log hide it; a refusal exits 3, `spctl`'s denial.
+final class StubGatekeeper: GatekeeperChecker, @unchecked Sendable {
+    private let accepts: Bool
+    private let lock = NSLock()
+    private var apps: [URL] = []
+
+    init(accepts: Bool = true) {
+        self.accepts = accepts
+    }
+
+    /// The apps `assess` was asked about, oldest first.
+    var asked: [URL] { lock.withLock { apps } }
+
+    func assess(_ app: URL) async -> GatekeeperAnswer {
+        lock.withLock { apps.append(app) }
+        return accepts
+            ? GatekeeperAnswer(accepted: true, exitCode: 0, output: "\(app.path): accepted\n")
+            : GatekeeperAnswer(accepted: false, exitCode: 3, output: "\(app.path): rejected\n")
+    }
+}

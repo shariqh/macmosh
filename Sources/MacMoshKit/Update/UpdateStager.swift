@@ -1,0 +1,163 @@
+import Darwin
+import Foundation
+
+// Design 4.3, and section 5 rules 3 to 5: the verified zip is unpacked into a folder beside the installed app, on its
+// volume so the install can be a rename, at mode 0700 so nothing else can change the copy while it is checked (rule
+// 5). The checks run on that copy, never the zip, in this order, and the first refusal decides the outcome:
+//   1. the folder can be made at 0700                                         else .swapFailed
+//   2. `/usr/bin/ditto -x -k <zip> <folder>` exits 0                           else .mismatch
+//   3. the folder holds exactly one item, a real directory `MacMosh.app`      else .mismatch
+//   4. its Info.plist names the running app's identifier and the offered version   else .mismatch
+//   5. its signature satisfies the running app's designated requirement (rule 3)   else .notSigned
+//   6. Gatekeeper accepts it (rule 4)                                          else .gatekeeper
+//   7. it carries no quarantine mark                                           else .gatekeeper
+// The outcomes are grouped as section 1's lines are. Every refusal removes the staged folder and the download folder;
+// success removes the download folder only. Both are removed only when their names are the ones this code gives them
+// and `lstat` shows a real directory owned by this user, so a link is never followed to something else.
+
+/// An app unpacked and checked, ready to be swapped in (design 4.4).
+public struct StagedUpdate: Sendable, Equatable {
+    /// `<folder of the app>/.MacMosh-update-<16 hex>`, mode 0700.
+    public var folder: URL
+    public var app: URL { folder.appendingPathComponent("MacMosh.app", isDirectory: true) }
+
+    public init(folder: URL) {
+        self.folder = folder
+    }
+}
+
+public protocol UpdateStaging: Sendable {
+    /// Unpacks and checks. Success removes the zip's download folder (only when its name matches
+    /// ^download-[0-9a-f]{16}$) and returns the staged app; any failure removes the staged folder and that download
+    /// folder and throws `.mismatch`, `.notSigned`, `.gatekeeper` or `.swapFailed`.
+    func stage(zip: URL, offer: UpdateOffer) async throws -> StagedUpdate
+}
+
+public struct UpdateStager: UpdateStaging {
+    public static let folderPrefix = ".MacMosh-update-"
+    public static let dittoTimeout: Duration = .seconds(120)
+
+    private static let downloadPrefix = "download-"
+
+    private let installedApp: URL
+    private let bundleID: String
+    private let runner: CommandRunner
+    private let signature: SignatureChecker
+    private let gatekeeper: GatekeeperChecker
+    private let log: @Sendable (String) -> Void
+
+    public init(installedApp: URL, bundleID: String, runner: CommandRunner, signature: SignatureChecker,
+                gatekeeper: GatekeeperChecker, log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) }) {
+        self.installedApp = installedApp
+        self.bundleID = bundleID
+        self.runner = runner
+        self.signature = signature
+        self.gatekeeper = gatekeeper
+        self.log = log
+    }
+
+    public func stage(zip: URL, offer: UpdateOffer) async throws -> StagedUpdate {
+        let download = zip.deletingLastPathComponent()
+        var made: StagedUpdate?
+        do throws(UpdateFailure) {
+            let staged = try makeFolder()
+            made = staged
+            try await check(staged, zip: zip, offer: offer)
+            Self.removeOwnedFolder(download, isOurs: Self.isDownloadName)
+            log(UpdateLog.staged(nil))
+            return staged
+        } catch {
+            if let made { Self.removeOwnedFolder(made.folder, isOurs: Self.isStagedName) }
+            Self.removeOwnedFolder(download, isOurs: Self.isDownloadName)
+            log(UpdateLog.staged(error))
+            throw error
+        }
+    }
+
+    /// Steps 2 to 7 of the order above, on the copy in `staged`.
+    private func check(_ staged: StagedUpdate, zip: URL, offer: UpdateOffer) async throws(UpdateFailure) {
+        let unpacked = await runner.run("/usr/bin/ditto", ["-x", "-k", zip.path, staged.folder.path],
+                                        environment: [:], stdin: nil, timeout: Self.dittoTimeout)
+        guard unpacked.exitCode == 0, !unpacked.timedOut else { throw UpdateFailure.mismatch }
+
+        let app = staged.app
+        guard (try? FileManager.default.contentsOfDirectory(atPath: staged.folder.path)) == ["MacMosh.app"],
+              Self.kind(app) == S_IFDIR else { throw UpdateFailure.mismatch }
+        guard plistMatches(app, version: offer.version) else { throw UpdateFailure.mismatch }
+
+        guard signature.satisfiesRunningApp(app) else { throw UpdateFailure.notSigned }
+
+        let answer = await gatekeeper.assess(app)
+        guard answer.accepted else {
+            log(UpdateLog.gatekeeper(exit: answer.exitCode, output: answer.output, app: app.path))
+            throw UpdateFailure.gatekeeper
+        }
+
+        // Nothing in this flow should set a quarantine mark, so a copy carrying one is refused. It is read through
+        // the URL's quarantine properties, not the extended attribute (design 4.3 step 6, [S15]); properties that
+        // cannot be read count as a mark.
+        guard let values = try? app.resourceValues(forKeys: [.quarantinePropertiesKey]),
+              values.quarantineProperties == nil else { throw UpdateFailure.gatekeeper }
+    }
+
+    /// `Contents/Info.plist`, a real file in a real `Contents` directory, names `bundleID` and `version`.
+    private func plistMatches(_ app: URL, version: UpdateVersion) -> Bool {
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        let plist = contents.appendingPathComponent("Info.plist")
+        guard Self.kind(contents) == S_IFDIR, Self.kind(plist) == S_IFREG,
+              let data = try? Data(contentsOf: plist),
+              let info = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+        else { return false }
+        return info["CFBundleIdentifier"] as? String == bundleID
+            && info["CFBundleShortVersionString"] as? String == version.description
+    }
+
+    /// A new `.MacMosh-update-<16 hex>` beside the installed app, at 0700 whatever the umask; `.swapFailed` when it
+    /// cannot be made so, having removed what was made.
+    private func makeFolder() throws(UpdateFailure) -> StagedUpdate {
+        let fm = FileManager.default
+        let hex = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+        let folder = installedApp.deletingLastPathComponent()
+            .appendingPathComponent(Self.folderPrefix + hex, isDirectory: true)
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw UpdateFailure.swapFailed
+        }
+        var info = stat()
+        guard (try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)) != nil,
+              lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_mode & 0o7777 == 0o700,
+              info.st_uid == getuid() else {
+            Self.removeOwnedFolder(folder, isOurs: Self.isStagedName)
+            throw UpdateFailure.swapFailed
+        }
+        return StagedUpdate(folder: folder)
+    }
+
+    /// The file type bits of `url` as `lstat` reports them, a link being a link; nil when it cannot be read.
+    private static func kind(_ url: URL) -> mode_t? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        return info.st_mode & S_IFMT
+    }
+
+    /// Removes `folder` only when `isOurs` accepts its name and `lstat` shows a real directory owned by this user.
+    private static func removeOwnedFolder(_ folder: URL, isOurs: (String) -> Bool) {
+        var info = stat()
+        guard isOurs(folder.lastPathComponent), lstat(folder.path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// `.MacMosh-update-` and 16 lower-case hex characters.
+    private static func isStagedName(_ name: String) -> Bool { isPrefixAndHex16(name, folderPrefix) }
+
+    /// `download-` and 16 lower-case hex characters, as the downloader names its folders (design 4.2).
+    private static func isDownloadName(_ name: String) -> Bool { isPrefixAndHex16(name, downloadPrefix) }
+
+    private static func isPrefixAndHex16(_ name: String, _ prefix: String) -> Bool {
+        guard name.hasPrefix(prefix) else { return false }
+        let rest = name.dropFirst(prefix.count).unicodeScalars
+        return rest.count == 16 && rest.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+    }
+}
