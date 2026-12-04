@@ -43,19 +43,19 @@ public struct UpdateStateStore: Sendable {
     private struct Header: Decodable { var schema: Int }
     private struct Mark: Decodable { var highestVerified: UpdateVersion? }
 
-    /// The file as read. Absent or unreadable: `UpdateState()`. A higher schema: only `highestVerified` (when readable).
+    /// The file as read. Absent or unreadable: `UpdateState()`. A higher schema, or the current one with a field that
+    /// does not read: only `highestVerified` (when readable), so one damaged field never lowers the mark (rule 6).
     public func load() -> UpdateState {
         guard let data = try? Data(contentsOf: paths.updatesStateFile) else { return UpdateState() }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let header = try? decoder.decode(Header.self, from: data) else { return UpdateState() }
-        if header.schema > UpdateState.currentSchema {
-            var state = UpdateState()
-            state.highestVerified = (try? decoder.decode(Mark.self, from: data))?.highestVerified
+        guard let header = try? decoder.decode(Header.self, from: data),
+              header.schema >= UpdateState.currentSchema else { return UpdateState() }
+        if header.schema == UpdateState.currentSchema, let state = try? decoder.decode(UpdateState.self, from: data) {
             return state
         }
-        guard header.schema == UpdateState.currentSchema,
-              let state = try? decoder.decode(UpdateState.self, from: data) else { return UpdateState() }
+        var state = UpdateState()
+        state.highestVerified = (try? decoder.decode(Mark.self, from: data))?.highestVerified
         return state
     }
 

@@ -81,6 +81,23 @@ import Testing
         #expect(UpdateStateStore(paths: paths).load() == UpdateState())
     }
 
+    @Test func aDamagedFieldKeepsTheMarkAndASaveKeepsIt() throws {
+        // Rule 6: one malformed field must not lower the no-going-back mark.
+        let paths = try temporaryPaths()
+        try FileManager.default.createDirectory(at: paths.supportDir, withIntermediateDirectories: true)
+        let text = #"{"schema": 1, "highestVerified": "1.2.0", "lastCheck": "2026-12-03T10:00:00Z", "attempt": {"from": 7}}"#
+        try Data(text.utf8).write(to: paths.updatesStateFile)
+        let store = UpdateStateStore(paths: paths)
+
+        var expected = UpdateState()
+        expected.highestVerified = UpdateVersion(1, 2, 0)
+        #expect(store.load() == expected)
+
+        try store.update { $0.lastCheck = Date(timeIntervalSince1970: 1_796_000_000) }
+        expected.lastCheck = Date(timeIntervalSince1970: 1_796_000_000)
+        #expect(store.load() == expected)
+    }
+
     @Test func aHigherSchemaIsReadForTheMarkOnlyAndNeverOverwritten() throws {
         let paths = try temporaryPaths()
         try FileManager.default.createDirectory(at: paths.supportDir, withIntermediateDirectories: true)
