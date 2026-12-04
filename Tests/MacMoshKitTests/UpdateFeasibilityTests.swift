@@ -89,6 +89,29 @@ import Testing
         #expect(FileFacts.system.volumeSupportsSwap(layout.app))
     }
 
+    @Test func aCopyRunningFromAStagedFolderCantBeReplaced() throws {
+        // Left there by a failed swap back or a lost record: updating it would stage and swap inside the hidden folder.
+        let layout = try layout()
+        defer { layout.remove() }
+        let staged = layout.folder.appendingPathComponent(".MacMosh-update-0123456789abcdef/MacMosh.app")
+        try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
+        // Before .fromSource, so a build that is not Developer ID says this too.
+        for developerID in [true, false] {
+            let feasibility = UpdateFeasibility(installedApp: staged, signature: StubSignature(developerID: developerID),
+                                                facts: usual)
+            #expect(feasibility.check() == .cannotReplace, "developerID: \(developerID)")
+        }
+        // After .moveToApplications.
+        var readOnly = usual
+        readOnly.volumeIsReadOnly = { _ in true }
+        #expect(UpdateFeasibility(installedApp: staged, signature: StubSignature(), facts: readOnly).check()
+                == .moveToApplications)
+        // Only the stager's exact name counts.
+        let near = layout.folder.appendingPathComponent(".MacMosh-update-ABCDEF0123456789/MacMosh.app")
+        try FileManager.default.createDirectory(at: near, withIntermediateDirectories: true)
+        #expect(UpdateFeasibility(installedApp: near, signature: StubSignature(), facts: usual).check() == nil)
+    }
+
     @Test func aBuildFromSourceIsSaid() throws {
         let layout = try layout()
         defer { layout.remove() }

@@ -10,7 +10,9 @@ import Foundation
 //      (`volumeSupportsSwapRenaming` [S16]; unknown counts as no), the one way the app is replaced (4.4 step 3)
 //                                                                                   .cannotReplace
 //      A non-admin user "will need to escalate privileges" to update in a folder only administrators write [S3];
-//      this design does not escalate (section 2), so such a copy says so instead.
+//      this design does not escalate (section 2), so such a copy says so instead. A copy whose folder has the
+//      stager's exact name runs from a staged folder (left by a failed swap back or a lost record) and is not the
+//      installed app, so it says so too rather than stage and swap inside that hidden folder.
 //   3. section 5 rule 2 fails (the running app is not Developer ID signed)          .fromSource
 
 /// What the feasibility check reads from the file system, behind closures so a test can answer for it.
@@ -55,7 +57,8 @@ public struct UpdateFeasibility: Sendable {
             return .moveToApplications
         }
         let folder = installedApp.deletingLastPathComponent()
-        if !isRealDirectory(folder) || access(folder.path, W_OK | X_OK) != 0 || facts.ownerOf(installedApp) != facts.me
+        if UpdateStager.isStagedName(folder.lastPathComponent)
+            || !isRealDirectory(folder) || access(folder.path, W_OK | X_OK) != 0 || facts.ownerOf(installedApp) != facts.me
             || !facts.volumeSupportsSwap(installedApp) {
             return .cannotReplace
         }
