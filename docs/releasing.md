@@ -88,6 +88,8 @@ You never start a release, approve a stage, publish, write notes, keep a notary 
 
 You may still approve a stage by hand on the run's page on GitHub (Review deployments, then Approve and deploy), but nothing waits for you.
 
+A release made any other way would not reach people who already have MacMosh: the app's own updater only sees the release that GitHub marks as latest, and this way always marks it.
+
 Two things stay yours:
 
 - When Apple's certificate or the notary key expires or is revoked, you make a new one and set that one secret again (section 6).
@@ -202,7 +204,7 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/artifacts" --jq '.artifacts[]
 gh api --method DELETE "repos/{owner}/{repo}/actions/artifacts/<artifact id>"
 ```
 
-**Afterwards.** It reads the public release (published, latest, two files, the notes) and the table of the `check-download` job. Then, on your own Mac, it downloads the zip from the public address, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`. For the first release, that is the "done when" of issue #36. Then it updates the Homebrew cask: in the tap `bundlellc/homebrew-tap`, `Casks/macmosh.rb` takes the new `version` and the zip's `sha256` (the release run writes that file as `macmosh.rb` in its `final-notarized-release` artifact), pushed as one commit. Then it sends you one announcement.
+**Afterwards.** It reads the public release (published, latest, two files, the notes) and the table of the `check-download` job. Then, on your own Mac, it downloads the zip from the public address, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`. For the first release, that is the "done when" of issue #36. Then it updates the Homebrew cask: in the tap `bundlellc/homebrew-tap`, `Casks/macmosh.rb` takes the new `version` and the zip's `sha256` (the release run writes that file as `macmosh.rb` in its `final-notarized-release` artifact), pushed as one commit. The cask keeps its auto_updates true line. Then it sends you one announcement.
 
 ## 5. Recovery
 
