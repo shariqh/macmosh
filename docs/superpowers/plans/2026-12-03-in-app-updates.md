@@ -4,7 +4,7 @@
 
 **Goal:** A MacMosh that has the updater finds a newer GitHub release once a day, says so in Settings' About section and in one menu line, and on two clicks downloads it, checks it with Apple's signature and Gatekeeper, swaps itself for it and reopens as the new version, with a way back when the new version does not start (issue #231, for 1.1.0).
 
-**Architecture:** Every rule lives in `MacMoshKit/Update/`: a pure reader of GitHub's answer (`ReleaseFeed`), a state file (`UpdateStateStore`), a downloader, a stager with the signature and Gatekeeper checks behind protocols, a feasibility check, an installer (atomic swap, fallback, waiter), the start-up steps, and one `@MainActor` state machine (`UpdateController`) that the window and the menu draw. Network, checkers, renames, the waiter's launch and the window's busy flag are injected, so every test runs in temporary folders. The app only draws `UpdateRows` (words and buttons worked out in MacMoshKit) and wires the real parts.
+**Architecture:** Every rule lives in `MacMoshKit/Update/`: a pure reader of GitHub's answer (`ReleaseFeed`), a state file (`UpdateStateStore`), a downloader, a stager with the signature and Gatekeeper checks behind protocols, a feasibility check, an installer (one atomic swap, then the waiter), the start-up steps, and one `@MainActor` state machine (`UpdateController`) that the window and the menu draw. Network, checkers, renames, the waiter's launch and the window's busy flag are injected, so every test runs in temporary folders. The app only draws `UpdateRows` (words and buttons worked out in MacMoshKit) and wires the real parts.
 
 **Tech Stack:** Swift 6 (MacMoshKit, the SwiftUI app), Swift Testing, Foundation (`URLSession`, `Process`, `JSONSerialization`), CryptoKit (`SHA256`), Security (`SecCode`, `SecStaticCode`, `SecRequirement`), Darwin (`renamex_np`, `lstat`, `access`), `/usr/bin/ditto`, `/usr/sbin/spctl`, `/usr/bin/open`, `/bin/sh`, `/usr/bin/codesign` (tests only), bash for `scripts/ci/drive-window.sh`, GitHub Actions YAML.
 
@@ -101,7 +101,7 @@ public enum UpdateLog {   // every line starts "update: "; versions and fixed wo
     /// "MacMosh.app", line breaks by " | ", trailing space dropped, cut at 200 characters (open point 2).
     public static func gatekeeper(exit: Int32, output: String, app: String) -> String
     public static func installing(from: UpdateVersion, to: UpdateVersion) -> String // "update: installing 1.0.0 to 1.1.0"
-    public static func swapped(atomic: Bool) -> String             // "update: swapped (atomic)" / "(fallback)"
+    public static let swapped = "update: swapped"
     public static let swapFailed = "update: swap failed"
     public static let waiterFailed = "update: the waiter did not start; swapped back"
     public static func startedAsNew(_ v: UpdateVersion) -> String  // "update: 1.1.0 started"
@@ -518,6 +518,7 @@ In order, the first failure giving its outcome (planner's mapping, as design sec
 ```swift
 public struct FileFacts: Sendable {
     public var volumeIsReadOnly: @Sendable (URL) -> Bool   // URLResourceValues.volumeIsReadOnly, false when unknown
+    public var volumeSupportsSwap: @Sendable (URL) -> Bool // URLResourceValues.volumeSupportsSwapRenaming, false when unknown
     public var ownerOf: @Sendable (URL) -> uid_t?          // lstat's st_uid; nil when it can't be read
     public var me: uid_t                                  // getuid()
     public static let system: FileFacts
@@ -528,7 +529,7 @@ public struct UpdateFeasibility: Sendable {
     public func check() -> Infeasible?
 }
 ```
-In the design's table order: the app's path contains `/AppTranslocation/`, or its volume is read-only → `.moveToApplications`; the app's folder is not a real directory (`lstat`: a directory, not a link), or `access(folder, W_OK | X_OK) != 0`, or `ownerOf(app) != me` → `.cannotReplace`; `!signature.runningIsDeveloperID()` → `.fromSource`.
+In the design's table order: the app's path contains `/AppTranslocation/`, or its volume is read-only → `.moveToApplications`; the app's folder is not a real directory (`lstat`: a directory, not a link), or `access(folder, W_OK | X_OK) != 0`, or `ownerOf(app) != me`, or `!volumeSupportsSwap(app)` → `.cannotReplace`; `!signature.runningIsDeveloperID()` → `.fromSource`.
 
 - [ ] **Step 1: Write the failing tests** (temporary folders; `StubSignature(developerID: true)` unless named).
 ```swift
@@ -538,6 +539,7 @@ In the design's table order: the app's path contains `/AppTranslocation/`, or it
 @Test func aFolderThisUserCantWriteCantBeReplaced()    // folder 0555 → .cannotReplace (skipped when getuid() == 0); mode put back after
 @Test func aFolderThatIsALinkCantBeReplaced()          // <tmp>/link → <tmp>/real; app at <tmp>/link/MacMosh.app → .cannotReplace
 @Test func anAppOfAnotherUserCantBeReplaced()          // facts.ownerOf → me + 1 → .cannotReplace
+@Test func aVolumeThatCantSwapCantBeReplaced()        // facts.volumeSupportsSwap → false → .cannotReplace; .system says true for a temporary folder on this Mac
 @Test func aBuildFromSourceIsSaid()                    // developerID false → .fromSource
 @Test func aGoodCopyCanUpdate()                        // → nil
 ```
@@ -546,7 +548,7 @@ In the design's table order: the app's path contains `/AppTranslocation/`, or it
 - [ ] **Step 4: Run** the same filter · Expected: PASS.
 - [ ] **Step 5: Commit.** `git add Sources/MacMoshKit/Update/UpdateFeasibility.swift Tests/MacMoshKitTests/UpdateFeasibilityTests.swift && git commit -m "Updates: when a copy cannot update itself, design 6 (issue #231)"`
 
-### Task 9: The swap, its fallback and its rollback (design 4.4 step 3)
+### Task 9: The swap (design 4.4 step 3)
 
 **Files:** Create `Update/UpdateSwap.swift`. Test: `UpdateSwapTests.swift` (suite `UpdateSwapTests`).
 
@@ -554,36 +556,33 @@ In the design's table order: the app's path contains `/AppTranslocation/`, or it
 ```swift
 public enum RenameFailure: Error, Sendable, Equatable { case unsupported, failed(Int32) }   // errno
 public protocol BundleRenamer: Sendable {
-    /// renamex_np(a, b, RENAME_SWAP). ENOTSUP is `.unsupported`; any other error `.failed(errno)`.
+    /// renamex_np(a, b, RENAME_SWAP). ENOTSUP is `.unsupported`; any other error `.failed(errno)`. A call that
+    /// throws has moved nothing.
     func swap(_ a: URL, _ b: URL) throws
-    /// renamex_np(from, to, RENAME_EXCL), never replacing; on ENOTSUP, rename(2) after lstat finds nothing at `to`.
-    func move(_ from: URL, to: URL) throws
 }
 public struct SystemRenamer: BundleRenamer { public init() }
 public enum UpdateSwap {
-    public static let previousName = "MacMosh-previous.app"   // the fallback's second name (planner's choice)
-    /// Afterwards the new app is at `installed` and the old one at `staged`. Returns true for the atomic swap, false
-    /// for the fallback. Throws `UpdateFailure.swapFailed` with everything renamed back.
-    public static func swap(staged: URL, installed: URL, renamer: BundleRenamer) throws -> Bool
+    /// Afterwards the new app is at `installed` and the old one at `staged`. Throws `UpdateFailure.swapFailed`
+    /// with both apps where they were. There is no other way of replacing the app (design 4.4 step 3).
+    public static func swap(staged: URL, installed: URL, renamer: BundleRenamer) throws
 }
 ```
-Fallback (only on `.unsupported`): `move(installed, to: <staged folder>/MacMosh-previous.app)`; `move(staged, to: installed)`; `move(<staged folder>/MacMosh-previous.app, to: staged)`. A failure at step 2 moves the previous back to `installed`; at step 3 moves `installed` back to `staged`, then the previous back to `installed`. Any `.failed` from `swap` is `.swapFailed` with no fallback.
+One call to `renamer.swap`; `.unsupported` and `.failed` are both `.swapFailed`. No second rename of any kind: a volume that cannot swap is refused earlier, by Task 8's `volumeSupportsSwap`.
 
-- [ ] **Step 1: Write the failing tests.** Two `TestApps` in `<tmp>`: `installed = <tmp>/Applications/MacMosh.app` (1.0.0), `staged = <tmp>/Applications/.MacMosh-update-0123456789abcdef/MacMosh.app` (1.1.0). `FailingRenamer(wrapping: SystemRenamer(), swap: RenameFailure?, failMoveNumber: Int?)`.
+- [ ] **Step 1: Write the failing tests.** Two `TestApps` in `<tmp>`: `installed = <tmp>/Applications/MacMosh.app` (1.0.0), `staged = <tmp>/Applications/.MacMosh-update-0123456789abcdef/MacMosh.app` (1.1.0). `FailingRenamer(wrapping: SystemRenamer(), swap: RenameFailure?)` counts the calls it was asked for.
 ```swift
-@Test func theAtomicSwapExchangesTheTwoApps() throws {
-    #expect(try UpdateSwap.swap(staged: staged, installed: installed, renamer: SystemRenamer()))
+@Test func theSwapExchangesTheTwoApps() throws {
+    try UpdateSwap.swap(staged: staged, installed: installed, renamer: SystemRenamer())
     #expect(TestApps.version(of: installed) == "1.1.0" && TestApps.version(of: staged) == "1.0.0")
 }
-@Test func theFallbackGivesTheSameResult()             // swap: .unsupported → returns false; same versions; no MacMosh-previous.app left
-@Test func aFailedSecondMoveIsRolledBack()             // .unsupported, failMoveNumber 2 → throws .swapFailed; installed 1.0.0, staged 1.1.0; no previous
-@Test func aFailedThirdMoveIsRolledBack()              // failMoveNumber 3 → the same
-@Test func anotherSwapErrorIsAFailureWithNoFallback()  // swap: .failed(EACCES) → .swapFailed; no move was asked for
+@Test func aVolumeThatCantSwapIsAFailureWithNothingMoved()  // swap: .unsupported → throws .swapFailed; installed 1.0.0, staged 1.1.0; one call
+@Test func anotherSwapErrorIsAFailureWithNothingMoved()     // swap: .failed(EACCES) → the same
+@Test func aMissingStagedAppIsAFailure()                    // SystemRenamer, staged path absent → .swapFailed; installed still 1.0.0
 ```
 - [ ] **Step 2: Run** `swift test --filter UpdateSwapTests` · Expected: FAIL.
 - [ ] **Step 3: Implement**, citing `man rename` (design S11).
 - [ ] **Step 4: Run** the same filter · Expected: PASS.
-- [ ] **Step 5: Commit.** `git add Sources/MacMoshKit/Update/UpdateSwap.swift Tests/MacMoshKitTests/UpdateSwapTests.swift && git commit -m "Updates: the atomic swap, the fallback and the rollback (issue #231)"`
+- [ ] **Step 5: Commit.** `git add Sources/MacMoshKit/Update/UpdateSwap.swift Tests/MacMoshKitTests/UpdateSwapTests.swift && git commit -m "Updates: the atomic swap (issue #231)"`
 
 ### Task 10: The waiter (design 4.4 step 6)
 
@@ -670,7 +669,7 @@ public struct UpdateInstaller: UpdateInstalling {
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) })
 }
 ```
-`install`: write `attempt = UpdateAttempt(from, to, at: now(), installed: installedApp.path, staged: staged.folder.path)` with `UpdateStateStore.update`, and create `paths.updatesMarker` (empty, 0600; `updatesDir` made at 0700) — a failure here is `.failed` with nothing swapped; `UpdateSwap.swap(staged: staged.app, installed: installedApp, …)` — on throw: clear the attempt, remove the marker, log `swapFailed`, `.failed`; then `launcher.launch(UpdateWaiter.script(), arguments: UpdateWaiter.arguments(pid:, installed: installedApp, marker: paths.updatesMarker, old: staged.app))` — on throw: swap back with `UpdateSwap.swap(staged: staged.app, installed: installedApp, …)`, clear the attempt, remove the marker, log `waiterFailed`, `.failed` (open point 4). Nothing between the swap and the return reads a file from the app's bundle (design 10.2).
+`install`: first check again that the staged folder is a real directory (`lstat`, not a link) owned by this user with mode exactly 0700 and that `staged.app` is a real directory — else `.failed` with nothing written (the stager checked this when it made the folder; the click may come hours later); then write `attempt = UpdateAttempt(from, to, at: now(), installed: installedApp.path, staged: staged.folder.path)` with `UpdateStateStore.update`, and create `paths.updatesMarker` (empty, 0600; `updatesDir` made at 0700) — a failure here is `.failed` with nothing swapped; `UpdateSwap.swap(staged: staged.app, installed: installedApp, …)` — on throw: clear the attempt, remove the marker, log `swapFailed`, `.failed`; then `launcher.launch(UpdateWaiter.script(), arguments: UpdateWaiter.arguments(pid:, installed: installedApp, marker: paths.updatesMarker, old: staged.app))` — on throw: swap back with `UpdateSwap.swap(staged: staged.app, installed: installedApp, …)`, clear the attempt, remove the marker, log `waiterFailed`, `.failed` (open point 4). Nothing between the swap and the return reads a file from the app's bundle (design 10.2).
 
 - [ ] **Step 1: Write the failing tests** (temporary support folder and the Task 9 layout; `RecordingLauncher(fails: Bool)`; `UpdateFeasibility` with a stub signature).
 ```swift
@@ -682,6 +681,7 @@ public struct UpdateInstaller: UpdateInstalling {
 @Test func aFailedSwapClearsTheAttemptAndTheMarker()    // renamer failing → .failed; attempt nil; no marker; installed still 1.0.0
 @Test func aWaiterThatCantStartSwapsBack()              // launcher throws → .failed; installed 1.0.0, staged.app 1.1.0; attempt nil; no marker
 @Test func aStateThatCantBeWrittenInstallsNothing()     // supportDir is a plain file → .failed; nothing renamed; launcher not called
+@Test func aStagedFolderThatChangedInstallsNothing()    // the staged folder's mode set to 0755; or replaced by a symbolic link to a folder holding a good app → .failed; attempt nil; no marker; nothing renamed
 ```
 - [ ] **Step 2: Run** `swift test --filter UpdateInstallerTests` · Expected: FAIL.
 - [ ] **Step 3: Implement.**

@@ -154,7 +154,7 @@ Each step names the type that owns it (section 7).
 
 1. Feasibility again; the offered version must still be higher than the running one; and no action of the window is running (section 1).
 2. Write the attempt to the state file (section 7): from, to, the time, the installed app's path and the staged folder's path. Create the marker file `Application Support/MacMosh/Updates/installing`.
-3. Swap: `renamex_np(staged app, installed app, RENAME_SWAP)`, which swaps the two atomically where the file system supports it [S11]. Afterwards the new app is at the installed path and the old one is in the staged folder, still named `MacMosh.app`. If the call says the file system does not support it: rename the installed app into the staged folder under a second name, rename the staged app into place, then give the old one the name `MacMosh.app` in the staged folder; on a failure, rename back what was moved.
+3. Swap: `renamex_np(staged app, installed app, RENAME_SWAP)`, which swaps the two atomically [S11]. Afterwards the new app is at the installed path and the old one is in the staged folder, still named `MacMosh.app`. There is no second way of replacing the app. A call that fails has moved nothing, so both apps are where they were; and a volume that cannot swap two items in one step is one of section 6's cases, found before any download. (An earlier draft renamed three times on such a volume. The review of that code on 3 December 2026 showed that a failure half-way, followed by a failed undo, could leave no app at the installed path, so it was removed.)
 4. If the swap failed: clear the attempt and the marker, show `Couldn't replace MacMosh. The old version is still here.`, keep running.
 5. If it worked: start the waiter and quit.
 6. The waiter is constant `/bin/sh` text started with fixed arguments (the app's process id, the installed app's path, the marker's path, the old app's path in the staged folder), with no terminal and a minimal `PATH`. It changes no file. It:
@@ -190,7 +190,7 @@ Checked without side effects on every check and again before download and before
 | Check | Result |
 |---|---|
 | The app's path contains `/AppTranslocation/`, or its volume is read-only | Move to Applications. Apple gives no supported way to detect a randomized path [S13], so this is a hint by path, and the write test below is what protects |
-| The app's folder is not a real directory this user can write and search, or the app is not owned by this user | This copy can't replace itself |
+| The app's folder is not a real directory this user can write and search, or the app is not owned by this user, or its volume does not say it supports swapping two items in one step (the URL's `volumeSupportsSwapRenaming` value [S16]; unknown counts as no) | This copy can't replace itself |
 | Rule 2 of section 5 fails | A build from source doesn't update itself |
 
 Applications is writable by administrators, so an administrator's own copy there passes. Apple's engineer notes that a non-admin user "will need to escalate privileges" to update there [S3]; this design does not escalate (section 2).
@@ -225,7 +225,7 @@ In `MacMoshApp`: the About section's new rows and the menu's one line, drawn fro
 - The downloader against a local stand-in: a redirect to a host not on the list, more than five redirects, a stream longer than `size`, a wrong digest, a cancel. Each leaves no file behind.
 - The stager with the real `ditto` and stand-ins for the two checkers: zero or two items in the zip, a link named `MacMosh.app`, a wrong identifier, a wrong version, a refusal from each checker.
 - The real signature checker on what a runner can make: an unsigned app and an ad hoc signed app are refused; an app changed after signing is refused.
-- The installer in a temporary folder with two test apps: the atomic swap, the fallback, a rollback when the second rename fails, each row of section 6, and the way back of 4.5 (the old app started from the staged folder swaps itself back; it does nothing when the installed one is running).
+- The installer in a temporary folder with two test apps: the atomic swap, a swap that fails with both apps left where they were, each row of section 6, and the way back of 4.5 (the old app started from the staged folder swaps itself back; it does nothing when the installed one is running).
 - The waiter's text with stand-ins for `open`: the process that never ends, the marker that goes, the marker that stays.
 - The controller's state machine, and the exact words of section 1.
 - The picture runs gain the About section in each state, with sample data.
@@ -271,9 +271,10 @@ Read on 3 December 2026.
 - [S8] GitHub, REST API, "Get the latest release": "The latest release is the most recent non-prerelease, non-draft release"; usable "without authentication … if only public resources are requested"; an asset carries `name`, `size`, `browser_download_url` and `digest` (`sha256:…`, which may be null). https://docs.github.com/en/rest/releases/releases
 - [S9] GitHub, rate limits: "The primary rate limit for unauthenticated requests is 60 requests per hour." https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
 - [S10] `man ditto`, macOS 27.3: `-x -k` extracts a PKZip archive; "`--qtn` Preserve quarantine information. As of Mac OS X 10.5, `--qtn` is the default."
-- [S11] `man rename`, macOS 27.3: `RENAME_SWAP` "will cause the source and target to be atomically swapped", "on file systems that support it".
+- [S11] `man rename`, macOS 27.3: `RENAME_SWAP` "will cause the source and target to be atomically swapped", "on file systems that support it"; `[ENOTSUP] flags has a value that is not supported by the file system`.
 - [S12] `man open`, macOS 27.3.
 - [S13] Apple Developer Forums, thread 724969, "App Translocation Notes": "There is no supported way to detect if your app is being run translocated." https://developer.apple.com/forums/thread/724969
 - [S14] Homebrew, Cask Cookbook: "auto_updates: true. Asserts that the cask artifacts auto-update. Use if Check for Updates… or similar is present in an app menu". https://docs.brew.sh/Cask-Cookbook
 - [S15] Apple Developer Forums, thread 666452: "The com.apple.quarantine extended attribute is not considered API. If you're writing code to quarantine or unquarantine a file, use the quarantine API"; "Most Unix-y tools don't quarantine their downloads, including curl and scp." https://developer.apple.com/forums/thread/666452
+- [S16] Foundation's `NSURL.h` in the macOS 27.2 SDK: `NSURLVolumeSupportsSwapRenamingKey`, "`true` if the volume supports `renamex_np(2)`'s `RENAME_SWAP` option", macOS 10.12 and later.
 - Agent Inbox's own design page for updates, `docs/architecture/updates.md` in that repository, for the shape of the flow.
