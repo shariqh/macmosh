@@ -81,12 +81,13 @@ extension Look {
         LookPair(text: .good, background: .surface2),
         // "not in a tab", a fact's label, the greyed list.
         LookPair(text: .tertiary, background: .surface2),
+        // Release Notes, the About section's link (in-app updates, issue #231).
+        LookPair(text: .warm, background: .surface),
     ]
 
     /// Tested now and drawn later: accent words, which settle accent-text.
     public static let reservedPairs: [LookPair] = [
         LookPair(text: .warm, background: .ground),
-        LookPair(text: .warm, background: .surface),
     ]
 }
 
