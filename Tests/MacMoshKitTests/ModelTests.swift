@@ -59,6 +59,17 @@ import Testing
         #expect(s.terminal == nil)
     }
 
+    @Test func anOldSettingsFileMeansOn() throws {
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"terminal":"iterm2"}"#.utf8))
+        #expect(old.terminal == .iterm2)
+        #expect(old.checksForUpdates == nil)
+        #expect(old.checksAutomatically)
+        let written = try JSONEncoder().encode(AppSettings(terminal: .iterm2))
+        #expect(!String(decoding: written, as: UTF8.self).contains("checksForUpdates"))
+        #expect(AppSettings(checksForUpdates: false).checksAutomatically == false)
+        #expect(AppSettings(checksForUpdates: true).checksAutomatically)
+    }
+
     @Test func pathsAreBuiltFromTheTwoFolders() {
         let p = Paths(supportDir: URL(fileURLWithPath: "/x/Support"), sshDir: URL(fileURLWithPath: "/x/ssh"))
         #expect(p.workhorsesFile.path == "/x/Support/workhorses.json")

@@ -147,6 +147,42 @@ import Testing
         #expect(r.log.value == Array(repeating: "window action: setting ok", count: 3))
     }
 
+    // MARK: The updates box
+
+    @Test func theBoxSavesOnlyItsKey() async throws {
+        let r = try await rig()
+        try Data(#"{"terminal":"iterm2"}"#.utf8).write(to: r.paths.settingsFile)
+        await r.runner.reload()
+        #expect(r.runner.checksAutomatically)
+        await r.runner.setChecksForUpdates(false)
+        let saved = try JSONDecoder().decode(AppSettings.self, from: Data(contentsOf: r.paths.settingsFile))
+        #expect(saved.terminal == .iterm2)
+        #expect(saved.checksForUpdates == false)
+        #expect(r.log.value == ["window action: setting ok"])
+        #expect(r.runner.lines.isEmpty)
+        #expect(!r.runner.checksAutomatically)       // reloaded
+        #expect(AppSettings.checksAutomatically(in: r.store) == false)
+    }
+
+    @Test func choosingATerminalKeepsTheBox() async throws {
+        let r = try await rig()
+        await r.runner.setChecksForUpdates(false)
+        _ = await r.runner.chooseTerminal("terminal")
+        let saved = try r.store.loadSettings()
+        #expect(saved.terminal == .appleTerminal)
+        #expect(saved.checksForUpdates == false)
+    }
+
+    @Test func aDamagedFileSavesNothingAndCountsAsOn() async throws {
+        let r = try await rig()
+        try Data("not JSON".utf8).write(to: r.paths.settingsFile)
+        await r.runner.setChecksForUpdates(false)
+        #expect(r.log.value == ["window action: setting failed"])
+        #expect(try Data(contentsOf: r.paths.settingsFile) == Data("not JSON".utf8))
+        #expect(AppSettings.checksAutomatically(in: r.store))
+        #expect(r.runner.checksAutomatically)        // unreadable settings: on
+    }
+
     /// The page opened again forgets the last changes' lines; the next save sets only its own section's.
     @Test func openingThePageAgainClearsTheLinesAndTheNextSaveSetsOnlyItsOwn() async throws {
         let r = try await rig()
