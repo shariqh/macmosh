@@ -121,4 +121,16 @@ import Testing
         expected.highestVerified = UpdateVersion(1, 2, 0)
         #expect(store.load() == expected)
     }
+
+    @Test func datesAreKeptToTheWholeSecond() throws {
+        let store = UpdateStateStore(paths: try temporaryPaths())
+        var state = fullState()
+        state.lastCheck = Date(timeIntervalSince1970: 1_796_000_000.75)
+        state.attempt?.at = Date(timeIntervalSince1970: 1_796_000_100.5)
+        try store.save(state)
+        let loaded = store.load()
+        #expect(loaded != state)
+        #expect(loaded.lastCheck == Date(timeIntervalSince1970: 1_796_000_000))
+        #expect(loaded.attempt?.at == Date(timeIntervalSince1970: 1_796_000_100))
+    }
 }

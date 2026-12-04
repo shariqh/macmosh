@@ -51,8 +51,12 @@ import Testing
         #expect(UpdateLog.staged(.notSigned) == "update: staged failed (notSigned)")
         #expect(UpdateLog.installing(from: UpdateVersion(1, 0, 0), to: UpdateVersion(1, 1, 0)) == "update: installing 1.0.0 to 1.1.0")
         #expect(UpdateLog.swapped == "update: swapped")
+        #expect(UpdateLog.stagedChanged == "update: the staged copy changed; not installing")
+        #expect(UpdateLog.notRecorded == "update: the attempt could not be recorded; not installing")
         #expect(UpdateLog.swapFailed == "update: swap failed")
         #expect(UpdateLog.waiterFailed == "update: the waiter did not start; swapped back")
+        #expect(UpdateLog.waiterFailedSwapBackFailed
+            == "update: the waiter did not start and the swap back failed; quitting")
         #expect(UpdateLog.startedAsNew(UpdateVersion(1, 1, 0)) == "update: 1.1.0 started")
         #expect(UpdateLog.wayBack == "update: the new version did not start; swapping back")
         #expect(UpdateLog.installedRunning == "update: the installed app is running; quitting")

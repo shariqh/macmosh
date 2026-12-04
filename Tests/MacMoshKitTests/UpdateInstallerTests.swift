@@ -40,12 +40,12 @@ import Testing
                   me: getuid())
     }
 
-    func installer(_ l: Layout, renamer: BundleRenamer, launcher: WaiterLauncher,
-                   log: Box<[String]>) -> UpdateInstaller {
+    func installer(_ l: Layout, renamer: BundleRenamer, launcher: WaiterLauncher, log: Box<[String]>,
+                   now: Date = UpdateInstallerTests.now) -> UpdateInstaller {
         UpdateInstaller(installedApp: l.installed, paths: l.paths,
                         feasibility: UpdateFeasibility(installedApp: l.installed, signature: StubSignature(),
                                                        facts: usual),
-                        renamer: renamer, launcher: launcher, pid: Self.pid, now: { Self.now },
+                        renamer: renamer, launcher: launcher, pid: Self.pid, now: { now },
                         log: { log.value.append($0) })
     }
 
@@ -106,6 +106,40 @@ import Testing
                               UpdateLog.waiterFailed])
     }
 
+    @Test func aWaiterThatCantStartAndAFailedSwapBackLeaveTheRecordAndQuit() async throws {
+        let l = try await layout()
+        let renamer = FailingRenamer(wrapping: SystemRenamer(), swap: .failed(EACCES), failingFrom: 2)
+        let launcher = RecordingLauncher(fails: true), log = Box<[String]>([])
+
+        let result = installer(l, renamer: renamer, launcher: launcher, log: log)
+            .install(l.staged, from: Self.from, to: Self.to)
+
+        // The record matches the disk, so the next start of either copy finds what design 4.5 expects.
+        #expect(result == .installed)
+        #expect(renamer.swapCount == 2)
+        #expect(TestApps.version(of: l.installed) == "1.1.0" && TestApps.version(of: l.staged.app) == "1.0.0")
+        #expect(l.store.load().attempt == UpdateAttempt(from: Self.from, to: Self.to, at: Self.now,
+                                                        installed: l.installed.path, staged: l.staged.folder.path))
+        #expect(l.markerExists)
+        #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to), UpdateLog.swapped,
+                              UpdateLog.waiterFailedSwapBackFailed])
+        #expect(!log.value.contains(UpdateLog.waiterFailed))
+    }
+
+    @Test func aTimeWithAFractionOfASecondIsRecordedToTheWholeSecond() async throws {
+        let l = try await layout()
+        let launcher = RecordingLauncher(), log = Box<[String]>([])
+
+        let result = installer(l, renamer: SystemRenamer(), launcher: launcher, log: log,
+                               now: Date(timeIntervalSince1970: 1_800_000_000.5))
+            .install(l.staged, from: Self.from, to: Self.to)
+
+        #expect(result == .installed)
+        #expect(l.store.load().attempt?.at == Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(TestApps.version(of: l.installed) == "1.1.0")
+        #expect(launcher.launches.count == 1)
+    }
+
     @Test func aStateThatCantBeWrittenInstallsNothing() async throws {
         let l = try await layout()
         try FileManager.default.createDirectory(at: l.paths.supportDir.deletingLastPathComponent(),
@@ -122,7 +156,7 @@ import Testing
         #expect(launcher.launches.isEmpty)
         #expect(!l.markerExists)
         #expect(TestApps.version(of: l.installed) == "1.0.0" && TestApps.version(of: l.staged.app) == "1.1.0")
-        #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to)])
+        #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to), UpdateLog.notRecorded])
     }
 
     @Test func aStateOfALaterSchemaHoldsNoAttemptSoNothingIsInstalled() async throws {
@@ -141,6 +175,7 @@ import Testing
         #expect(launcher.launches.isEmpty)
         #expect(!l.markerExists)
         #expect(TestApps.version(of: l.installed) == "1.0.0" && TestApps.version(of: l.staged.app) == "1.1.0")
+        #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to), UpdateLog.notRecorded])
     }
 
     @Test func aMarkerThatCantBeMadeClearsTheAttemptAndInstallsNothing() async throws {
@@ -159,7 +194,7 @@ import Testing
         #expect(renamer.swapCount == 0)
         #expect(launcher.launches.isEmpty)
         #expect(TestApps.version(of: l.installed) == "1.0.0" && TestApps.version(of: l.staged.app) == "1.1.0")
-        #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to)])
+        #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to), UpdateLog.notRecorded])
     }
 
     enum Change: CaseIterable { case modeOpened, replacedByALink }
@@ -190,6 +225,6 @@ import Testing
         #expect(renamer.swapCount == 0)
         #expect(launcher.launches.isEmpty)
         #expect(TestApps.version(of: l.installed) == "1.0.0" && TestApps.version(of: l.staged.app) == "1.1.0")
-        #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to)])
+        #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to), UpdateLog.stagedChanged])
     }
 }

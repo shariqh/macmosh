@@ -3,7 +3,8 @@ import Foundation
 
 // Design 4.4 steps 2 to 5, on the person's click "Install and Restart". The order is the safety: nothing is renamed
 // before the attempt and the marker are on disk, so a start after a crash can tell what happened (4.5); and every
-// failure leaves the old app installed and running, with the attempt cleared and the marker gone. Step 1 (feasibility,
+// failure leaves the old app installed and running, with the attempt cleared and the marker gone, except the double
+// failure of step 5 described there. Every refusal logs one fixed line naming its step. Step 1 (feasibility,
 // the offered version, no window action running) is the caller's, through `feasibility()`.
 //
 // Between the swap and the return nothing reads a file from inside the app's bundle: on disk the bundle is the new
@@ -11,7 +12,8 @@ import Foundation
 
 /// What the caller does next.
 public enum InstallResult: Sendable, Equatable {
-    /// The new app is installed and the waiter is running: the caller quits now.
+    /// The new app is installed: the caller quits now. The waiter is running, except in the double failure of step 5,
+    /// where the person reopens the app.
     case installed
     /// The old app is still installed and this one keeps running; the caller shows the swap's line (design 1).
     case failed
@@ -53,12 +55,17 @@ public struct UpdateInstaller: UpdateInstalling {
     public func install(_ staged: StagedUpdate, from: UpdateVersion, to: UpdateVersion) -> InstallResult {
         log(UpdateLog.installing(from: from, to: to))
         // The stager made the folder so, but the click may come hours later.
-        guard Self.isStillAsStaged(staged) else { return .failed }
+        guard Self.isStillAsStaged(staged) else {
+            log(UpdateLog.stagedChanged)
+            return .failed
+        }
 
         // Step 2: the attempt, then the marker. The attempt is read back, because a state file of a later schema
-        // is left as it is by `save` and would hold no attempt.
+        // is left as it is by `save` and would hold no attempt. The store keeps dates to the whole second, so the
+        // time is rounded down first, or the read-back would never match.
         let store = UpdateStateStore(paths: paths)
-        let attempt = UpdateAttempt(from: from, to: to, at: now(), installed: installedApp.path,
+        let at = Date(timeIntervalSince1970: now().timeIntervalSince1970.rounded(.down))
+        let attempt = UpdateAttempt(from: from, to: to, at: at, installed: installedApp.path,
                                     staged: staged.folder.path)
         do {
             try store.update { $0.attempt = attempt }
@@ -66,6 +73,7 @@ public struct UpdateInstaller: UpdateInstalling {
             try makeMarker()
         } catch {
             forgetAttempt(store)
+            log(UpdateLog.notRecorded)
             return .failed
         }
 
@@ -81,12 +89,20 @@ public struct UpdateInstaller: UpdateInstalling {
 
         // Step 5. A waiter that cannot start would leave nothing to reopen the app after the quit, so the swap is
         // undone at once while this process, the one that changed the bundle, still runs (plan open point 4).
+        // If that swap back fails too, the new app stays installed: the attempt and the marker stay as they match
+        // the disk, and the caller quits rather than run on top of the new bundle. The next start of either copy
+        // then finds the record design 4.5 expects (step 1 for the new one, step 2 for the old one).
         do {
             try launcher.launch(UpdateWaiter.script(),
                                 arguments: UpdateWaiter.arguments(pid: pid, installed: installedApp,
                                                                   marker: paths.updatesMarker, old: staged.app))
         } catch {
-            try? UpdateSwap.swap(staged: staged.app, installed: installedApp, renamer: renamer)
+            do {
+                try UpdateSwap.swap(staged: staged.app, installed: installedApp, renamer: renamer)
+            } catch {
+                log(UpdateLog.waiterFailedSwapBackFailed)
+                return .installed
+            }
             forgetAttempt(store)
             log(UpdateLog.waiterFailed)
             return .failed

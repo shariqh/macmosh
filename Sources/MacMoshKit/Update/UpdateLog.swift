@@ -45,8 +45,11 @@ public enum UpdateLog {
 
     public static let swapped = "update: swapped"
 
+    public static let stagedChanged = "update: the staged copy changed; not installing"
+    public static let notRecorded = "update: the attempt could not be recorded; not installing"
     public static let swapFailed = "update: swap failed"
     public static let waiterFailed = "update: the waiter did not start; swapped back"
+    public static let waiterFailedSwapBackFailed = "update: the waiter did not start and the swap back failed; quitting"
 
     public static func startedAsNew(_ v: UpdateVersion) -> String { "update: \(v) started" }
 

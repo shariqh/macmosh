@@ -31,6 +31,8 @@ public struct UpdateState: Codable, Sendable, Equatable {
 
 /// Reads and writes `updates.json`. Unlike `WorkhorseStore`, a damaged file is not an error: the
 /// state only remembers, so a file that can't be read counts as empty and the next save replaces it.
+/// Dates are kept to the whole second (ISO 8601), so a loaded state equals one in memory only when its dates
+/// carry no fraction of a second.
 public struct UpdateStateStore: Sendable {
     public let paths: Paths
 

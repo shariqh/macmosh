@@ -84,24 +84,27 @@ final class StubGatekeeper: GatekeeperChecker, @unchecked Sendable {
 }
 
 /// A `BundleRenamer` (design 4.4 step 3) that passes the swap to `wrapping`, or throws the given failure instead
-/// when one is set, without renaming anything. It counts the swaps it was asked for.
+/// when one is set, without renaming anything, from call number `failingFrom` on (the first call by default). It
+/// counts the swaps it was asked for.
 final class FailingRenamer: BundleRenamer, @unchecked Sendable {
     private let wrapped: BundleRenamer
     private let swapFailure: RenameFailure?
+    private let failingFrom: Int
     private let lock = NSLock()
     private var swaps = 0
 
-    init(wrapping wrapped: BundleRenamer, swap: RenameFailure?) {
+    init(wrapping wrapped: BundleRenamer, swap: RenameFailure?, failingFrom: Int = 1) {
         self.wrapped = wrapped
         self.swapFailure = swap
+        self.failingFrom = failingFrom
     }
 
     /// How many times `swap` was asked for, a failed one included.
     var swapCount: Int { lock.withLock { swaps } }
 
     func swap(_ a: URL, _ b: URL) throws {
-        lock.withLock { swaps += 1 }
-        if let swapFailure { throw swapFailure }
+        let call = lock.withLock { swaps += 1; return swaps }
+        if let swapFailure, call >= failingFrom { throw swapFailure }
         try wrapped.swap(a, b)
     }
 }
