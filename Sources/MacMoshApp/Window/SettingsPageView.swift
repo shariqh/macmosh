@@ -27,65 +27,96 @@ struct SettingsPageView: View {
     @ObservedObject var updates: UpdateController
     /// True while the window runs an action of its own: Install and Restart is off meanwhile (`UpdateRows`).
     let windowBusy: Bool
+    /// True when the page is to be shown at its About panel (the menu's update line, `PageAsk.atAbout`). The page
+    /// scrolls there and sets it back: once it has read what is saved when it appears, or at once when it is on screen.
+    @Binding var atAbout: Bool
     /// Runs a tab button the way the menu runs its line (`MainWindow.run`).
     let run: (BoardButton) -> Void
     /// The workhorses whose Advanced part is open. Closed by default, and again when the window opens.
     @State private var advanced: Set<String> = []
 
+    /// The About panel's identity in the scroll view, for `showAbout`.
+    private static let aboutPanel = "settings.aboutPanel"
+
     var body: some View {
         let page = settings.page
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: page.heading)
-                        .font(.system(size: LookSize.titleFont, weight: .semibold))
-                        .foregroundStyle(LookColor.text(.primary, on: .ground))
-                        .accessibilityIdentifier(SettingsMarks.heading)
-                    Text(verbatim: page.howSaved)
-                        .font(.system(size: LookSize.secondFont))
-                        .foregroundStyle(LookColor.text(.tertiary, on: .ground))
-                        .accessibilityIdentifier(SettingsMarks.howSaved)
+        // Apple, ScrollViewReader (macOS 11.0, https://developer.apple.com/documentation/swiftui/scrollviewreader): "A
+        // view that provides programmatic scrolling, by working with a proxy to scroll to known child views."
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: page.heading)
+                            .font(.system(size: LookSize.titleFont, weight: .semibold))
+                            .foregroundStyle(LookColor.text(.primary, on: .ground))
+                            .accessibilityIdentifier(SettingsMarks.heading)
+                        Text(verbatim: page.howSaved)
+                            .font(.system(size: LookSize.secondFont))
+                            .foregroundStyle(LookColor.text(.tertiary, on: .ground))
+                            .accessibilityIdentifier(SettingsMarks.howSaved)
+                    }
+                    ForEach(Array(page.notices.enumerated()), id: \.offset) { _, notice in
+                        Text(verbatim: notice).foregroundStyle(LookColor.text(.cannot, on: .ground))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier(SettingsMarks.notice)
+                    }
+                    thisMac(page.thisMac)
+                    if let none = page.none {
+                        Text(verbatim: none).foregroundStyle(LookColor.text(.secondary, on: .ground))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier(SettingsMarks.none)
+                    }
+                    ForEach(page.workhorses) { section in
+                        WorkhorseSettingsView(settings: settings, section: section,
+                                              advancedOpen: advanced.contains(section.id),
+                                              toggleAdvanced: { toggle(section.id) }, run: run)
+                    }
+                    // Last on the page, also with no workhorse or an unreadable list (look step 5b).
+                    AboutPanel(about: page.about,
+                               rows: UpdateRows.build(updates.phase, automatic: settings.checksAutomatically,
+                                                      windowBusy: windowBusy),
+                               run: runUpdate, setAutomatic: setAutomatic)
+                    .id(Self.aboutPanel)
                 }
-                ForEach(Array(page.notices.enumerated()), id: \.offset) { _, notice in
-                    Text(verbatim: notice).foregroundStyle(LookColor.text(.cannot, on: .ground))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier(SettingsMarks.notice)
-                }
-                thisMac(page.thisMac)
-                if let none = page.none {
-                    Text(verbatim: none).foregroundStyle(LookColor.text(.secondary, on: .ground))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier(SettingsMarks.none)
-                }
-                ForEach(page.workhorses) { section in
-                    WorkhorseSettingsView(settings: settings, section: section, advancedOpen: advanced.contains(section.id),
-                                          toggleAdvanced: { toggle(section.id) }, run: run)
-                }
-                // Last on the page, also with no workhorse or an unreadable list (look step 5b).
-                AboutPanel(about: page.about,
-                           rows: UpdateRows.build(updates.phase, automatic: settings.checksAutomatically,
-                                                  windowBusy: windowBusy),
-                           run: runUpdate, setAutomatic: setAutomatic)
+                .font(.system(size: LookSize.bodyFont))
+                .padding(LookSize.pagePadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .font(.system(size: LookSize.bodyFont))
-            .padding(LookSize.pagePadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        // The ground behind the page shows through, as on a workhorse's page. Apple, scrollContentBackground(_:) (macOS
-        // 13.0, https://developer.apple.com/documentation/swiftui/view/scrollcontentbackground(_:)): "Specifies the
-        // visibility of the background for scrollable views within this view."
-        .scrollContentBackground(.hidden)
-        // Each opening shows what is saved now. The "Saved." lines of earlier changes go; a refusal stays under its
-        // field, and a refused key file opens Advanced so its sentence is seen (`WorkhorseSettings.opensAdvanced`).
-        .onAppear {
-            let settings = settings
-            Task {
-                await settings.reload(clearingLines: true)
-                advanced.formUnion(settings.page.workhorses.filter(\.opensAdvanced).map(\.id))
+            // The ground behind the page shows through, as on a workhorse's page. Apple, scrollContentBackground(_:)
+            // (macOS 13.0, https://developer.apple.com/documentation/swiftui/view/scrollcontentbackground(_:)): "Specifies
+            // the visibility of the background for scrollable views within this view."
+            .scrollContentBackground(.hidden)
+            // Each opening shows what is saved now. The "Saved." lines of earlier changes go; a refusal stays under
+            // its field, and a refused key file opens Advanced so its sentence is seen
+            // (`WorkhorseSettings.opensAdvanced`).
+            .onAppear {
+                let settings = settings
+                Task {
+                    await settings.reload(clearingLines: true)
+                    advanced.formUnion(settings.page.workhorses.filter(\.opensAdvanced).map(\.id))
+                    // After the reload, so panels it adds or opens above About do not push it back out of view.
+                    showAbout(proxy)
+                }
             }
+            // Already on Settings when the menu's update line asks again.
+            .onChange(of: atAbout) { _, asked in
+                if asked { showAbout(proxy) }
+            }
+            // "MacMosh is up to date." stands until the page is left (in-app updates design, section 1).
+            .onDisappear { updates.pageLeft() }
         }
-        // "MacMosh is up to date." stands until the page is left (in-app updates design, section 1).
-        .onDisappear { updates.pageLeft() }
+    }
+
+    /// Scrolls the About panel to the top of the page when it was asked for, with the scroll view's own behaviour and
+    /// no animation, and clears the ask. Apple, ScrollViewProxy.scrollTo(_:anchor:)
+    /// (https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)): "If anchor is non-nil,
+    /// it defines the points in the identified view and the scroll view to align. For example, setting anchor to top
+    /// aligns the top of the identified view to the top of the scroll view." The panel is last on the page, so a short
+    /// page stops at its end, with About at the bottom.
+    private func showAbout(_ proxy: ScrollViewProxy) {
+        guard atAbout else { return }
+        atAbout = false
+        proxy.scrollTo(Self.aboutPanel, anchor: .top)
     }
 
     /// Runs an About panel button on the updater, in a task of its own: a download or an install goes on after the page

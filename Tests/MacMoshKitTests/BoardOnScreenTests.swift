@@ -107,9 +107,9 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
     @Test func aPageAskedBeforeTheWindowWatchesComesFirstAndOnce() async {
         let (_, screen) = make(Script([[ready()]]), saved: SavedList([attic]))
         screen.ask(.workhorse("attic"))
-        var first: [WindowSelection] = [], second: [WindowSelection] = []
+        var first: [PageAsk] = [], second: [PageAsk] = []
         let a = screen.pagesAsked.sink { first.append($0) }
-        #expect(first == [.workhorse("attic")])
+        #expect(first == [PageAsk(.workhorse("attic"))])
         a.cancel()
         let b = screen.pagesAsked.sink { second.append($0) }
         #expect(second.isEmpty)
@@ -119,10 +119,10 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
     /// Review Focus 3: an open window gets every ask as it comes; asks delivered to a watcher are not held for the next.
     @Test func anOpenWindowGetsEachAskAsItComes() async {
         let (_, screen) = make(Script([[ready()]]), saved: SavedList([attic]))
-        var got: [WindowSelection] = [], late: [WindowSelection] = []
+        var got: [PageAsk] = [], late: [PageAsk] = []
         let w = screen.pagesAsked.sink { got.append($0) }
         screen.ask(.workhorse("attic")); screen.ask(.workhorse("attic")); screen.ask(.addMac)
-        #expect(got == [.workhorse("attic"), .workhorse("attic"), .addMac])
+        #expect(got == [PageAsk(.workhorse("attic")), PageAsk(.workhorse("attic")), PageAsk(.addMac)])
         w.cancel()
         let l = screen.pagesAsked.sink { late.append($0) }
         #expect(late.isEmpty)
@@ -135,10 +135,30 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
         let (_, screen) = make(Script([[ready()]]), saved: SavedList([attic]))
         screen.ask(.addMac)
         screen.ask(.workhorse("attic"))
-        var first: [WindowSelection] = []
+        var first: [PageAsk] = []
         let a = screen.pagesAsked.sink { first.append($0) }
-        #expect(first == [.workhorse("attic")])
+        #expect(first == [PageAsk(.workhorse("attic"))])
         a.cancel()
+    }
+
+    /// In-app updates (issue #231): the menu's update line asks for Settings at its About panel, held while no window
+    /// watches like any ask. A plain ask for Settings is from the top, and one made after it while none watches
+    /// replaces it.
+    @Test func anAskForAboutIsSettingsAtItsAboutPanelAndHeldLikeAnyOther() async {
+        let (_, screen) = make(Script([[ready()]]), saved: SavedList([attic]))
+        screen.askAbout()
+        var first: [PageAsk] = [], second: [PageAsk] = []
+        let a = screen.pagesAsked.sink { first.append($0) }
+        #expect(first == [PageAsk(.settings, atAbout: true)])
+        screen.ask(.settings)
+        screen.askAbout()
+        #expect(first == [PageAsk(.settings, atAbout: true), PageAsk(.settings), PageAsk(.settings, atAbout: true)])
+        a.cancel()
+        screen.askAbout()
+        screen.ask(.settings)
+        let b = screen.pagesAsked.sink { second.append($0) }
+        #expect(second == [PageAsk(.settings)])
+        b.cancel()
     }
 
     /// Only this Mac's tab records change between two checks: the board changes with them, as the menu does,

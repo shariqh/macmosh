@@ -153,7 +153,7 @@ struct MacMoshApp: App {
         // as its primary scene, the app quits when the window closes." The window is the second scene.
         MenuBarExtra(isInserted: inserted) {
             MenuContent(screen: screen, actions: actions, showPage: { [board] id in board.ask(.workhorse(id)) },
-                        showSettings: { [board] in board.ask(.settings) })
+                        showSettings: { [board] in board.askAbout() })
         } label: {
             MenuBarLabel(icon: screen.shown.menu.icon)
                 // The label is on screen from launch, so this starts the checks at once. They then

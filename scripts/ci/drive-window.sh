@@ -2961,6 +2961,11 @@ updates_sample() {
         fi
     fi
     sleep 2.5
+    # What the click alone shows, before any into_view below: Settings scrolled so the About panel is in view.
+    if [ "$shown" = yes ]; then
+        rest_on_title
+        snap updates-from-menu
+    fi
     if [ "$shown" != yes ]; then
         close_menu
         if ! updates_settings; then stop_app; return; fi

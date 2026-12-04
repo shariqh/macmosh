@@ -10,7 +10,8 @@ struct MenuContent: View {
     let actions: MenuActionRunner
     /// Asks the window for that Mac's page (`BoardOnScreen.ask`), for a state line's click (look step 7).
     let showPage: @MainActor (String) -> Void
-    /// Asks the window for the Settings page, for the update line (issue #231).
+    /// Asks the window for the Settings page at its About panel, for the update line (`BoardOnScreen.askAbout`, issue
+    /// #231).
     let showSettings: @MainActor () -> Void
     @Environment(\.openWindow) private var openWindow
 
@@ -24,7 +25,8 @@ struct MenuContent: View {
             MenuRows(rows: screen.shown.menu.rows, run: run)
             Divider()
             // `Update to 1.1.0…` while an update is offered, the only sign outside Settings (in-app updates design,
-            // section 1); it opens the window on Settings, as a state line opens its Mac's page.
+            // section 1); it opens the window on Settings, at the About panel where the update rows are, as a state
+            // line opens its Mac's page.
             if let update = screen.shown.update {
                 Button { showSettings(); openMacMosh() } label: { Text(verbatim: update) }
             }

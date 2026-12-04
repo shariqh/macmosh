@@ -25,6 +25,9 @@ struct MainWindow: View {
     /// What the person chose in the sidebar. A choice that is no longer on the board falls back as
     /// `WindowSelection.resolve` says. Lost when the window closes, which is harmless.
     @State private var chosen: WindowSelection?
+    /// The menu's update line asked for Settings at its About panel (`PageAsk.atAbout`). The Settings page scrolls
+    /// there and sets this back; every other choice of a page sets it false, so that page shows from its top.
+    @State private var aboutAsked = false
     /// The open New desk or Rename form, and the Remove confirmation; an open one is lost with the window.
     @State private var newDesk: NewDeskForm?
     /// The open New desk from a repository form (issue #218).
@@ -62,7 +65,8 @@ struct MainWindow: View {
                     // Publisher filter(_:) (https://developer.apple.com/documentation/combine/publisher/filter(_:)):
                     // "Republishes all elements that match a provided closure."
                     // `forms` is observed here, so Install and Restart follows an action that starts or ends.
-                    SettingsPageView(settings: settings, updates: updates, windowBusy: forms.anyActionRunning, run: run)
+                    SettingsPageView(settings: settings, updates: updates, windowBusy: forms.anyActionRunning,
+                                     atAbout: $aboutAsked, run: run)
                         .onReceive(screen.refresher.$isRefreshing.filter { $0 }) { _ in
                             let settings = settings
                             Task { await settings.reload() }
@@ -110,10 +114,11 @@ struct MainWindow: View {
             Text(verbatim: confirmation.message)
         }
         // Look step 7 (issue 200): a page the menu asks for (a state line's click) is chosen as a sidebar click is, from
-        // the value delivered alone (`BoardOnScreen.pagesAsked`). Apple, onReceive(_:perform:) (macOS 10.15,
+        // the value delivered alone (`BoardOnScreen.pagesAsked`); the update line's Settings, at its About panel (issue
+        // #231). Apple, onReceive(_:perform:) (macOS 10.15,
         // https://developer.apple.com/documentation/swiftui/view/onreceive(_:perform:)): "Adds an action to perform when
         // this view detects data emitted by the given publisher."
-        .onReceive(screen.pagesAsked) { page in choose(page) }
+        .onReceive(screen.pagesAsked) { ask in choose(ask.page, atAbout: ask.atAbout) }
         // The one check the window adds, when it opens (design 7.2). Started as a task of its own rather
         // than with `.task`, which Apple says is cancelled "If the task doesn't finish before SwiftUI
         // removes the view" (https://developer.apple.com/documentation/swiftui/view/task(name:priority:file:line:_:)):
@@ -130,14 +135,18 @@ struct MainWindow: View {
         }
     }
 
-    /// Shows `next`, as a click in the sidebar does. A Settings field being typed in ends its editing first, so it sends
-    /// what it holds while it is still on screen (`endTextEditing`); the page changes one turn later. Otherwise the
-    /// change is at once.
-    private func choose(_ next: WindowSelection) {
+    /// Shows `next`, as a click in the sidebar does; at the Settings page's About panel when `atAbout`. A Settings
+    /// field being typed in ends its editing first, so it sends what it holds while it is still on screen
+    /// (`endTextEditing`); the page changes one turn later. Otherwise the change is at once.
+    private func choose(_ next: WindowSelection, atAbout: Bool = false) {
         if endTextEditing() {
-            Task { chosen = next }
+            Task {
+                chosen = next
+                aboutAsked = atAbout
+            }
         } else {
             chosen = next
+            aboutAsked = atAbout
         }
     }
 
