@@ -2947,7 +2947,7 @@ updates_sample() {
             snap_screen updates-menu
             close_menu
         else
-            result "$([ "$name" = "Update to $n…" ] && echo PASS || echo FAIL)" "the menu has the update line" \
+            result "$([ "$name" = "Update to ${n}…" ] && echo PASS || echo FAIL)" "the menu has the update line" \
                 "line $idx reads: $name"
             snap_screen updates-menu
             say "click on line $idx [$name] at $x,$y"
