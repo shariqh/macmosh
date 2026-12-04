@@ -105,3 +105,30 @@ final class FailingRenamer: BundleRenamer, @unchecked Sendable {
         try wrapped.swap(a, b)
     }
 }
+
+/// A `WaiterLauncher` (design 4.4 step 6) that starts nothing: it records each script and its arguments, and throws
+/// instead when `fails`, having recorded the call.
+final class RecordingLauncher: WaiterLauncher, @unchecked Sendable {
+    struct Failure: Error {}
+
+    struct Launch: Equatable {
+        var script: String
+        var arguments: [String]
+    }
+
+    private let fails: Bool
+    private let lock = NSLock()
+    private var recorded: [Launch] = []
+
+    init(fails: Bool = false) {
+        self.fails = fails
+    }
+
+    /// The launches asked for, oldest first, a failed one included.
+    var launches: [Launch] { lock.withLock { recorded } }
+
+    func launch(_ script: String, arguments: [String]) throws {
+        lock.withLock { recorded.append(Launch(script: script, arguments: arguments)) }
+        if fails { throw Failure() }
+    }
+}
