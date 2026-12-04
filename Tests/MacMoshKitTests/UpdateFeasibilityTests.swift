@@ -24,7 +24,8 @@ import Testing
 
     /// File facts for a plain, writable, own-user copy; a test changes the one it is about.
     var usual: FileFacts {
-        FileFacts(volumeIsReadOnly: { _ in false }, ownerOf: { _ in getuid() }, me: getuid())
+        FileFacts(volumeIsReadOnly: { _ in false }, volumeSupportsSwap: { _ in true }, ownerOf: { _ in getuid() },
+                  me: getuid())
     }
 
     @Test func aTranslocatedCopyIsToldToMove() {
@@ -42,6 +43,7 @@ import Testing
         defer { layout.remove() }
         var facts = usual
         facts.volumeIsReadOnly = { _ in true }
+        facts.ownerOf = { _ in getuid() + 1 }   // also .cannotReplace's, so this fails if that row came first
         let feasibility = UpdateFeasibility(installedApp: layout.app, signature: StubSignature(), facts: facts)
         #expect(feasibility.check() == .moveToApplications)
     }
@@ -71,8 +73,20 @@ import Testing
         defer { layout.remove() }
         var facts = usual
         facts.ownerOf = { _ in getuid() + 1 }
+        // Not Developer ID either, so this fails if .fromSource were checked first.
+        let feasibility = UpdateFeasibility(installedApp: layout.app, signature: StubSignature(developerID: false),
+                                            facts: facts)
+        #expect(feasibility.check() == .cannotReplace)
+    }
+
+    @Test func aVolumeThatCantSwapCantBeReplaced() throws {
+        let layout = try layout()
+        defer { layout.remove() }
+        var facts = usual
+        facts.volumeSupportsSwap = { _ in false }
         let feasibility = UpdateFeasibility(installedApp: layout.app, signature: StubSignature(), facts: facts)
         #expect(feasibility.check() == .cannotReplace)
+        #expect(FileFacts.system.volumeSupportsSwap(layout.app))
     }
 
     @Test func aBuildFromSourceIsSaid() throws {

@@ -43,7 +43,7 @@ public enum UpdateLog {
 
     public static func installing(from: UpdateVersion, to: UpdateVersion) -> String { "update: installing \(from) to \(to)" }
 
-    public static func swapped(atomic: Bool) -> String { "update: swapped (\(atomic ? "atomic" : "fallback"))" }
+    public static let swapped = "update: swapped"
 
     public static let swapFailed = "update: swap failed"
     public static let waiterFailed = "update: the waiter did not start; swapped back"
