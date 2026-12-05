@@ -205,6 +205,8 @@ gh api --method DELETE "repos/{owner}/{repo}/actions/artifacts/<artifact id>"
 
 **Afterwards.** It reads the public release (published, latest, two files, the notes) and the table of the `check-download` job. Then, on your own Mac, it downloads the zip from the public address, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`. For the first release, that is the "done when" of issue #36. Then it updates the Homebrew cask: in the tap `bundlellc/homebrew-tap`, `Casks/macmosh.rb` takes the new `version` and the zip's `sha256` (the release run writes that file as `macmosh.rb` in its `final-notarized-release` artifact), pushed as one commit. The cask keeps its auto_updates true line. Then it sends you one announcement.
 
+**The log look.** After each release it reads both runs' logs, the producer's and the protected one's, for a secret, without printing a log. It saves them to `<scratch>` with `gh run view <run-id> --log > <scratch>/run-<run-id>.log`, then counts, with `grep -c`, the lines that hold `-----BEGIN`, `PRIVATE KEY`, or a run of 200 or more base64 characters (`grep -cE '[A-Za-z0-9+/=]{200,}'`). It also counts the lines that name one of the three secrets or four variables. A secret's name may appear only as a masked env line (`NAME: ***`), and a variable's name only as an env line of a step that uses it or inside a message that is committed in this repository and holds no value. Any other hit means: it tells you which secret to replace and asks before it deletes anything.
+
 ## 5. Recovery
 
 ### Which one do I use?
