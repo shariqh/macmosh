@@ -69,13 +69,20 @@ private func zipApp(_ h: ReleaseHarness, _ app: URL, plain: Bool = false) throws
     try runTool("/usr/bin/ditto", flags + [app.path, h.repo.appendingPathComponent("dist/MacMosh-unsigned.zip").path], in: h.repo)
 }
 
+/// The gate's context mode for v0.1.0, tagged at HEAD, on the zip the test made.
+private func contextOfTheZip(_ h: ReleaseHarness) -> (exitCode: Int32, stdout: String, stderr: String) {
+    _ = h.git(["tag", "-a", "v0.1.0", "-m", "MacMosh 0.1.0 (#7)"])
+    return run(h, ["context", "--ref", "refs/tags/v0.1.0", "--sha", rev(h, "HEAD"), "--output", h.runnerTemp.appendingPathComponent("c.json").path,
+                   "--zip", "dist/MacMosh-unsigned.zip"])
+}
+
 private func zipSentence(_ entry: String) -> String {
     "release-tag-gate.sh: FAILED: the zip does not hold exactly the app's files (first difference: \(entry)).\n"
 }
 
 extension HostScriptTests {
-    /// scripts/release-tag-gate.sh (issue #36): the release context of a tag or a trial, the zip's exact files, and
-    /// the protected workflow's check from main.
+    /// scripts/release-tag-gate.sh (issue #36): the release context of a tag, the zip's exact files, and the
+    /// protected workflow's check from main. A run that is not from a pushed vX.Y.Z tag is refused (issue #231).
     @Suite struct ReleaseTagGateTests {
         @Test func writesTheContextOfAReleaseTag() throws {
             let h = try harness(); defer { h.cleanUp() }
@@ -88,25 +95,33 @@ extension HostScriptTests {
                     == releaseContextText(kind: "release", tag: "v0.1.0", version: "0.1.0", commit: head, tagObject: object))
             #expect(out.stdout == "release-tag-gate.sh: release v0.1.0 at \(head) (version 0.1.0)\n") }
 
-        @Test func writesTheContextOfATrial() throws {
+        /// Issue #231: main is not a release, whatever is tagged; no context is written and nothing is printed.
+        @Test func refusesTheContextOfMain() throws {
             let h = try harness(); defer { h.cleanUp() }
             let head = rev(h, "HEAD")
-            let output = h.runnerTemp.appendingPathComponent("c.json")
-            let out = run(h, ["context", "--ref", "refs/heads/main", "--sha", head, "--output", output.path])
-            #expect(out.exitCode == 0, "\(out.stderr)")
-            #expect(try String(contentsOf: output, encoding: .utf8)
-                    == releaseContextText(kind: "trial", tag: "", version: "0.1.0", commit: head, tagObject: ""))
-            #expect(out.stdout == "release-tag-gate.sh: trial main at \(head) (version 0.1.0)\n") }
+            for tagged in [false, true] {
+                if tagged { #expect(h.git(["tag", "-a", "v0.1.0", "-m", "MacMosh 0.1.0 (#7)"]).exitCode == 0) }
+                let output = h.runnerTemp.appendingPathComponent("c.json")
+                for extra in [[], ["--zip", "dist/MacMosh-unsigned.zip"]] {
+                    let out = run(h, ["context", "--ref", "refs/heads/main", "--sha", head, "--output", output.path] + extra)
+                    #expect(out.exitCode == 1, "\(tagged) \(extra)")
+                    #expect(out.stderr == "release-tag-gate.sh: FAILED: the ref refs/heads/main is not refs/tags/vX.Y.Z.\n", "\(out.stderr)")
+                    #expect(out.stdout.isEmpty)
+                    #expect(!FileManager.default.fileExists(atPath: output.path)) } } }
 
-        @Test(arguments: ["ref", "sha", "head", "lightweight", "no-tag", "tag-elsewhere", "no-version", "other-version", "changes", "no-zip"])
+        @Test(arguments: ["ref", "main", "not-a-version", "sha", "head", "lightweight", "no-tag", "tag-elsewhere", "no-version", "other-version",
+                          "changes", "no-zip"])
         func refusesEachContextCheck(_ row: String) throws {
             let h = try harness(); defer { h.cleanUp() }
             let (head, parent) = twoCommits(h)
-            var ref = "refs/heads/main", sha = head, extra: [String] = [], sentence = ""
+            func tag(_ commit: String) { _ = h.git(["tag", "-a", "v0.1.0", "-m", "MacMosh 0.1.0 (#7)", commit]) }
+            var ref = "refs/tags/v0.1.0", sha = head, extra: [String] = [], sentence = ""
             switch row {
-            case "ref": ref = "refs/heads/try"; sentence = "the ref refs/heads/try is neither refs/tags/vX.Y.Z nor refs/heads/main."
-            case "sha": sha = "HEAD~0"; sentence = "HEAD~0 is not a full commit SHA."
-            case "head": sha = parent; sentence = "the checkout is at \(head), not \(parent)."
+            case "ref": ref = "refs/heads/try"; sentence = "the ref refs/heads/try is not refs/tags/vX.Y.Z."
+            case "main": tag(head); ref = "refs/heads/main"; sentence = "the ref refs/heads/main is not refs/tags/vX.Y.Z."
+            case "not-a-version": ref = "refs/tags/vmain"; sentence = "the ref refs/tags/vmain is not refs/tags/vX.Y.Z."
+            case "sha": tag(head); sha = "HEAD~0"; sentence = "HEAD~0 is not a full commit SHA."
+            case "head": tag(head); sha = parent; sentence = "the checkout is at \(head), not \(parent)."
             case "lightweight":
                 _ = h.git(["tag", "v0.1.0"]); ref = "refs/tags/v0.1.0"
                 sentence = "v0.1.0 is a lightweight tag; a release tag is annotated (git tag -a)."
@@ -116,15 +131,16 @@ extension HostScriptTests {
                 sentence = "the tag v0.1.0 names \(parent), not \(head)."
             case "no-version":
                 try "// no version here\n".write(to: h.repo.appendingPathComponent("Sources/MacMoshKit/MacMoshKit.swift"), atomically: true, encoding: .utf8)
-                _ = h.git(["commit", "-q", "-am", "no version"]); sha = rev(h, "HEAD")
+                _ = h.git(["commit", "-q", "-am", "no version"]); sha = rev(h, "HEAD"); tag(sha)
                 sentence = "could not read the app's version from Sources/MacMoshKit/MacMoshKit.swift."
             case "other-version":
                 _ = h.git(["tag", "-a", "v0.2.0", "-m", "MacMosh 0.2.0 (#7)"]); ref = "refs/tags/v0.2.0"
                 sentence = "the tag says 0.2.0, but Sources/MacMoshKit/MacMoshKit.swift says 0.1.0."
             case "changes":
+                tag(head)
                 try "x\n".write(to: h.repo.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
                 sentence = "the checkout has changes that are not committed."
-            default: extra = ["--zip", "dist/missing.zip"]; sentence = "dist/missing.zip does not exist."
+            default: tag(head); extra = ["--zip", "dist/missing.zip"]; sentence = "dist/missing.zip does not exist."
             }
             let output = h.runnerTemp.appendingPathComponent("c.json")
             let out = run(h, ["context", "--ref", ref, "--sha", sha, "--output", output.path] + extra)
@@ -137,21 +153,21 @@ extension HostScriptTests {
         @Test func theGateAcceptsAZipMadeByTheRealDitto() throws {
             let h = try harness(); defer { h.cleanUp() }
             try zipApp(h, try makeApp(h, allowlist))
-            let head = rev(h, "HEAD")
+            #expect(h.git(["tag", "-a", "v0.1.0", "-m", "MacMosh 0.1.0 (#7)"]).exitCode == 0)
+            let head = rev(h, "HEAD"), object = rev(h, "refs/tags/v0.1.0")
             let output = h.runnerTemp.appendingPathComponent("c.json")
-            let out = run(h, ["context", "--ref", "refs/heads/main", "--sha", head, "--output", output.path, "--zip", "dist/MacMosh-unsigned.zip"])
+            let out = run(h, ["context", "--ref", "refs/tags/v0.1.0", "--sha", head, "--output", output.path, "--zip", "dist/MacMosh-unsigned.zip"])
             #expect(out.exitCode == 0, "\(out.stderr)")
             let hex = try sha256Hex(h.repo.appendingPathComponent("dist/MacMosh-unsigned.zip"))
             #expect(try String(contentsOf: output, encoding: .utf8)
-                    == releaseContextText(kind: "trial", tag: "", version: "0.1.0", commit: head, tagObject: "", zipSHA256: hex))
+                    == releaseContextText(kind: "release", tag: "v0.1.0", version: "0.1.0", commit: head, tagObject: object, zipSHA256: hex))
             // Log line 2 of the approval script (plan Task 10), printed here.
             #expect(out.stdout.hasSuffix("\nrelease-tag-gate.sh: zip sha256 \(hex)\n")) }
 
         @Test func theGateRefusesAPlainDittoZip() throws {
             let h = try harness(); defer { h.cleanUp() }
             try zipApp(h, try makeApp(h, allowlist), plain: true)
-            let out = run(h, ["context", "--ref", "refs/heads/main", "--sha", rev(h, "HEAD"), "--output", h.runnerTemp.appendingPathComponent("c.json").path,
-                              "--zip", "dist/MacMosh-unsigned.zip"])
+            let out = contextOfTheZip(h)
             #expect(out.exitCode == 1)
             #expect(out.stderr.hasPrefix("release-tag-gate.sh: FAILED: the zip does not hold exactly the app's files (first difference: "))
             #expect(out.stderr.contains("._"), "\(out.stderr)") }
@@ -159,15 +175,13 @@ extension HostScriptTests {
         @Test func theGateRefusesAZipWithAnExtraFile() throws {
             let h = try harness(); defer { h.cleanUp() }
             try zipApp(h, try makeApp(h, allowlist + ["Contents/Resources/extra.txt"]))
-            let out = run(h, ["context", "--ref", "refs/heads/main", "--sha", rev(h, "HEAD"), "--output", h.runnerTemp.appendingPathComponent("c.json").path,
-                              "--zip", "dist/MacMosh-unsigned.zip"])
+            let out = contextOfTheZip(h)
             #expect(out.exitCode == 1 && out.stderr == zipSentence("MacMosh.app/Contents/Resources/extra.txt"), "\(out.stderr)") }
 
         @Test func theGateRefusesAZipWithAMissingFile() throws {
             let h = try harness(); defer { h.cleanUp() }
             try zipApp(h, try makeApp(h, allowlist.filter { $0 != "Contents/Resources/AppIcon.icns" }))
-            let out = run(h, ["context", "--ref", "refs/heads/main", "--sha", rev(h, "HEAD"), "--output", h.runnerTemp.appendingPathComponent("c.json").path,
-                              "--zip", "dist/MacMosh-unsigned.zip"])
+            let out = contextOfTheZip(h)
             #expect(out.exitCode == 1 && out.stderr == zipSentence("MacMosh.app/Contents/Resources/AppIcon.icns"), "\(out.stderr)") }
 
         @Test func theGateRefusesAZipWithAnEntryOutsideTheApp() throws {
@@ -178,8 +192,7 @@ extension HostScriptTests {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try "x\n".write(to: h.repo.appendingPathComponent("dist/x"), atomically: true, encoding: .utf8)
             try runTool("/usr/bin/zip", ["-q", "../MacMosh-unsigned.zip", "../x"], in: folder)
-            let out = run(h, ["context", "--ref", "refs/heads/main", "--sha", rev(h, "HEAD"), "--output", h.runnerTemp.appendingPathComponent("c.json").path,
-                              "--zip", "dist/MacMosh-unsigned.zip"])
+            let out = contextOfTheZip(h)
             #expect(out.exitCode == 1 && out.stderr == zipSentence("../x"), "\(out.stderr)") }
 
         @Test func authorizesARelease() throws {
@@ -196,17 +209,27 @@ extension HostScriptTests {
             #expect(out.stderr.split(separator: "\n").last.map(String.init) == "release-tag-gate.sh: workflow commit \(head)")
             #expect(try String(contentsOf: evidence, encoding: .utf8) == authorizeEvidenceText(kind: "release", commit: head, workflowSHA: head)) }
 
-        @Test func authorizesATrial() throws {
+        /// Issue #231: a hand-started producer run on main is refused, with the context a trial had or a release's, and
+        /// so is any event but push, or a push that is not of a vX.Y.Z tag. Nothing is written for $GITHUB_OUTPUT.
+        @Test func refusesARunThatIsNotAPushedVersionTag() throws {
             let h = try harness(); defer { h.cleanUp() }
-            let head = rev(h, "HEAD"), context = h.runnerTemp.appendingPathComponent("c.json")
-            #expect(run(h, ["context", "--ref", "refs/heads/main", "--sha", head, "--output", context.path]).exitCode == 0)
-            let evidence = h.runnerTemp.appendingPathComponent("e/evidence-authorize.json")
-            let out = run(h, ["authorize", "--context", context.path, "--event", "workflow_dispatch", "--head-branch", "main", "--head-sha", head,
-                              "--main", "HEAD", "--workflow-sha", head, "--evidence", evidence.path])
-            #expect(out.exitCode == 0, "\(out.stderr)")
-            #expect(out.stdout == "kind=trial\ntag=\nversion=0.1.0\ncommit=\(head)\nref=refs/heads/main\nworkflow_sha=\(head)\n")
-            #expect(out.stderr.split(separator: "\n").last.map(String.init) == "release-tag-gate.sh: workflow commit \(head)")
-            #expect(try String(contentsOf: evidence, encoding: .utf8) == authorizeEvidenceText(kind: "trial", commit: head, workflowSHA: head)) }
+            _ = h.git(["tag", "-a", "v0.1.0", "-m", "MacMosh 0.1.0 (#7)"])
+            let head = rev(h, "HEAD"), object = rev(h, "refs/tags/v0.1.0")
+            let contexts = [releaseContextText(kind: "trial", tag: "", version: "0.1.0", commit: head, tagObject: ""),
+                            releaseContextText(kind: "release", tag: "v0.1.0", version: "0.1.0", commit: head, tagObject: object)]
+            for context in contexts {
+                for (event, branch) in [("workflow_dispatch", "main"), ("workflow_dispatch", "v0.1.0"), ("push", "main"), ("push", "0.1.0"),
+                                        ("push", "vmain"), ("schedule", "main"), ("", "")] {
+                    let file = h.runnerTemp.appendingPathComponent("c.json")
+                    try context.write(to: file, atomically: true, encoding: .utf8)
+                    let evidence = h.runnerTemp.appendingPathComponent("e/evidence-authorize.json")
+                    let out = run(h, ["authorize", "--context", file.path, "--event", event, "--head-branch", branch, "--head-sha", head,
+                                      "--main", "HEAD", "--workflow-sha", head, "--evidence", evidence.path])
+                    #expect(out.exitCode == 1, "\(event) \(branch)")
+                    #expect(out.stderr == "release-tag-gate.sh: FAILED: the producer run's event \(event) on \(branch) is not a pushed release tag.\n",
+                            "\(event) \(branch): \(out.stderr)")
+                    #expect(out.stdout.isEmpty, "\(event) \(branch)")
+                    #expect(!FileManager.default.fileExists(atPath: evidence.path), "\(event) \(branch)") } } }
 
         @Test(arguments: ["event", "branch", "shape", "kind", "commit", "tag-name", "tag-object", "first-parent", "workflow-sha"])
         func refusesEachAuthorizeCheck(_ row: String) throws {
@@ -219,13 +242,13 @@ extension HostScriptTests {
             let file = h.runnerTemp.appendingPathComponent("c.json")
             switch row {
             case "event": event = "pull_request"
-                sentence = "the producer run's event pull_request on v0.1.0 is neither a pushed release tag nor a hand-started run on main."
-            case "branch": event = "workflow_dispatch"; branch = "try"
-                sentence = "the producer run's event workflow_dispatch on try is neither a pushed release tag nor a hand-started run on main."
+                sentence = "the producer run's event pull_request on v0.1.0 is not a pushed release tag."
+            case "branch": branch = "try"
+                sentence = "the producer run's event push on try is not a pushed release tag."
             case "shape": context = context.replacingOccurrences(of: "  \"schema\": 1,\n", with: "")
                 sentence = "\(file.path) is not a release context this gate wrote."
             case "kind": context = releaseContextText(kind: "trial", tag: "", version: "0.1.0", commit: head, tagObject: "")
-                sentence = "the context says trial, but the event makes this a release."
+                sentence = "\(file.path) is not a release context this gate wrote."
             case "commit": sha = parent; sentence = "the context names \(head), but the producer ran on \(parent)."
             case "tag-name": branch = "v0.2.0"; sentence = "the context names v0.1.0 0.1.0, but the producer ran for v0.2.0."
             case "tag-object":
@@ -236,8 +259,9 @@ extension HostScriptTests {
                 _ = h.git(["commit", "-q", "--allow-empty", "-m", "on the side"])
                 let side = rev(h, "HEAD")
                 _ = h.git(["checkout", "-q", "main"]); _ = h.git(["merge", "-q", "--no-ff", "-m", "merge side", "side"])
-                context = releaseContextText(kind: "trial", tag: "", version: "0.1.0", commit: side, tagObject: "")
-                event = "workflow_dispatch"; branch = "main"; sha = side; workflow = rev(h, "HEAD")
+                _ = h.git(["tag", "-d", "v0.1.0"]); _ = h.git(["tag", "-a", "v0.1.0", "-m", "MacMosh 0.1.0 (#7)", side])
+                context = releaseContextText(kind: "release", tag: "v0.1.0", version: "0.1.0", commit: side, tagObject: rev(h, "refs/tags/v0.1.0"))
+                sha = side; workflow = rev(h, "HEAD")
                 sentence = "the commit \(side) is not on main's first-parent history."
             default: workflow = parent; sentence = "the checkout is at \(head), not the workflow commit \(parent)."
             }
@@ -251,8 +275,8 @@ extension HostScriptTests {
 
         @Test func refusesAWrongShape() throws {
             let h = try harness(); defer { h.cleanUp() }
-            for arguments in [[], ["context"], ["context", "--ref", "refs/heads/main", "--sha"], ["check"],
-                              ["authorize", "--context", "c.json"], ["context", "--ref", "refs/heads/main", "--sha", "x", "--output", "o", "--other", "y"]] {
+            for arguments in [[], ["context"], ["context", "--ref", "refs/tags/v0.1.0", "--sha"], ["check"],
+                              ["authorize", "--context", "c.json"], ["context", "--ref", "refs/tags/v0.1.0", "--sha", "x", "--output", "o", "--other", "y"]] {
                 let out = run(h, arguments)
                 #expect(out.exitCode == 2 && out.stderr.hasPrefix("usage: scripts/release-tag-gate.sh context "), "\(arguments)") } }
 

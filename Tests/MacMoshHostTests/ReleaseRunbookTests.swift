@@ -42,10 +42,10 @@ private func text(_ path: String) throws -> String {
         for stage in ["sign", "notarize", "publish"] {
             #expect(page.contains("scripts/release-approve.sh <run-id> \(stage)") || page.contains("release-approve.sh \"$run\" \(stage)"), "\(stage)") }
 
-        // The two comment forms: every fixed piece of the script's echo lines is on the page's line of that form.
+        // The comment's form: every fixed piece of the script's echo line is on the page's line of that form.
         let closing = try #require(approve.split(separator: "\n").first { $0.hasPrefix("closing=\"") })
         #expect(page.contains(String(closing.dropFirst("closing=\"".count).dropLast())))
-        for (start, form) in [("echo \"v$version ", "v<version> "), ("echo \"trial ", "trial <")] {
+        for (start, form) in [("echo \"v$version ", "v<version> ")] {
             let echo = try #require(approve.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { $0.hasPrefix(start) })
             let line = try #require(page.split(separator: "\n").first { $0.hasPrefix(form) }, "\(form)")
             let fixed = echo.dropFirst(6).replacingOccurrences(of: #"\$\(short "\$[a-z_]+"\)|\$[a-z_]+|"$"#, with: "\u{0}", options: .regularExpression)

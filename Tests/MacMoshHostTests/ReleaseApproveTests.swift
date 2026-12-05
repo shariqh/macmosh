@@ -11,12 +11,11 @@ private let succeeded: [ApprovalStage: String] = [
 
 /// A harness with only release-approve.sh, the history the replies describe, and the replies of run 1001 waiting at
 /// `stage`.
-private func approval(_ stage: ApprovalStage, _ kind: ApprovalKind = .release, versionBefore: String = "0.0.9") throws
-    -> (ReleaseHarness, ApprovalCommits) {
+private func approval(_ stage: ApprovalStage, versionBefore: String = "0.0.9") throws -> (ReleaseHarness, ApprovalCommits) {
     let h = try ReleaseHarness(scripts: [script], standInBuild: false)
     do {
         let c = try ApprovalReplies.prepare(h, versionBefore: versionBefore)
-        try ApprovalReplies.write(h, c, stage: stage, kind: kind)
+        try ApprovalReplies.write(h, c, stage: stage)
         return (h, c)
     } catch {
         h.cleanUp()
@@ -38,13 +37,8 @@ private func approve(_ h: ReleaseHarness, _ stage: ApprovalStage, sourceLocation
     return out
 }
 
-private func comment(_ stage: ApprovalStage, _ c: ApprovalCommits, kind: ApprovalKind = .release) -> String {
-    switch kind {
-    case .release:
-        "v0.1.0 \(stage.job): tag \(c.tagObject.prefix(8)) -> \(c.commit.prefix(8)) unchanged and on main first-parent; succeeded so far: \(succeeded[stage]!). \(closing)\n"
-    case .trial:
-        "trial \(c.commit.prefix(8)) \(stage.job): on main first-parent; succeeded so far: \(succeeded[stage]!). \(closing)\n"
-    }
+private func comment(_ stage: ApprovalStage, _ c: ApprovalCommits) -> String {
+    "v0.1.0 \(stage.job): tag \(c.tagObject.prefix(8)) -> \(c.commit.prefix(8)) unchanged and on main first-parent; succeeded so far: \(succeeded[stage]!). \(closing)\n"
 }
 
 // MARK: - Changing the written replies
@@ -69,6 +63,17 @@ private func replaceEverywhere(_ h: ReleaseHarness, _ from: String, _ to: String
         let text = try String(contentsOf: url, encoding: .utf8)
         if text.contains(from) { try text.replacingOccurrences(of: from, with: to).write(to: url, atomically: true, encoding: .utf8) }
     }
+}
+
+/// The replies as GitHub gave them for a trial before issue #231: the producer run was started by hand
+/// (workflow_dispatch) on main, and its contexts, authorize's record and Verify handoff's log line say trial.
+private func asAHandStartedRunOnMain(_ h: ReleaseHarness, _ c: ApprovalCommits) throws {
+    try replaceEverywhere(h, "\"kind\": \"release\"", "\"kind\": \"trial\"")
+    try replaceEverywhere(h, "\"tag\": \"v0.1.0\",\n  \"version\"", "\"tag\": \"\",\n  \"version\"")
+    try replaceEverywhere(h, "\"tag_object\": \"\(c.tagObject)\"", "\"tag_object\": \"\"")
+    try replace(h, "logs/5002.txt", "release-tag-gate.sh: release v0.1.0 at ", "release-tag-gate.sh: trial main at ")
+    try replace(h, "GET_actions_runs_2001.json", "\"event\": \"push\"", "\"event\": \"workflow_dispatch\"")
+    try replace(h, "GET_actions_runs_2001.json", "\"head_branch\": \"v0.1.0\"", "\"head_branch\": \"main\"")
 }
 
 /// GitHub lists no artifact of run 1001, so the script reads the evidence from the job logs.
@@ -131,7 +136,6 @@ private func git(_ h: ReleaseHarness, _ arguments: [String]) throws {
 private struct Mismatch: CustomTestStringConvertible, Sendable {
     let name: String
     let stage: ApprovalStage
-    var kind: ApprovalKind = .release
     var versionBefore = "0.0.9"
     let change: @Sendable (ReleaseHarness, ApprovalCommits) throws -> Void
     let sentence: @Sendable (ApprovalCommits) -> String
@@ -169,7 +173,7 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "4 cannot approve", stage: .sign, change: { h, _ in
         try replace(h, "GET_actions_runs_1001_pending_deployments.json", "\"current_user_can_approve\": true", "\"current_user_can_approve\": false") },
              sentence: { _ in "this account cannot approve run 1001." }),
-    Mismatch(name: "5 another stage waits", stage: .notarize, change: { h, c in try ApprovalReplies.write(h, c, stage: .sign, kind: .release) },
+    Mismatch(name: "5 another stage waits", stage: .notarize, change: { h, c in try ApprovalReplies.write(h, c, stage: .sign) },
              sentence: { _ in "run 1001 waits at Sign, not at Notarize." }),
     Mismatch(name: "5 more jobs than a page", stage: .sign, change: { h, _ in try setTotal(h, "GET_actions_runs_1001_jobs.json", 101) },
              sentence: { _ in "run 1001 has 101 jobs and GitHub's reply lists 7; this script reads only one page of 100." }),
@@ -184,9 +188,23 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "6 producer attempt", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_2001.json", "\"run_attempt\": 1", "\"run_attempt\": 2") },
              sentence: { _ in "producer run 2001 is at attempt 2, not 1." }),
     Mismatch(name: "7 producer event", stage: .sign, change: { h, _ in try replace(h, "GET_actions_runs_2001.json", "\"push\"", "\"pull_request\"") },
-             sentence: { _ in "producer run 2001's event pull_request on v0.1.0 is neither a pushed release tag nor a hand-started run on main." }),
-    Mismatch(name: "7 a trial at publish", stage: .publish, kind: .trial, change: { _, _ in },
-             sentence: { _ in "a trial has no Publish stage." }),
+             sentence: { _ in "producer run 2001's event pull_request on v0.1.0 is not a pushed release tag." }),
+    // Issue #231: a hand-started run on main, as a trial was, is refused at every stage.
+    Mismatch(name: "7 hand-started on main at sign", stage: .sign, change: { h, c in try asAHandStartedRunOnMain(h, c) },
+             sentence: { _ in "producer run 2001's event workflow_dispatch on main is not a pushed release tag." }),
+    Mismatch(name: "7 hand-started on main at notarize", stage: .notarize, change: { h, c in try asAHandStartedRunOnMain(h, c) },
+             sentence: { _ in "producer run 2001's event workflow_dispatch on main is not a pushed release tag." }),
+    Mismatch(name: "7 hand-started on main at publish", stage: .publish, change: { h, c in try asAHandStartedRunOnMain(h, c) },
+             sentence: { _ in "producer run 2001's event workflow_dispatch on main is not a pushed release tag." }),
+    Mismatch(name: "7 hand-started on the tag", stage: .sign, change: { h, _ in
+        try replace(h, "GET_actions_runs_2001.json", "\"event\": \"push\"", "\"event\": \"workflow_dispatch\"") },
+             sentence: { _ in "producer run 2001's event workflow_dispatch on v0.1.0 is not a pushed release tag." }),
+    Mismatch(name: "7 pushed to main", stage: .sign, change: { h, _ in
+        try replace(h, "GET_actions_runs_2001.json", "\"head_branch\": \"v0.1.0\"", "\"head_branch\": \"main\"") },
+             sentence: { _ in "producer run 2001's event push on main is not a pushed release tag." }),
+    Mismatch(name: "7 pushed to a v branch that is no version", stage: .sign, change: { h, _ in
+        try replace(h, "GET_actions_runs_2001.json", "\"head_branch\": \"v0.1.0\"", "\"head_branch\": \"vmain\"") },
+             sentence: { _ in "producer run 2001's event push on vmain is not a pushed release tag." }),
     Mismatch(name: "8 no context", stage: .sign, change: { h, _ in try remove(h, "artifacts/2001/release-context") },
              sentence: { _ in "producer run 2001's release context is missing." }),
     Mismatch(name: "8 context shape", stage: .sign, change: { h, _ in try replace(h, "artifacts/2001/release-context/release-context.json", "  \"schema\": 1,\n", "") },
@@ -194,7 +212,7 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "8 context kind", stage: .sign, change: { h, c in
         try replace(h, "artifacts/2001/release-context/release-context.json", "\"kind\": \"release\",\n  \"tag\": \"v0.1.0\"", "\"kind\": \"trial\",\n  \"tag\": \"\"")
         try replace(h, "artifacts/2001/release-context/release-context.json", c.tagObject, "") },
-             sentence: { _ in "producer run 2001's release context says trial." }),
+             sentence: { _ in "producer run 2001's release context is not in the gate's shape." }),
     Mismatch(name: "8 context commit", stage: .sign, change: { h, c in try replace(h, "GET_actions_runs_2001.json", c.commit, c.between) },
              sentence: { c in "producer run 2001's release context names \(c.commit), not \(c.between)." }),
     Mismatch(name: "8 context tag", stage: .sign, change: { h, _ in
@@ -284,11 +302,6 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "" }),   // filled in the test: the parent's first 8 digits
     Mismatch(name: "13 no pull request", stage: .sign, change: { h, c in try remove(h, "GET_commits_\(c.between)_pulls.json") },
              sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
-    Mismatch(name: "13 a trial's own commit", stage: .sign, kind: .trial, change: { h, c in
-        // The trial builds the commit that changed scripts/, and that commit came from no checked pull request: no
-        // tag ties it to one, as check 11 does for a release.
-        try replaceEverywhere(h, c.commit, c.between); try remove(h, "GET_commits_\(c.between)_pulls.json") },
-             sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
     Mismatch(name: "13 not merged", stage: .sign, change: { h, c in
         try replace(h, "GET_commits_\(c.between)_pulls.json", "\"merged_at\": \"2026-11-28T10:00:00Z\"", "\"merged_at\": null") },
              sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
@@ -324,10 +337,7 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "verify-handoff's context names release v0.1.1, not release v0.1.0." }),
     Mismatch(name: "sign: a trial's line in a release's log", stage: .sign, change: { h, _ in
         try noArtifacts(h); try replace(h, "logs/5002.txt", "release v0.1.0 at ", "trial main at ") },
-             sentence: { _ in "verify-handoff's context names trial main, not release v0.1.0." }),
-    Mismatch(name: "sign: a release's line in a trial's log", stage: .sign, kind: .trial, change: { h, _ in
-        try noArtifacts(h); try replace(h, "logs/5002.txt", "trial main at ", "release v0.1.0 at ") },
-             sentence: { _ in "verify-handoff's context names release v0.1.0, not trial main." }),
+             sentence: { _ in "verify-handoff's log shows no release context." }),
     Mismatch(name: "sign: no context in the log", stage: .sign, change: { h, _ in
         try noArtifacts(h); try replace(h, "logs/5002.txt", "release-tag-gate.sh: release v0.1.0 at ", "release-tag-gate.sh: read v0.1.0 at ") },
              sentence: { _ in "verify-handoff's log shows no release context." }),
@@ -451,40 +461,47 @@ extension HostScriptTests {
             #expect(!out.stderr.contains("refused"))
             #expect(out.stderr.contains("release-approve.sh: read evidence-authorize from the artifact\n")) }
 
-        @Test(arguments: [ApprovalStage.sign, .notarize])
-        func printsTheTrialComment(_ stage: ApprovalStage) throws {
-            let (h, c) = try approval(stage, .trial); defer { h.cleanUp() }
+        /// Issue #231: a producer run started by hand on main, as a trial was, is refused at check 7 for every stage,
+        /// before its release context, the tag, any pull request or any check run is read.
+        @Test(arguments: ApprovalStage.allCases)
+        func refusesAHandStartedRunOnMain(_ stage: ApprovalStage) throws {
+            let (h, c) = try approval(stage); defer { h.cleanUp() }
+            try asAHandStartedRunOnMain(h, c)
             let out = approve(h, stage)
-            #expect(out.exitCode == 0, "\(out.stderr)")
-            #expect(out.stdout == comment(stage, c, kind: .trial))
-            #expect(!h.calls.contains { $0.contains("/git/ref/tags/") || $0.contains("/pulls/7") }) }
+            #expect(out.exitCode == 1)
+            #expect(out.stderr == "release-approve.sh: refused: producer run 2001's event workflow_dispatch on main is not a pushed release tag.\n",
+                    "\(out.stderr)")
+            #expect(out.stdout.isEmpty)
+            #expect(!h.calls.contains { $0.hasPrefix("gh run download ") || $0.contains("/git/") || $0.contains("/pulls") || $0.contains("/commits/") },
+                    "\(h.calls)") }
 
-        /// A trial's own commit is checked like the commits after it: here it is the commit that changed scripts/,
-        /// and its pull request and both checks are read.
-        @Test func checksATrialsOwnCommit() throws {
-            let (h, c) = try approval(.sign, .trial); defer { h.cleanUp() }
+        /// Issue #231: a hand-started run on main whose own commit changed scripts/ is refused before any commit is
+        /// checked.
+        @Test func refusesAHandStartedRunOfTheCommitThatChangedScripts() throws {
+            let (h, c) = try approval(.sign); defer { h.cleanUp() }
+            try asAHandStartedRunOnMain(h, c)
             try replaceEverywhere(h, c.commit, c.between)
             let out = approve(h, .sign)
-            #expect(out.exitCode == 0, "\(out.stderr)")
-            #expect(h.calls.contains { $0.hasPrefix("gh api repos/sample/macmosh/commits/\(c.between)/pulls ") })
-            #expect(h.calls.contains { $0.hasPrefix("gh api repos/sample/macmosh/commits/\(c.between)/check-runs") }) }
+            #expect(out.exitCode == 1)
+            #expect(out.stderr == "release-approve.sh: refused: producer run 2001's event workflow_dispatch on main is not a pushed release tag.\n",
+                    "\(out.stderr)")
+            #expect(!h.calls.contains { $0.contains("/commits/") }) }
 
         /// The changes to the repository, each in a harness of its own.
         @Test(arguments: mismatches.filter(\.repository))
         fileprivate func refusesEachMismatchOfTheRepository(_ mismatch: Mismatch) throws {
-            let (h, c) = try approval(mismatch.stage, mismatch.kind, versionBefore: mismatch.versionBefore); defer { h.cleanUp() }
+            let (h, c) = try approval(mismatch.stage, versionBefore: mismatch.versionBefore); defer { h.cleanUp() }
             try expectRefusal(h, c, mismatch) }
 
-        /// The changes to the replies alone, one harness for each stage and kind, the replies written again before each.
+        /// The changes to the replies alone, one harness for each stage, the replies written again before each.
         @Test func refusesEachMismatchOfTheReplies() throws {
             for stage in ApprovalStage.allCases {
-                for kind in [ApprovalKind.release, .trial] {
-                    let cases = mismatches.filter { !$0.repository && $0.stage == stage && $0.kind == kind }
-                    guard !cases.isEmpty else { continue }
-                    let (h, c) = try approval(stage, kind); defer { h.cleanUp() }
-                    for mismatch in cases {
-                        try ApprovalReplies.write(h, c, stage: stage, kind: kind)
-                        try expectRefusal(h, c, mismatch) } } } }
+                let cases = mismatches.filter { !$0.repository && $0.stage == stage }
+                guard !cases.isEmpty else { continue }
+                let (h, c) = try approval(stage); defer { h.cleanUp() }
+                for mismatch in cases {
+                    try ApprovalReplies.write(h, c, stage: stage)
+                    try expectRefusal(h, c, mismatch) } } }
 
         fileprivate func expectRefusal(_ h: ReleaseHarness, _ c: ApprovalCommits, _ mismatch: Mismatch) throws {
             try mismatch.change(h, c)
@@ -522,15 +539,19 @@ extension HostScriptTests {
                 if stage == .sign { #expect(out.stderr.contains("read protected-handoff from the job log")) }
                 if stage == .publish { #expect(out.stderr.contains("read evidence-notarize from the job log") && out.stderr.contains("read verified-publish-handoff from the job log")) } } }
 
-        /// Issue #207: a trial's Verify handoff log names "trial main at <commit> (version <version>)", and that is
-        /// accepted on the log path.
-        @Test func readsATrialsContextFromTheLog() throws {
-            let (h, c) = try approval(.sign, .trial); defer { h.cleanUp() }
-            try noArtifacts(h)
-            let out = approve(h, .sign)
-            #expect(out.exitCode == 0, "\(out.stderr)")
-            #expect(out.stdout == comment(.sign, c, kind: .trial))
-            #expect(out.stderr.contains("release-approve.sh: read protected-handoff from the job log\n"), "\(out.stderr)") }
+        /// Issue #231: with no artifact listed, so that the evidence would come from the job logs, a hand-started run
+        /// on main is refused all the same, and no log is read.
+        @Test func refusesAHandStartedRunOnMainFromTheLog() throws {
+            for stage in [ApprovalStage.sign, .notarize] {
+                let (h, c) = try approval(stage); defer { h.cleanUp() }
+                try asAHandStartedRunOnMain(h, c)
+                try noArtifacts(h)
+                let out = approve(h, stage)
+                #expect(out.exitCode == 1)
+                #expect(out.stderr == "release-approve.sh: refused: producer run 2001's event workflow_dispatch on main is not a pushed release tag.\n",
+                        "\(out.stderr)")
+                #expect(out.stdout.isEmpty)
+                #expect(!h.calls.contains { $0.contains("/logs") }, "\(h.calls)") } }
 
         /// Issue #207: a check run of that name from another app neither passes a commit nor fails one. Here a newer
         /// failed "check (macos-15)" of another app is ignored.
@@ -549,11 +570,10 @@ extension HostScriptTests {
 
         @Test func everyRecordedReplyIsRead() throws {
             var reached: Set<String> = []
-            var runs: [(ApprovalStage, ApprovalKind, Bool)] = ApprovalStage.allCases.map { ($0, .release, false) }
-            runs += [(.sign, .trial, false), (.notarize, .trial, false)] + ApprovalStage.allCases.map { ($0, .release, true) }
+            let runs: [(ApprovalStage, Bool)] = ApprovalStage.allCases.map { ($0, false) } + ApprovalStage.allCases.map { ($0, true) }
             var commits: ApprovalCommits?
-            for (stage, kind, fromLogs) in runs {
-                let (h, c) = try approval(stage, kind); defer { h.cleanUp() }
+            for (stage, fromLogs) in runs {
+                let (h, c) = try approval(stage); defer { h.cleanUp() }
                 commits = c
                 if fromLogs {
                     try "{\"total_count\": 0, \"artifacts\": []}\n".write(to: reply(h, "GET_actions_runs_1001_artifacts.json"), atomically: true, encoding: .utf8) }
@@ -573,7 +593,7 @@ extension HostScriptTests {
         @Test func refusesAReplyThatLacksAField() throws {
             let (h, c) = try approval(.sign); defer { h.cleanUp() }
             for lacking in lackingFields {
-                try ApprovalReplies.write(h, c, stage: lacking.stage, kind: .release)
+                try ApprovalReplies.write(h, c, stage: lacking.stage)
                 try setJSON(h, lacking.file(c), removing(lacking.remove))
                 let out = approve(h, lacking.stage)
                 #expect(out.exitCode == 1, "\(lacking.remove)")

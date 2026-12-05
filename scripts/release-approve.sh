@@ -12,11 +12,11 @@
 # The checks, every stage: the run is of .github/workflows/macos-release-protected.yml, started by workflow_run, titled
 # "release run <producer run>.<attempt>"; exactly one environment waits, macos-release, and this account may approve
 # it; the waiting job is the stage's; the producer run is of .github/workflows/macos-release.yml in this repository,
-# succeeded, at that attempt; its event makes a release (a pushed vX.Y.Z) or a trial (a hand-started run on main), and
+# succeeded, at that attempt; its event is a push of a vX.Y.Z tag (any other run is refused), and
 # its release context agrees; authorize's record of the workflow commit is this checkout; a release's annotated tag is
 # unchanged, and its message names a merged pull request whose merge commit is the tagged commit, which changed the
 # version and passed both CI checks; the commit and the workflow commit are on main's first-parent history, in that order, and every
-# commit between them that touches .github/ or scripts/ (a trial's own commit too) came from a merged pull request
+# commit between them that touches .github/ or scripts/ came from a merged pull request
 # whose two checks passed (this assumes squash merges); every earlier job and every "Check ..." step succeeded. Then by stage: sign, the zip
 # verify-handoff checked is the producer's, and its context is this run's tag, commit and version; notarize, Sign's named check steps and the keychain's removal succeeded;
 # publish, Notarize's evidence (Accepted, stapled, Gatekeeper, the download) and verify-publication's checksum agree,
@@ -132,7 +132,6 @@ is_context() {
     is_version "$version" && is_hex "$commit" 40 || return 1
     case "$kind" in
         release) [ "$tag" = "v$version" ] && is_hex "$object" 40 || return 1 ;;
-        trial) [ -z "$tag" ] && [ -z "$object" ] || return 1 ;;
         *) return 1 ;;
     esac
     if grep -q '^  "zip_sha256": ' "$file"; then
@@ -237,7 +236,7 @@ ended=$(value "$work/producer.txt" conclusion)
 at=$(value "$work/producer.txt" run_attempt)
 [ "$at" = "$attempt" ] || refuse "producer run $producer is at attempt $at, not $attempt."
 
-# 7: the kind, from the producer's event alone.
+# 7: a release, from the producer's event alone: a push of a vX.Y.Z tag. Any other run is refused.
 producer_event=$(value "$work/producer.txt" event)
 branch=$(value "$work/producer.txt" head_branch)
 producer_sha=$(value "$work/producer.txt" head_sha)
@@ -245,12 +244,9 @@ tag=""
 if [ "$producer_event" = push ] && [ "${branch#v}" != "$branch" ] && is_version "${branch#v}"; then
     kind=release
     tag=$branch
-elif [ "$producer_event" = workflow_dispatch ] && [ "$branch" = main ]; then
-    kind=trial
 else
-    refuse "producer run $producer's event $producer_event on $branch is neither a pushed release tag nor a hand-started run on main."
+    refuse "producer run $producer's event $producer_event on $branch is not a pushed release tag."
 fi
-[ "$kind" = release ] || [ "$stage" != publish ] || refuse "a trial has no Publish stage."
 
 # 8: the producer's release context.
 download "$producer" release-context || refuse "producer run $producer's release context is missing."
@@ -260,7 +256,7 @@ ctx_kind=$(read_key kind "$context")
 [ "$ctx_kind" = "$kind" ] || refuse "producer run $producer's release context says $ctx_kind."
 commit=$(read_key commit "$context")
 [ "$commit" = "$producer_sha" ] || refuse "producer run $producer's release context names $commit, not $producer_sha."
-[ "$kind" != release ] || [ "$(read_key tag "$context")" = "$tag" ] ||
+[ "$(read_key tag "$context")" = "$tag" ] ||
     refuse "producer run $producer's release context names $(read_key tag "$context"), not $tag."
 version=$(read_key version "$context")
 tag_object=$(read_key tag_object "$context")
@@ -321,38 +317,36 @@ end'
     done
 }
 
-# 10 and 11: a release's tag and its pull request.
-if [ "$kind" = release ]; then
-    ask "git/ref/tags/$tag" "$work/ref.txt" 'field("object.type"; ["object", "type"]; ["string"]), field("object.sha"; ["object", "sha"]; ["string"])'
-    [ "$(value "$work/ref.txt" object.type)" = tag ] || refuse "the tag $tag is not annotated."
-    [ "$(value "$work/ref.txt" object.sha)" = "$tag_object" ] || refuse "the tag $tag is another tag object now."
-    ask "git/tags/$tag_object" "$work/tag.txt" \
-        'field("object.type"; ["object", "type"]; ["string"]), field("object.sha"; ["object", "sha"]; ["string"]), field("message"; ["message"]; ["string"])'
-    tagged=$(value "$work/tag.txt" object.sha)
-    if [ "$(value "$work/tag.txt" object.type)" != commit ] || [ "$tagged" != "$commit" ]; then
-        refuse "the tag $tag is on $tagged, not $commit."
-    fi
-    message=$(value "$work/tag.txt" message | sed 's/[[:space:]]*$//')
-    number=$(sed -nE "s/^MacMosh $escaped_version \\(#([0-9]+)\\)\$/\\1/p" <<< "$message")
-    [ -n "$number" ] || refuse "the tag's message names no pull request (\"$message\")."
-
-    ask "pulls/$number" "$work/pull.txt" \
-        'field("merged_at"; ["merged_at"]; ["string", "null"]), field("merge_commit_sha"; ["merge_commit_sha"]; ["string", "null"])'
-    [ -n "$(value "$work/pull.txt" merged_at)" ] || refuse "pull request #$number is not merged."
-    merged_as=$(value "$work/pull.txt" merge_commit_sha)
-    [ "$merged_as" = "$commit" ] || refuse "pull request #$number was merged as $merged_as, not $commit."
-    if ! after_file=$(git show "$commit:Sources/MacMoshKit/MacMoshKit.swift" 2> /dev/null); then
-        refuse "the commit $(short "$commit") is not in this checkout's history."
-    fi
-    after=$(sed -n 's/^ *public static let version = "\([0-9][0-9.]*\)".*/\1/p' <<< "$after_file")
-    before=$( (git show "$commit^1:Sources/MacMoshKit/MacMoshKit.swift" 2> /dev/null || true) |
-        sed -n 's/^ *public static let version = "\([0-9][0-9.]*\)".*/\1/p')
-    if [ "$after" != "$version" ] || [ "$before" = "$after" ]; then
-        refuse "$(short "$commit") does not change the version (it says ${before:-nothing} before and ${after:-nothing} after)."
-    fi
-    failed=$(checks_passed "$commit")
-    [ -z "$failed" ] || refuse "$failed did not succeed on $(short "$commit")."
+# 10 and 11: the release's tag and its pull request.
+ask "git/ref/tags/$tag" "$work/ref.txt" 'field("object.type"; ["object", "type"]; ["string"]), field("object.sha"; ["object", "sha"]; ["string"])'
+[ "$(value "$work/ref.txt" object.type)" = tag ] || refuse "the tag $tag is not annotated."
+[ "$(value "$work/ref.txt" object.sha)" = "$tag_object" ] || refuse "the tag $tag is another tag object now."
+ask "git/tags/$tag_object" "$work/tag.txt" \
+    'field("object.type"; ["object", "type"]; ["string"]), field("object.sha"; ["object", "sha"]; ["string"]), field("message"; ["message"]; ["string"])'
+tagged=$(value "$work/tag.txt" object.sha)
+if [ "$(value "$work/tag.txt" object.type)" != commit ] || [ "$tagged" != "$commit" ]; then
+    refuse "the tag $tag is on $tagged, not $commit."
 fi
+message=$(value "$work/tag.txt" message | sed 's/[[:space:]]*$//')
+number=$(sed -nE "s/^MacMosh $escaped_version \\(#([0-9]+)\\)\$/\\1/p" <<< "$message")
+[ -n "$number" ] || refuse "the tag's message names no pull request (\"$message\")."
+
+ask "pulls/$number" "$work/pull.txt" \
+    'field("merged_at"; ["merged_at"]; ["string", "null"]), field("merge_commit_sha"; ["merge_commit_sha"]; ["string", "null"])'
+[ -n "$(value "$work/pull.txt" merged_at)" ] || refuse "pull request #$number is not merged."
+merged_as=$(value "$work/pull.txt" merge_commit_sha)
+[ "$merged_as" = "$commit" ] || refuse "pull request #$number was merged as $merged_as, not $commit."
+if ! after_file=$(git show "$commit:Sources/MacMoshKit/MacMoshKit.swift" 2> /dev/null); then
+    refuse "the commit $(short "$commit") is not in this checkout's history."
+fi
+after=$(sed -n 's/^ *public static let version = "\([0-9][0-9.]*\)".*/\1/p' <<< "$after_file")
+before=$( (git show "$commit^1:Sources/MacMoshKit/MacMoshKit.swift" 2> /dev/null || true) |
+    sed -n 's/^ *public static let version = "\([0-9][0-9.]*\)".*/\1/p')
+if [ "$after" != "$version" ] || [ "$before" = "$after" ]; then
+    refuse "$(short "$commit") does not change the version (it says ${before:-nothing} before and ${after:-nothing} after)."
+fi
+failed=$(checks_passed "$commit")
+[ -z "$failed" ] || refuse "$failed did not succeed on $(short "$commit")."
 
 # 12: both commits on main's first-parent history, as origin has it now.
 git fetch --quiet origin main > /dev/null 2>&1 || refuse "could not fetch main from origin."
@@ -363,11 +357,8 @@ git merge-base --is-ancestor "$commit" "$workflow_sha" 2> /dev/null ||
     refuse "the workflow commit $(short "$workflow_sha") is not $(short "$commit") or a commit after it on main."
 
 # 13: every commit between them that touches .github/ or scripts/ came from a merged pull request whose two checks
-# passed. Each commit on main is one squash-merged pull request's merge_commit_sha. A trial's own commit is one of
-# them: no tag ties it to a checked pull request, as check 11 does for a release.
-oldest=$commit
-[ "$kind" = release ] || oldest="$commit^1"
-between=$(git rev-list --first-parent "$oldest..$workflow_sha" -- .github scripts) ||
+# passed. Each commit on main is one squash-merged pull request's merge_commit_sha.
+between=$(git rev-list --first-parent "$commit..$workflow_sha" -- .github scripts) ||
     refuse "could not list the commits between $(short "$commit") and $(short "$workflow_sha")."
 for sha in $between; do
     ask "commits/$sha/pulls" "$work/pulls-$sha.txt" '
@@ -411,23 +402,21 @@ if [ "$stage" = sign ]; then
     if listed protected-handoff && download "$run_id" protected-handoff; then
         handoff="$work/protected-handoff/release-context.json"
         checked=$(read_key zip_sha256 "$handoff")
-        if [ "$kind" = release ] && [ "$(read_key version "$handoff")" != "${tag#v}" ]; then
+        if [ "$(read_key version "$handoff")" != "${tag#v}" ]; then
             refuse "verify-handoff's context says version $(read_key version "$handoff"), not ${tag#v}."
         fi
         note "read protected-handoff from the artifact"
     else
-        # The gate's last "release <tag> at <commit> (version <version>)" ("trial main at ..." for a trial) names this
-        # run's, as the artifact would.
+        # The gate's last "release <tag> at <commit> (version <version>)" names this run's, as the artifact would.
         gate_log=$(log_text "Verify handoff")
-        gate_line=$(sed -nE 's/^release-tag-gate\.sh: ((release [^ ]+|trial main) at [^ ]+ \(version [^ )]+\))$/\1/p' <<< "$gate_log" | sed -n '$p')
+        gate_line=$(sed -nE 's/^release-tag-gate\.sh: (release [^ ]+ at [^ ]+ \(version [^ )]+\))$/\1/p' <<< "$gate_log" | sed -n '$p')
         [ -n "$gate_line" ] || refuse "verify-handoff's log shows no release context."
         gate_names=${gate_line%%" at "*}
         gate_rest=${gate_line#*" at "}
         gate_commit=${gate_rest%%" (version "*}
         gate_version=${gate_rest##*" (version "}
         gate_version=${gate_version%")"}
-        run_names="trial main"
-        [ "$kind" != release ] || run_names="release $tag"
+        run_names="release $tag"
         [ "$gate_names" = "$run_names" ] || refuse "verify-handoff's context names $gate_names, not $run_names."
         [ "$gate_commit" = "$commit" ] || refuse "verify-handoff's context names $gate_commit, not $commit."
         [ "$gate_version" = "$version" ] || refuse "verify-handoff's context says version $gate_version, not $version."
@@ -534,8 +523,4 @@ if [ -n "$read_from" ]; then
     done <<< "$read_from"
 fi
 closing="Approved by Claude Code for the owner (standing direction: docs/releasing.md)."
-if [ "$kind" = release ]; then
-    echo "v$version $stage_job: tag $(short "$tag_object") -> $(short "$commit") unchanged and on main first-parent; succeeded so far: $succeeded. $closing"
-else
-    echo "trial $(short "$commit") $stage_job: on main first-parent; succeeded so far: $succeeded. $closing"
-fi
+echo "v$version $stage_job: tag $(short "$tag_object") -> $(short "$commit") unchanged and on main first-parent; succeeded so far: $succeeded. $closing"
