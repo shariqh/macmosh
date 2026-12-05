@@ -516,7 +516,7 @@ extension HostScriptTests {
             #expect(ReleaseWorkflows.checkDownloadProblems(try ReleaseWorkflows.protected()) == []) }
 
         /// A step that continues on error would read as a success to release-approve.sh, which reads each step's
-        /// conclusion; so no step continues on error, and only four steps have a condition.
+        /// conclusion; so no step continues on error, and only three steps have a condition.
         @Test func onlyThreeStepsHaveAConditionAndNoneContinuesOnError() throws {
             for (path, file) in try ReleaseWorkflows.both() {
                 #expect(ReleaseWorkflows.conditionProblems(file) == [], "\(path)") } }
