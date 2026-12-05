@@ -406,12 +406,12 @@ extension HostScriptTests {
         @Test func theBuildStepsComeInOrder() throws {
             let file = try ReleaseWorkflows.producer()
             let validate = try #require(file.jobs.first { $0.id == "validate-tag" })
-            #expect(validate.steps.map(ReleaseWorkflows.label) == ["uses:actions/checkout", "Require a release tag or main"])
+            #expect(validate.steps.map(ReleaseWorkflows.label) == ["uses:actions/checkout", "Require a release tag"])
             let gate = "scripts/release-tag-gate.sh context --ref \"$GITHUB_REF\" --sha \"$GITHUB_SHA\" --output \"$RUNNER_TEMP/release-context.json\"\n"
             #expect(validate.steps[1].run == gate)
             let build = try #require(file.jobs.first { $0.id == "build" })
             #expect(build.steps.map(ReleaseWorkflows.label) == [
-                "uses:actions/checkout", "Require a release tag or main", "Use only the versions in Package.resolved",
+                "uses:actions/checkout", "Require a release tag", "Use only the versions in Package.resolved",
                 "Run the release scripts' tests", "Build the app ad hoc", "Check the built app",
                 "Zip the app and bind it to the context", "uses:actions/upload-artifact", "uses:actions/upload-artifact"])
             for job in [validate, build] {

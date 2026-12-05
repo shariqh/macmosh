@@ -26,7 +26,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.ref }}
-      - name: Require a release tag or main
+      - name: Require a release tag
         run: scripts/release-tag-gate.sh context --ref "$GITHUB_REF" --sha "$GITHUB_SHA" --output "$RUNNER_TEMP/release-context.json"
 
   build:
@@ -39,7 +39,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.ref }}
-      - name: Require a release tag or main
+      - name: Require a release tag
         run: scripts/release-tag-gate.sh context --ref "$GITHUB_REF" --sha "$GITHUB_SHA" --output "$RUNNER_TEMP/release-context.json"
       - name: Use only the versions in Package.resolved
         run: swift package --force-resolved-versions resolve
