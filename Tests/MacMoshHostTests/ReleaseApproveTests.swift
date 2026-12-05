@@ -202,6 +202,9 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "7 pushed to main", stage: .sign, change: { h, _ in
         try replace(h, "GET_actions_runs_2001.json", "\"head_branch\": \"v0.1.0\"", "\"head_branch\": \"main\"") },
              sentence: { _ in "producer run 2001's event push on main is not a pushed release tag." }),
+    Mismatch(name: "7 pushed to a v branch that is no version", stage: .sign, change: { h, _ in
+        try replace(h, "GET_actions_runs_2001.json", "\"head_branch\": \"v0.1.0\"", "\"head_branch\": \"vmain\"") },
+             sentence: { _ in "producer run 2001's event push on vmain is not a pushed release tag." }),
     Mismatch(name: "8 no context", stage: .sign, change: { h, _ in try remove(h, "artifacts/2001/release-context") },
              sentence: { _ in "producer run 2001's release context is missing." }),
     Mismatch(name: "8 context shape", stage: .sign, change: { h, _ in try replace(h, "artifacts/2001/release-context/release-context.json", "  \"schema\": 1,\n", "") },
