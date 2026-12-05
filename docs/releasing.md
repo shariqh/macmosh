@@ -80,7 +80,7 @@ What is left is yours: **the three secrets.** They are the certificate file and 
 
 **From 1Password.** Name the items and tell the agent. It pipes each value into GitHub without printing it, under `set -o pipefail`, and only when the value it read is not empty: `op read -n "op://<vault>/<item>/<field>"` into `gh secret set <NAME> --env macos-release`, with `base64` in between for a file. The `-n` matters: without it `op` adds a newline that would end up inside the certificate.
 
-When the secrets are in, the agent checks their names (never their values) with `gh secret list --env macos-release`, and runs the trial of section 8.
+When the secrets are in, the agent checks their names (never their values) with `gh secret list --env macos-release`.
 
 ## 3. What you never do again
 
@@ -114,14 +114,14 @@ The tag's message must be exactly that: `scripts/release-approve.sh` reads the p
 
 The agent runs these commands in its own copy of the repository, so `gh` knows which repository `{owner}/{repo}` means; `gh` fills both in. Every wait is one loop with a deadline, never an open-ended watch. `<scratch>` is a folder of the agent's own, outside the repository.
 
-1. **Push the tag** with the two lines above, and note the time with `tagged=$(date +%s)`. Every wait below ends 90 minutes after it. For a trial (section 8), the time is when the producer run was started. GitHub itself lets an approval wait up to 30 days.
+1. **Push the tag** with the two lines above, and note the time with `tagged=$(date +%s)`. Every wait below ends 90 minutes after it. GitHub itself lets an approval wait up to 30 days.
 2. **Find the producer run**, "Release inputs", for the tag. It can take a minute to appear:
 
    ```
    gh run list --workflow macos-release.yml --event push --json databaseId,attempt,headBranch,status,conclusion --jq '.[] | select(.headBranch == "vX.Y.Z")'
    ```
 
-   For a trial, the event is `workflow_dispatch` and the branch is `main`; take the newest. Wait until its `status` is `completed`. If its `conclusion` is not `success`, read why with `gh run view <producer-id> --log-failed`, and recover as section 5 says.
+   Wait until its `status` is `completed`. If its `conclusion` is not `success`, read why with `gh run view <producer-id> --log-failed`, and recover as section 5 says.
 3. **Find the protected run**, "Notarized release". Its title is `release run <producer-id>.<attempt>`:
 
    ```
@@ -159,7 +159,7 @@ The agent runs these commands in its own copy of the repository, so `gh` knows w
 
 **Before every approval**, the script runs from that clean copy of `main` at the run's workflow commit, and names the commit when the checkout is elsewhere. The agent approves only when the script exits 0, and only with the comment the script printed. The script makes only GET requests and confirms:
 
-- exactly one stage waits, in `macos-release`, on a run of `macos-release-protected.yml` started by `workflow_run`, whose title names a successful run of `macos-release.yml` in this repository, with event `push`, branch the tag, and the tag's commit (a trial: `workflow_dispatch` on `main`);
+- exactly one stage waits, in `macos-release`, on a run of `macos-release-protected.yml` started by `workflow_run`, whose title names a successful run of `macos-release.yml` in this repository, with event `push`, branch the tag, and the tag's commit;
 - the remote tag is annotated and still names the same tag object and commit, and its message names a merged pull request whose merge commit is that commit, which changed the version, and on which both CI checks passed;
 - the commit and the run's workflow commit are on `main`'s first-parent history, and every commit between them that touches `.github/` or `scripts/` came from a merged pull request whose two CI checks passed;
 - every earlier job and every step named `Check …` succeeded;
@@ -174,11 +174,10 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/pending_deployments" --jq '.[
 gh api --method POST "repos/{owner}/{repo}/actions/runs/<run-id>/pending_deployments" -F "environment_ids[]=<environment id>" -f state=approved -f comment="<the line the script printed>"
 ```
 
-To reject, it sends the same request with `-f state=rejected` and the refusal as the comment. The comment of an approval has one of two forms, for a release and for a trial:
+To reject, it sends the same request with `-f state=rejected` and the refusal as the comment. The comment of an approval has this form:
 
 ```
 v<version> <Stage>: tag <first 8 of the tag object> -> <first 8 of the commit> unchanged and on main first-parent; succeeded so far: <jobs>. Approved by Claude Code for the owner (standing direction: docs/releasing.md).
-trial <first 8 of the commit> <Stage>: on main first-parent; succeeded so far: <jobs>. Approved by Claude Code for the owner (standing direction: docs/releasing.md).
 ```
 
 ### What each refusal means
@@ -240,21 +239,11 @@ It asks for the value. Nothing else changes.
 
 It sends nothing to Apple's notary service; signing still asks Apple's timestamp server for the time, so it needs the internet. It never tags, pushes or publishes. The files that name the certificate's owner stay in `dist/rehearsal/<version>/`, which git ignores.
 
-## 8. The trial before the first real release
+## 8. The trial, removed
 
-Until the first real release, "Release inputs" can also be started by hand on `main`. That run is a trial: it goes through Sign and Notarize, each approved with a trial comment, then `verify-publication` and `check-download` from the run's artifact. It has no Publish stage, so it makes no tag and no release; sending a build to Apple publishes nothing. After the first real release, one pull request removes the hand start.
+Until 4 December 2026 the release workflow could also be started by hand on `main`. Such a run was a trial: signed and notarized, never published. Trials were run on 30 November 2026, before the first release, and once more on 4 December 2026 for the in-app updater's proof (issue #231). The hand start and all handling of a trial were then removed at the owner's word. A run that does not come from a pushed tag `vX.Y.Z` is refused before anything is signed: by the protected workflow, by `scripts/release-tag-gate.sh` and by `scripts/release-approve.sh`.
 
-The agent stops and asks you, and changes nothing, when:
-
-- `main` does not show as protected before the trial;
-- no "Notarized release" run starts within 10 minutes of the producer's success;
-- the first release's version, or your yes to the release's words (its title, the opening of its notes and the cask's description, listed in pull request #208), is not yet given. It asks both before the first tag.
-
-The agent starts the trial with `gh workflow run macos-release.yml --ref main` and follows it as section 4's steps say, with the trial's comment form. After the run it does three more things:
-
-1. **It reads every log for a secret**, without printing a log. It saves both runs' logs to `<scratch>` with `gh run view <run-id> --log > <scratch>/run-<run-id>.log`, then counts, with `grep -c`, the lines that hold `-----BEGIN`, `PRIVATE KEY`, a run of 200 or more base64 characters (`grep -cE '[A-Za-z0-9+/=]{200,}'`), or the name of one of the four variables. A variable's name may appear only in the env lines of the steps that use it. Any other hit means: it deletes that run's logs and tells you which secret to replace.
-2. **It tests the trial zip on your own Mac:** it downloads `final-notarized-release` with `gh run download <run-id> -n final-notarized-release -D <scratch>/trial`, gives the zip a quarantine flag as a browser does, opens the app as a downloaded copy and runs `macmosh --version`.
-3. **It deletes the artifacts of both runs:** for each ID that `gh api "repos/{owner}/{repo}/actions/runs/<run-id>/artifacts" --jq '.artifacts[].id'` lists, `gh api --method DELETE "repos/{owner}/{repo}/actions/artifacts/<artifact id>"`. Then it lists them again and expects none.
+If a signed test build is needed again before a release, the hand start comes back only through a pull request the owner approves.
 
 ## 9. If something's off
 
