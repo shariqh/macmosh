@@ -369,7 +369,7 @@ extension HostScriptTests {
 
         // MARK: Task 13: the producer, "Release inputs"
 
-        /// Issue #231: a pushed vX.Y.Z tag is the only start; the producer cannot be started by hand.
+        /// Issue #231: this copy of the producer has one trigger, a pushed vX.Y.Z tag, and no hand start.
         @Test func theProducerStartsFromATagOnly() throws {
             let file = try ReleaseWorkflows.producer()
             #expect(file.scalar("name") == "Release inputs")
