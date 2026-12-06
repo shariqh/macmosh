@@ -1,6 +1,6 @@
 # A styled disk image beside the zip: design
 
-Draft for the owner's approval, 6 December 2026. Issue #246.
+Approved by the owner on 6 December 2026, with the recommended answer to each of the ten questions in section 2. Issue #246.
 
 Revised the same day after a builder's check (round 1): the log lines the approval script reads can no longer be confused, less runs while the signing key is open, every piece of evidence is compared by a named stage, the file system follows `hdiutil`'s documented successor, question 1 is laid out again, and section 6 gives the order in which the work lands. A re-check then corrected the image's allowlist rule, the picture workflow's permissions and test, the layout image's file system, the evidence's sources, and two counts, added risk 14 (APFS and Apple's notary service), and rewrote the questions so each reads on its own.
 
@@ -50,7 +50,9 @@ The notes do not mention the zip: saying what it is for would be a help sentence
 
 **Decided by the owner on 6 December 2026, not reopened here:** a release publishes a styled disk image (a window with a picture, the app and a shortcut to Applications); the zip stays, with exactly the names `MacMosh-X.Y.Z.zip` and `MacMosh-X.Y.Z.zip.sha256`; the updater's code is not changed; nothing is built before this design is approved; a change to the Sign and Notarize stages and the scripts around them is the owner's to approve.
 
-**Questions for the owner.** Each can be read on its own: the question, the options, and one recommendation. None is decided by this design; the section named after each holds the detail.
+**Answered by the owner on 6 December 2026: every question below, Q1 to Q10, with its recommendation.** The recommendation written under each question is the decision. Where a later section says a point is the owner's to decide and names one of these questions, the recommended answer applies.
+
+**The questions as they were put to the owner.** Each can be read on its own: the question, the options, and one recommendation. The section named after each holds the detail.
 
 > **Q1. How is the disk image's window layout made?** The layout (where the icons sit, the picture behind them) lives in a hidden file whose format Apple does not document, so something has to produce it.
 >
