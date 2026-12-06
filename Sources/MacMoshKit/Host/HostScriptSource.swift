@@ -10,7 +10,7 @@ enum HostScriptSource {
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.0
+MACMOSH_HOST_VERSION=0.14.1
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -23,7 +23,12 @@ export MACMOSH_HOME MACMOSH_SOCKET PATH
 TAB=$'\t'
 
 # Every tmux call goes through this one function, so it always names the desk server's socket.
-mm_tmux() { command tmux -L "$MACMOSH_SOCKET" "$@"; }
+#
+# -u makes it a UTF-8 client whatever the locale (issue #243, 0.14.1). The MacMosh app's ssh passes no LANG, LC_ALL
+# or LC_CTYPE, so without -u tmux prints each tab in a -F format as "_" (tmux 3.8: "@0_Den"), and every lookup here
+# that splits tmux's lines at a tab finds nothing. man tmux (3.8), -u: "Write UTF-8 output to the terminal even if
+# the first environment variable of LC_ALL, LC_CTYPE, or LANG that is set does not contain "UTF-8" or "UTF8"."
+mm_tmux() { command tmux -u -L "$MACMOSH_SOCKET" "$@"; }
 
 # ---------------------------------------------------------------- log
 
