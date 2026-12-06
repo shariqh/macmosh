@@ -48,7 +48,7 @@ jobs:
 
           # The app says in the system log what it did (MenuLog). Within the check's 30 seconds the log
           # must hold all three lines:
-          # - With no workhorses saved, the first check must end in the "No remote Macs yet" menu.
+          # - With no remote Macs saved, the first check must end in the "No remote Macs yet" menu.
           #   Without that line the menu would still say "Checking…" and offer nothing to click.
           # - The window opens at launch (regular-app design rule 1), on Add a Mac.
           # - The activation policy is regular: the Info.plist change reached the running app.
@@ -79,7 +79,7 @@ jobs:
 
           # Nobody has opened the menu yet, so the log must not say that anyone did. The window's
           # opening does not log it, and a main-menu tracking notice no longer counts (regular-app
-          # design rule 17), so this also shows that the app's own menu bar is left out.
+          # design rule 17).
           if grep -qF 'menu opened' "$support/app-log.txt"; then
             echo "the app logged 'menu opened' before anyone opened the menu:" >&2
             cat "$support/app-log.txt" >&2

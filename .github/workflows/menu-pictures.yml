@@ -3,7 +3,7 @@ name: Menu pictures
 # Starts a debug build of the app with each sample menu (issue #113), opens its menu and submenus
 # with posted pointer events, and uploads a picture of each step with the app's log. Then it opens the
 # MacMosh window from the menu on seven samples (issue #125), clicks in it and closes it
-# (scripts/ci/drive-window.sh, which fails when the window shows at launch or does not open, a click
+# (scripts/ci/drive-window.sh, which fails when the window does not open at launch or does not open, a click
 # runs the wrong button, closing the window ends the app, or, in the "windows" sample (issue #134), a
 # desk's details do not list its windows or a desk whose tab can be found opens a tab, or, in the
 # "window-forms" sample (issue #143), a form does not open, refuse a taken name, send its exact arguments to
@@ -50,6 +50,9 @@ name: Menu pictures
 # In-app updates (issue #231): drive-window.sh shows the About section in each state with stand-ins (window-updates,
 # window-updates-current, window-updates-elsewhere), checks each line's exact words, the menu's update line, that Install
 # and Restart in the sample never quits, and that the box saves into the sample's settings.json.
+# Regular app (issue #241): the window opens at launch; drive-window.sh checks the app's own menus, that closing the
+# window and Command-Q hide MacMosh, that a second open shows the window with one process, that the M's Quit and a quit
+# Apple event quit, and pictures each; drive-menu.sh and drive-menu-bar.sh close the window first.
 on:
   pull_request:
     paths:
@@ -72,7 +75,7 @@ jobs:
   pictures:
     name: pictures (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 44
+    timeout-minutes: 52
     strategy:
       fail-fast: false
       matrix:
@@ -118,7 +121,7 @@ jobs:
       # It runs when the menu's step failed too, so one failure does not hide the other's pictures.
       - name: Drive the window
         if: ${{ !cancelled() && (steps.menu.outcome == 'success' || steps.menu.outcome == 'failure') }}
-        timeout-minutes: 32
+        timeout-minutes: 40
         env:
           MENU_OUT: ${{ runner.temp }}/menu-pictures/window
         run: scripts/ci/drive-window.sh
@@ -143,7 +146,7 @@ jobs:
   window-dark:
     name: window-dark (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 38
+    timeout-minutes: 46
     strategy:
       fail-fast: false
       matrix:
@@ -182,7 +185,7 @@ jobs:
           [ "$style" = Dark ] || { echo "::error::The runner did not switch to dark; no dark pictures were taken."; exit 1; }
 
       - name: Drive the window in dark
-        timeout-minutes: 32
+        timeout-minutes: 40
         env:
           WINDOW_APPEARANCE: dark
           MENU_OUT: ${{ runner.temp }}/window-dark

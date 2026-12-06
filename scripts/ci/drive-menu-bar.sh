@@ -3,8 +3,13 @@
 # (MACMOSH_SAMPLE_MENU), photographs the menu bar around its item, and reads with bartool whether the system
 # recoloured the item's picture for the menu bar, as it recolours its own items beside it. On six-desks it also
 # opens the item with a posted click (menutool) and photographs the open item. It moves the pointer and presses
-# Escape: never run it on your own Mac. It needs scripts/build-app.sh --debug and dist/debug/menutool first, and
-# builds bartool itself unless BAR_TOOL names one. It changes no setting: the workflow sets the appearance.
+# Escape: never run it on your own Mac. It needs scripts/build-app.sh --debug, dist/debug/menutool and
+# dist/debug/windowtool first, and builds bartool itself unless BAR_TOOL names one. It changes no setting: the workflow
+# sets the appearance.
+#
+# Since the regular app (issue #241) the window opens at launch, and MacMosh has a menu bar of its own. Each start
+# closes the window with its close button before any picture, which hides MacMosh, so the bar is the other app's again.
+# When MacMosh is in front (the close failed), its own menus are in the bar, and the pictures may show them.
 #
 #   MENU_OUT=<folder> MENU_BAR_APPEARANCE=light|dark scripts/ci/drive-menu-bar.sh
 #
@@ -22,6 +27,9 @@
 #
 # The checks, per sample:
 #   the app starts                    PASS: the "sample menu: <sample>" line within 25 s and the process alive; else FAIL
+#   the window opens at start and     PASS: "window opened" and one MacMosh window within 15 s, then no window after a
+#     closes                          click on its close button, and the app still running; else FAIL, and the sample
+#                                     goes on (no check here needs the window)
 #   the log names the state           PASS: the state's log line within 20 s; else FAIL
 #   the menu-bar item's spoken name   the item's AXDescription, AXTitle, AXHelp and AXRoleDescription, read as
 #                                     attributes; PASS when AXTitle is expected_spoken's words, else FAIL. Today's
@@ -64,6 +72,7 @@ look=${MENU_BAR_APPEARANCE:?set MENU_BAR_APPEARANCE to light or dark}
 case "$look" in light | dark) ;; *) echo "MENU_BAR_APPEARANCE must be light or dark" >&2; exit 2 ;; esac
 APP=${MENU_APP:-$root/dist/debug/MacMosh.app}
 TOOL=${MENU_TOOL:-$root/dist/debug/menutool}
+WTOOL=${WINDOW_TOOL:-$root/dist/debug/windowtool}
 AX="$here/menu-ax.applescript"
 LOG="$OUT/driver.log"
 RESULTS="$OUT/results.tsv"
@@ -105,6 +114,82 @@ wait_log() {
     done
     say "the app's log has no [$2] within $3 s"
     return 1
+}
+
+# wax, windows, wait_windows, app_state and close_at_start are drive-menu.sh's, copied as the helpers above are, with
+# menutool's click written out.
+# wax <args>: one read of the window through the accessibility API (windowtool), for the app started last; its answer
+# goes to the log by its first line, and to stdout.
+wax() {
+    local r st
+    if [ -z "$app_pid" ]; then echo "noapp"; return; fi
+    r=$(lim 20 "$WTOOL" "$app_pid" "$@" 2>&1)
+    st=$?
+    printf '%s\n' "$r" | head -n 1 | sed "s/^/$(now) wax[$1] /" >> "$LOG"
+    [ "$st" -ne 0 ] && say "wax[$1] exit=$st"
+    printf '%s\n' "$r"
+}
+
+# windows: how many windows called MacMosh the app has now.
+windows() { wax windows | sed -n 's/^windows \([0-9]*\).*/\1/p' | tail -n 1; }
+
+# wait_windows <want> <seconds>: until the app has that many MacMosh windows; prints how many it has.
+wait_windows() {
+    local deadline=$((SECONDS + $2)) n
+    while :; do
+        n=$(windows)
+        [ "${n:-0}" -eq "$1" ] && break
+        [ "$SECONDS" -ge "$deadline" ] && break
+        sleep 0.5
+    done
+    echo "${n:-0}"
+}
+
+# app_state: windowtool's line for the app started last, "app policy=regular hidden=true active=false"; nothing when
+# there is none.
+app_state() { wax app | grep '^app' | tail -n 1; }
+
+# close_at_start <moment of the start>: the window opens at launch (issue #241, regular-app design rule 1): the log has
+# window opened and the app one MacMosh window, within 15 s. Then a click on its close button closes it, which hides
+# MacMosh and leaves it running (rule 5, [S12], [S27]). The close button, not Command-W: a posted key reaches only the
+# active app, and an app started from its executable may not be the active one (the plan's ruling 6, design risk 21).
+# One check, "the window opens at start and closes"; it always returns true, so the sample goes on after a FAIL. It
+# counts no menu windows (MacMosh may be in front with its own menu bar until the close), and opens no menu.
+close_at_start() {
+    local check="the window opens at start and closes" opened=0 n missing cx cy state deadline=$((SECONDS + 15))
+    while :; do
+        if [ "$opened" -eq 0 ] && grep -qF "window opened" <<< "$(applog "$1")"; then opened=1; fi
+        n=$(windows)
+        [ "$opened" -eq 1 ] && [ "${n:-0}" -eq 1 ] && break
+        [ "$SECONDS" -ge "$deadline" ] && break
+        sleep 0.5
+    done
+    if [ "$opened" -eq 0 ] || [ "${n:-0}" -ne 1 ]; then
+        missing=""
+        [ "$opened" -eq 1 ] || missing="no 'window opened' line in the log"
+        [ "${n:-0}" -eq 1 ] || missing="${missing:+$missing, and }windows=${n:-?}, not 1"
+        result FAIL "$check" "within 15 s: $missing; the window was not closed"
+        return 0
+    fi
+    read -r _ cx cy <<< "$(wax close | grep '^close' | tail -n 1)"
+    if [ -z "${cy:-}" ]; then
+        state=$(app_state)
+        result FAIL "$check" "log: window opened, windows=1; no close button found; ${state:-no app line}"
+        return 0
+    fi
+    say "close the window opened at launch: click on its close button at $cx,$cy"
+    lim 20 "$TOOL" click "$cx" "$cy" >> "$LOG" 2>&1
+    n=$(wait_windows 0 5)
+    state=$(app_state)
+    if [ "$n" -ne 0 ]; then
+        # hidden=false: the click missed. hidden=true: the close ran and the accessibility API still counts a window.
+        result FAIL "$check" "log: window opened; windows=$n after the click on its close button; ${state:-no app line}"
+    elif [ -z "$state" ]; then
+        result FAIL "$check" "log: window opened; windows=0 after the click, and no app line: the app ended"
+    else
+        result PASS "$check" "log: window opened; windows=0 after the click on its close button; $state"
+    fi
+    return 0
 }
 
 # The log line that names each sample's state (look step 6's table).
@@ -234,6 +319,7 @@ one_sample() {
         return
     fi
     result PASS "the app starts" "pid $app_pid"
+    close_at_start "$since"
     [ -n "$marks" ] && marks_pictures "$marks"
     line=$(state_line "$sample")
     if wait_log "$since" "$line" 20; then
