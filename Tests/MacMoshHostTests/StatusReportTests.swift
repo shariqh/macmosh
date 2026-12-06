@@ -384,7 +384,7 @@ extension HostScriptTests {
         let version = h.run(["version"])
         #expect(version.exitCode == 0)
         #expect(version.stdout == h.scriptVersion + "\n")
-        #expect(version.stdout == "0.14.0\n")
+        #expect(version.stdout == "0.14.1\n")
         let usage = h.run([])
         #expect(usage.exitCode == 2)
         #expect(usage.stderr.contains("attach [--cc] [--window @<id> | --new-window] [--label <word>] [--dry-run] <desk>"))
@@ -400,7 +400,7 @@ extension HostScriptTests {
         let text = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("host/macmosh-host"),
                               encoding: .utf8)
         let allowed = [
-            #"command tmux -L "$MACMOSH_SOCKET""#,
+            #"command tmux -u -L "$MACMOSH_SOCKET""#,
             #"exec tmux -L "$MACMOSH_SOCKET""#,
             "command -v tmux",
             "tmux -V",
@@ -417,7 +417,7 @@ extension HostScriptTests {
             if rest.contains(word) { offenders.append(String(line)) }
         }
         #expect(offenders.isEmpty, "tmux run outside the allowed forms: \(offenders)")
-        #expect(text.contains("mm_tmux() { command tmux -L \"$MACMOSH_SOCKET\" \"$@\"; }"))
+        #expect(text.contains("mm_tmux() { command tmux -u -L \"$MACMOSH_SOCKET\" \"$@\"; }"))
         // The two lines that hand the terminal over are the only `exec tmux` in the script.
         #expect(text.components(separatedBy: #"exec tmux -L "$MACMOSH_SOCKET""#).count - 1 == 2)
         // Only `start` starts the desk server, so tmux's start-server appears once, inside `cmd_start`.

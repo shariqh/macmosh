@@ -10,7 +10,7 @@ enum HostScriptSource {
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.0
+MACMOSH_HOST_VERSION=0.14.1
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -22,8 +22,18 @@ export MACMOSH_HOME MACMOSH_SOCKET PATH
 
 TAB=$'\t'
 
-# Every tmux call goes through this one function, so it always names the desk server's socket.
-mm_tmux() { command tmux -L "$MACMOSH_SOCKET" "$@"; }
+# Every tmux call but the two that attach a terminal (see cmd_attach) goes through this one function, so it always
+# names the desk server's socket.
+#
+# -u makes it a UTF-8 client whatever the locale (issue #243, 0.14.1). When issue #243 was measured, an app opened by
+# macOS had none of LANG, LC_ALL and LC_CTYPE in its environment, so the MacMosh app's ssh had none to pass on. tmux
+# 3.8 then leaves CLIENT_UTF8 off (tmux.c:510-521, in main; -u sets it, tmux.c:478), and server_client_print
+# (server-client.c:3245) runs utf8_sanitize (utf8.c:855) on what a command prints: a tab, any other control
+# character and every non-ASCII character become "_" ("@0_Den" for "@0<TAB>Den"), so every lookup here that
+# splits tmux's lines at a tab finds nothing.
+# man tmux (3.8), -u: "Write UTF-8 output to the terminal even if the first environment variable of LC_ALL,
+# LC_CTYPE, or LANG that is set does not contain "UTF-8" or "UTF8"."
+mm_tmux() { command tmux -u -L "$MACMOSH_SOCKET" "$@"; }
 
 # ---------------------------------------------------------------- log
 
@@ -1737,6 +1747,7 @@ cmd_attach() {
     # The terminal may itself be inside another tmux; the desk server is a separate one.
     unset TMUX
     if [ "$cc" = 1 ]; then
+        # No -u here, on purpose (see mm_tmux): an attached client draws on the person's own terminal.
         exec tmux -L "$MACMOSH_SOCKET" -CC attach-session -t "$sid"
     fi
     if [ -n "$vid" ]; then
@@ -1753,6 +1764,8 @@ cmd_attach() {
         mm_view_title "$sid"
         set -- attach-session -t "$sid"
     fi
+    # No -u here, on purpose (see mm_tmux): an attached client draws on the person's own terminal, and forcing
+    # UTF-8 there would be wrong for a terminal that is not UTF-8.
     exec tmux -L "$MACMOSH_SOCKET" "$@"
 }
 
