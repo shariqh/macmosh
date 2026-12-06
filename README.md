@@ -4,9 +4,6 @@
 
 MacMosh turns a spare Mac into a remote machine that stays on, stays reachable, and runs long jobs. You drive it from your daily Mac using a menu-bar icon instead of memorised commands.
 
-> [!NOTE]
-> MacMosh is a working preview that its author uses every day. The first signed release is being prepared. Until it is out, the only way to run it is to [build it from source](#build-it-from-source).
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/window-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/window-light.png">

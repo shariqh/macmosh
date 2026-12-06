@@ -20,12 +20,19 @@ extension HostScriptTests {
             .split(separator: "\n").map(String.init)
     }
 
-    /// A harness with its desk server up and ~/Development/Den there; later calls have no locale at all.
+    /// A harness with its desk server up and ~/Development/Den there. It still has the test Mac's locale: a test
+    /// calls `dropLocale` itself, when it wants the calls that follow to have none.
     private func harness() throws -> HostHarness {
         let h = try HostHarness()
-        _ = h.run(["start"])
-        try FileManager.default.createDirectory(at: h.home.appendingPathComponent("Development/Den"),
-                                                withIntermediateDirectories: true)
+        // Once the server is up, a failure here would leave it running, so the harness is cleaned up first.
+        do {
+            _ = h.run(["start"])
+            try FileManager.default.createDirectory(at: h.home.appendingPathComponent("Development/Den"),
+                                                    withIntermediateDirectories: true)
+        } catch {
+            h.cleanUp()
+            throw error
+        }
         return h
     }
 
@@ -52,6 +59,19 @@ extension HostScriptTests {
         let r = h.run(["desk-new", "Den", "~/Development/Den", "--no-reopen"])
         #expect(r.exitCode == 7, "\(r.stderr)")
         #expect(desksFile(h).hasPrefix("Den\t1\t0\t0\t"), "\(desksFile(h))")
+    }
+
+    /// Before the fix, closing a desk for good reported success, dropped its line from the desk list and left its
+    /// tmux session running, because the lookup of the session came back empty.
+    @Test func aDeskRemovedWithKillIsGoneFromTheListAndFromTheServer() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        #expect(h.run(["desk-new", "Den", "~/Development/Den"]).exitCode == 0)
+        #expect(h.tmux(["has-session", "-t", "=Den"]).exitCode == 0)
+        dropLocale(h)
+        let r = h.run(["desk-remove", "Den", "--kill"])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        #expect(!desksFile(h).contains("Den\t"), "\(desksFile(h))")
+        #expect(h.tmux(["has-session", "-t", "=Den"]).exitCode != 0, "the session Den is still on the server")
     }
 
     /// Naming a window and renaming a desk, as the window's sheets do.
