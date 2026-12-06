@@ -1,8 +1,8 @@
 # MacMosh as a regular app: design
 
-Draft for the owner's approval, 6 December 2026. Issue #241.
+Approved by the owner on 6 December 2026 ("Approve with every recommendation"). Issue #241. The plan is `docs/superpowers/plans/2026-12-06-regular-app.md`.
 
-Nothing here is built until the owner approves it. Section 9 holds the questions that are his to decide; each one is also marked where it comes up, as **(Question Qn)**, with the designer's recommendation. Every statement about macOS, AppKit or SwiftUI cites a source in section 12; where Apple's documentation does not say, the text says so and section 10 lists it as a risk, with the step that settles it.
+Section 9 holds the questions that were the owner's to decide; each one is also marked where it comes up, as **(Question Qn)**, with the designer's recommendation. He took every recommendation, so wherever the text offers a choice, the recommended answer is the decision. Every statement about macOS, AppKit or SwiftUI cites a source in section 12; where Apple's documentation does not say, the text says so and section 10 lists it as a risk, with the step that settles it.
 
 Revised the same day after a builder's check (fifteen findings, all taken in).
 
@@ -405,6 +405,8 @@ If something's off:
 4. Section 7.3 on the owner's Mac, with the next release for step 15.
 
 ## 9. Questions for the owner
+
+Answered on 6 December 2026: the owner took the recommendation in every question below, so each recommended answer is now a decision. The questions stay here as the record of what was asked.
 
 Each has the designer's recommendation first.
 
