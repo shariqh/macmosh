@@ -127,6 +127,18 @@
 # pictures, each of the whole screen: launch, macmosh-menu, file-menu, edit-menu, window-menu, after-close,
 # reopened-closed, after-command-q and reopened-hidden. Its clicks in MacMosh's own menu bar come before every check
 # that counts menu tracking lines.
+# Under the same rules (Task 9), each failing on a miss: window_keys adds "Command-W hides MacMosh" (app_state says
+# hidden=true within 3 s), and its last check is now "Command-Q with the window in front hides MacMosh" (the process
+# still runs, app_state says hidden=true and the log has app hidden; NOT-SHOWN when MacMosh does not come to the front
+# or the window does not open again), with a picture, after-command-q; "the menu still opens after Command-W" is
+# unchanged and now opens the M's menu with MacMosh hidden (Gate A6). six_desks' "closing the window keeps the app
+# running" carries app_state's line. In "window-forms", "the full-screen picture shows MacMosh's Dock icon and menu
+# bar" (app_state says policy=regular and active=true, and bars lists two menu bars, one with one item; reads only) at
+# the keys-screen picture, and, after "the editing keys set off no menu-open signal" and outside the stretch it reads,
+# "File > Close with the form open closes nothing" (a click on the title bar and active=true first, NOT-SHOWN
+# otherwise; File clicked in MacMosh's menu bar, then Close; the window and form.newDesk still there and no menu
+# opened line since the first click). In "window-names", after Cancel closes the Name its window… sheet, "a form's
+# Cancel leaves MacMosh showing" (app_state says hidden=false and the app has one MacMosh window; reads only).
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -553,7 +565,9 @@ six_desks() {
     fi
     sleep 2
     if kill -0 "$app_pid" 2>/dev/null; then
-        result PASS "closing the window keeps the app running" "pid $app_pid still there"
+        # Closing the window hides MacMosh (regular-app design rule 5): the detail carries app_state's line.
+        t=$(app_state)
+        result PASS "closing the window keeps the app running" "pid $app_pid still there; ${t:-no app line}"
     else
         result FAIL "closing the window keeps the app running" "the app ended"
         app_pid=""
@@ -1490,7 +1504,7 @@ forms_sample() {
     tool type "garden-planner" > /dev/null
     expect_value "the typed name is back to garden-planner" "form.name" "garden-planner" 3
 
-    # The window's editing keys in an app with no menu bar of its own (issue #147): Command-V, then Command-A and
+    # The window's editing keys (issue #147): Command-V, then Command-A and
     # Command-C, Command-X, Command-Z and Shift-Command-Z in the command field, and Command-W with the form open.
     # Each fails the job. None of these key presses may set off the menu-open signal.
     # shellcheck disable=SC2016 # the text as typed, $HOME and all
@@ -1514,8 +1528,20 @@ forms_sample() {
             result FAIL "Command-V pastes into the command field" "the clipboard held the text (pbpaste), and after Command-V the field reads: ${v:-nothing}"
         fi
     fi
-    # The whole screen with the window in front: no Dock icon and no menu bar of the app's.
+    # The whole screen with the window in front shows MacMosh's Dock icon and its menu bar (regular-app design 7.2):
+    # app_state says policy=regular and active=true, and, read only with MacMosh in front, bars_now lists two menu bars,
+    # one of them the M's, as in regular_app's first check. Reads only: menu-ax.applescript's bars counts each bar's
+    # items and opens no menu, so nothing here writes to the log this stretch reads from keys_since.
+    local ks="the full-screen picture shows MacMosh's Dock icon and menu bar" state bars
+    state=$(wait_state active=true 3)
     snap_screen keys-screen
+    bars="menu bars not read: MacMosh was not in front"
+    has "$state" active=true && bars=$(bars_now)
+    if has "$state" policy=regular && has "$state" active=true && two_bars "$bars"; then
+        result PASS "$ks" "$state; $bars"
+    else
+        result FAIL "$ks" "wanted policy=regular, active=true and two bars, one with one item: $state; $bars"
+    fi
     if [ "$(val "form.command")" != "$paste" ]; then
         clear_field "form.command"
         tool type "$paste" > /dev/null
@@ -1597,6 +1623,58 @@ forms_sample() {
         result PASS "the editing keys set off no menu-open signal" "no 'menu opened' or 'menu tracking' line"
     else
         result FAIL "the editing keys set off no menu-open signal" "$v line(s): $(applog "$keys_since" | grep -E "menu opened|menu tracking" | sed 's/.*menu/menu/' | tr '\n' '|')"
+    fi
+
+    # File > Close with the form open closes nothing (regular-app design rule 5; Review Focus 3). It comes after the
+    # check above and outside the stretch that check reads from keys_since, because a click in MacMosh's menu bar
+    # writes a menu tracking: object=mainMenu line (regular-app design [S31]); no menu opened may come (rule 17). appbar
+    # and appitem give real places only for the frontmost app, so a click on the title bar and active=true come first.
+    # The menu-layer windows are not counted while MacMosh's File menu may be open. If Close is not found the menu is
+    # closed with Escape; after a click on Close, a second click on the title bar closes the menu should it still be
+    # open (a click outside a menu closes it, where Escape would cancel the form if the menu had closed).
+    local fc="File > Close with the form open closes nothing" front_state word fx fy item ix iy form log opened lines
+    since=$(moment)
+    if ! title_click || ! front_state=$(wait_state active=true 5); then
+        result NOT-SHOWN "$fc" "MacMosh did not come to the front within 5 s of a click on its title bar: ${front_state:-no title bar found}; windows=$(windows)"
+    else
+        item=$(max appbar File | grep -E '^(appbar|notfound)' | tail -n 1)
+        read -r word fx fy <<< "$item"
+        if [ "$word" != appbar ] || [ -z "${fy:-}" ]; then
+            result FAIL "$fc" "no File in MacMosh's menu bar: max appbar File read: ${item:-nothing}; $(bars_now)"
+        else
+            say "open MacMosh's File menu: click at $fx,$fy"
+            tool click "$fx" "$fy" > /dev/null
+            sleep 1
+            item=$(max appitem File "Close" | grep -E '^(found|notfound)' | tail -n 1)
+            read -r word ix iy _ <<< "$item"
+            if [ "$word" != found ] || [ -z "${iy:-}" ]; then
+                tool keys 53 1 300 > /dev/null
+                result FAIL "$fc" "no Close row in the open File menu: max appitem File Close read: ${item:-nothing}"
+            else
+                say "click on Close at $ix,$iy"
+                tool click "$ix" "$iy" > /dev/null
+                # Up to 2 s for the window or the form to go; it leaves at once if either does.
+                deadline=$((SECONDS + 2))
+                while :; do
+                    n=$(windows)
+                    form=$(wax find "form.newDesk" | grep -E '^(found|notfound)' | tail -n 1)
+                    { [ "$n" != 1 ] || [ "${form%% *}" != found ]; } && break
+                    [ "$SECONDS" -ge "$deadline" ] && break
+                    sleep 0.5
+                done
+                state=$(app_state)
+                title_click
+                log=$(applog "$since")
+                opened=$(grep -cF "menu opened" <<< "$log")
+                v="windows=${n:-?}; form.newDesk: ${form:-no answer}; ${state:-no app line}; since the click on the title bar: $opened menu opened, $(grep -cF "menu tracking: object=mainMenu" <<< "$log") menu tracking: object=mainMenu"
+                if [ "$n" = 1 ] && [ "${form%% *}" = found ] && [ "$opened" -eq 0 ]; then
+                    result PASS "$fc" "$v"
+                else
+                    lines=$(grep -E "menu opened|menu tracking" <<< "$log" | sed 's/.*menu /menu /' | tr '\n' '|')
+                    result FAIL "$fc" "$v${lines:+; the lines: $lines}"
+                fi
+            fi
+        fi
     fi
 
     if [ "$(val "form.command")" != "$paste" ]; then
@@ -1990,10 +2068,11 @@ repository_sample() {
 }
 
 # Command-W and Command-Q with the window in front, and Command-W with the menu-bar menu open (issue #147).
-# Command-W closes the window and the app keeps running with its menu; with the menu open it closes nothing.
-# Command-Q comes last: what it does is reported, and the app is stopped after it either way.
+# Command-W closes the window and hides MacMosh (regular-app design rule 5), and the app keeps running with its menu;
+# with the menu open it closes nothing. Command-Q comes last: it must hide MacMosh (rule 6), which still runs and is
+# stopped after it.
 window_keys() {
-    local since n v
+    local since n v state
     start_app six-desks || return
     if ! open_window; then stop_app; return; fi
     sleep 1
@@ -2043,6 +2122,12 @@ window_keys() {
         app_pid=""
         return
     fi
+    if state=$(wait_state hidden=true 3); then
+        result PASS "Command-W hides MacMosh" "$state; windows=$(windows)"
+    else
+        result FAIL "Command-W hides MacMosh" "not hidden=true within 3 s: $state; windows=$(windows)"
+    fi
+    # With MacMosh hidden, the M's menu: Gate A6 reads this check.
     if open_menu; then
         result PASS "the menu still opens after Command-W" "menu windows=$(count)"
         close_menu
@@ -2050,24 +2135,15 @@ window_keys() {
         result FAIL "the menu still opens after Command-W" "no menu window within 6 s of the click"
     fi
 
-    # Command-Q with the window in front: reported, never failed. The window is opened again if Command-W closed
-    # it, and brought to the front with a click on its title bar either way.
+    # Command-Q with the window in front hides MacMosh (rule 6). The window is opened again from the M's menu if
+    # Command-W closed it; command_q_hides brings it to the front with a click on its title bar. MacMosh is left
+    # hidden and running, and stop_app ends it by its id.
     if [ "$(windows)" = 0 ] && ! open_window; then
-        result NOT-SHOWN "Command-Q with the window in front leaves the app running" "the window did not open again"
+        state=$(app_state)
+        result NOT-SHOWN "Command-Q with the window in front hides MacMosh" \
+            "the window did not open again from the M's menu: windows=$(windows); ${state:-no app line}"
     else
-        frame=$(wax frame | grep '^frame' | tail -n 1)
-        read -r _ fx fy fw _ <<< "$frame"
-        [ -n "${fw:-}" ] && tool click "$((fx + fw / 2))" "$((fy + 12))" > /dev/null
-        sleep 1
-        say "$(wax front | grep '^front' | tail -n 1)"
-        tool chord q cmd > /dev/null
-        sleep 3
-        if kill -0 "$app_pid" 2>/dev/null; then
-            result PASS "Command-Q with the window in front leaves the app running" "pid $app_pid still there, windows=$(windows)"
-        else
-            result DIFFERS "Command-Q with the window in front leaves the app running" "the app quit"
-            app_pid=""
-        fi
+        command_q_hides "Command-Q with the window in front hides MacMosh" after-command-q
     fi
     stop_app
 }
@@ -2118,7 +2194,7 @@ long_window_name() {
 }
 
 window_names_sample() {
-    local since v missing want deadline id t
+    local since v missing want deadline id t state n
     start_app window-forms || return
     # The same sample as forms_sample: its pictures and results are named apart.
     sample=window-names
@@ -2266,6 +2342,21 @@ window_names_sample() {
             result PASS "Cancel closes the sheet and sends nothing" "form.nameWindow gone; no window-name in the log"
         else
             result FAIL "Cancel closes the sheet and sends nothing" "the sheet is there, or a window-name call was sent"
+        fi
+        # A form's Cancel leaves MacMosh showing with its window (issue #241). MacMosh hides when its window closes
+        # (regular-app design rule 5), and it tells its window from a form by tests not yet seen to work for a SwiftUI
+        # sheet on a runner; were they wrong, this Cancel would hide the app. Reads only. NOT-SHOWN while the sheet is
+        # still there, since then no form was cancelled.
+        state=$(app_state)
+        n=$(windows)
+        t=$(wax find "form.nameWindow" | grep -E '^(found|notfound)' | tail -n 1)
+        v="${state:-no app line}; windows=${n:-?}; form.nameWindow: ${t:-no answer}"
+        if [ "$t" != notfound ]; then
+            result NOT-SHOWN "a form's Cancel leaves MacMosh showing" "the sheet did not close: $v"
+        elif has "$state" hidden=false && [ "$n" = 1 ]; then
+            result PASS "a form's Cancel leaves MacMosh showing" "$v"
+        else
+            result FAIL "a form's Cancel leaves MacMosh showing" "wanted hidden=false and windows=1: $v"
         fi
     else
         result FAIL "Name its window… opens the sheet for its window" "no sheet for blog"
@@ -3187,7 +3278,8 @@ updates_elsewhere_sample() {
 }
 
 ############################################################ a regular app (issue #241)
-# The helpers regular_app's steps use. None records a check.
+# The helpers regular_app's steps use; window_keys, forms_sample, six_desks and window_names_sample use some of them
+# too. None records a check, except command_q_hides, which records the one it is given.
 
 # alive: true while the app started last runs. A process that has ended and that the shell has not reaped yet (state Z)
 # counts as ended, which kill -0 would not tell.
@@ -3244,6 +3336,14 @@ bars_now() {
     answer=$(grep -v ' drv max\[' <<< "$r" | tr '\n' ' ' | sed 's/ *$//')
     ex=$(sed -n 's/.* drv max\[bars\] exit=\([0-9]*\).*/\1/p' <<< "$r" | tail -n 1)
     echo "max bars gave no bars line: osascript said: ${answer:-nothing}${ex:+ (exit $ex)}"
+}
+
+# two_bars <line>: true when bars_now's line lists exactly two menu bars, one of them with one item (MacMosh's own and
+# the M's).
+two_bars() {
+    local n1 n2 more
+    case "$1" in "bars "*) read -r _ n1 n2 more <<< "$1" ;; *) return 1 ;; esac
+    [ -n "${n2:-}" ] && [ -z "${more:-}" ] && { [ "$n1" = 1 ] || [ "$n2" = 1 ]; }
 }
 
 # from_text <text>: of the lines on stdin, the last that holds the text, from the text on; nothing when none does.
@@ -3368,7 +3468,7 @@ ra_open_again() {
 # the design do not say how System Events numbers a regular app's menu bars (regular-app design risk 20), nor whether it
 # lists them for an app that is not in front; this step's bars line shows what it lists with MacMosh in front.
 ra_launch() {
-    local c="MacMosh is a regular app at launch" since state act front_state="" bars n1="" n2="" more="" why="" detail
+    local c="MacMosh is a regular app at launch" since state act front_state="" bars why="" detail
     if [ -n "${1:-}" ]; then result "$(first_kind "$1")" "$c" "$2"; return 0; fi
     since=$(moment)
     if ! start_app no-workhorses keep; then
@@ -3385,8 +3485,7 @@ ra_launch() {
     detail="${state:-no app line}; log: ${act:-no activation policy line}"
     if [ "$front" -eq 1 ]; then
         bars=$(bars_now)
-        case "$bars" in "bars "*) read -r _ n1 n2 more <<< "$bars" ;; esac
-        if [ -z "${n2:-}" ] || [ -n "${more:-}" ] || { [ "$n1" != 1 ] && [ "$n2" != 1 ]; }; then
+        if ! two_bars "$bars"; then
             why="${why:+$why; }max bars does not list two bars, one of them with one item"
         fi
         detail="$detail; $bars; in front: $front_state"
@@ -3537,11 +3636,20 @@ ra_open_closed() {
     ra_open_again "a second open shows the window (closed)" reopened-closed
 }
 
-# Step 7 (design rule 6): Command-Q with the window in front hides MacMosh. A posted key reaches only the active app
-# (ruling 6, regular-app design risk 21), so it is pressed only once app_state says MacMosh is active.
+# Step 7 (design rule 6): Command-Q with the window in front hides MacMosh (command_q_hides).
 ra_command_q() {
-    local c="Command-Q hides MacMosh and leaves it running" front_state since state n hid=0 miss=""
+    local c="Command-Q hides MacMosh and leaves it running"
     if [ -n "${1:-}" ]; then result "$(first_kind "$1")" "$c" "$2"; return 0; fi
+    command_q_hides "$c" after-command-q
+}
+
+# command_q_hides <check> <picture> (design rule 6): Command-Q with the window in front hides MacMosh and leaves it
+# running. A posted key reaches only the active app (ruling 6, regular-app design risk 21), so it is pressed only once
+# app_state says MacMosh is active after a click on its title bar; NOT-SHOWN otherwise. It fails unless the process
+# still runs, app_state says hidden=true and the log has app hidden. Then a picture of the whole screen. Used by
+# regular_app's step 7 and by window_keys.
+command_q_hides() {
+    local c=$1 front_state since state n hid=0 miss=""
     if ! title_click || ! front_state=$(wait_state active=true 5); then
         result NOT-SHOWN "$c" "MacMosh did not come to the front within 5 s of a click on its title bar, so Command-Q was not pressed: ${front_state:-no title bar found}; windows=$(windows)"
         return 0
@@ -3560,7 +3668,7 @@ ra_command_q() {
     else
         result FAIL "$c" "$miss; ${state:-no app line}; windows=${n:-?}"
     fi
-    snap_screen after-command-q
+    snap_screen "$2"
 }
 
 # Step 8: a second open while MacMosh is hidden with its window open; it must also show MacMosh again.
