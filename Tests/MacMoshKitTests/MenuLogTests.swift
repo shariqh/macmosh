@@ -65,8 +65,15 @@ private final class Lines: @unchecked Sendable {
 
     /// How the app comes to quit: the icon removed, and the quit itself.
     @Test func theQuitLinesAreFixedWords() {
-        #expect(MenuLog.iconRemoved == "menu-bar icon removed: quitting")
+        #expect(MenuLog.iconRemoved == "menu-bar icon removed")
         #expect(MenuLog.quitting == "app quitting")
+    }
+
+    @Test func theRegularAppsLinesAreFixedWords() {
+        #expect(MenuLog.appHidden == "app hidden")
+        #expect(MenuLog.appReopened == "app reopened")
+        #expect(AppPolicy.allCases.map(MenuLog.activationPolicy) == ["activation policy: regular", "activation policy: accessory",
+                                                                     "activation policy: prohibited", "activation policy: unknown"])
     }
 
     /// Issue #107: a change held back while the menu is open with a submenu, and when it was shown.

@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// What the menu-bar app did, written to the Mac's system log so that a problem can be read
+/// What MacMosh did, written to the Mac's system log so that a problem can be read
 /// afterwards without a screenshot. To read the last hour on that Mac:
 ///
 ///     /usr/bin/log show --last 1h --predicate 'subsystem == "io.github.shariqh.macmosh"'
@@ -19,7 +19,7 @@ public enum MenuLog {
     }
 
     static let opened = "menu opened"
-    /// The MacMosh window came on screen (main window design, section 7.3). CI checks it is not there at launch.
+    /// The MacMosh window came on screen (main window design, section 7.3). CI checks it is there at launch (regular-app design rule 1).
     public static let windowOpened = "window opened"
     /// `window action: newDesk ok`, `window action: remove failed`: one of the window's desk actions ended
     /// (main window design, section 7.3). Never the desk, the workhorse or a command.
@@ -31,8 +31,16 @@ public enum MenuLog {
     public static func windowSetting(ok: Bool) -> String {
         "window action: setting \(ok ? "ok" : "failed")"
     }
-    /// The person removed the menu-bar icon, so the app quits (main window design, section 7.2).
-    public static let iconRemoved = "menu-bar icon removed: quitting"
+    /// The person removed the menu-bar icon (main window design, section 7.2). The app no longer quits for it.
+    public static let iconRemoved = "menu-bar icon removed"
+    /// Command-Q hid the app instead of quitting it (regular-app design rule 6).
+    public static let appHidden = "app hidden"
+    /// A second open (a Dock click, for one) reached the app's reopen handler (regular-app design rule 3).
+    public static let appReopened = "app reopened"
+    /// `activation policy: regular`: the policy found at start, in the fixed words of `AppPolicy` (regular-app design [S38]).
+    public static func activationPolicy(_ policy: AppPolicy) -> String {
+        "activation policy: \(policy.rawValue)"
+    }
     /// The app is about to quit, by whatever path.
     public static let quitting = "app quitting"
     static let listUnreadable = "menu refreshed: the saved list can't be read"
@@ -47,9 +55,9 @@ public enum MenuLog {
         "menu refreshed: symbol=\(menu.symbol) workhorses=\(workhorses) lines=\(menu.items.count)"
     }
 
-    /// `menu tracking: object=other`: which menu AppKit says began tracking. The app opens the
-    /// menu-bar menu on every such notice, and once it has a window a pop-up in it would send one
-    /// too; this line shows which object came, so the two can be told apart (main window design 7.3).
+    /// `menu tracking: object=other`: which menu AppKit says began tracking. Every notice but the
+    /// main menu's counts as the M's menu opening (regular-app design rule 17, [S31]), and once it has a window a
+    /// pop-up in it would send one too; this line shows which object came, so the two can be told apart (main window design 7.3).
     public static func tracking(_ object: MenuTrackingObject) -> String {
         "menu tracking: object=\(object.rawValue)"
     }
