@@ -1,14 +1,16 @@
 import Combine
 import Foundation
 
-/// The one object the menu's view observes: the menu on screen, its notice line and its update line,
-/// nothing else (issue #107).
+/// The one object the menu's view observes: the menu on screen, its notice line and its update line, and
+/// whether the M is in the menu bar (`inMenuBar`), nothing else (issue #107).
 ///
 /// `MenuRefresher` also publishes what the checks found, for the main window (`latest`, `lastReady`,
 /// `checking`, `isRefreshing`, `waitingForDeskServer`), and each change to any of them would make every
 /// view that observes the refresher draw again. A change to the menu's content closes an open submenu
 /// (the trial, question 5), and whether drawing the same content again does was not tried. So the view
-/// observes this instead, and this changes only when `HoldStill` lets a different menu through.
+/// observes this instead. `shown` changes only when `HoldStill` lets a different menu through; `inMenuBar`
+/// never passes through `HoldStill` and changes only through `bindingSet(_:)` (a person removed the M) or
+/// `setInMenuBar(_:)` (the app's setting), never with the checks (regular-app design 3.5).
 ///
 /// It also keeps the moment after each close: `HoldStill` holds changes from the close notice until
 /// `closingWait` has passed, and this object schedules that wait and cancels it when the menu opens
@@ -93,7 +95,8 @@ public final class MenuOnScreen: ObservableObject {
     ///
     /// Apple: if the user removes the item from the menu bar, "the binding will be set to false"
     /// (regular-app design [S18]). Apple does not say whether SwiftUI also sets the binding when the app itself changes
-    /// the value the getter returns; a value equal to `inMenuBar` is ignored so that either way nothing is saved
+    /// the value the getter returns, and nothing in the design settles it. It need not be settled: such a call brings
+    /// the value `inMenuBar` already holds, and the guard on an equal value ignores it, so either way nothing is saved
     /// or logged twice.
     @discardableResult public func bindingSet(_ on: Bool) -> Bool {
         guard on != inMenuBar else { return false }
