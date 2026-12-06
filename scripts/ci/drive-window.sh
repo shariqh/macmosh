@@ -106,9 +106,10 @@
 # pictures are named updates-<state>; the version offered is the running one's next minor (offered_version).
 # MacMosh as a regular app (issue #241): the window now opens at launch. start_app checks "the window opens at launch"
 # (it fails unless the log has window opened and the app has one MacMosh window within 15 s), then, unless it is given
-# keep, clicks the window's close button and waits until there is no MacMosh window ("the close button closes the
-# window" fails when it stays), so every sample opens the window from the menu as before. Closing the window hides
-# MacMosh (regular-app design rule 5); app_state reads whether it is hidden and active (windowtool app).
+# keep, clicks the window's close button and checks "the window closes at the start" (it fails when a MacMosh window
+# is still there after 5 s, and says how app_state found the app; when MacMosh hid, the sample goes on), so every
+# sample opens the window from the menu as before. Closing the window hides MacMosh (regular-app design rule 5);
+# app_state reads whether it is hidden and active (windowtool app).
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -274,11 +275,12 @@ close_menu() {
 # window has opened at launch (issue #241). Then, without keep, it closes the window with its close button, which
 # hides MacMosh (regular-app design rule 5, [S12]), so the steps that follow open the window from the menu as before;
 # with keep the window stays open. When the window does not open at launch or does not close, it stops the app and
-# is false, as when the app does not start.
+# is false, as when the app does not start; when a window is still counted but MacMosh reports itself hidden, the
+# close is a FAIL and the sample goes on.
 start_app() {
     sample=$1
     shotn=0
-    local since n opened missing cx cy deadline
+    local since n opened missing cx cy deadline state
     since=$(moment)
     support_dir=$(mktemp -d)
     say "== $sample: start the app"
@@ -316,7 +318,8 @@ start_app() {
     [ "${2:-}" = keep ] && return 0
     read -r _ cx cy <<< "$(wax close | grep '^close' | tail -n 1)"
     if [ -z "${cy:-}" ]; then
-        result FAIL "the close button closes the window" "at the start: no close button found"
+        state=$(app_state)
+        result FAIL "the window closes at the start" "no close button found; ${state:-no app line}"
         stop_app
         return 1
     fi
@@ -324,7 +327,13 @@ start_app() {
     tool click "$cx" "$cy" > /dev/null
     n=$(wait_windows 0 5)
     if [ "$n" -ne 0 ]; then
-        result FAIL "the close button closes the window" "at the start: windows=$n after the click"
+        # The detail tells a missed click (hidden=false) from a window the accessibility API still counts after MacMosh
+        # hid (hidden=true). In the second case the close ran, so the sample goes on and its later steps still count.
+        state=$(app_state)
+        result FAIL "the window closes at the start" "windows=$n after the click; ${state:-no app line}"
+        case "$state" in
+            *" hidden=true "*) return 0 ;;
+        esac
         stop_app
         return 1
     fi

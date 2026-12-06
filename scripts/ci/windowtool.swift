@@ -121,8 +121,10 @@ if command == "front" {
     exit(0)
 }
 if command == "app" {
-    // Only reads. Its three values come from NSRunningApplication, not the accessibility API, so it answers when the
-    // app has no window: activationPolicy, isHidden (regular-app design [S12]) and isActive.
+    // Only reads: NSRunningApplication's activationPolicy, isHidden and isActive, read from outside the app. This file
+    // answers it before it looks for a window, so it answers with none. The design's source [S12] is about the app
+    // hiding itself (NSApplication's isHidden); the design quotes no Apple page on how another process sees that. The
+    // window run's checks that read hidden=true after a close and after Command-Q show whether the two agree.
     guard let running = NSRunningApplication(processIdentifier: pid) else {
         print("notfound")
         exit(0)
