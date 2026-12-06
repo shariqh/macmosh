@@ -125,6 +125,18 @@ public final class MenuOnScreen: ObservableObject {
         }
     }
 
+    /// AppKit says a menu ended tracking; `object` is what the notice carried. It is the M's menu closing when the M's
+    /// menu is open (its beginning counted, so this is its end whatever object the notice carries: the regular-app
+    /// design quotes Apple on the object of the beginning notice only [S31]), or when `object` itself counts (a close
+    /// whose opening was never heard). Then it does what `menuEnded()` does and gives true. Otherwise it is the end of
+    /// a menu of the app's own menu bar: nothing is held, no wait starts, and it gives false (regular-app design
+    /// rule 17).
+    @discardableResult public func menuEnded(_ object: MenuTrackingObject) -> Bool {
+        guard hold.isOpen || object.countsAsMenuOpen else { return false }
+        menuEnded()
+        return true
+    }
+
     /// The moment after `ended` has passed. `HoldStill` does nothing if a later close or an opening
     /// came since, so a late timer cannot show a change while the menu is open.
     private func closingPassed(_ ended: HoldStill.Closing) {

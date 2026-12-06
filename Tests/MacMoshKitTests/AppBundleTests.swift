@@ -86,7 +86,7 @@ private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, s
     }
 
     /// Anti-goal and rule 7 of the regular-app design: no delegate cancels a quit, so a logout is never held up.
-    @Test func theAppNeverCancelsAQuit() throws {
+    @Test func theAppNeverCancelsAQuit() throws {                // Review Focus 1
         let folder = repoRoot().appendingPathComponent("Sources/MacMoshApp")
         let files = try #require(FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil))
         var read = 0

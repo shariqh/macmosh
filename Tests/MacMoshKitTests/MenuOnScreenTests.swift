@@ -237,6 +237,58 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
     }
 
+    /// The M's menu's close is paired with its opening (regular-app design rule 17, [S31]): once its beginning counted,
+    /// its end counts whatever object the end notice carries.
+    @Test func theMsMenuEndsWhateverObjectItsEndNoticeCarries() async {
+        let log = Lines()
+        let moments = Moments()
+        let (r, screen) = make([[ready()], [ready("Renamed")]], log: log, moments: moments)
+        await r.refresh()
+        let first = screen.shown
+        screen.menuBegan()
+        await r.refresh()
+        #expect(screen.shown == first)
+        #expect(log.all == ["menu held a change: open with a submenu"])
+        #expect(screen.menuEnded(.mainMenu) == true)
+        #expect(screen.shown == first)   // not in the close notice
+        #expect(screen.closing != nil)
+        moments.end(0)
+        await screen.closing?.value
+        #expect(moments.durations == [.milliseconds(300)])
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
+        #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
+    }
+
+    /// Rule 17: a menu of the app's own menu bar, with no M's menu open, holds nothing and starts no wait.
+    @Test func theEndOfAMainMenuBarMenuDoesNothing() async {
+        let log = Lines()
+        let moments = Moments()
+        let (r, screen) = make([[ready()], [ready("Renamed")]], log: log, moments: moments)
+        await r.refresh()
+        #expect(screen.menuEnded(.mainMenu) == false)
+        #expect(screen.closing == nil)
+        #expect(moments.durations.isEmpty)
+        await r.refresh()
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")   // at once: nothing holds it
+        #expect(moments.durations.isEmpty)
+        #expect(log.all.isEmpty)
+    }
+
+    /// A close whose opening was never heard keeps today's behaviour when its own object counts.
+    @Test func aCloseWhoseOpeningWasNeverHeardStillCounts() async {
+        let moments = Moments()
+        let (r, screen) = make([[ready()]], moments: moments)
+        await r.refresh()
+        for (number, object) in [MenuTrackingObject.statusMenu, .popUp, .other].enumerated() {
+            #expect(screen.menuEnded(object) == true, "\(object)")
+            #expect(screen.closing != nil, "\(object)")
+            await moments.asked(number + 1)
+            moments.end(number)
+            await screen.closing?.value
+        }
+        #expect(moments.durations == [.milliseconds(300), .milliseconds(300), .milliseconds(300)])
+    }
+
     @Test func aMissedCloseIsMadeUpForWhenTheMenuNextOpens() async {
         let log = Lines()
         let (r, screen) = make([[ready()], [ready("Renamed")]], log: log)

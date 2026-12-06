@@ -85,8 +85,9 @@ struct MacMoshApp: App {
             MenuLog.write(MenuLog.quitting)
             exit(0)
         }
-        // The menu's object and the window's follow this one refresher. That relies on `@main` making
-        // the app once: a second init would give the board a refresher nothing runs.
+        // The menu's object and the window's follow this one refresher. That relies on `@main` making the app once:
+        // each init hands `AppStart` its own launch work, so a second init would start a second refresher's checks
+        // loop and a second update schedule, and with it a second automatic update check.
         let refresher = MenuRefresher.standard()
         let realBoard = BoardOnScreen(refresher: refresher, load: { try WorkhorseStore(paths: Paths.standard()).load() })
         board = realBoard
@@ -195,7 +196,7 @@ struct MacMoshApp: App {
                 // regular-app design risk 13). The window has no context menu, `Menu` or toolbar, and a pop-up only for
                 // the Clone Repository sheet's Mac (main window design 7.2, amended 2026-12-01), but a right-click in
                 // a text field or that pop-up would still show a menu and count here. The tracking line is written for
-                // every notice, counted or not, and logs which object came.
+                // every beginning, counted or not, and logs which object came.
                 // On the trial's runners one begin came per opening and none when a submenu opened.
                 .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { note in
                     let object = MenuTrackingObject.of(note.object as AnyObject?, mainMenu: NSApp.mainMenu)
@@ -209,14 +210,12 @@ struct MacMoshApp: App {
                 // A change held while the menu was open is not shown now: on the trial's runners this
                 // notice came about 2 ms before the clicked line's action (question 6), so it is shown
                 // 300 milliseconds later (`MenuOnScreen.closingWait`), unless the menu opens again first.
-                // The end of a main-menu-bar menu is dropped as its beginning is (rule 17). The design quotes Apple
-                // on the object of the beginning notice only [S31]; that the end carries the same object is not
-                // documented, and the same click on the M (Gate A2) and the menu pictures' check that a held change
-                // is shown after the close (`drive-menu.sh`) show it.
+                // The regular-app design quotes Apple on the object of the beginning notice only [S31], so the end is
+                // paired with its beginning in `MenuOnScreen.menuEnded(_:)`, not judged by its own object alone: the
+                // M's menu's end counts whatever object it carries, and the end of a main-menu-bar menu does nothing
+                // (rule 17).
                 .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { note in
-                    guard MenuTrackingObject.of(note.object as AnyObject?, mainMenu: NSApp.mainMenu).countsAsMenuOpen
-                    else { return }
-                    screen.menuEnded()
+                    screen.menuEnded(MenuTrackingObject.of(note.object as AnyObject?, mainMenu: NSApp.mainMenu))
                 }
         }
 
@@ -228,7 +227,8 @@ struct MacMoshApp: App {
         }
         // The window opens at launch (regular-app design 3.2 A, rule 1). Apple, SceneLaunchBehavior.presented: "The
         // scene will present itself in the absence of any previously restored scenes." (regular-app design [S6]). With
-        // the restoration below there never is a restored one, so it presents itself at every launch. Apple,
+        // the restoration below disabled, "The scene’s windows will not be restored." (regular-app design [S7]), so
+        // there never is a restored one, and it presents itself at every launch. Apple,
         // defaultLaunchBehavior(_:): "On macOS, this behavior will also be used to determine which scene is presented
         // when clicking on the icon of a running application with no visible windows." (regular-app design [S5]), so
         // a Dock click with the window closed presents it too. That the runners present it is shown by the required

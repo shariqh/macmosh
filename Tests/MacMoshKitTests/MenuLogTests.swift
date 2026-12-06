@@ -103,7 +103,7 @@ private final class Lines: @unchecked Sendable {
     }
 
     /// Rule 17 (regular-app design): only the app's main menu bar is left out of what opens the M's menu.
-    @Test func onlyMenusOutsideTheMainMenuCount() {
+    @Test func onlyMenusOutsideTheMainMenuCount() {          // Review Focus 5
         #expect(!MenuTrackingObject.mainMenu.countsAsMenuOpen)
         #expect([MenuTrackingObject.statusMenu, .popUp, .other].allSatisfy { $0.countsAsMenuOpen })
     }
