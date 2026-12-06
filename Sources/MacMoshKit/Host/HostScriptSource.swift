@@ -10,7 +10,7 @@ enum HostScriptSource {
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.1
+MACMOSH_HOST_VERSION=0.14.2
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -82,6 +82,28 @@ mm_user_tmux_conf() {
     fi
 }
 
+# Copying with the mouse (issue #244, 0.14.2). The mouse is on, so dragging in a plain shell is tmux's copy
+# mode, which sends the text to the outer terminal (window_copy_copy_buffer in window-copy.c calls
+# screen_write_setselection with an empty selection; tty_set_selection in tty.c writes the capability Ms)
+# as the OSC 52 sequence ESC ] 52 ; ; <base64> BEL: Ms is \E]52;%p1%s;%p2%s\a. mosh 1.4.0
+# (Dispatcher::OSC_dispatch in terminalfunctions.cc) passes an OSC 52 sequence on only when the selection
+# parameter is "c", so through mosh the copy never arrives. This entry makes tmux send "c". The shorter form with a plain "c;" and no %p1 does not work: tmux then reports the
+# capability as missing. Measured on tmux 3.8.
+MM_MS_OVERRIDE=',xterm*:Ms=\E]52;c%p1%.0s;%p2%s\007'
+
+# Adds MM_MS_OVERRIDE to a running server's terminal-overrides, unless some entry there already sets Ms
+# (this script's own earlier one, or the person's). A running server reads tmux.conf only when it starts,
+# so this is also run from mm_set_hook; "set -as" appends every time, hence the check.
+mm_set_copy_override() {
+    local current
+    current=$(mm_tmux show-options -gv terminal-overrides 2>/dev/null)
+    if printf '%s\n' "$current" | grep -Eq ':Ms([=@:]|$)'; then
+        return 0
+    fi
+    mm_tmux set-option -as terminal-overrides "$MM_MS_OVERRIDE" >/dev/null 2>&1
+    return 0
+}
+
 mm_write_tmux_conf() {
     mkdir -p "$MACMOSH_HOME" || return 1
     {
@@ -90,6 +112,8 @@ mm_write_tmux_conf() {
         echo '# and a desk stays open when its last terminal leaves.'
         echo 'set -g mouse on'
         echo 'set -g history-limit 50000'
+        echo '# Copying with the mouse reaches the clipboard of the Mac you sit at, also through mosh.'
+        printf '%s\n' "set -as terminal-overrides '$MM_MS_OVERRIDE'"
         echo "source-file -q \"$(mm_user_tmux_conf)\""
         echo 'set -s exit-empty off'
         echo 'set -g destroy-unattached off'
@@ -273,6 +297,8 @@ mm_set_hook() {
         set-option -g @macmosh-desk-closed "$prefix" \; \
         set-hook -g "$MM_HOOK" "run-shell -b -d $MM_HOOK_DELAY '#{@macmosh-desk-closed} #{q:hook_session_name} #{pid} #{q:hook_session} >/dev/null 2>&1 || true'" \
         >/dev/null 2>&1
+    # The copy override (see mm_set_copy_override) is applied here too, for a server that is already running.
+    mm_set_copy_override
     return 0
 }
 

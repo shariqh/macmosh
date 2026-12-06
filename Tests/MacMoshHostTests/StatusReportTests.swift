@@ -275,12 +275,65 @@ extension HostScriptTests {
             # and a desk stays open when its last terminal leaves.
             set -g mouse on
             set -g history-limit 50000
+            # Copying with the mouse reaches the clipboard of the Mac you sit at, also through mosh.
+            set -as terminal-overrides ',xterm*:Ms=\\E]52;c%p1%.0s;%p2%s\\007'
             source-file -q "\(h.home.path)/.config/tmux/tmux.conf"
             set -s exit-empty off
             set -g destroy-unattached off
 
             """
         #expect(conf == expected)
+    }
+
+    /// What `show-options -gv terminal-overrides` prints, one entry per line.
+    private func terminalOverrides(_ h: HostHarness) -> String {
+        h.tmux(["show-options", "-gv", "terminal-overrides"]).stdout
+    }
+
+    /// The entry MacMosh adds, as tmux prints it (show-options -v prints the backslashes as they are, and drops the leading comma).
+    private static let msEntry = #"xterm*:Ms=\E]52;c%p1%.0s;%p2%s\007"#
+
+    /// The lines of terminal-overrides that set Ms.
+    private func msLines(_ h: HostHarness) -> [String] {
+        terminalOverrides(h).split(separator: "\n").map(String.init).filter { $0.contains("Ms=") }
+    }
+
+    private func count(of needle: String, in text: String) -> Int {
+        text.components(separatedBy: needle).count - 1
+    }
+
+    @Test func startPutsTheCopyEntryIntoTheServerOnce() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(msLines(h) == [Self.msEntry])
+        // start runs often; the entry is not added again.
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(h.run(["start"]).exitCode == 0)
+        let after = terminalOverrides(h)
+        #expect(count(of: Self.msEntry, in: after) == 1)
+        #expect(count(of: "Ms=", in: after) == 1)
+    }
+
+    @Test func aRunningServerWithoutTheEntryGetsItAtTheNextStart() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        #expect(h.run(["start"]).exitCode == 0)
+        // A server started by an older script has no such entry.
+        _ = h.tmux(["set-option", "-g", "terminal-overrides", ""])
+        #expect(count(of: "Ms=", in: terminalOverrides(h)) == 0)
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(count(of: Self.msEntry, in: terminalOverrides(h)) == 1)
+    }
+
+    @Test func yourOwnCopyEntryIsKept() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try #"set -g terminal-overrides '*:Ms=\E]52;s0;%p2%s\007'"#.appending("\n")
+            .write(to: h.home.appendingPathComponent(".tmux.conf"), atomically: true, encoding: .utf8)
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(h.run(["start"]).exitCode == 0)
+        let after = terminalOverrides(h)
+        #expect(count(of: #"*:Ms=\E]52;s0;%p2%s\007"#, in: after) == 1)
+        #expect(count(of: "Ms=", in: after) == 1)
+        #expect(count(of: Self.msEntry, in: after) == 0)
     }
 
     @Test func startTwiceLeavesTheServerAlone() throws {
@@ -384,7 +437,7 @@ extension HostScriptTests {
         let version = h.run(["version"])
         #expect(version.exitCode == 0)
         #expect(version.stdout == h.scriptVersion + "\n")
-        #expect(version.stdout == "0.14.1\n")
+        #expect(version.stdout == "0.14.2\n")
         let usage = h.run([])
         #expect(usage.exitCode == 2)
         #expect(usage.stderr.contains("attach [--cc] [--window @<id> | --new-window] [--label <word>] [--dry-run] <desk>"))
