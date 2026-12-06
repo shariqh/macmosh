@@ -1504,8 +1504,8 @@ forms_sample() {
     tool type "garden-planner" > /dev/null
     expect_value "the typed name is back to garden-planner" "form.name" "garden-planner" 3
 
-    # The window's editing keys (issue #147): Command-V, then Command-A and
-    # Command-C, Command-X, Command-Z and Shift-Command-Z in the command field, and Command-W with the form open.
+    # The window's editing keys (issue #147): Command-V, then Command-A and Command-C, Command-X, Command-Z and
+    # Shift-Command-Z in the command field, and Command-W with the form open.
     # Each fails the job. None of these key presses may set off the menu-open signal.
     # shellcheck disable=SC2016 # the text as typed, $HOME and all
     paste='claude --continue "fix it" $HOME; ls'
@@ -1530,8 +1530,10 @@ forms_sample() {
     fi
     # The whole screen with the window in front shows MacMosh's Dock icon and its menu bar (regular-app design 7.2):
     # app_state says policy=regular and active=true, and, read only with MacMosh in front, bars_now lists two menu bars,
-    # one of them the M's, as in regular_app's first check. Reads only: menu-ax.applescript's bars counts each bar's
-    # items and opens no menu, so nothing here writes to the log this stretch reads from keys_since.
+    # one of them the M's, as in regular_app's first check. Reads only, no click: menu-ax.applescript's bars counts each
+    # bar's items and is expected to open no menu and so to write nothing to the log this stretch reads from keys_since.
+    # Apple's pages read for the design do not say whether an accessibility read of a menu bar does that; the first run
+    # settles it (a menu tracking line here would fail "the editing keys set off no menu-open signal").
     local ks="the full-screen picture shows MacMosh's Dock icon and menu bar" state bars
     state=$(wait_state active=true 3)
     snap_screen keys-screen
@@ -1627,12 +1629,15 @@ forms_sample() {
 
     # File > Close with the form open closes nothing (regular-app design rule 5; Review Focus 3). It comes after the
     # check above and outside the stretch that check reads from keys_since, because a click in MacMosh's menu bar
-    # writes a menu tracking: object=mainMenu line (regular-app design [S31]); no menu opened may come (rule 17). appbar
-    # and appitem give real places only for the frontmost app, so a click on the title bar and active=true come first.
-    # The menu-layer windows are not counted while MacMosh's File menu may be open. If Close is not found the menu is
-    # closed with Escape; after a click on Close, a second click on the title bar closes the menu should it still be
-    # open (a click outside a menu closes it, where Escape would cancel the form if the menu had closed).
-    local fc="File > Close with the form open closes nothing" front_state word fx fy item ix iy form log opened lines
+    # writes a menu tracking: object=mainMenu line (regular-app design [S31]); no menu opened may come (rule 17). That
+    # line is also the proof the File menu opened: without it a PASS is a DIFFERS, as in ra_menu_bar. Apple's pages read
+    # for the design do not say whether System Events gives a regular app's menu-bar places when it is not in front
+    # (regular-app design risk 20), so a click on the title bar and active=true come first, as in ra_launch. The
+    # menu-layer windows are not counted while MacMosh's File menu may be open. When Close is not found, and after a
+    # click on Close, a click on the title bar closes the menu should it still be open; Escape would cancel the form if
+    # the menu had not opened or had closed. That a click outside an open menu closes it is what the drive relies on;
+    # Apple's pages read for the design do not state it.
+    local fc="File > Close with the form open closes nothing" front_state word fx fy item ix iy form log opened mm lines
     since=$(moment)
     if ! title_click || ! front_state=$(wait_state active=true 5); then
         result NOT-SHOWN "$fc" "MacMosh did not come to the front within 5 s of a click on its title bar: ${front_state:-no title bar found}; windows=$(windows)"
@@ -1648,7 +1653,7 @@ forms_sample() {
             item=$(max appitem File "Close" | grep -E '^(found|notfound)' | tail -n 1)
             read -r word ix iy _ <<< "$item"
             if [ "$word" != found ] || [ -z "${iy:-}" ]; then
-                tool keys 53 1 300 > /dev/null
+                title_click
                 result FAIL "$fc" "no Close row in the open File menu: max appitem File Close read: ${item:-nothing}"
             else
                 say "click on Close at $ix,$iy"
@@ -1666,8 +1671,11 @@ forms_sample() {
                 title_click
                 log=$(applog "$since")
                 opened=$(grep -cF "menu opened" <<< "$log")
-                v="windows=${n:-?}; form.newDesk: ${form:-no answer}; ${state:-no app line}; since the click on the title bar: $opened menu opened, $(grep -cF "menu tracking: object=mainMenu" <<< "$log") menu tracking: object=mainMenu"
-                if [ "$n" = 1 ] && [ "${form%% *}" = found ] && [ "$opened" -eq 0 ]; then
+                mm=$(grep -cF "menu tracking: object=mainMenu" <<< "$log")
+                v="windows=${n:-?}; form.newDesk: ${form:-no answer}; ${state:-no app line}; since the click on the title bar: $opened menu opened, $mm menu tracking: object=mainMenu"
+                if [ "$n" = 1 ] && [ "${form%% *}" = found ] && [ "$opened" -eq 0 ] && [ "$mm" -eq 0 ]; then
+                    result DIFFERS "$fc" "no menu tracking: object=mainMenu line was seen, so the File menu may not have opened and Close may not have been clicked; $v"
+                elif [ "$n" = 1 ] && [ "${form%% *}" = found ] && [ "$opened" -eq 0 ]; then
                     result PASS "$fc" "$v"
                 else
                     lines=$(grep -E "menu opened|menu tracking" <<< "$log" | sed 's/.*menu /menu /' | tr '\n' '|')
@@ -2345,13 +2353,13 @@ window_names_sample() {
         fi
         # A form's Cancel leaves MacMosh showing with its window (issue #241). MacMosh hides when its window closes
         # (regular-app design rule 5), and it tells its window from a form by tests not yet seen to work for a SwiftUI
-        # sheet on a runner; were they wrong, this Cancel would hide the app. Reads only. NOT-SHOWN while the sheet is
-        # still there, since then no form was cancelled.
+        # sheet on a runner; were they wrong, this Cancel would hide the app. Reads only. NOT-SHOWN only when the sheet
+        # is found still there, since then no form was cancelled; any other answer is judged by app_state and the count.
         state=$(app_state)
         n=$(windows)
         t=$(wax find "form.nameWindow" | grep -E '^(found|notfound)' | tail -n 1)
         v="${state:-no app line}; windows=${n:-?}; form.nameWindow: ${t:-no answer}"
-        if [ "$t" != notfound ]; then
+        if [ "${t%% *}" = found ]; then
             result NOT-SHOWN "a form's Cancel leaves MacMosh showing" "the sheet did not close: $v"
         elif has "$state" hidden=false && [ "$n" = 1 ]; then
             result PASS "a form's Cancel leaves MacMosh showing" "$v"
