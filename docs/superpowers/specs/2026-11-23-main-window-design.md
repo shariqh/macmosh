@@ -128,6 +128,8 @@ He runs an AI coding agent in most desks, with four to nine desks open on one wo
 - Notifications (Task 30), a heat reading (issue #91), and "practise a restart".
 - Tests that draw the views. Only the models, forms and rules behind them are tested, as with the menu today.
 
+Note (2026-12-06, issue #241): MacMosh is now a regular app with a Dock icon and an app menu, so three places in this design are no longer so. The non-goal above, "A Dock icon or app-switcher entry while the window is open", is gone; in section 6, "Quit when the icon is removed, as today" is replaced (removing the M leaves MacMosh running) and "The window never opens at launch and is never restored" now reads: the window opens at launch and is still never restored; and section 5.3's "A Settings scene would have no menu to open it from" is answered by Settings… in the app menu, which opens the window's page, not a Settings scene. `docs/superpowers/specs/2026-12-06-regular-app-design.md` says what changed.
+
 ### Anti-goals: failures even if it works
 
 - **A password field anywhere in the window.** Every password is typed into ssh, `sudo` or Screen Sharing.

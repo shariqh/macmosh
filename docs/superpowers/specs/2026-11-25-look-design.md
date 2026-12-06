@@ -74,6 +74,8 @@ Still open with him: the words (section 7), the one behaviour change (section 7)
 
 **Out:** new features, and any behaviour change beyond the one of section 7; restyling how macOS draws the menu; custom fonts in the app; custom radio groups and text fields; Liquid Glass effects of our own (Liquid Glass is macOS 26's see-through material); a Dock icon; the window design's optional steps 7 and 8.
 
+Note (2026-12-06, issue #241): "a Dock icon" is no longer out. MacMosh is now a regular app, so its icon shows in the Dock and it has an app menu; `docs/superpowers/specs/2026-12-06-regular-app-design.md` says what changed.
+
 **Anti-goals, failures even if it looks good:**
 
 - A window that stops behaving like a Mac window: keyboard, the focus ring, VoiceOver, Increase Contrast.

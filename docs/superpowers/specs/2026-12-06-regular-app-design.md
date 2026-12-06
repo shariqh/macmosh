@@ -2,6 +2,8 @@
 
 Approved by the owner on 6 December 2026 ("Approve with every recommendation"). Issue #241. The plan is `docs/superpowers/plans/2026-12-06-regular-app.md`.
 
+Being built on the branch feat/241-regular-app, as one pull request in two stages (the plan's Tasks 1 to 17).
+
 Section 9 holds the questions that were the owner's to decide; each one is also marked where it comes up, as **(Question Qn)**, with the designer's recommendation. He took every recommendation, so wherever the text offers a choice, the recommended answer is the decision. Every statement about macOS, AppKit or SwiftUI cites a source in section 12; where Apple's documentation does not say, the text says so and section 10 lists it as a risk, with the step that settles it.
 
 Revised the same day after a builder's check (fifteen findings, all taken in).
