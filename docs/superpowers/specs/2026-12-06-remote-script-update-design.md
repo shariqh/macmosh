@@ -1,0 +1,95 @@
+# The remote Mac's script updates by itself: design
+
+Draft for the owner's approval, 6 December 2026. Issue #253.
+
+## 1. Why
+
+MacMosh has two parts: the app on the Mac you sit at, and a script that the checklist puts on the remote Mac (`~/.macmosh/macmosh-host`). The in-app updater replaces only the app. The script is replaced only when the checklist runs again for that remote Mac, and nothing in the app says so. A fix that lives in the script (issues #243 and #244 are two) does not reach a person who only updates the app.
+
+**Decided by the owner on 6 December 2026:** the app replaces an older script by itself, without a click. When that goes wrong, the app says that the script needs updating and how to do it. It should also be clearer that MacMosh has these two parts.
+
+## 2. What a person sees
+
+**When it works: nothing new.** After an app update, each remote Mac's script is replaced at the app's next check of that Mac, about 30 seconds after the Mac next answers. Desks stay open.
+
+**When it fails.** Two places change, and both go back to normal once the script is current.
+
+The menu, on that Mac's line, with the yellow triangle the menu already uses:
+
+```
+⚠ Attic · Needs an update
+```
+
+The Mac's page in the window, under its name, with the button that is already the last one on every page:
+
+```
+Attic                                        ● Ready
+Couldn't update MacMosh's script on Attic.
+[ Run the checklist… ]
+```
+
+The checklist is the "how": it replaces the script as it does today, and if it cannot, its line says why. The Mac stays Ready, because an older script still runs desks.
+
+**The two parts, made visible.** Settings > About gains one line for each remote Mac under the app's version, and the README gains one sentence.
+
+```
+Version 1.1.1                         [ Check Now ]
+Attic: script 0.14.2
+Spare: script 0.13.1  ⚠
+```
+
+README, under First use: "MacMosh has two parts: the app on this Mac and a small script on the remote Mac. The app keeps the script up to date."
+
+## 3. Goals, and what this is not
+
+- An app update is enough for a script fix to arrive.
+- No new setting, no question, no notification when it works.
+- Not a change to what the script does, to the checklist, or to `macmosh prepare --fix`.
+- It must never close a desk, never run `sudo`, and never replace a script that is newer than the app's.
+
+## 4. What exists today
+
+Read on `main` at d19aff0.
+
+- **The app reads the script's version at every check.** The regular check runs `~/.macmosh/macmosh-host status` on each saved remote Mac about every 30 seconds (`MenuRefresher.runInBackground`, `PollSchedule.delay`, `StatusChecker.check`). The report's first line carries the script's version (`host/macmosh-host`, the `printf 'macmosh-host\t%s\t%s\n'` line; `HostStatus.parse` keeps it as `scriptVersion`).
+- **Nothing compares it with the app's own script** outside the checklist. The window and the menu only switch single features off below fixed versions (for example Clone Repository below 0.14.0).
+- **The checklist replaces an older script** with two ssh calls (`HostInstaller.install`). The first sends the script on standard input to `macmosh-host.new`, sets its mode and renames it over the old file. The second runs `macmosh-host install-agent`, which writes the login agent's file and reloads the agent with `launchctl bootout` and `bootstrap`.
+- **The version rule is written** (`HostInstaller.decide`): an older script is replaced, the same version is kept, and a newer one is never replaced.
+- **A new script reaches a running desk server by itself.** Every `status` call sets the server's hooks again; the script's comment says "The menu checks every 30 seconds, so a running server gets the hook soon after the script is updated". The copy fix (#244) uses the same place to add its setting to a server that is already running.
+
+## 5. Approaches
+
+**A. The copy only, at the regular check (chosen).** When a check reads a version older than the app's, the app makes the checklist's first call, and only that one. It was done by hand twice with desks running (`docs/build-log.md`, 25 November 2026: 0.11.0 to 0.12.0, then 0.12.0 to 0.13.0, "seven desks kept running"). The rename leaves a complete file in place at every moment (`man 2 rename`, macOS 27.3: "The rename() system call guarantees that an instance of new will always exist, even if the system should crash in the middle of the operation."). The login agent's file names the script by its path, so it keeps working with the new script.
+
+**B. The checklist's whole fix, by itself.** Both calls, as `Finish setting up…` makes them. Not chosen: reloading the login agent while desks are running has never been observed. The one real run on record (`docs/sittings/sitting-1-results.md`) stopped the desk server first. An automatic step must not be the first to try it.
+
+**C. Show that the script is older and let the person click.** The owner's second option on 6 December; not chosen.
+
+## 6. Rules
+
+1. **When.** After a regular check has read a remote Mac's report, the app compares the report's version with its own script's (`HostInstaller.decide`). On "replace" it sends the copy to the address that just answered. Nothing is sent to a Mac that did not answer, that has no script, or whose script is the same or newer.
+2. **An older report format counts too.** If a later script changes the report's format, an older script's report is still read as far as its first line. The same rule replaces it, so a format change does not leave every remote Mac at "Needs setting up". (This design's call; no such change exists today.)
+3. **The old script is kept** beside the new one as `~/.macmosh/macmosh-host.previous`, replaced at each update. The hand rollouts kept the old file the same way. A person who edited the script by hand can get it back.
+4. **Success is read, not assumed.** The update counts as done when a later check reads the app's version. Until then the Mac counts as "updating".
+5. **Failure.** The copy's ssh call fails or runs out of time, or the next check still reads the older version. The app then shows section 2's line and mark for that Mac, and tries again at each app start and every 10 minutes while the Mac answers. The line and the mark go away when a check reads the app's version.
+6. **A newer script is left alone, and nothing is shown.** A second Mac with a newer app may use the same remote Mac. The older app keeps working, as today.
+7. **Two apps at once.** If two Macs with different app versions update the same remote Mac in the same half minute, the older script can land last. The newer app's next check replaces it again, and the older app then leaves it alone (rule 6). The temporary file's name becomes unique to each call, so two copies cannot write into one file.
+8. **The checklist is unchanged.** `Run the checklist…` and `macmosh prepare --fix` still make both calls, with the person watching.
+9. **Words.** The only new words in the app are section 2's: `Needs an update`, `Couldn't update MacMosh's script on <name>.`, and `<name>: script <version>`.
+
+## 7. Testing
+
+- Unit tests with a stand-in ssh runner: each rule above, including "newer is left alone", "a Mac that did not answer gets nothing", the retry times, and that the agent call is never made.
+- The picture runs on GitHub gain one sample with a failed update, so the menu line, the page and the About line are pictured in light and dark. The owner sees those pictures before the pull request merges.
+- **The first real run is on the owner's Macs**, when he installs the release that carries this. His remote Mac has script 0.13.1 and running desks. Before that release I tell him what will happen and what to look at; the record of that run closes issue #253.
+
+## 8. Left to the plan
+
+The type and function names; where the "updating" and "failed" facts are held (in memory, per remote Mac, as the check results are today); the exact retry clock; the sample's name for the pictures.
+
+## 9. Risks
+
+1. **A desk's own long-running helper keeps the old script until it ends** (a kept desk's shell runs `macmosh-host keep`). The hand rollouts showed no harm, and the next desk uses the new script.
+2. **The login agent's file is not rewritten.** If a later script needs a different agent file, that version's own design has to say how it gets there; the checklist still rewrites it.
+3. **A hand-edited script with an older version number is replaced.** Rule 3 keeps a copy.
+4. **Something on the remote Mac refuses the write** (a full disk, a folder that is not writable). That is the failure of rule 5, and the checklist's line then says why.
