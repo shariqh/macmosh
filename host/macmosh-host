@@ -86,13 +86,21 @@ mm_user_tmux_conf() {
 # screen_write_setselection with an empty selection; tty_set_selection in tty.c writes the capability Ms)
 # as the OSC 52 sequence ESC ] 52 ; ; <base64> BEL: Ms is \E]52;%p1%s;%p2%s\a. mosh 1.4.0
 # (Dispatcher::OSC_dispatch in terminalfunctions.cc) passes an OSC 52 sequence on only when the selection
-# parameter is "c", so through mosh the copy never arrives. This entry makes tmux send "c". The shorter form with a plain "c;" and no %p1 does not work: tmux then reports the
-# capability as missing. Measured on tmux 3.8.
+# parameter is "c", so through mosh the copy never arrives. This entry makes tmux send "c". The shorter
+# form with a plain "c;" and no %p1 does not work: tmux then reports the capability as missing. Measured
+# on tmux 3.8.
 MM_MS_OVERRIDE=',xterm*:Ms=\E]52;c%p1%.0s;%p2%s\007'
 
-# Adds MM_MS_OVERRIDE to a running server's terminal-overrides, unless some entry there already sets Ms
-# (this script's own earlier one, or the person's). A running server reads tmux.conf only when it starts,
-# so this is also run from mm_set_hook; "set -as" appends every time, hence the check.
+# Adds MM_MS_OVERRIDE to a running server's terminal-overrides, unless some entry there already sets Ms:
+# this script's own earlier one, the person's (theirs wins, even one that still sends an empty selection,
+# which mosh drops), or tmux's own default before 3.2 (options-table.c in 3.1c has an Ms entry in its
+# default, so on such a server this skips and the entry reaches it only from the settings file, at a fresh
+# start). A running server reads tmux.conf only when it starts, so this is also run from mm_set_hook;
+# "set -as" appends every time, hence the check. tmux builds a client's terminal when the client attaches
+# (tty_open calls tty_term_create in tty-term.c, which applies the overrides) and options_push_changes in
+# options.c has no case for terminal-overrides, so a tab that is already open is not told of the change
+# and gets it when it is opened again; cmd_attach runs mm_set_hook before it attaches, so every tab
+# opened afterwards gets the entry.
 mm_set_copy_override() {
     local current
     current=$(mm_tmux show-options -gv terminal-overrides 2>/dev/null)

@@ -336,6 +336,20 @@ extension HostScriptTests {
         #expect(count(of: Self.msEntry, in: after) == 0)
     }
 
+    @Test func yourOwnAppendedCopyEntryComesAfterOursAndNothingMoreIsAdded() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        // The common snippet: it appends an Ms entry that still sends an empty selection.
+        try #"set -as terminal-overrides ',xterm*:Ms=\E]52;%p1%s;%p2%s\007'"#.appending("\n")
+            .write(to: h.home.appendingPathComponent(".tmux.conf"), atomically: true, encoding: .utf8)
+        let theirs = #"xterm*:Ms=\E]52;%p1%s;%p2%s\007"#
+        #expect(h.run(["start"]).exitCode == 0)
+        // Both are there, theirs after ours, so theirs is the one tmux uses.
+        #expect(msLines(h) == [Self.msEntry, theirs])
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(msLines(h) == [Self.msEntry, theirs])
+    }
+
     @Test func startTwiceLeavesTheServerAlone() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         #expect(h.run(["start"]).exitCode == 0)
