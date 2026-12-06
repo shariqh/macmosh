@@ -1,16 +1,17 @@
 import Foundation
 
 /// The keys the MacMosh window answers itself (issue #147): Command-V, C, X, A, Z and Shift-Command-Z in its text
-/// fields, and Command-W to close it. The app has no Dock icon and no menu bar of its own, and on GitHub's
-/// runners a posted Command-V left a text field empty although typed keys reached it, even with an Edit menu in the
+/// fields, and Command-W to close it. On GitHub's runners, while the app had no Dock icon and no menu bar of its
+/// own, a posted Command-V left a text field empty although typed keys reached it, even with an Edit menu in the
 /// app's main menu (main window design, "Changes since approval", item 8). This is the rule; the app's key monitor
-/// (`WindowKeysMonitor`) reads each press, asks `action(for:)` and `closes(sheetOpen:making:)`, and sends the item's
-/// standard action to the first responder.
+/// (`WindowKeysMonitor`) reads each press, asks `action(for:)`, `handles(_:active:windowHasKeyboard:)` and
+/// `closes(sheetOpen:making:)`, and sends the item's standard action to the first responder.
 ///
-/// Command-Q is not one of them: it keeps doing what it did before.
+/// 2026-12-06 (issue #241): the app is regular now; Command-Q hides it (design 3.1 A) and File > Close follows
+/// closes(sheetOpen:making:).
 public enum WindowKeys {
     public enum Action: String, Sendable, CaseIterable {
-        case undo, redo, cut, copy, paste, selectAll, close
+        case undo, redo, cut, copy, paste, selectAll, close, hide
     }
 
     /// A key, always with Command: its character in lower case, and whether Shift is part of it.
@@ -30,7 +31,10 @@ public enum WindowKeys {
         public let selector: String
     }
 
-    /// In the order of a Mac's Edit menu, then Close.
+    /// In the order of a Mac's Edit menu, then Close, then Hide. Hide is Command-Q: it is the app's own key, and the
+    /// app acts on it by hiding itself (`NSApplication.hide(_:)`: "Hides all the receiver’s windows, and the next
+    /// app in line is activated." (regular-app design [S12])). Its title is the table's own name, never shown to a
+    /// person.
     public static let items: [Item] = [
         Item(action: .undo, title: "Undo", key: Key(character: "z", shift: false), selector: "undo:"),
         Item(action: .redo, title: "Redo", key: Key(character: "z", shift: true), selector: "redo:"),
@@ -39,6 +43,7 @@ public enum WindowKeys {
         Item(action: .paste, title: "Paste", key: Key(character: "v", shift: false), selector: "paste:"),
         Item(action: .selectAll, title: "Select All", key: Key(character: "a", shift: false), selector: "selectAll:"),
         Item(action: .close, title: "Close", key: Key(character: "w", shift: false), selector: "performClose:"),
+        Item(action: .hide, title: "Hide", key: Key(character: "q", shift: false), selector: "hide:"),
     ]
 
     /// A key press as AppKit reports it: the character with the modifiers ignored except Shift
@@ -67,9 +72,16 @@ public enum WindowKeys {
         return items.first { $0.key.character == character && $0.key.shift == press.shift }?.action
     }
 
-    /// Whether Command-W closes the main window now: only when no sheet or dialog is open on it and no desk is
-    /// being made. With a form open it closes nothing, neither the form (whose Cancel and Escape do that, and
-    /// lose what was typed only when asked) nor the window under it.
+    /// Whether the app acts on `action` now: `.hide` whenever MacMosh is the active app, with or without a window
+    /// (design 3.4); every other key only while the MacMosh window or a sheet on it has the keyboard, as today.
+    public static func handles(_ action: Action, active: Bool, windowHasKeyboard: Bool) -> Bool {
+        guard active else { return false }
+        return action == .hide || windowHasKeyboard
+    }
+
+    /// Whether Command-W, and File > Close, close the main window now: only when no sheet or dialog is open on it
+    /// and no desk is being made. With a form open it closes nothing, neither the form (whose Cancel and Escape do
+    /// that, and lose what was typed only when asked) nor the window under it.
     public static func closes(sheetOpen: Bool, making: Bool) -> Bool {
         !sheetOpen && !making
     }

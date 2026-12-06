@@ -56,10 +56,10 @@ private func press(_ c: String, command: Bool = true, shift: Bool = false, optio
         }
     }
 
-    /// Command-Q is not the window's: it keeps doing what it did before (issue #147). Nor are other letters,
-    /// Command-H, Command-M, Command-comma or a plain Return.
+    /// Command-Q is the app's: it hides MacMosh (issue #241, design 3.1 A). Other letters, Command-H, Command-M,
+    /// Command-comma and a plain Return are not owned.
     @Test func keysItMustNotOwn() {
-        for c in ["q", "h", "m", "n", "o", "s", ",", "\r", "", "vv"] {
+        for c in ["h", "m", "n", "o", "s", ",", "\r", "", "vv"] {
             #expect(WindowKeys.action(for: press(c)) == nil, "command \(c)")
         }
         #expect(WindowKeys.action(for: press("q", shift: true)) == nil)
@@ -68,17 +68,35 @@ private func press(_ c: String, command: Bool = true, shift: Bool = false, optio
 
     /// The table's items: one per action, each with its key, and the standard action each one sends.
     @Test func theItemsAreTheTableInTheEditMenusOrder() {
-        #expect(WindowKeys.items.map(\.action) == [.undo, .redo, .cut, .copy, .paste, .selectAll, .close])
-        #expect(WindowKeys.items.map(\.title) == ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All", "Close"])
+        #expect(WindowKeys.items.map(\.action) == [.undo, .redo, .cut, .copy, .paste, .selectAll, .close, .hide])
+        #expect(WindowKeys.items.map(\.title) == ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All", "Close", "Hide"])
         #expect(WindowKeys.items.map(\.selector) == ["undo:", "redo:", "cut:", "copy:", "paste:", "selectAll:",
-                                                     "performClose:"])
-        #expect(WindowKeys.items.map(\.key.character) == ["z", "z", "x", "c", "v", "a", "w"])
-        #expect(WindowKeys.items.map(\.key.shift) == [false, true, false, false, false, false, false])
+                                                     "performClose:", "hide:"])
+        #expect(WindowKeys.items.map(\.key.character) == ["z", "z", "x", "c", "v", "a", "w", "q"])
+        #expect(WindowKeys.items.map(\.key.shift) == [false, true, false, false, false, false, false, false])
         // Every item's own key finds that item.
         for item in WindowKeys.items {
             #expect(WindowKeys.action(for: press(item.key.character, shift: item.key.shift)) == item.action)
         }
-        #expect(!WindowKeys.items.contains { $0.key.character == "q" })
+        #expect(WindowKeys.items.filter { $0.key.character == "q" }.map(\.action) == [.hide])
+    }
+
+    // MARK: Command-Q
+
+    @Test func commandQHidesWithOrWithoutAWindow() {          // Review Focus 2
+        #expect(WindowKeys.action(for: press("q")) == .hide)
+        #expect(WindowKeys.action(for: press("Q")) == .hide)    // Caps Lock, no Shift
+        #expect(WindowKeys.handles(.hide, active: true, windowHasKeyboard: false))
+        #expect(WindowKeys.handles(.hide, active: true, windowHasKeyboard: true))
+        #expect(!WindowKeys.handles(.hide, active: false, windowHasKeyboard: false))
+    }
+
+    @Test func theOtherKeysStillNeedTheWindow() {
+        for action in WindowKeys.Action.allCases where action != .hide {
+            #expect(WindowKeys.handles(action, active: true, windowHasKeyboard: true), "\(action)")
+            #expect(!WindowKeys.handles(action, active: true, windowHasKeyboard: false), "\(action)")
+            #expect(!WindowKeys.handles(action, active: false, windowHasKeyboard: true), "\(action)")
+        }
     }
 
     // MARK: Command-W
@@ -91,6 +109,12 @@ private func press(_ c: String, command: Bool = true, shift: Bool = false, optio
         #expect(!WindowKeys.closes(sheetOpen: true, making: true))
         // A desk being made with its sheet already gone (it closes once the desk is made): still nothing.
         #expect(!WindowKeys.closes(sheetOpen: false, making: true))
+    }
+
+    @Test func fileCloseFollowsCommandWsRule() {               // Review Focus 3
+        // the same four cases as commandWClosesTheWindowOnlyWithNothingOpenOnIt: only (false, false) closes
+        #expect([(false, false), (true, false), (true, true), (false, true)].map { WindowKeys.closes(sheetOpen: $0.0, making: $0.1) }
+                == [true, false, false, false])
     }
 
     // MARK: the log line
