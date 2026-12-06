@@ -1,11 +1,13 @@
 import Foundation
 
-/// The keys the MacMosh window answers itself (issue #147): Command-V, C, X, A, Z and Shift-Command-Z in its text
-/// fields, and Command-W to close it. On GitHub's runners, while the app had no Dock icon and no menu bar of its
-/// own, a posted Command-V left a text field empty although typed keys reached it, even with an Edit menu in the
-/// app's main menu (main window design, "Changes since approval", item 8). This is the rule; the app's key monitor
-/// (`WindowKeysMonitor`) reads each press, asks `action(for:)`, `handles(_:active:windowHasKeyboard:)` and
-/// `closes(sheetOpen:making:)`, and sends the item's standard action to the first responder.
+/// The keys the app answers itself: in the MacMosh window (issue #147), Command-V, C, X, A, Z and Shift-Command-Z in
+/// its text fields and Command-W to close it; and Command-Q, the app's own key, which hides MacMosh. On GitHub's
+/// runners, while the app had no Dock icon and no menu bar of its own, a posted Command-V left a text field empty
+/// although typed keys reached it, even with an Edit menu in the app's main menu (main window design, "Changes since
+/// approval", item 8). This is the rule; the app's key monitor (`WindowKeysMonitor`) reads each press, asks
+/// `action(for:)` and `handles(_:active:windowHasKeyboard:)`, and then acts by the key: an editing key's standard
+/// action goes to the first responder; Command-W closes the window through the monitor's `closeWindow()`, which asks
+/// `closes(sheetOpen:making:)` and which File > Close uses too; Command-Q hides the app, sent to no responder.
 ///
 /// 2026-12-06 (issue #241): the app is regular now; Command-Q hides it (design 3.1 A) and File > Close follows
 /// closes(sheetOpen:making:).
@@ -20,9 +22,11 @@ public enum WindowKeys {
         public let shift: Bool
     }
 
-    /// One of the window's keys: what it does, the title an Edit menu gives it, its key, and the standard action it
-    /// sends to the first responder (the field that has the keyboard). Close's action is the window's own
-    /// `performClose:`, which the app sends to the MacMosh window itself, and only when `closes` says so.
+    /// One of the app's keys: what it does, its title (an Edit menu's for the editing keys), its key, and its
+    /// selector. An editing key's selector is the standard action the monitor sends to the first responder (the field
+    /// that has the keyboard). Close's is the window's own `performClose:`, which the app sends to the MacMosh window
+    /// itself (`WindowKeysMonitor.closeWindow()`), and only when `closes` says so. Hide's is `hide:`, the app's own
+    /// action: the app calls `NSApplication.hide(_:)` itself and sends nothing to a first responder.
     public struct Item: Sendable, Equatable {
         public let action: Action
         public let title: String
@@ -112,7 +116,7 @@ public enum WindowKeys {
 }
 
 extension MenuLog {
-    /// `main menu: none`, or `main menu: MacMosh[cmd-q] Edit[cmd-z,shift-cmd-z]`: what `NSApp.mainMenu` holds,
+    /// `main menu: none`, or `main menu: MacMosh[cmd-h] Edit[cmd-z,shift-cmd-z]`: what `NSApp.mainMenu` holds,
     /// its top-level titles (the app's own and AppKit's fixed words) and their items' keys. Debug builds write it
     /// when the window opens (issue #147).
     public static func mainMenu(_ menus: [WindowKeys.MenuSummary]?) -> String {
