@@ -97,7 +97,7 @@ Where this plan sharpens or departs from the design, each with its reason. A bui
 
 ## Gates: where work stops, and who decides
 
-A builder never decides a gate. The coordinator reads the runners' evidence; where the table says "the owner", it asks him through Agent Inbox with options and the evidence, and waits.
+A builder never decides a gate. The coordinator reads the runners' evidence; where the table says "the owner", it asks him, with options and the evidence, and waits.
 
 | Gate | Task | What is read | What a miss means | Who decides |
 |---|---|---|---|---|
