@@ -1,14 +1,17 @@
 import MacMoshKit
 import SwiftUI
 
-/// The menu-bar app: one item, no Dock icon (`LSUIElement` in `App/Info.plist`), and the MacMosh
-/// window, which opens only from the menu's Open MacMosh line (main window design, section 7.2).
+/// A regular app (regular-app design rule 1): "an ordinary app that appears in the Dock and may have a user interface"
+/// (regular-app design [S2]), with its own menu bar, the MacMosh window, which opens at launch, and the M, an extra in
+/// the menu bar that a person may remove (rule 9). `App/Info.plist` has no `LSUIElement` key.
 @main
 struct MacMoshApp: App {
-    /// The only object the app and the menu observe: the menu on screen and its notice (issue #107).
+    /// The only object the app and the menu observe: the menu on screen and its notice, and whether the M is in the
+    /// menu bar (issue #107).
     /// The refresher it follows publishes more, for the main window, and none of that reaches the menu.
     @StateObject private var screen: MenuOnScreen
-    /// Keeps the app running when its last window closes; see `AppDelegate`.
+    /// Keeps the app running when its last window closes, and runs `AppStart`'s work once launching is done; see
+    /// `AppDelegate`.
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     /// The window's own object, which only the window's views observe. It is not a state object of the
     /// app, so a new board never makes the app's scenes, and with them the menu, draw again.
@@ -21,8 +24,6 @@ struct MacMoshApp: App {
     private let settings: SettingsRunner
     /// The in-app updates (issue #231): the Settings page's About rows and the menu's update line follow it.
     private let updates: UpdateController
-    /// How the checks wait between two rounds: `PollSchedule`'s delay, or a second for a sample menu.
-    private let pause: @Sendable (Duration) async -> Void
 
     init() {
         MenuLog.write(MenuLog.started(version: MacMoshInfo.version))
@@ -44,8 +45,9 @@ struct MacMoshApp: App {
             let sampleBoard = BoardOnScreen(refresher: refresher, load: sample.load)
             board = sampleBoard
             actions = sample.actions
-            forms = WindowActionRunner(refresher: refresher, commands: sample.ssh, paths: sample.paths,
-                                       menuActions: sample.actions)
+            let sampleForms = WindowActionRunner(refresher: refresher, commands: sample.ssh, paths: sample.paths,
+                                                 menuActions: sample.actions)
+            forms = sampleForms
             // The sample's stand-in store, never the person's saved list or settings.
             settings = Self.settingsRunner(WorkhorseStore(paths: sample.settingsPaths), board: sampleBoard)
             // A sample checks every second and its check takes most of one, so a background check asked for while
@@ -53,7 +55,7 @@ struct MacMoshApp: App {
             // and a window action whose check owns the loop would wait for its result line behind them (look step 1,
             // pull request 173: the result of New desk and Start again came a minute late on macOS 26). So the
             // sample's next background check waits until none runs. The app's own checks are 30 seconds apart.
-            pause = { _ in
+            let samplePause: @Sendable (Duration) async -> Void = { _ in
                 try? await Task.sleep(for: SampleMenu.lookEvery)
                 // At most ten seconds, so a check that never ends cannot stop the background checks.
                 for _ in 0..<100 {
@@ -61,6 +63,8 @@ struct MacMoshApp: App {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
             }
+            AppStart.whenLaunched(Self.launchWork(refresher: refresher, updates: sample.updates, forms: sampleForms,
+                                                  pause: samplePause))
             return
         }
         #endif
@@ -107,7 +111,33 @@ struct MacMoshApp: App {
         let menuScreen = MenuOnScreen(refresher: refresher)
         menuScreen.follow(updateOffers: realUpdates.$menuOffer)
         _screen = StateObject(wrappedValue: menuScreen)
-        pause = { try? await Task.sleep(for: $0) }
+        AppStart.whenLaunched(Self.launchWork(refresher: refresher, updates: realUpdates, forms: realForms,
+                                              pause: { try? await Task.sleep(for: $0) }))
+    }
+
+    /// What the app starts once it has finished launching (regular-app design 3.3), in this order: the activation-policy
+    /// line, the key reader, the checks, the update schedule. They were tied to views before: the checks and the update
+    /// schedule were `.task`s on the M's label, and the key reader started when the window first appeared. Apple: "If
+    /// the task doesn’t finish before SwiftUI removes the view or the view changes identity, SwiftUI cancels the task"
+    /// (regular-app design [S28]); a person may now remove the M (rule 9), and a start may show no window. Started here
+    /// they are tied to no view, and they run until the app stops.
+    ///
+    /// The two synchronous parts come first. The policy line says what the app finished launching as. The key reader
+    /// is installed inside `applicationDidFinishLaunching(_:)`, which Apple says runs "before it has processed any
+    /// events" (regular-app design [S32]), so the first key press already finds it. The checks and the update
+    /// schedule each start in a task of their own, on the main actor, as the label's `.task`s did.
+    private static func launchWork(refresher: MenuRefresher, updates: UpdateController, forms: WindowActionRunner,
+                                   pause: @escaping @Sendable (Duration) async -> Void) -> @MainActor () -> Void {
+        {
+            MenuLog.write(MenuLog.activationPolicy(AppPolicy(NSApp.activationPolicy())))
+            // Paste, copy, cut, select all, undo, redo and Command-W in the window (issue #147).
+            WindowKeysMonitor.shared.start(making: { !forms.making.isEmpty })
+            // The checks follow the schedule in `PollSchedule`.
+            Task { await refresher.runInBackground(sleep: pause) }
+            // The automatic update check's schedule (in-app updates design 4.1): a look 30 seconds after the start,
+            // then every hour.
+            Task { await updates.runSchedule(sleep: { try? await Task.sleep(for: $0) }) }
+        }
     }
 
     /// The Settings page's runner on that store: a key file is looked for on this Mac, Pick for me is `TabOpener`'s
@@ -130,21 +160,20 @@ struct MacMoshApp: App {
             })
     }
 
-    /// Apple, MenuBarExtra `init(isInserted:content:label:)` (macOS 13.0,
-    /// https://developer.apple.com/documentation/swiftui/menubarextra/init(isinserted:content:label:)):
-    /// "If the user removes the item from the menu bar, the binding will be set to false." The menu used
-    /// `init(content:label:)` before, of which Apple says "When this item is removed from the system menu
-    /// bar by the user, the application will be automatically quit. As such, it should not be used in
-    /// conjunction with other scene types in your App."
-    /// (https://developer.apple.com/documentation/swiftui/menubarextra/init(content:label:)). So the app
-    /// quits itself when the binding turns false, and removing the icon still quits it, as before.
+    /// Whether the M is in the menu bar (regular-app design 3.5, rule 9). Apple, MenuBarExtra
+    /// `init(isInserted:content:label:)`: "If the user removes the item from the menu bar, the binding will be set to
+    /// false." (regular-app design [S18]). The M is an extra now, beside the Dock icon and the window, so removing it
+    /// no longer quits the app: the setter only hands the value to `MenuOnScreen.bindingSet(_:)`, which publishes it
+    /// and logs `menu-bar icon removed`, and the getter reads it back. For now the value lasts for this run; the saved
+    /// setting of design 3.5 comes later.
+    ///
+    /// Apple also says "An app that only shows in the menu bar will be automatically terminated if the user removes the
+    /// extra from the menu bar." (regular-app design [S18]). With a Dock icon MacMosh is not such an app, but Apple
+    /// does not say how SwiftUI judges that; CI's sample with the M removed and the window closed and step 8 of the
+    /// sitting on a real Mac settle it (regular-app design risk 11).
     private var inserted: Binding<Bool> {
-        Binding(get: { true }, set: { stillThere in
-            if !stillThere {
-                MenuLog.write(MenuLog.iconRemoved)
-                NSApplication.shared.terminate(nil)
-            }
-        })
+        let screen = screen
+        return Binding(get: { screen.inMenuBar }, set: { screen.bindingSet($0) })
     }
 
     var body: some Scene {
@@ -155,28 +184,23 @@ struct MacMoshApp: App {
             MenuContent(screen: screen, actions: actions, showPage: { [board] id in board.ask(.workhorse(id)) },
                         showSettings: { [board] in board.askAbout() })
         } label: {
+            // The checks and the update schedule are no longer the label's: the app starts them (`launchWork`).
             MenuBarLabel(icon: screen.shown.menu.icon)
-                // The label is on screen from launch, so this starts the checks at once. They then
-                // follow the schedule in `PollSchedule` and stop when the app does.
-                .task {
-                    await screen.refresher.runInBackground(sleep: pause)
-                }
-                // The automatic update check's schedule (in-app updates design 4.1): a look 30 seconds after the
-                // start, then every hour, until the app stops.
-                .task {
-                    await updates.runSchedule(sleep: { try? await Task.sleep(for: $0) })
-                }
-                // AppKit says when a menu starts being tracked, which is when a person opens it.
-                // The app has one menu, this one. (The menu content's `onAppear` runs once, when
-                // the app starts, so it can't tell.) The window has no context menu, `Menu` or toolbar, and a
-                // pop-up only for the Clone Repository sheet's Mac (main window design 7.2, amended 2026-12-01), but a
-                // right-click in a text field or that pop-up would still show a menu and count here: the tracking line
-                // logs which object came.
-                // Only the main menu bar is recognised yet; the menu-bar item's own menu is read on a
-                // real Mac in a later sitting.
+                // AppKit says when a menu starts being tracked, which is when a person opens it. (The menu content's
+                // `onAppear` runs once, when the app starts, so it can't tell.) The app now has its own menu bar too.
+                // Apple: the notice's object "is the main menu bar ([NSApp mainMenu]) or the root menu of a popup
+                // button" (regular-app design [S31]), so a menu of the app's menu bar carries the main menu, and it
+                // does not count (rule 17): it starts no check and holds nothing still. Apple does not say which of
+                // the two objects the M's own menu carries; the required check's click on the M settles it (Gate A2,
+                // regular-app design risk 13). The window has no context menu, `Menu` or toolbar, and a pop-up only for
+                // the Clone Repository sheet's Mac (main window design 7.2, amended 2026-12-01), but a right-click in
+                // a text field or that pop-up would still show a menu and count here. The tracking line is written for
+                // every notice, counted or not, and logs which object came.
                 // On the trial's runners one begin came per opening and none when a submenu opened.
                 .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { note in
-                    MenuLog.write(MenuLog.tracking(.of(note.object as AnyObject?, mainMenu: NSApp.mainMenu)))
+                    let object = MenuTrackingObject.of(note.object as AnyObject?, mainMenu: NSApp.mainMenu)
+                    MenuLog.write(MenuLog.tracking(object))
+                    guard object.countsAsMenuOpen else { return }
                     screen.menuBegan()
                     Task { await screen.refresher.menuOpened() }
                 }
@@ -185,7 +209,13 @@ struct MacMoshApp: App {
                 // A change held while the menu was open is not shown now: on the trial's runners this
                 // notice came about 2 ms before the clicked line's action (question 6), so it is shown
                 // 300 milliseconds later (`MenuOnScreen.closingWait`), unless the menu opens again first.
-                .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+                // The end of a main-menu-bar menu is dropped as its beginning is (rule 17). The design quotes Apple
+                // on the object of the beginning notice only [S31]; that the end carries the same object is not
+                // documented, and the same click on the M (Gate A2) and the menu pictures' check that a held change
+                // is shown after the close (`drive-menu.sh`) show it.
+                .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { note in
+                    guard MenuTrackingObject.of(note.object as AnyObject?, mainMenu: NSApp.mainMenu).countsAsMenuOpen
+                    else { return }
                     screen.menuEnded()
                 }
         }
@@ -196,12 +226,15 @@ struct MacMoshApp: App {
         Window(WindowWords.title, id: WindowWords.windowID) {
             MainWindow(screen: board, actions: actions, forms: forms, settings: settings, updates: updates)
         }
-        // "The scene will not present itself in the absence of any previously restored scenes."
-        // (SceneLaunchBehavior.suppressed, macOS 15.0,
-        // https://developer.apple.com/documentation/swiftui/scenelaunchbehavior/suppressed ;
-        // https://developer.apple.com/documentation/swiftui/scene/defaultlaunchbehavior(_:)). With the
-        // restoration below there is never a restored one, so it opens only when asked for.
-        .defaultLaunchBehavior(.suppressed)
+        // The window opens at launch (regular-app design 3.2 A, rule 1). Apple, SceneLaunchBehavior.presented: "The
+        // scene will present itself in the absence of any previously restored scenes." (regular-app design [S6]). With
+        // the restoration below there never is a restored one, so it presents itself at every launch. Apple,
+        // defaultLaunchBehavior(_:): "On macOS, this behavior will also be used to determine which scene is presented
+        // when clicking on the icon of a running application with no visible windows." (regular-app design [S5]), so
+        // a Dock click with the window closed presents it too. That the runners present it is shown by the required
+        // check's `window opened` at launch (Gate A1); whether a second open from Spotlight or with `open` does is
+        // not documented (regular-app design risk 1, Gate A4).
+        .defaultLaunchBehavior(.presented)
         // "The disabled behavior. The scene's windows will not be restored." (SceneRestorationBehavior
         // .disabled, macOS 15.0, https://developer.apple.com/documentation/swiftui/scenerestorationbehavior/disabled ;
         // https://developer.apple.com/documentation/swiftui/scene/restorationbehavior(_:))
@@ -218,11 +251,12 @@ struct MacMoshApp: App {
     }
 }
 
-/// The app's delegate, for two AppKit questions SwiftUI leaves open.
+/// The app's delegate, for the AppKit moments SwiftUI leaves open: the end of launching, the last window's close and
+/// the quit.
 ///
 /// On GitHub's macOS 15 and 26 runners, with the window scene added, the app quit with nothing on
 /// stderr when the menu closed after a click on a desk's line (with no window open), and when the
-/// MacMosh window was closed (pull request #126, first run). A menu-bar app must outlive both. AppKit
+/// MacMosh window was closed (pull request #126, first run). MacMosh must outlive both. AppKit
 /// asks this each time the menu closes too, so it writes no log line.
 /// Apple, `applicationShouldTerminateAfterLastWindowClosed(_:)`
 /// (https://developer.apple.com/documentation/appkit/nsapplicationdelegate/applicationshouldterminateafterlastwindowclosed(_:)):
@@ -231,12 +265,60 @@ struct MacMoshApp: App {
 /// (https://developer.apple.com/documentation/swiftui/nsapplicationdelegateadaptor): "SwiftUI
 /// instantiates the delegate and calls the delegate's methods in response to life cycle events."
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Runs the work `AppStart` holds: the checks, the update schedule, the key reader and the activation-policy line
+    /// (regular-app design 3.3).
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        AppStart.launched()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         MenuLog.write(MenuLog.quitting)
+    }
+}
+
+/// Work to run once the app has finished launching (regular-app design [S32]): at once if it already has, else from
+/// AppDelegate.applicationDidFinishLaunching(_:). So the order of App.init and the delegate's call does not matter.
+///
+/// Apple: `applicationDidFinishLaunching(_:)` "is called after the application’s main run loop has been started but
+/// before it has processed any events." (regular-app design [S32]). Apple does not say whether SwiftUI makes the app
+/// (`MacMoshApp.init`) before or after that call; this holds the work either way, so each piece runs once.
+@MainActor enum AppStart {
+    /// Whether the delegate has said the app finished launching.
+    private static var finished = false
+    /// Work handed in before then, in the order it came.
+    private static var waiting: [@MainActor () -> Void] = []
+
+    static func whenLaunched(_ work: @escaping @MainActor () -> Void) {
+        if finished {
+            work()
+        } else {
+            waiting.append(work)
+        }
+    }
+
+    /// Called by the delegate only.
+    static func launched() {
+        finished = true
+        let work = waiting
+        waiting = []
+        for piece in work { piece() }
+    }
+}
+
+/// The activation policy in `MenuLog`'s fixed words. Apple, `NSApplication.activationPolicy()`: "Returns the app’s
+/// activation policy." (regular-app design [S38]).
+private extension AppPolicy {
+    init(_ policy: NSApplication.ActivationPolicy) {
+        switch policy {
+        case .regular: self = .regular
+        case .accessory: self = .accessory
+        case .prohibited: self = .prohibited
+        @unknown default: self = .unknown
+        }
     }
 }
 
