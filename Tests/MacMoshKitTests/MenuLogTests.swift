@@ -63,7 +63,7 @@ private final class Lines: @unchecked Sendable {
         #expect(MenuLog.windowSetting(ok: false) == "window action: setting failed")
     }
 
-    /// How the app comes to quit: the icon removed, and the quit itself.
+    /// The quit line, and the line for the menu-bar icon removed.
     @Test func theQuitLinesAreFixedWords() {
         #expect(MenuLog.iconRemoved == "menu-bar icon removed")
         #expect(MenuLog.quitting == "app quitting")
@@ -100,6 +100,12 @@ private final class Lines: @unchecked Sendable {
         #expect(MenuTrackingObject.of(NSMenu(title: "Other"), mainMenu: nil) == .other)
         #expect(MenuTrackingObject.of(nil, mainMenu: main) == .other)
         #expect(MenuTrackingObject.of(nil, mainMenu: nil) == .other)
+    }
+
+    /// Rule 17 (regular-app design): only the app's main menu bar is left out of what opens the M's menu.
+    @Test func onlyMenusOutsideTheMainMenuCount() {
+        #expect(!MenuTrackingObject.mainMenu.countsAsMenuOpen)
+        #expect([MenuTrackingObject.statusMenu, .popUp, .other].allSatisfy { $0.countsAsMenuOpen })
     }
 
     @Test func anActionLineNamesOnlyTheSubcommand() {

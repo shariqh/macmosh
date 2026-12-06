@@ -6,9 +6,9 @@ import os
 ///
 ///     /usr/bin/log show --last 1h --predicate 'subsystem == "io.github.shariqh.macmosh"'
 ///
-/// Every line is fixed words and numbers. A workhorse's name, address and user never go in, and
+/// Every line is fixed words and numbers. A remote Mac's name, address and user never go in, and
 /// neither do the sentences the menu shows, because a failed command's last line can name the
-/// workhorse. Of a menu action only the subcommand is kept (`connect`, not the desk).
+/// remote Mac. Of a menu action only the subcommand is kept (`connect`, not the desk).
 public enum MenuLog {
     public static let subsystem = MacMoshInfo.bundleID
     private static let logger = Logger(subsystem: subsystem, category: "menu")
@@ -199,4 +199,13 @@ public enum MenuTrackingObject: String, Sendable, CaseIterable {
         guard let object, let mainMenu, object === mainMenu else { return .other }
         return .mainMenu
     }
+
+    /// False only for the app's main menu bar (rule 17, regular-app design [S31]); every other object opens the M's menu.
+    ///
+    /// A regular app has a main menu bar of its own, and a click on it posts the same tracking notice as the M's
+    /// menu; it must not start a check or hold the M's menu still. Apple: the notice's object "is the main menu
+    /// bar ([NSApp mainMenu]) or the root menu of a popup button" (regular-app design [S31]). Apple does not
+    /// say which of the two the M's own menu carries; if it is the main menu bar, this drops the M's menu too
+    /// (regular-app design risk 13), and the required check's click on the M shows it.
+    public var countsAsMenuOpen: Bool { self != .mainMenu }
 }

@@ -86,12 +86,12 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
 /// The object the menu's view observes (issue #107): only the menu on screen and its notice, let
 /// through by `HoldStill`.
 @MainActor @Suite struct MenuOnScreenTests {
-    private func make(_ steps: [[Gathered]], log: Lines = Lines(),
+    private func make(_ steps: [[Gathered]], inMenuBar: Bool = true, log: Lines = Lines(),
                       moments: Moments = Moments()) -> (MenuRefresher, MenuOnScreen) {
         let answers = Answers(steps)
         let r = MenuRefresher(load: { [.sample(id: "mbp", name: "MacBook Pro")] }, gather: { _ in answers.next() },
                               save: { _ in }, log: { _ in }, pause: { _ in })
-        return (r, MenuOnScreen(refresher: r, log: { log.add($0) }, sleep: { await moments.sleep($0) }))
+        return (r, MenuOnScreen(refresher: r, inMenuBar: inMenuBar, log: { log.add($0) }, sleep: { await moments.sleep($0) }))
     }
 
     @Test func itStartsWithTheRefreshersMenu() {
@@ -323,5 +323,50 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         await r.refresh()
         #expect(headlines(screen.shown.menu).first == "MacBook Pro · Locked after a restart")
         #expect(screen.shown.update == "Update to 1.1.0…")
+    }
+
+    /// Issue #107: whether the M is in the menu bar is apart from what the menu shows. It never passes through
+    /// HoldStill, and a new menu does not publish it.
+    @Test func theMIsApartFromTheMenu() async {
+        let (r, screen) = make([[ready()]], inMenuBar: false)
+        #expect(!screen.inMenuBar)
+        var published = 0
+        let watch = screen.$inMenuBar.dropFirst().sink { _ in published += 1 }
+        let before = screen.shown
+        screen.setInMenuBar(true)
+        screen.setInMenuBar(true)
+        #expect(screen.inMenuBar)
+        #expect(published == 1)
+        #expect(screen.shown == before)
+        await r.refresh()
+        #expect(screen.shown != before)
+        #expect(screen.inMenuBar)
+        #expect(published == 1)
+        watch.cancel()
+    }
+
+    /// Rule 9 (regular-app design): only a person's change is saved. A value equal to `inMenuBar` is SwiftUI
+    /// echoing a change the app made itself.
+    @Test func theBindingSavesOnlyAPersonsChange() {
+        let log = Lines()
+        let (_, screen) = make([], log: log)
+        #expect(screen.inMenuBar)
+        #expect(screen.bindingSet(true) == false)
+        #expect(log.all.isEmpty)
+        #expect(screen.bindingSet(false) == true)
+        #expect(!screen.inMenuBar)
+        #expect(log.all == ["menu-bar icon removed"])
+        #expect(screen.bindingSet(false) == false)
+        #expect(log.all == ["menu-bar icon removed"])
+        screen.setInMenuBar(true)
+        #expect(screen.bindingSet(true) == false)
+        #expect(log.all == ["menu-bar icon removed"])
+        screen.setInMenuBar(false)
+        #expect(screen.bindingSet(false) == false)
+        #expect(log.all == ["menu-bar icon removed"])
+        #expect(!screen.inMenuBar)
+        #expect(screen.bindingSet(true) == true)
+        #expect(screen.inMenuBar)
+        #expect(log.all == ["menu-bar icon removed"])
     }
 }
