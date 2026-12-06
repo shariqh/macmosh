@@ -35,7 +35,7 @@ jobs:
             exit 1
           fi
 
-          # Start the app on an empty support folder (no workhorses, so no ssh call) and see it stay up.
+          # Start the app on an empty support folder (no remote Macs, so no ssh call) and see it stay up.
           support=$(mktemp -d)
           MACMOSH_SUPPORT_DIR="$support" dist/MacMosh.app/Contents/MacOS/MacMosh &
           app_pid=$!

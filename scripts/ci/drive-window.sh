@@ -346,7 +346,8 @@ start_app() {
     fi
     [ "${2:-}" = keep ] && return 0
     read -r _ cx cy <<< "$(wax close | grep '^close' | tail -n 1)"
-    if [ -z "${cy:-}" ]; then
+    # windowtool says "close ? ?" for a button with no frame: only two whole numbers are a place to click.
+    if ! [[ "${cx:-}" =~ ^[0-9]+$ && "${cy:-}" =~ ^[0-9]+$ ]]; then
         state=$(app_state)
         result FAIL "the window closes at the start" "no close button found; ${state:-no app line}"
         stop_app

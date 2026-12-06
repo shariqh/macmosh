@@ -3,16 +3,17 @@ name: Menu pictures
 # Starts a debug build of the app with each sample menu (issue #113), opens its menu and submenus
 # with posted pointer events, and uploads a picture of each step with the app's log. Then it opens the
 # MacMosh window from the menu on seven samples (issue #125), clicks in it and closes it
-# (scripts/ci/drive-window.sh, which fails when the window does not open at launch or does not open, a click
-# runs the wrong button, closing the window ends the app, or, in the "windows" sample (issue #134), a
+# (scripts/ci/drive-window.sh, which fails when the window does not open at launch or does not open from the menu,
+# a click runs the wrong button, closing the window ends the app, or, in the "windows" sample (issue #134), a
 # desk's details do not list its windows or a desk whose tab can be found opens a tab, or, in the
 # "window-forms" sample (issue #143), a form does not open, refuse a taken name, send its exact arguments to
 # the stand-in ssh or say what happened, or (issue #147) a name that starts with a dash is not refused, or
 # Command-V, A, C, X, Z, Shift-Command-Z or Command-W does not do its job in the window or sets off the menu-open
 # signal, or, in the "window-ended" sample (issue #152), an ended desk is not listed under Ended, Start again
 # does not send its exact arguments, or Forget sends anything). It fails only
-# when the app does not start, the menu does not open, a click runs the wrong row or none, an open
-# submenu closes under the pointer, or a held change is shown before the clicked row ran (and, in the
+# when the app does not start, the window does not open at start or does not close, the menu does not open,
+# a click runs the wrong row or none, an open submenu closes under the pointer, or a held change is shown before the
+# clicked row ran (and, in the
 # "changing" sample, when the hold could not be tested), and in the "windows" sample when a window
 # line is missing, its click does not reach its action in the app's log, or the workhorse's summary
 # is not one fact per line; never on how a picture looks.

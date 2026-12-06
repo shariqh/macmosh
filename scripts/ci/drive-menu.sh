@@ -28,8 +28,8 @@
 # a desk's submenu does not start with what its row said after its name. How a picture looks never fails it.
 # Since the regular app (issue #241) the window opens at launch: each start waits for it and closes it with its close
 # button, so the menu is driven with MacMosh hidden, as before with no window. The check "the window opens at start and
-# closes" fails the job when the window does not open or does not close; the sample goes on, because no check of the
-# menu needs the window.
+# closes" fails the job when the window does not open, does not close, or leaves MacMosh not hidden; the sample goes on,
+# because no check of the menu needs the window.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -214,8 +214,9 @@ start_app() {
 # window opened and the app one MacMosh window, within 15 s. Then a click on its close button closes it, which hides
 # MacMosh and leaves it running (rule 5, [S12], [S27]). The close button, not Command-W: a posted key reaches only the
 # active app, and an app started from its executable may not be the active one (the plan's ruling 6, design risk 21).
-# One check, "the window opens at start and closes"; it always returns true, so the sample goes on after a FAIL. It
-# counts no menu windows (MacMosh may be in front with its own menu bar until the close), and opens no menu.
+# One check, "the window opens at start and closes": PASS only when the count is 0 and windowtool's app line says
+# hidden=true. The function always returns true, so the sample goes on after a FAIL. It counts no menu windows (MacMosh
+# may be in front with its own menu bar until the close), and opens no menu.
 close_at_start() {
     local check="the window opens at start and closes" opened=0 n missing cx cy state deadline=$((SECONDS + 15))
     while :; do
@@ -233,7 +234,8 @@ close_at_start() {
         return 0
     fi
     read -r _ cx cy <<< "$(wax close | grep '^close' | tail -n 1)"
-    if [ -z "${cy:-}" ]; then
+    # windowtool says "close ? ?" for a button with no frame: only two whole numbers are a place to click.
+    if ! [[ "${cx:-}" =~ ^[0-9]+$ && "${cy:-}" =~ ^[0-9]+$ ]]; then
         state=$(app_state)
         result FAIL "$check" "log: window opened, windows=1; no close button found; ${state:-no app line}"
         return 0
@@ -246,7 +248,10 @@ close_at_start() {
         # hidden=false: the click missed. hidden=true: the close ran and the accessibility API still counts a window.
         result FAIL "$check" "log: window opened; windows=$n after the click on its close button; ${state:-no app line}"
     elif [ -z "$state" ]; then
-        result FAIL "$check" "log: window opened; windows=0 after the click, and no app line: the app ended"
+        result FAIL "$check" "log: window opened; windows=0 after the click, and no app line (notfound or no answer)"
+    elif [[ "$state" != *" hidden=true "* ]]; then
+        # A closed window that left MacMosh showing, or a failed accessibility read, which also says windows 0.
+        result FAIL "$check" "log: window opened; windows=0 after the click, but MacMosh is not hidden; $state"
     else
         result PASS "$check" "log: window opened; windows=0 after the click on its close button; $state"
     fi
@@ -406,8 +411,9 @@ six_desks() {
             tool click "$x" "$y" > /dev/null
             expect_row "a click on the Ready line runs its row" "$since" "wh:workhorse"
             expect_asked "a click on the Ready line is logged as the row" "$since" "menu action: page (row)"
-            # since is one to two seconds before the click; the start's own window opened (close_at_start) is many steps
-            # and seconds earlier, so only a new line counts.
+            # since is one to two seconds before the click. When the start saw its own window opened (close_at_start), that
+            # line is many steps and seconds earlier, so only a new line counts. A window that opened after the start's 15 s
+            # can log its line after since and satisfy this wait; the start's own check has then FAILed, so the job fails.
             if wait_log "$since" "window opened" 10; then
                 result PASS "a click on the Ready line opens the window" "log: window opened"
             else
@@ -559,8 +565,9 @@ NAMES
         tool click "$x" "$y" > /dev/null
         expect_row "a click on the state line runs that Mac's row" "$since" "wh:spare"
         expect_asked "a click on the state line is logged as a line" "$since" "menu action: page (line)"
-        # since is one to two seconds before the click; the start's own window opened (close_at_start) is many steps and
-        # seconds earlier, so only a new line counts.
+        # since is one to two seconds before the click. When the start saw its own window opened (close_at_start), that line
+        # is many steps and seconds earlier, so only a new line counts. A window that opened after the start's 15 s can
+        # log its line after since and satisfy this wait; the start's own check has then FAILed, so the job fails.
         if wait_log "$since" "window opened" 10; then
             result PASS "a click on the state line opens the window" "log: window opened"
         else

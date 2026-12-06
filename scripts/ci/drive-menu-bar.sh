@@ -28,8 +28,8 @@
 # The checks, per sample:
 #   the app starts                    PASS: the "sample menu: <sample>" line within 25 s and the process alive; else FAIL
 #   the window opens at start and     PASS: "window opened" and one MacMosh window within 15 s, then no window after a
-#     closes                          click on its close button, and the app still running; else FAIL, and the sample
-#                                     goes on (no check here needs the window)
+#     closes                          click on its close button, and windowtool says hidden=true; else FAIL, and the
+#                                     sample goes on (no check here needs the window)
 #   the log names the state           PASS: the state's log line within 20 s; else FAIL
 #   the menu-bar item's spoken name   the item's AXDescription, AXTitle, AXHelp and AXRoleDescription, read as
 #                                     attributes; PASS when AXTitle is expected_spoken's words, else FAIL. Today's
@@ -153,8 +153,9 @@ app_state() { wax app | grep '^app' | tail -n 1; }
 # window opened and the app one MacMosh window, within 15 s. Then a click on its close button closes it, which hides
 # MacMosh and leaves it running (rule 5, [S12], [S27]). The close button, not Command-W: a posted key reaches only the
 # active app, and an app started from its executable may not be the active one (the plan's ruling 6, design risk 21).
-# One check, "the window opens at start and closes"; it always returns true, so the sample goes on after a FAIL. It
-# counts no menu windows (MacMosh may be in front with its own menu bar until the close), and opens no menu.
+# One check, "the window opens at start and closes": PASS only when the count is 0 and windowtool's app line says
+# hidden=true. The function always returns true, so the sample goes on after a FAIL. It counts no menu windows (MacMosh
+# may be in front with its own menu bar until the close), and opens no menu.
 close_at_start() {
     local check="the window opens at start and closes" opened=0 n missing cx cy state deadline=$((SECONDS + 15))
     while :; do
@@ -172,7 +173,8 @@ close_at_start() {
         return 0
     fi
     read -r _ cx cy <<< "$(wax close | grep '^close' | tail -n 1)"
-    if [ -z "${cy:-}" ]; then
+    # windowtool says "close ? ?" for a button with no frame: only two whole numbers are a place to click.
+    if ! [[ "${cx:-}" =~ ^[0-9]+$ && "${cy:-}" =~ ^[0-9]+$ ]]; then
         state=$(app_state)
         result FAIL "$check" "log: window opened, windows=1; no close button found; ${state:-no app line}"
         return 0
@@ -185,7 +187,10 @@ close_at_start() {
         # hidden=false: the click missed. hidden=true: the close ran and the accessibility API still counts a window.
         result FAIL "$check" "log: window opened; windows=$n after the click on its close button; ${state:-no app line}"
     elif [ -z "$state" ]; then
-        result FAIL "$check" "log: window opened; windows=0 after the click, and no app line: the app ended"
+        result FAIL "$check" "log: window opened; windows=0 after the click, and no app line (notfound or no answer)"
+    elif [[ "$state" != *" hidden=true "* ]]; then
+        # A closed window that left MacMosh showing, or a failed accessibility read, which also says windows 0.
+        result FAIL "$check" "log: window opened; windows=0 after the click, but MacMosh is not hidden; $state"
     else
         result PASS "$check" "log: window opened; windows=0 after the click on its close button; $state"
     fi
