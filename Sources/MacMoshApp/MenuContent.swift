@@ -41,7 +41,7 @@ struct MenuContent: View {
         // opens (seen on the first run, Task 20). The label in `MacMoshApp` hears the menu open.
     }
 
-    /// Opens the MacMosh window the way every way of opening it does (`showMacMosh`).
+    /// Opens the MacMosh window the way every way of opening it from MacMosh's own items does (`showMacMosh`).
     private func openMacMosh() {
         showMacMosh(openWindow)
     }
@@ -62,22 +62,35 @@ struct MenuContent: View {
 }
 
 /// Shows MacMosh again if it is hidden [S12], opens the window or brings it forward [S4], and asks to come forward,
-/// which "doesn't guarantee app activation" [S26]. Every way of opening the window uses it (design 1.2).
+/// which "doesn't guarantee app activation" [S26]. Every way of opening the window from MacMosh's own items uses it
+/// (design 1.2).
 ///
 /// In the order of design 1.2, "first shows MacMosh again if it is hidden": Apple, `unhide(_:)`: "Restores hidden
-/// windows to the screen and makes the receiver active." (regular-app design [S12]). Then the window: Apple, Window:
-/// "If the window is already open when you call this action, the action brings the open window to the front."
-/// (regular-app design [S4]); OpenWindowAction: "If the targeted scene is a Window, the system orders it to the
-/// front." (regular-app design [S8]). Apple does not say whether ordering the window to the front also makes the app
-/// active, so it then asks: NSApplication `activate()`: "Use this method to request app activation; calling this
-/// method doesn’t guarantee app activation." (regular-app design [S26]). Whether MacMosh comes in front of the
-/// terminal on a real Mac is for the owner's sitting (regular-app design 7.3). Apple does not say
-/// whether `openWindow` brings a minimized window back out of the Dock; only the Dock click does that itself
-/// (`AppDelegate`, rule 4).
+/// windows to the screen and makes the receiver active." (regular-app design [S12]). Then a minimized window comes
+/// back out of the Dock: Apple's pages on the window and on `openWindow` (regular-app design [S4][S8]) do not say
+/// whether opening it does that, so the function does it itself (`bringBackMinimizedWindow()`, regular-app design
+/// [S36]). Then the window: Apple, Window: "If the window is already open when you call this action, the action
+/// brings the open window to the front." (regular-app design [S4]); OpenWindowAction: "If the targeted scene is a
+/// Window, the system orders it to the front." (regular-app design [S8]). Apple does not say whether ordering the
+/// window to the front also makes the app active, so it then asks: NSApplication `activate()`: "Use this method to
+/// request app activation; calling this method doesn’t guarantee app activation." (regular-app design [S26]).
+/// Whether MacMosh comes in front of the terminal on a real Mac is for the owner's sitting (regular-app design 7.3).
 @MainActor func showMacMosh(_ openWindow: OpenWindowAction) {
     if NSApp.isHidden { NSApp.unhide(nil) }
+    bringBackMinimizedWindow()
     openWindow(id: WindowWords.windowID)
     NSApp.activate()
+}
+
+/// Brings the MacMosh window back out of the Dock when it is minimized; nothing otherwise. The one lookup of the
+/// window that `showMacMosh` and the reopen handler (`AppDelegate`) share: the window titled `WindowWords.title`, the
+/// title CI's tools and the key monitor find it by, that is not a sheet (no `sheetParent`). Apple, NSWindow
+/// `isMiniaturized`: "A Boolean value that indicates whether the window is minimized."; `deminiaturize(_:)`: "Invoke
+/// this method to programmatically deminimize a minimized window in the Dock." (regular-app design [S36]).
+@MainActor func bringBackMinimizedWindow() {
+    guard let window = NSApp.windows.first(where: { $0.title == WindowWords.title && $0.sheetParent == nil }),
+          window.isMiniaturized else { return }
+    window.deminiaturize(nil)
 }
 
 /// A list of rows, keyed by their ids. A row that opens a submenu is a SwiftUI `Menu` inside the menu.

@@ -81,8 +81,13 @@ import MacMoshKit
             // Command-Q (regular-app design rule 6). The line is written first, so it is in the log however the hide
             // goes. Apple, `hide(_:)`: "Hides all the receiver’s windows, and the next app in line is activated."
             // (regular-app design [S12]). It never calls `terminate`, and the key is consumed, so it reaches nothing
-            // else.
+            // else. Debug builds also write the main-menu line here, before the hide, so the menu can be read while the
+            // window is closed, which Apple's pages on scene commands do not cover; the window run's check after
+            // Command-Q with the window closed shows it.
             MenuLog.write(MenuLog.appHidden)
+            #if DEBUG
+            Self.logMainMenu()
+            #endif
             NSApp.hide(nil)
             return true
         case .close:
@@ -99,13 +104,15 @@ import MacMoshKit
         }
     }
 
-    /// File > Close's action: what Command-W does, under WindowKeys.closes. True when the window closed.
+    /// File > Close's action: what Command-W does, under WindowKeys.closes. True when it asked the window to close
+    /// (`performClose`), which the window may still refuse; false when it asked nothing.
     ///
     /// The window is the MacMosh window while it or a sheet on it has the keyboard (`keyWindow()`), the one Command-W
     /// closes; with none, nothing closes. Closing it hides the app: `AppDelegate` hides MacMosh when the window is
     /// about to close (regular-app design rule 5), so this does not hide it itself.
     @discardableResult func closeWindow() -> Bool {
-        guard let found = keyWindow(), WindowKeys.closes(sheetOpen: found.sheetOpen, making: making()) else { return false }
+        guard let found = keyWindow(), WindowKeys.closes(sheetOpen: found.sheetOpen, making: making())
+        else { return false }
         // Apple, NSWindow `performClose(_:)` (https://developer.apple.com/documentation/appkit/nswindow/performclose(_:)):
         // "Simulates the user clicking the close button by momentarily highlighting the button and then
         // closing the window."
@@ -149,7 +156,8 @@ import MacMoshKit
 
     #if DEBUG
     /// Debug builds: one log line with what the main menu holds now, and another a moment later, once the app is
-    /// active. CI reads them (issue #147).
+    /// active when the window has just opened. CI reads them (issue #147). It is also written at Command-Q, before the
+    /// hide, so the menu can be read with the window closed; the second line then comes while the app is hidden.
     static func logMainMenu() {
         MenuLog.write(MenuLog.mainMenu(summary(NSApp.mainMenu)))
         Task { @MainActor in

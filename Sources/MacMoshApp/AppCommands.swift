@@ -1,8 +1,11 @@
 import MacMoshKit
 import SwiftUI
 
-/// MacMosh's own menu bar (regular-app design 1.2, Question Q10): a regular app has one (regular-app design [S2]), and
-/// these are the only items MacMosh puts in it or takes out of it. Apple, CommandGroup `init(replacing:addition:)`: "A
+/// MacMosh's own menu bar (regular-app design 1.2, Question Q10). Apple says an accessory app, which MacMosh was,
+/// "doesn’t appear in the Dock and doesn’t have a menu bar" (regular-app design [S3]), and a regular app is "an
+/// ordinary app that appears in the Dock and may have a user interface" (regular-app design [S2]); design 1.2 reads
+/// the two as a regular app getting a menu bar of its own. These are the only items MacMosh puts in it or takes out
+/// of it. Apple, CommandGroup `init(replacing:addition:)`: "A
 /// value describing the complete replacement of the contents of the indicated group with the given views."
 /// (regular-app design [S25]).
 ///

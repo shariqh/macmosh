@@ -262,8 +262,10 @@ struct MacMoshApp: App {
 /// sequence, implement this method and return NSTerminateCancel; otherwise, termination of your application continues
 /// normally." (regular-app design [S14]). So every quit that reaches `terminate(_:)` is a real one: the app menu's
 /// Quit MacMosh, the M's, the Dock's, a quit Apple event from another process, a logout, restart or shutdown, and the
-/// updater's restart (Question Q12). Command-Q never reaches it: the key monitor hides the app instead (rule 6).
-/// `AppBundleTests.theAppNeverCancelsAQuit` keeps it so.
+/// updater's restart (Question Q12). Command-Q does not reach it while no menu item holds ⌘Q: the key monitor hides
+/// the app instead (rule 6). The debug main-menu line shows that no item holds it (the window run's main-menu line
+/// check, no `cmd-q`); the line is written when the window opens and again at each Command-Q, so it is read with the
+/// window closed too. `AppBundleTests.theAppNeverCancelsAQuit` keeps the delegate without a cancelling method.
 ///
 /// On GitHub's macOS 15 and 26 runners, with the window scene added, the app quit with nothing on
 /// stderr when the menu closed after a click on a desk's line (with no window open), and when the
@@ -278,8 +280,8 @@ struct MacMoshApp: App {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The observer of the window's close, kept for the app's life.
     private var closeObserver: NSObjectProtocol?
-    /// Set once the app is quitting (`applicationWillTerminate(_:)`), so a window closed during the quit does not
-    /// hide the app on its way out.
+    /// Set in `applicationWillTerminate(_:)`, so a window closed after that does not hide the app on its way out. A
+    /// close earlier in the quit still hides it; when SwiftUI does its own work at the quit is not documented.
     private var quitting = false
 
     /// Hides MacMosh when its window closes, then runs the work `AppStart` holds: the checks, the update schedule, the
@@ -289,17 +291,22 @@ struct MacMoshApp: App {
     /// close it, the last two through `WindowKeysMonitor.closeWindow()`, so the one place that sees all three is the
     /// window's close itself. Apple, NSWindow `willCloseNotification`: "A notification that the window object is about
     /// to close."; "The notification object is the NSWindow object that’s about to close." (regular-app design [S37]).
-    /// The MacMosh window is the one titled `WindowWords.title`, the title CI's tools and the key monitor find it by; a
-    /// sheet on it (a form, the Remove confirmation) has a `sheetParent` and hides nothing when it closes. Apple,
+    /// The MacMosh window is the one titled `WindowWords.title`, the title CI's tools and the key monitor find it by.
+    /// Apple's page does not say whether a sheet's dismissal (a form, the Remove confirmation) posts this notice, or
+    /// whether the sheet's `sheetParent` is still set then (regular-app design [S37]). The two tests are there so a
+    /// sheet's close hides nothing: the title test passes over a window with another title, and the `sheetParent`
+    /// test over a sheet still attached. A sheet titled like the main window and already detached would pass both;
+    /// the window run's form checks (the app is not hidden after a form's Cancel) show whether that happens. Apple,
     /// `hide(_:)`: "Hides all the receiver’s windows, and the next app in line is activated." (regular-app design
     /// [S12]). The app keeps running, because the last window's close does not quit it (below, regular-app design
     /// [S27]). Closing logs nothing (CI reads the hidden state instead).
     ///
-    /// Apple's page does not say on which thread the notice is posted (regular-app design [S37]). The observer runs
-    /// where it is posted (no queue), while the window is about to close, and it assumes the main actor, which stops
-    /// the app rather than race if that is ever not so; CI's drives that close the window show it. Apple does not say
-    /// whether SwiftUI closes its windows while the app quits; if it does once `applicationWillTerminate(_:)` has
-    /// run, the app does not hide on its way out.
+    /// Apple's page does not say on which thread the notice is posted (regular-app design [S37]). This code reads the
+    /// `queue: nil` form as running the block on the thread that posts the notice, while the window is about to
+    /// close; Foundation's page on it is not among the design's sources. AppKit closes its windows on the main thread,
+    /// and if the block were ever run off it, `MainActor.assumeIsolated` would stop the app rather than let it race.
+    /// CI's drives that close the window show it. Apple does not say whether SwiftUI closes its windows while the app
+    /// quits; if it does once `applicationWillTerminate(_:)` has run, the app does not hide on its way out.
     func applicationDidFinishLaunching(_ notification: Notification) {
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: nil, queue: nil
@@ -325,7 +332,7 @@ struct MacMoshApp: App {
     /// - Brings a minimized window back out of the Dock. Apple: "Miniaturized windows, windows in the Dock, are
     ///   considered visible by this method" (regular-app design [S9]), so SwiftUI would not present the window then;
     ///   NSWindow `deminiaturize(_:)`: "Invoke this method to programmatically deminimize a minimized window in the
-    ///   Dock." (regular-app design [S36]).
+    ///   Dock." (regular-app design [S36]). The lookup is `bringBackMinimizedWindow()`, which `showMacMosh` uses too.
     /// - Returns true, so the default behaviour goes on, and with the window closed SwiftUI presents it. Apple,
     ///   `defaultLaunchBehavior(_:)`: "On macOS, this behavior will also be used to determine which scene is presented
     ///   when clicking on the icon of a running application with no visible windows." (regular-app design [S5]).
@@ -337,12 +344,7 @@ struct MacMoshApp: App {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MenuLog.write(MenuLog.appReopened)
         if NSApp.isHidden { NSApp.unhide(nil) }
-        // Apple, NSWindow `isMiniaturized`: "A Boolean value that indicates whether the window is minimized."
-        // (regular-app design [S36]).
-        if let window = NSApp.windows.first(where: { $0.title == WindowWords.title && $0.sheetParent == nil }),
-           window.isMiniaturized {
-            window.deminiaturize(nil)
-        }
+        bringBackMinimizedWindow()
         return true
     }
 
