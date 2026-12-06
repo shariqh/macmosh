@@ -1,9 +1,11 @@
 import AppKit
 import MacMoshKit
 
-/// The window's editing keys and Command-W (issue #147), handled by the app itself while the MacMosh window or a
-/// sheet on it has the keyboard. Every rule is in `WindowKeys`, where it is tested; this only reads the key press,
-/// asks `WindowKeys`, and sends the standard action to the first responder.
+/// The keys the app handles itself: the window's editing keys and Command-W (issue #147), while the MacMosh window or
+/// a sheet on it has the keyboard, and Command-Q, the app's own key, whenever MacMosh is the active app (regular-app
+/// design rule 6). Every rule is in `WindowKeys`, where it is tested; this only reads the key press and asks
+/// `WindowKeys`. Then it sends an editing key's standard action to the first responder, closes the window for
+/// Command-W through `closeWindow()`, which File > Close uses too, and hides the app for Command-Q.
 ///
 /// Why not the main menu (way A). Apple's Event Handling Guide, "Handling Key Events" (archived,
 /// https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/EventOverview/HandlingKeyEvents/HandlingKeyEvents.html),
@@ -23,14 +25,24 @@ import MacMoshKit
 /// handler will not be called for events that are consumed by nested event-tracking loops such as control tracking,
 /// menu tracking, or window dragging". So with the menu-bar menu open these keys do nothing new, and another app's
 /// keys never come here.
+///
+/// 2026-12-06 (issue #241): MacMosh is a regular app now, "an ordinary app that appears in the Dock and may have a
+/// user interface" (regular-app design [S2]), with a menu bar of its own (`AppCommands`). Apple's pages still do not
+/// say whether the Edit menu's key equivalents then reach the fields, and only a CI run can show it (regular-app
+/// design 3.4, risk 14), so the monitor stays, and the app starts it once it has finished launching (design 3.3). It
+/// also reads Command-Q, which no menu item holds: the app menu's Quit MacMosh has no key (design 3.1 A). Whenever
+/// MacMosh is the active app, with or without its window, Command-Q hides it (rule 6). Apple's sentence about nested
+/// event-tracking loops, quoted above, still holds (regular-app design [S30]): while a menu is open, Command-Q does
+/// nothing.
 @MainActor final class WindowKeysMonitor {
     static let shared = WindowKeysMonitor()
 
     private var monitor: Any?
-    /// Whether a desk is being made (`WindowActionRunner.making`); Command-W closes nothing then.
+    /// Whether a desk is being made (`WindowActionRunner.making`); Command-W and File > Close close nothing then.
     private var making: () -> Bool = { false }
 
-    /// Starts listening, once, when the window first opens; later calls only take the newest `making`. It acts
+    /// Starts listening, once; the app calls it once it has finished launching (`AppStart`, regular-app design 3.3).
+    /// Later calls only take the newest `making`. Command-Q acts whenever MacMosh is the active app; the other keys
     /// only while the MacMosh window or a sheet on it is the key window of the active app.
     func start(making: @escaping () -> Bool) {
         self.making = making
@@ -56,25 +68,49 @@ import MacMoshKit
                                 option: flags.contains(.option), control: flags.contains(.control))
     }
 
-    /// Does what the press asks of the window and says true, or says false when it is not the window's.
+    /// Does what the press asks and says true, or says false when it is not the app's to handle now, and the key then
+    /// goes on as before.
     private func perform(_ press: WindowKeys.Press) -> Bool {
         // Apple, NSApplication `isActive` (https://developer.apple.com/documentation/appkit/nsapplication/isactive):
         // "A Boolean value indicating whether this is the active app."
-        guard NSApp.isActive, let found = keyWindow(), let action = WindowKeys.action(for: press),
-              let item = WindowKeys.items.first(where: { $0.action == action }) else { return false }
-        if action == .close {
-            guard WindowKeys.closes(sheetOpen: found.sheetOpen, making: making()) else { return false }
-            // Apple, NSWindow `performClose(_:)` (https://developer.apple.com/documentation/appkit/nswindow/performclose(_:)):
-            // "Simulates the user clicking the close button by momentarily highlighting the button and then
-            // closing the window."
-            found.window.performClose(nil)
+        guard let action = WindowKeys.action(for: press),
+              WindowKeys.handles(action, active: NSApp.isActive, windowHasKeyboard: keyWindow() != nil)
+        else { return false }
+        switch action {
+        case .hide:
+            // Command-Q (regular-app design rule 6). The line is written first, so it is in the log however the hide
+            // goes. Apple, `hide(_:)`: "Hides all the receiver’s windows, and the next app in line is activated."
+            // (regular-app design [S12]). It never calls `terminate`, and the key is consumed, so it reaches nothing
+            // else.
+            MenuLog.write(MenuLog.appHidden)
+            NSApp.hide(nil)
             return true
+        case .close:
+            // False with a form open or a desk being made: the key then goes on as before, and if it reaches File >
+            // Close, that asks the same rule and closes nothing either (design 3.4).
+            return closeWindow()
+        default:
+            guard let item = WindowKeys.items.first(where: { $0.action == action }) else { return false }
+            // Apple, NSApplication `sendAction(_:to:from:)`
+            // (https://developer.apple.com/documentation/appkit/nsapplication/sendaction(_:to:from:)): "If aTarget is
+            // nil, shared looks for an object that can respond to the message ... It begins with the first responder
+            // of the key window." It returns false when nothing took it, and the key then goes on as before.
+            return NSApp.sendAction(NSSelectorFromString(item.selector), to: nil, from: nil)
         }
-        // Apple, NSApplication `sendAction(_:to:from:)`
-        // (https://developer.apple.com/documentation/appkit/nsapplication/sendaction(_:to:from:)): "If aTarget is
-        // nil, shared looks for an object that can respond to the message ... It begins with the first responder
-        // of the key window." It returns false when nothing took it, and the key then goes on as before.
-        return NSApp.sendAction(NSSelectorFromString(item.selector), to: nil, from: nil)
+    }
+
+    /// File > Close's action: what Command-W does, under WindowKeys.closes. True when the window closed.
+    ///
+    /// The window is the MacMosh window while it or a sheet on it has the keyboard (`keyWindow()`), the one Command-W
+    /// closes; with none, nothing closes. Closing it hides the app: `AppDelegate` hides MacMosh when the window is
+    /// about to close (regular-app design rule 5), so this does not hide it itself.
+    @discardableResult func closeWindow() -> Bool {
+        guard let found = keyWindow(), WindowKeys.closes(sheetOpen: found.sheetOpen, making: making()) else { return false }
+        // Apple, NSWindow `performClose(_:)` (https://developer.apple.com/documentation/appkit/nswindow/performclose(_:)):
+        // "Simulates the user clicking the close button by momentarily highlighting the button and then
+        // closing the window."
+        found.window.performClose(nil)
+        return true
     }
 
     /// The MacMosh window, when it or a sheet on it (or a sheet on that sheet) has the keyboard, and whether a sheet

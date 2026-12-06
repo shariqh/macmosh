@@ -33,23 +33,17 @@ struct MenuContent: View {
             // A plain button like Quit, not a line of the menu's model, so the menu's lines and the log's
             // "lines=" count do not change (main window design 7.2).
             Button { openMacMosh() } label: { Text(verbatim: WindowWords.openLine) }
-            Button("Quit MacMosh") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+            // A real quit through `terminate(_:)` (regular-app design rule 7), with no ⌘Q beside it: Command-Q hides
+            // MacMosh (rule 6), so the line no longer shows it (Question Q8).
+            Button(AppMenuWords.quit) { NSApplication.shared.terminate(nil) }
         }
         // No `onAppear` here: macOS runs it once, when the app starts, not each time the menu
         // opens (seen on the first run, Task 20). The label in `MacMoshApp` hears the menu open.
     }
 
-    /// Opens the MacMosh window, or brings it to the front, then asks for the app to come forward.
-    /// Apple, openWindow (macOS 13.0, https://developer.apple.com/documentation/swiftui/environmentvalues/openwindow):
-    /// "If the targeted scene is a Window, the system orders it to the front." An app with no Dock icon
-    /// is not made active by that, so: Apple, NSApplication `activate()` (macOS 14.0,
-    /// https://developer.apple.com/documentation/appkit/nsapplication/activate()): "Use this method to
-    /// request app activation; calling this method doesn't guarantee app activation." Whether it comes
-    /// in front of the terminal on a real Mac is for the sitting (design, section 11).
+    /// Opens the MacMosh window the way every way of opening it does (`showMacMosh`).
     private func openMacMosh() {
-        openWindow(id: WindowWords.windowID)
-        NSApp.activate()
+        showMacMosh(openWindow)
     }
 
     /// Does what a line or a row asks, then checks again. `click` says which, for the log. A state line's action
@@ -65,6 +59,25 @@ struct MenuContent: View {
         let refresher = screen.refresher, actions = actions, title = row.title
         Task { await refresher.perform(action, title: title, from: click, using: actions) }
     }
+}
+
+/// Shows MacMosh again if it is hidden [S12], opens the window or brings it forward [S4], and asks to come forward,
+/// which "doesn't guarantee app activation" [S26]. Every way of opening the window uses it (design 1.2).
+///
+/// In the order of design 1.2, "first shows MacMosh again if it is hidden": Apple, `unhide(_:)`: "Restores hidden
+/// windows to the screen and makes the receiver active." (regular-app design [S12]). Then the window: Apple, Window:
+/// "If the window is already open when you call this action, the action brings the open window to the front."
+/// (regular-app design [S4]); OpenWindowAction: "If the targeted scene is a Window, the system orders it to the
+/// front." (regular-app design [S8]). Apple does not say whether ordering the window to the front also makes the app
+/// active, so it then asks: NSApplication `activate()`: "Use this method to request app activation; calling this
+/// method doesn’t guarantee app activation." (regular-app design [S26]). Whether MacMosh comes in front of the
+/// terminal on a real Mac is for the owner's sitting (regular-app design 7.3). Apple does not say
+/// whether `openWindow` brings a minimized window back out of the Dock; only the Dock click does that itself
+/// (`AppDelegate`, rule 4).
+@MainActor func showMacMosh(_ openWindow: OpenWindowAction) {
+    if NSApp.isHidden { NSApp.unhide(nil) }
+    openWindow(id: WindowWords.windowID)
+    NSApp.activate()
 }
 
 /// A list of rows, keyed by their ids. A row that opens a submenu is a SwiftUI `Menu` inside the menu.
