@@ -21,7 +21,7 @@
 #   results.tsv   one line per check: PASS, FAIL, DIFFERS (a finding that does not fail the job) or
 #                 NOT-SHOWN (the step could not be done, so nothing is known)
 #
-# The job fails only when the app does not start, the window shows at launch or does not open from the
+# The job fails only when the app does not start, the window does not open at launch or does not open from the
 # menu, a click runs the wrong button or none, closing the window ends the app or stops the menu from
 # opening, or, in the "windows" sample (issue #134), a desk's details do not list its windows, a window's
 # button does not run the menu's action for that window, or a desk whose tab can be found opens a tab
@@ -104,6 +104,11 @@
 # through the update states with stand-ins (SampleUpdates): window-updates, window-updates-current and
 # window-updates-elsewhere. updates_sample, updates_current_sample and updates_elsewhere_sample say what fails. Their
 # pictures are named updates-<state>; the version offered is the running one's next minor (offered_version).
+# MacMosh as a regular app (issue #241): the window now opens at launch. start_app checks "the window opens at launch"
+# (it fails unless the log has window opened and the app has one MacMosh window within 15 s), then, unless it is given
+# keep, clicks the window's close button and waits until there is no MacMosh window ("the close button closes the
+# window" fails when it stays), so every sample opens the window from the menu as before. Closing the window hides
+# MacMosh (regular-app design rule 5); app_state reads whether it is hidden and active (windowtool app).
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -125,6 +130,8 @@ failures=0
 sample=""
 shotn=0
 app_pid=""
+# The support folder start_app passes as MACMOSH_SUPPORT_DIR to the app started last (issue #241).
+support_dir=""
 settings_since=""
 run_since=$(date '+%Y-%m-%d %H:%M:%S')
 
@@ -263,16 +270,19 @@ close_menu() {
     done
 }
 
-# start_app <sample>: true once the app has logged that it shows the sample and has checked once. Also
-# checks that the window did not open at launch.
+# start_app <sample> [keep]: true once the app has logged that it shows the sample and has checked once, and its
+# window has opened at launch (issue #241). Then, without keep, it closes the window with its close button, which
+# hides MacMosh (regular-app design rule 5, [S12]), so the steps that follow open the window from the menu as before;
+# with keep the window stays open. When the window does not open at launch or does not close, it stops the app and
+# is false, as when the app does not start.
 start_app() {
     sample=$1
     shotn=0
-    local since support n
+    local since n opened missing cx cy deadline
     since=$(moment)
-    support=$(mktemp -d)
+    support_dir=$(mktemp -d)
     say "== $sample: start the app"
-    env MACMOSH_SAMPLE_MENU="$sample" MACMOSH_SUPPORT_DIR="$support" "$APP/Contents/MacOS/MacMosh" \
+    env MACMOSH_SAMPLE_MENU="$sample" MACMOSH_SUPPORT_DIR="$support_dir" "$APP/Contents/MacOS/MacMosh" \
         >> "$OUT/app-stderr.txt" 2>&1 &
     app_pid=$!
     if ! wait_log "$since" "sample menu: $sample" 25 || ! kill -0 "$app_pid" 2>/dev/null; then
@@ -283,13 +293,46 @@ start_app() {
     wait_log "$since" "menu refreshed" 15 > /dev/null || true
     sleep 2
     result PASS "the app starts" "pid $app_pid"
-    n=$(windows)
-    if applog "$since" | grep -qF "window opened" || [ "${n:-0}" -ne 0 ]; then
-        result FAIL "the window does not open at launch" "windows=${n:-?}; log: $(applog "$since" | grep -cF "window opened") 'window opened' line(s)"
+    # The window opens at launch: the log has window opened and the app has one MacMosh window, within 15 s.
+    opened=0
+    deadline=$((SECONDS + 15))
+    while :; do
+        if [ "$opened" -eq 0 ] && grep -qF "window opened" <<< "$(applog "$since")"; then opened=1; fi
+        n=$(windows)
+        [ "$opened" -eq 1 ] && [ "${n:-0}" -eq 1 ] && break
+        [ "$SECONDS" -ge "$deadline" ] && break
+        sleep 0.5
+    done
+    if [ "$opened" -eq 1 ] && [ "${n:-0}" -eq 1 ]; then
+        result PASS "the window opens at launch" "windows=1; log: window opened"
     else
-        result PASS "the window does not open at launch" "no MacMosh window, no 'window opened' line"
+        missing=""
+        [ "$opened" -eq 1 ] || missing="no 'window opened' line in the log"
+        [ "${n:-0}" -eq 1 ] || missing="${missing:+$missing, and }windows=${n:-?}, not 1"
+        result FAIL "the window opens at launch" "within 15 s: $missing"
+        stop_app
+        return 1
+    fi
+    [ "${2:-}" = keep ] && return 0
+    read -r _ cx cy <<< "$(wax close | grep '^close' | tail -n 1)"
+    if [ -z "${cy:-}" ]; then
+        result FAIL "the close button closes the window" "at the start: no close button found"
+        stop_app
+        return 1
+    fi
+    say "close the window opened at launch: click on its close button at $cx,$cy"
+    tool click "$cx" "$cy" > /dev/null
+    n=$(wait_windows 0 5)
+    if [ "$n" -ne 0 ]; then
+        result FAIL "the close button closes the window" "at the start: windows=$n after the click"
+        stop_app
+        return 1
     fi
 }
+
+# app_state: windowtool's line for the app started last, "app policy=regular hidden=true active=false"; nothing when
+# there is none.
+app_state() { wax app | grep '^app' | tail -n 1; }
 
 stop_app() {
     close_menu

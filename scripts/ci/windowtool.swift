@@ -5,6 +5,9 @@
 //
 //   windowtool <pid> windows            how many windows titled MacMosh the app has: "windows 1"
 //   windowtool <pid> front              whether the app is active, and its focused window's title
+//   windowtool <pid> app                the app's activation policy and whether it is hidden and active:
+//                                       "app policy=regular hidden=true active=false", "notfound" when no app has
+//                                       that pid (issue #241: closing the window and Command-Q hide MacMosh)
 //   windowtool <pid> frame              the window's position and size: "frame x y w h"
 //   windowtool <pid> find <identifier>  the centre of the element with that accessibility identifier:
 //                                       "found x y role", or "notfound"
@@ -43,7 +46,7 @@ import ApplicationServices
 
 let args = CommandLine.arguments
 guard args.count >= 3, let pid = pid_t(args[1]) else {
-    print("usage: windowtool <pid> windows|front|focused|frame|size|find|value|text|close|button|enabled|selected|radio|chosen|checked|box|help|isselected|dump [argument]")
+    print("usage: windowtool <pid> windows|front|app|focused|frame|size|find|value|text|close|button|enabled|selected|radio|chosen|checked|box|help|isselected|dump [argument]")
     exit(2)
 }
 let command = args[2]
@@ -115,6 +118,23 @@ if command == "front" {
         focused = text(raw as! AXUIElement, kAXTitleAttribute) ?? "?"   // the type id was checked just above
     }
     print("front active=\(active) focused=\(focused)")
+    exit(0)
+}
+if command == "app" {
+    // Only reads. Its three values come from NSRunningApplication, not the accessibility API, so it answers when the
+    // app has no window: activationPolicy, isHidden (regular-app design [S12]) and isActive.
+    guard let running = NSRunningApplication(processIdentifier: pid) else {
+        print("notfound")
+        exit(0)
+    }
+    let policy: String
+    switch running.activationPolicy {
+    case .regular: policy = "regular"
+    case .accessory: policy = "accessory"
+    case .prohibited: policy = "prohibited"
+    @unknown default: policy = "unknown"
+    }
+    print("app policy=\(policy) hidden=\(running.isHidden) active=\(running.isActive)")
     exit(0)
 }
 if command == "focused" {
