@@ -26,6 +26,8 @@ struct AboutPanel: View {
     let about: AboutSection
     let rows: UpdateRows
     let run: (UpdateRows.Action) -> Void
+    /// A line per remote Mac whose script a check has read, after the update rows' lines and before the checkbox.
+    let scripts: [ScriptLine]
     /// Saves the "Check for updates automatically" box.
     let setAutomatic: (Bool) -> Void
 
@@ -45,6 +47,21 @@ struct AboutPanel: View {
                     versionRow
                     ForEach(Array(rows.lines.enumerated()), id: \.offset) { index, line in
                         UpdateLineView(line: line, mark: SettingsMarks.updateLine(index), run: run)
+                    }
+                    ForEach(scripts) { script in
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(verbatim: script.words)
+                                .font(.system(size: LookSize.secondFont))
+                                .foregroundStyle(LookColor.text(.secondary, on: .surface))
+                                .accessibilityIdentifier(SettingsMarks.aboutScript(script.id))
+                            if script.needsUpdate {
+                                Image(nsImage: MenuMarkImage.image(for: .attention))
+                                    .resizable()
+                                    .frame(width: 12, height: 12)
+                                    .accessibilityLabel(Text(verbatim: MenuModel.attentionWords))
+                                    .accessibilityIdentifier(SettingsMarks.aboutScriptMark(script.id))
+                            }
+                        }
                     }
                     if let box = rows.box {
                         Toggle(isOn: Binding(get: { box.isOn }, set: { setAutomatic($0) })) {
