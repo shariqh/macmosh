@@ -17,8 +17,9 @@
 #   scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>
 #       the disk image (issue #246), attached read-only and not opened: it verifies, its top level is MacMosh.app,
 #       Applications (a link to /Applications), .background and .DS_Store and only what image_allowed_extras lists,
-#       .DS_Store and .background/background.tiff are the committed scripts/disk-image/ files byte for byte, and the app
-#       in it is --app, file for file and link for link; run from the checkout's root, it detaches the image again.
+#       .DS_Store and .background/background.tiff are the committed scripts/disk-image/ files byte for byte, .background
+#       holds only background.tiff, none of the three is a link, and the app in it is --app, file for file and link for
+#       link; run from the checkout's root, it detaches the image again.
 #       It calls no codesign and writes only image-listing.txt, image-app-links.txt and app-links.txt to --out
 #
 # Without --check a stage runs every check it has, in the order above, each over Contents/MacOS/MacMosh (or, for the
@@ -122,7 +123,8 @@ fi
 [ -d "$app" ] || fail "$app does not exist."
 case "$stage" in
     image-built)
-        [ -f "$image" ] || fail "$image does not exist."
+        [ -e "$image" ] || fail "$image does not exist."
+        [ -f "$image" ] || fail "$image is not a file."
         # The passed line is evidence for the version it names.
         [ "${image##*/}" = "MacMosh-$version.dmg" ] || fail "the disk image ${image##*/} is not named MacMosh-$version.dmg."
         ;;
@@ -428,11 +430,13 @@ image_net() {
     tidy_mount
 }
 
-# The image's own output goes nowhere on success: the stage prints its own sentences, and a tool's failure output.
+# hdiutil's own output goes nowhere on success: the stage prints its own sentences, and a tool's failure output.
 attach_image() {
     local base
     base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
-    mount=$(mktemp -d "${base%/}/macmosh-image-mount.XXXXXX") || fail "could not attach $image_name read-only."
+    # Every -mountpoint is an absolute path.
+    case "$base" in /*) ;; *) base=$PWD/$base ;; esac
+    mount=$(mktemp -d "${base%/}/macmosh-image-mount.XXXXXX") || fail "could not make a folder to attach $image_name at."
     trap image_net EXIT
     hdiutil attach "$image" -readonly -nobrowse -noautoopen -mountpoint "$mount" > /dev/null ||
         fail "could not attach $image_name read-only."
@@ -454,7 +458,7 @@ link_list() {
 check_image_contents() {
     local entry listing="$out/image-listing.txt" allowed_entry known
     mkdir -p "$out"
-    ls -A "$mount" > "$listing"
+    ls -Aq "$mount" > "$listing"
     for entry in .DS_Store .background Applications MacMosh.app; do
         [ -e "$mount/$entry" ] || [ -L "$mount/$entry" ] || fail "$image_name lacks $entry at its top level."
     done
@@ -468,12 +472,23 @@ check_image_contents() {
     if [ ! -L "$mount/Applications" ] || [ "$(readlink "$mount/Applications")" != /Applications ]; then
         fail "Applications in $image_name is not a link to /Applications."
     fi
-    cmp -s "$mount/.DS_Store" scripts/disk-image/layout.DS_Store ||
+    # Below the top level the image holds exactly the layout and the picture, none of them a link: cmp follows links.
+    if [ -L "$mount/.DS_Store" ] || [ ! -f "$mount/.DS_Store" ] ||
+        ! cmp -s "$mount/.DS_Store" scripts/disk-image/layout.DS_Store; then
         fail ".DS_Store in $image_name is not scripts/disk-image/layout.DS_Store."
-    cmp -s "$mount/.background/background.tiff" scripts/disk-image/background.tiff ||
+    fi
+    if [ -L "$mount/.background" ] || [ ! -d "$mount/.background" ] ||
+        [ "$(ls -Aq "$mount/.background")" != background.tiff ]; then
+        fail ".background in $image_name is not a folder that holds only background.tiff."
+    fi
+    if [ -L "$mount/.background/background.tiff" ] || [ ! -f "$mount/.background/background.tiff" ] ||
+        ! cmp -s "$mount/.background/background.tiff" scripts/disk-image/background.tiff; then
         fail ".background/background.tiff in $image_name is not scripts/disk-image/background.tiff."
+    fi
     # Files and bytes with diff -q, which names the files that differ and prints none of their lines; links as links
-    # (Ruling 19). The manual says only that diff does not follow links [P8], not how it compares two. On macOS 27.3
+    # (Ruling 19). The manual says of --no-dereference "do not follow symbolic links" and, of directory mode, "In directory
+    # mode only regular files and directories are compared. If a non-regular file such as a device special file or FIFO
+    # is encountered, a diagnostic message is printed." [P8]; it does not say how two links are compared. On macOS 27.3
     # diff -rq --no-dereference was seen to report a link that points elsewhere (6 December 2026, a trial, not a
     # documented rule), so the lists of the links in each tree, with their targets, are compared too: that check does
     # not depend on diff.

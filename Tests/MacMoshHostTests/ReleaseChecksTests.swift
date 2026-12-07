@@ -91,9 +91,12 @@ private func imageHarness(link: Bool = false) throws -> ReleaseHarness {
 /// stand-in app, the committed layout and picture, and `Applications` a link to `applications` (a folder when nil);
 /// `background: false` leaves `.background` out, `otherPicture` gives `.background/background.tiff` other bytes, `extra`
 /// adds one more entry at the top level, `appLinkTo` makes `MacMosh.app` a link, and `appIsAFile` a regular file.
+/// Below the top level: `backgroundExtra` adds a second file to `.background`, `backgroundLinkTo` makes `.background` a
+/// link to that path, `layoutLinkTo` makes `.DS_Store` a link to that path and `pictureLinkTo` makes the picture one.
 private func makeCustomImage(_ h: ReleaseHarness, applications: String? = "/Applications", background: Bool = true,
                              otherPicture: Bool = false, extra: String? = nil, appLinkTo: String? = nil,
-                             appIsAFile: Bool = false) throws -> String {
+                             appIsAFile: Bool = false, backgroundExtra: Bool = false, backgroundLinkTo: String? = nil,
+                             layoutLinkTo: String? = nil, pictureLinkTo: String? = nil) throws -> String {
     let files = FileManager.default
     let folder = h.repo.appendingPathComponent("dist/custom-src")
     let layout = h.repo.appendingPathComponent("scripts/disk-image")
@@ -105,13 +108,25 @@ private func makeCustomImage(_ h: ReleaseHarness, applications: String? = "/Appl
     } else {
         try files.copyItem(at: h.repo.appendingPathComponent(imageApp), to: folder.appendingPathComponent("MacMosh.app"))
     }
-    try files.copyItem(at: layout.appendingPathComponent("layout.DS_Store"), to: folder.appendingPathComponent(".DS_Store"))
-    if background {
+    if let layoutLinkTo {
+        try files.createSymbolicLink(atPath: folder.appendingPathComponent(".DS_Store").path, withDestinationPath: layoutLinkTo)
+    } else {
+        try files.copyItem(at: layout.appendingPathComponent("layout.DS_Store"), to: folder.appendingPathComponent(".DS_Store"))
+    }
+    if let backgroundLinkTo {
+        try files.createSymbolicLink(atPath: folder.appendingPathComponent(".background").path, withDestinationPath: backgroundLinkTo)
+    } else if background {
         try files.createDirectory(at: folder.appendingPathComponent(".background"), withIntermediateDirectories: true)
+        let picture = folder.appendingPathComponent(".background/background.tiff")
         if otherPicture {
-            try "stand-in other picture\n".write(to: folder.appendingPathComponent(".background/background.tiff"), atomically: true, encoding: .utf8)
+            try "stand-in other picture\n".write(to: picture, atomically: true, encoding: .utf8)
+        } else if let pictureLinkTo {
+            try files.createSymbolicLink(atPath: picture.path, withDestinationPath: pictureLinkTo)
         } else {
-            try files.copyItem(at: layout.appendingPathComponent("background.tiff"), to: folder.appendingPathComponent(".background/background.tiff"))
+            try files.copyItem(at: layout.appendingPathComponent("background.tiff"), to: picture)
+        }
+        if backgroundExtra {
+            try "stand-in extra\n".write(to: folder.appendingPathComponent(".background/stand-in-extra"), atomically: true, encoding: .utf8)
         }
     }
     if let applications {
@@ -476,6 +491,74 @@ extension HostScriptTests {
             #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: .background/background.tiff in \(imageName) is not scripts/disk-image/background.tiff.", "\(out.stderr)")
             #expect(try mountFolders(h).isEmpty) }
 
+        /// Below the top level the image holds exactly the layout and the picture: nothing else in `.background`, and
+        /// neither `.background`, `.DS_Store` nor the picture a link, even where `cmp` would follow the link to the right
+        /// bytes. Each image differs from a good one in one thing only.
+        @Test(arguments: ["background-extra", "background-link", "layout-link", "picture-link"])
+        func imageBuiltStopsOnWhatIsNotExactlyTheLayoutAndThePicture(_ which: String) throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let layout = h.repo.appendingPathComponent("scripts/disk-image")
+            let image: String
+            let sentence: String
+            let background = ".background in \(imageName) is not a folder that holds only background.tiff."
+            switch which {
+            case "background-extra":
+                image = try makeCustomImage(h, backgroundExtra: true)
+                sentence = background
+            case "background-link":
+                let target = h.repo.appendingPathComponent("dist/background-folder")
+                try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: layout.appendingPathComponent("background.tiff"), to: target.appendingPathComponent("background.tiff"))
+                image = try makeCustomImage(h, backgroundLinkTo: target.path)
+                sentence = background
+            case "layout-link":
+                image = try makeCustomImage(h, layoutLinkTo: layout.appendingPathComponent("layout.DS_Store").path)
+                sentence = ".DS_Store in \(imageName) is not scripts/disk-image/layout.DS_Store."
+            default:
+                image = try makeCustomImage(h, pictureLinkTo: layout.appendingPathComponent("background.tiff").path)
+                sentence = ".background/background.tiff in \(imageName) is not scripts/disk-image/background.tiff."
+            }
+            let out = runImageBuilt(h, image: image)
+            #expect(out.exitCode == 1, "\(out.stderr)")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: " + sentence, "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// A name with a newline in it must not be read as two names: `ls -Aq` prints it as one name with a `?`.
+        @Test func imageBuiltReadsAnEntryNamedWithANewlineAsOneName() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let image = try makeCustomImage(h, extra: ".background\nApplications")
+            let out = runImageBuilt(h, image: image)
+            #expect(out.exitCode == 1, "\(out.stderr)")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: \(imageName) holds .background?Applications at its top level, which is not allowed.", "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// Every `-mountpoint` is an absolute path (a Global Constraint), even where `RUNNER_TEMP` is not.
+        @Test func imageBuiltMakesAnAbsoluteMountFolderFromARelativeRunnerTemp() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            try FileManager.default.createDirectory(at: h.repo.appendingPathComponent("dist/relative-temp"), withIntermediateDirectories: true)
+            let before = h.calls.count
+            // The stand-in accepts a mount point only under the harness folder as the test names it (/var/...), and bash
+            // takes $PWD from the environment when it names the current folder (else it reads /private/var/...).
+            let out = runImageBuilt(h, environment: ["RUNNER_TEMP": "dist/relative-temp", "PWD": h.repo.path])
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout == "release-checks.sh: image-built: \(imageName) passed\n", "\(out.stdout)")
+            let attach = try #require(hdiutilCalls(h, since: before).first { $0.hasPrefix("hdiutil attach ") })
+            let value = try #require(attach.components(separatedBy: " -mountpoint ").last, "\(attach)")
+            #expect(value.hasPrefix("/"), "\(attach)")
+            #expect(value.contains("/dist/relative-temp/\(imageMountPrefix)"), "\(attach)") }
+
+        /// A folder for the mount that could not be made is not a failed attach: nothing was tried.
+        @Test func imageBuiltSaysWhenItCannotMakeAFolderToAttachAt() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageBuilt(h, environment: ["RUNNER_TEMP": "dist/no-such-folder"])
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: could not make a folder to attach \(imageName) at.", "\(out.stderr)")
+            #expect(!hdiutilCalls(h, since: before).contains { $0.hasPrefix("hdiutil attach ") })
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)") }
+
         /// An app that is a link in the image is not the signed app, even when the link leads to a real app with the same
         /// files (the harness's own, by its absolute path), and a regular file named MacMosh.app is not one either.
         @Test(arguments: [true, false])
@@ -553,6 +636,26 @@ extension HostScriptTests {
             #expect(try !FileManager.default.contentsOfDirectory(atPath: mount).isEmpty)
             #expect(!trashed(h).contains { $0.hasPrefix(imageMountPrefix) }) }
 
+        /// The `EXIT` trap's path: a check fails, and then the detach fails too. Both sentences, once each and in that
+        /// order, and the folder stays where it is.
+        @Test func imageBuiltSaysSoWhenTheDetachFailsAfterAFailedCheck() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageBuilt(h, fault: "image-other-layout detach-fails")
+            #expect(out.exitCode == 1)
+            let folders = try mountFolders(h)
+            #expect(folders.count == 1, "\(folders)")
+            let mount = "\(h.runnerTemp.path)/\(folders.first ?? "")"
+            // The stand-in's own complaint, which the stage lets through, stands between the two sentences.
+            let lines = out.stderr.split(separator: "\n").map(String.init)
+            #expect(Array(lines.suffix(3)) == ["release-checks.sh: FAILED: .DS_Store in \(imageName) is not scripts/disk-image/layout.DS_Store.",
+                                              "hdiutil: couldn't unmount \"\(mount)\" - Resource busy",
+                                              "release-checks.sh: FAILED: could not detach \(imageName); it is still attached at \(mount)."], "\(out.stderr)")
+            #expect(hdiutilCalls(h, since: before).filter { $0.hasPrefix("hdiutil detach ") }.count == 1)
+            #expect(try !FileManager.default.contentsOfDirectory(atPath: mount).isEmpty)
+            #expect(!trashed(h).contains { $0.hasPrefix(imageMountPrefix) })
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)") }
+
         /// An Info.plist plutil cannot read gives no version, even where plutil writes its error on stdout (the
         /// macos-15 runner, seen in CI on pull request #206): the error text is never taken for the version.
         @Test func anUnreadableInfoPlistHasNoVersion() throws {
@@ -597,7 +700,7 @@ extension HostScriptTests {
             let none = h.run(["image-built", "--image", "dist/none/MacMosh-0.1.0.dmg", "--app", app, "--version", "0.1.0", "--out", "x"], script: checks)
             #expect(none.exitCode == 1 && none.stderr == "release-checks.sh: FAILED: dist/none/MacMosh-0.1.0.dmg does not exist.\n", "\(none.stderr)")
             let folder = h.run(["image-built", "--image", "dist/c", "--app", app, "--version", "0.1.0", "--out", "x"], script: checks)
-            #expect(folder.exitCode == 1 && folder.stderr == "release-checks.sh: FAILED: dist/c does not exist.\n", "\(folder.stderr)")
+            #expect(folder.exitCode == 1 && folder.stderr == "release-checks.sh: FAILED: dist/c is not a file.\n", "\(folder.stderr)")
             #expect(steps(h).isEmpty) }
     }
 }
