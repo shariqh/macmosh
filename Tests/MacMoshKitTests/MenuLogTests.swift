@@ -76,6 +76,24 @@ private final class Lines: @unchecked Sendable {
                                                                      "activation policy: prohibited", "activation policy: unknown"])
     }
 
+    /// Issue #241: the lines for the app becoming active, giving that up, hiding and showing, and the one `showMacMosh`
+    /// writes. None is read by the picture run as the menu's summary, Command-Q's line or the window's.
+    @Test func theAppStateLinesAreFixedWords() {
+        #expect(MenuLog.appBecameActive == "app state: active")
+        #expect(MenuLog.appResignedActive == "app state: not active")
+        #expect(MenuLog.appDidHide == "app state: hidden")
+        #expect(MenuLog.appDidUnhide == "app state: shown")
+        #expect(MenuLog.showing(hidden: true, active: false) == "show MacMosh: hidden=true active=false")
+        #expect(MenuLog.showing(hidden: false, active: true) == "show MacMosh: hidden=false active=true")
+        let all = [MenuLog.appBecameActive, MenuLog.appResignedActive, MenuLog.appDidHide, MenuLog.appDidUnhide,
+                   MenuLog.showing(hidden: true, active: false), MenuLog.showing(hidden: false, active: true)]
+        for line in all {
+            #expect(!line.contains("main menu: "))
+            #expect(!line.contains("app hidden"))
+            #expect(!line.contains("window opened"))
+        }
+    }
+
     /// Issue #107: a change held back while the menu is open with a submenu, and when it was shown.
     @Test func theHeldChangeLinesAreFixedWords() {
         #expect(MenuLog.held(.open) == "menu held a change: open with a submenu")

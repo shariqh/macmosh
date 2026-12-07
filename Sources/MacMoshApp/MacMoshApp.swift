@@ -283,6 +283,8 @@ struct MacMoshApp: App {
     /// The observer that hides the View and Help menus again each time AppKit finishes updating its windows
     /// (`MainMenuTrim`, regular-app design [S47] and [S49]), kept for the app's life.
     private var updateObserver: NSObjectProtocol?
+    /// The observers of the app's active and hidden state, kept for the app's life (issue #241).
+    private var appStateObservers: [NSObjectProtocol] = []
     /// Set in `applicationWillTerminate(_:)`, so a window closed after that does not hide the app on its way out. A
     /// close earlier in the quit still hides it; when SwiftUI does its own work at the quit is not documented.
     private var quitting = false
@@ -330,6 +332,24 @@ struct MacMoshApp: App {
             forName: NSApplication.didUpdateNotification, object: NSApp, queue: nil
         ) { _ in
             MainActor.assumeIsolated { MainMenuTrim.apply() }
+        }
+        // The app's active and hidden state goes to the log, so a run that finds the app not in front can say when it
+        // became active, gave that up, hid or showed again (issue #241). Apple, each notification: "Posted immediately
+        // after the app becomes active." (`didBecomeActiveNotification`, regular-app design [S50]); "Posted immediately
+        // after the app gives up its active status to another app." (`didResignActiveNotification`, [S51]); "Posted at
+        // the end of the hide(_:) method to indicate that the app is now hidden." (`didHideNotification`, [S52]);
+        // "Posted at the end of the unhideWithoutActivation() method to indicate that the app is now visible."
+        // (`didUnhideNotification`, [S53]); and for all four: "The system posts this notification on the main actor."
+        let appStateLines: [(Notification.Name, String)] = [
+            (NSApplication.didBecomeActiveNotification, MenuLog.appBecameActive),
+            (NSApplication.didResignActiveNotification, MenuLog.appResignedActive),
+            (NSApplication.didHideNotification, MenuLog.appDidHide),
+            (NSApplication.didUnhideNotification, MenuLog.appDidUnhide),
+        ]
+        appStateObservers = appStateLines.map { name, line in
+            NotificationCenter.default.addObserver(forName: name, object: NSApp, queue: nil) { _ in
+                MainActor.assumeIsolated { MenuLog.write(line) }
+            }
         }
         AppStart.launched()
     }

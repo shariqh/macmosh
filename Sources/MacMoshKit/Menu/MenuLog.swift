@@ -37,6 +37,19 @@ public enum MenuLog {
     public static let appHidden = "app hidden"
     /// A second open (a Dock click, for one) reached the app's reopen handler (regular-app design rule 3).
     public static let appReopened = "app reopened"
+    /// AppKit posted `didBecomeActiveNotification`: the app is the active one (issue #241, regular-app design [S50]).
+    public static let appBecameActive = "app state: active"
+    /// AppKit posted `didResignActiveNotification`: the app gave up being the active one (regular-app design [S51]).
+    public static let appResignedActive = "app state: not active"
+    /// AppKit posted `didHideNotification`: the app is hidden (regular-app design [S52]).
+    public static let appDidHide = "app state: hidden"
+    /// AppKit posted `didUnhideNotification`: the app is visible again (regular-app design [S53]).
+    public static let appDidUnhide = "app state: shown"
+    /// `show MacMosh: hidden=true active=false`: what `showMacMosh` found when it was asked to show the app, before it
+    /// changed anything (issue #241, regular-app design [S54][S55]). Two flags and fixed words, nothing else.
+    public static func showing(hidden: Bool, active: Bool) -> String {
+        "show MacMosh: hidden=\(hidden) active=\(active)"
+    }
     /// `activation policy: regular`: the policy found at start, in the fixed words of `AppPolicy` (regular-app design [S38]).
     public static func activationPolicy(_ policy: AppPolicy) -> String {
         "activation policy: \(policy.rawValue)"

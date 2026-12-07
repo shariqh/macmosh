@@ -110,6 +110,9 @@
 # is still there after 5 s, and says how app_state found the app; when MacMosh hid, the sample goes on), so every
 # sample opens the window from the menu as before. Closing the window hides MacMosh (regular-app design rule 5);
 # app_state reads whether it is hidden and active (windowtool app).
+# open_window notes app_state just before it opens the M's menu, and the finding "Open MacMosh brings the app forward
+# with its window focused" (DIFFERS, never FAIL) carries it again in its detail, so a run says what state the app was in
+# when Open MacMosh was asked to bring it forward (issue #241).
 # regular_app, first in the run, proves the regular app on the "no-workhorses" sample, its window kept open at the start
 # (regular-app design 7.2). Each check fails on a miss: "MacMosh is a regular app at launch" (app_state's policy=regular,
 # the log's activation policy: regular, and, once a click on the title bar has brought MacMosh to the front,
@@ -411,7 +414,9 @@ stop_app() {
 # open_window: opens the menu, clicks Open MacMosh, and checks that the window opened and the log says
 # so. Then clicks the window's title bar, so the clicks that follow land in a key window.
 open_window() {
-    local since idx x y name n frame fx fy fw
+    local since idx x y name n frame fx fy fw state
+    state=$(app_state)
+    say "before Open MacMosh: ${state:-no app line}"
     if ! open_menu; then
         result FAIL "the menu opens" "no menu window within 6 s of the click"
         return 1
@@ -453,7 +458,8 @@ open_window() {
     if [ "$front" = "front active=true focused=MacMosh" ]; then
         result PASS "Open MacMosh brings the app forward with its window focused" "$front"
     else
-        result DIFFERS "Open MacMosh brings the app forward with its window focused" "${front:-no answer}"
+        state=$(app_state)
+        result DIFFERS "Open MacMosh brings the app forward with its window focused" "${front:-no answer}; ${state:-no app line}"
     fi
     frame=$(wax frame | grep '^frame' | tail -n 1)
     read -r _ fx fy fw _ <<< "$frame"
