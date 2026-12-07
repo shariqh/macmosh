@@ -91,9 +91,12 @@ import MacMoshKit
             NSApp.hide(nil)
             return true
         case .close:
-            // False with a form open or a desk being made: the key then goes on as before, and if it reaches File >
-            // Close, that asks the same rule and closes nothing either (design 3.4).
-            return closeWindow()
+            // Taken whenever `handles` let it through (the MacMosh window or a sheet on it has the keyboard), whether
+            // or not `closeWindow()` closes anything, so with a form open or a desk being made Command-W stays silent
+            // (design 3.4). File > Close is off then (`CloseButton`), and Apple's pages read for the regular-app design
+            // do not say what a key press does when its menu item is disabled, so the key never gets that far.
+            closeWindow()
+            return true
         default:
             guard let item = WindowKeys.items.first(where: { $0.action == action }) else { return false }
             // Apple, NSApplication `sendAction(_:to:from:)`

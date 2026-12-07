@@ -113,6 +113,13 @@ struct MainWindow: View {
         } message: { confirmation in
             Text(verbatim: confirmation.message)
         }
+        // File > Close is on only when it would close the window (`CloseButton`, design 3.4): the five above are every
+        // sheet and dialog the window presents. Apple, `focusedSceneValue(_:_:)`: "it could use this modifier to
+        // publish a button action that’s visible to command views as long as the scene is active, and regardless of
+        // where focus happens to be in it." (regular-app design [S56]).
+        .focusedSceneValue(\.windowCloses, WindowKeys.closes(
+            sheetOpen: newDesk != nil || repositoryDesk != nil || renaming != nil || namingWindow != nil || confirmingRemove,
+            making: !forms.making.isEmpty))
         // Look step 7 (issue 200): a page the menu asks for (a state line's click) is chosen as a sidebar click is, from
         // the value delivered alone (`BoardOnScreen.pagesAsked`); the update line's Settings, at its About panel (issue
         // #231). Apple, onReceive(_:perform:) (macOS 10.15,
