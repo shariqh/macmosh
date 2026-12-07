@@ -86,6 +86,13 @@ jobs:
             exit 1
           fi
 
+          # An ordinary start is not a start at login (regular-app design rule 2): the app would hide itself.
+          if grep -qF 'started at login' "$support/app-log.txt"; then
+            echo "the app logged 'started at login' at an ordinary start:" >&2
+            cat "$support/app-log.txt" >&2
+            exit 1
+          fi
+
           # Open the menu the way a person does, by clicking its icon, and see the app say so.
           # The click can take until the menu closes to come back, so it runs in the background.
           # It logs every menu bar's item count and the bar it clicked (regular-app design risk 20).

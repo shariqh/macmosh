@@ -15,7 +15,7 @@ name: Menu pictures
 # a click runs the wrong row or none, an open submenu closes under the pointer, or a held change is shown before the
 # clicked row ran (and, in the
 # "changing" sample, when the hold could not be tested), and in the "windows" sample when a window
-# line is missing, its click does not reach its action in the app's log, or the workhorse's summary
+# line is missing, its click does not reach its action in the app's log, or the remote Mac's summary
 # is not one fact per line; never on how a picture looks.
 # For naming a window (issue 144), the window's run also fails when a Name button or the sheet does not
 # work or does not send its exact arguments. In the "window-settings" sample (issue 157) it fails when the
@@ -64,11 +64,14 @@ name: Menu pictures
 # Show in menu bar and Open at login (issue #241): drive-window.sh pictures This Mac's two boxes through every row of
 # the login rule with a stand-in (window-login), starts with the M off and brings it back and removes it with the window
 # closed (window-no-m), and makes the runner's one real registration of the ad hoc debug app (login_trial).
-# The window's drive has 50 minutes, its job 66 (pictures) or 56 (window-dark): the last whole run's step took 24 to 27
-# minutes before the script update's sample and the three samples of issue #241.
+# The window's drive has 50 minutes, its job 80 (pictures) or 66 (window-dark): a drive that ran to its 50 minutes left
+# the dark job about 4 minutes for three more steps and the upload, and a job that hits its own limit is cancelled with
+# its pictures (regular-app design [S60]).
 on:
   pull_request:
     paths:
+      - 'App/**'
+      - 'host/macmosh-host'
       - 'Sources/MacMoshApp/**'
       - 'Sources/MacMoshKit/**'
       - 'scripts/ci/**'
@@ -88,7 +91,7 @@ jobs:
   pictures:
     name: pictures (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 66
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
@@ -188,7 +191,7 @@ jobs:
   window-dark:
     name: window-dark (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 56
+    timeout-minutes: 66
     strategy:
       fail-fast: false
       matrix:
