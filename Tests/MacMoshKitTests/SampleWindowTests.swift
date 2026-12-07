@@ -206,6 +206,22 @@ import Testing
         #expect(written == ["updates.json"])
     }
 
+    // MARK: the script update sample (issue #253)
+
+    /// What drive-window.sh's script update sample relies on: Spare's copy fails in the stand-in, so from the round
+    /// after it the menu says so on Spare's line, and Attic, whose script is the app's, stays its name alone.
+    @Test func theScriptUpdateSampleShowsAFailedUpdateBesideACurrentOne() async throws {
+        let run = try #require(SampleRun.named("window-script-update"))
+        let r = run.refresher
+        await r.refresh()
+        await r.copiesEnded()
+        await r.refresh()
+        #expect(r.scripts.versions == ["attic": HostScript.version, "spare": "0.13.1"])
+        #expect(r.scripts.failed == ["spare"])
+        let lines = macLines(r.menu)
+        #expect(lines.contains("Spare · Needs an update") && lines.contains("Attic"))
+    }
+
     // MARK: the repository sample (issue #218)
 
     @Test func theRepositorySampleHasAReadyNewMacAnOldOneAndALockedOne() async throws {
