@@ -305,5 +305,53 @@ extension HostScriptTests {
             #expect(out.exitCode == 2, "\(given)")
             #expect(out.stderr.hasPrefix(usage), "\(out.stderr)")
             #expect(hdiutilCalls(h).isEmpty) }
+
+        /// The layout job's settings (Ruling 3): exactly the design's six keys, as `key=value` lines the script reads
+        /// with `sed`. No test runs the layout job: only a runner does (Gate G1).
+        @Test func theLayoutSettingsAreTheDesigns() throws {
+            let url = HostHarness.repoRoot().appendingPathComponent("scripts/disk-image/layout-settings.txt")
+            let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            var values: [String: String] = [:]
+            for line in lines {
+                let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                #expect(parts.count == 2 && values[parts[0]] == nil, "\(line)")
+                if parts.count == 2 { values[parts[0]] = parts[1] } }
+            #expect(Set(values.keys) == ["icon_size", "content_width", "content_height", "window_origin", "app_position", "applications_position"], "\(values)")
+            #expect(lines.count == 6, "\(lines)")
+            #expect(values["icon_size"] == "128" && values["content_width"] == "640" && values["content_height"] == "400", "\(values)")
+            func point(_ key: String) -> (Int, Int)? {
+                let numbers = (values[key] ?? "").split(separator: ",", omittingEmptySubsequences: false).map { Int($0) }
+                guard numbers.count == 2, let x = numbers[0], let y = numbers[1] else { return nil }
+                return (x, y) }
+            let origin = point("window_origin"), app = point("app_position"), applications = point("applications_position")
+            #expect(origin != nil && app != nil && applications != nil, "\(values)")
+            if let app, let applications {
+                #expect(app.1 == applications.1, "the two icons stand at the same height: \(values)")
+                #expect(app.0 < applications.0, "MacMosh stands left of Applications: \(values)") } }
+
+        /// The layout job's script keeps the design's limits (Q1: our own script, no third-party tool, no secret, no
+        /// variable of the repository) and reads the settings file as text, never as a script.
+        @Test func theLayoutAndPictureScriptsKeepTheirLimits() throws {
+            let root = HostHarness.repoRoot()
+            let url = root.appendingPathComponent("scripts/ci/disk-image-layout.sh")
+            let script = try String(contentsOf: url, encoding: .utf8)
+            #expect(FileManager.default.isExecutableFile(atPath: url.path))
+            #expect(script.contains("-fs APFS -format UDRW") && script.contains("-volname MacMosh"))
+            // "pipefail" is the shell's own option, not the Python installer; leave it out before looking for the tool.
+            let withoutPipefail = script.replacingOccurrences(of: "pipefail", with: "")
+            for banned in ["secrets.", "vars.", "curl", "pip", "brew", "npm", "dmgbuild", "defaults write", "/usr/bin/", "set -x"] {
+                #expect(!withoutPipefail.contains(banned), "\(banned)") }
+            #expect(script.hasPrefix("#!/bin/bash\n"))
+            let firstCode = script.split(separator: "\n").dropFirst().first { !$0.hasPrefix("#") }
+            #expect(firstCode == "set -euo pipefail")
+            #expect(script.range(of: #"(^|[\s;|&(])rm\s"#, options: .regularExpression) == nil)
+            for line in script.split(separator: "\n").map(String.init) {
+                #expect(line.range(of: #"(^|\s)(\.|source)\s+\S*layout-settings"#, options: .regularExpression) == nil, "\(line)") }
+            #expect(script.contains("layout-settings.txt") && script.contains("sed -n"))
+            let drawing = try String(contentsOf: root.appendingPathComponent("scripts/disk-image/draw-background.swift"), encoding: .utf8)
+            for banned in ["URLSession", "Process("] { #expect(!drawing.contains(banned), "\(banned)") }
+            let check = try String(contentsOf: root.appendingPathComponent("scripts/check.sh"), encoding: .utf8)
+            #expect(check.contains("\nswiftc -typecheck scripts/disk-image/draw-background.swift\n"))
+            #expect(check.contains("\nshellcheck scripts/ci/disk-image-layout.sh\n")) }
     }
 }
