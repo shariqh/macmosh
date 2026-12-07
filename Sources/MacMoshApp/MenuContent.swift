@@ -82,11 +82,54 @@ struct MenuContent: View {
 /// active app."; `isHidden`: "A Boolean value indicating whether the app is hidden." (regular-app design [S54][S55]).
 @MainActor func showMacMosh(_ openWindow: OpenWindowAction) {
     MenuLog.write(MenuLog.showing(hidden: NSApp.isHidden, active: NSApp.isActive))
+    #if DEBUG
+    // TEMPORARY PROBE for issue #265. Not for main.
+    // MACMOSH_PROBE_SHOW, read once per call: unset or plain, today's steps; no-ask, without NSApp.activate();
+    // regardless, as no-ask with orderFrontRegardless() on the window; regardless-ask, today's steps with
+    // orderFrontRegardless() on the window before NSApp.activate(). Any other value: today's steps.
+    if let probe = ProcessInfo.processInfo.environment["MACMOSH_PROBE_SHOW"] {
+        MenuLog.write("probe: show \(probe)")
+        if probe == "no-ask" || probe == "regardless" || probe == "regardless-ask" {
+            if NSApp.isHidden { NSApp.unhide(nil) }
+            bringBackMinimizedWindow()
+            openWindow(id: WindowWords.windowID)
+            switch probe {
+            case "regardless": probeOrderFrontRegardless(look: 1) {}
+            case "regardless-ask": probeOrderFrontRegardless(look: 1) { NSApp.activate() }
+            default: break
+            }
+            return
+        }
+    }
+    #endif
     if NSApp.isHidden { NSApp.unhide(nil) }
     bringBackMinimizedWindow()
     openWindow(id: WindowWords.windowID)
     NSApp.activate()
 }
+
+#if DEBUG
+// TEMPORARY PROBE for issue #265. Not for main.
+/// Orders the MacMosh window (found as `bringBackMinimizedWindow()` finds it) to the front of its level with
+/// `orderFrontRegardless()`, then runs `then`. When the window is not there yet, it looks again on the main queue every
+/// 50 ms, at most 20 more times; look 1 is the first, right after `openWindow` returned.
+@MainActor func probeOrderFrontRegardless(look: Int, then: @escaping @Sendable @MainActor () -> Void) {
+    if let window = NSApp.windows.first(where: { $0.title == WindowWords.title && $0.sheetParent == nil }) {
+        window.orderFrontRegardless()
+        MenuLog.write("probe: ordered front regardless (look \(look))")
+        then()
+        return
+    }
+    guard look < 21 else {
+        MenuLog.write("probe: no window to order")
+        then()
+        return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) {
+        MainActor.assumeIsolated { probeOrderFrontRegardless(look: look + 1, then: then) }
+    }
+}
+#endif
 
 /// Brings the MacMosh window back out of the Dock when it is minimized; nothing otherwise. The one lookup of the
 /// window that `showMacMosh` and the reopen handler (`AppDelegate`) share: the window titled `WindowWords.title`, the

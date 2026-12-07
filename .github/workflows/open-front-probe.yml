@@ -1,0 +1,49 @@
+# TEMPORARY PROBE for issue #265. It lives only on a probe/ branch and is not for main.
+# It covers MacMosh's window with Finder's, clicks Open MacMosh with and without the activation request and with
+# orderFrontRegardless(), and prints which window is in front after it (open-front-probe.sh).
+name: Open front probe (temporary)
+
+on:
+  push:
+    branches: ['probe/265-**']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the debug app and the tools
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          scripts/build-app.sh --debug
+          swiftc -O -o dist/debug/menutool scripts/ci/menutool.swift
+          codesign --force --sign - dist/debug/menutool
+          swiftc -O -o dist/debug/windowtool scripts/ci/windowtool.swift
+          codesign --force --sign - dist/debug/windowtool
+          swiftc -O -o dist/debug/ordertool scripts/ci/probe-order.swift
+          codesign --force --sign - dist/debug/ordertool
+
+      - name: Probe the window's order
+        timeout-minutes: 22
+        env:
+          PROBE_OUT: ${{ runner.temp }}/open-front-probe
+        run: scripts/ci/open-front-probe.sh
+
+      - name: Upload the probe's log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: open-front-probe-${{ matrix.os }}
+          path: ${{ runner.temp }}/open-front-probe
+          retention-days: 14
