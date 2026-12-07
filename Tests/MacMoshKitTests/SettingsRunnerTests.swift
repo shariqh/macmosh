@@ -17,18 +17,21 @@ import Testing
         let reloaded: Box<Int>
         /// How many checks a save asked for.
         let checks: Box<Int>
+        /// What the M was told, one value per `setInMenuBar` call.
+        let moved: Box<[Bool]>
     }
 
     private func rig(_ list: [Workhorse]? = nil, keyFiles: Set<String> = []) async throws -> Rig {
         let paths = try temporaryPaths()
         let store = WorkhorseStore(paths: paths)
         try store.save(list ?? [attic, spare])
-        let log = Box<[String]>([]), reloaded = Box(0), checks = Box(0)
+        let log = Box<[String]>([]), reloaded = Box(0), checks = Box(0), moved = Box<[Bool]>([])
         let runner = SettingsRunner(store: store, home: "/Users/alex", keyFileExists: { keyFiles.contains($0) },
                                     pickForMe: { .iterm2 }, log: { line in log.value.append(line) },
-                                    saved: { reloaded.value += 1 }, check: { checks.value += 1 })
+                                    saved: { reloaded.value += 1 }, check: { checks.value += 1 },
+                                    showsInMenuBar: true, setInMenuBar: { moved.value.append($0) })
         await runner.reload()
-        return Rig(paths: paths, store: store, runner: runner, log: log, reloaded: reloaded, checks: checks)
+        return Rig(paths: paths, store: store, runner: runner, log: log, reloaded: reloaded, checks: checks, moved: moved)
     }
 
     /// The saved list's fields as JSON objects, to show exactly which changed.
@@ -181,6 +184,43 @@ import Testing
         #expect(try Data(contentsOf: r.paths.settingsFile) == Data("not JSON".utf8))
         #expect(AppSettings.checksAutomatically(in: r.store))
         #expect(r.runner.checksAutomatically)        // unreadable settings: on
+    }
+
+    // MARK: The menu bar box
+
+    @Test func theMenuBarBoxSavesOnlyItsKeyAndMovesTheM() async throws {
+        let r = try await rig()
+        try Data(#"{"terminal":"iterm2"}"#.utf8).write(to: r.paths.settingsFile)
+        await r.runner.reload()
+        await r.runner.setShowsInMenuBar(false)
+        let saved = try JSONDecoder().decode(AppSettings.self, from: Data(contentsOf: r.paths.settingsFile))
+        #expect(saved.terminal == .iterm2)
+        #expect(saved.showsInMenuBar == false)
+        #expect(r.moved.value == [false])
+        #expect(!r.runner.showsInMenuBar)
+        #expect(r.log.value == ["window action: setting ok"])
+        #expect(r.runner.lines.isEmpty)
+    }
+
+    /// Review Focus 4: the M follows the person even when nothing could be saved, for this run (design 3.5, step 5).
+    @Test func aDamagedFileSavesNothingAndTheMStillFollows() async throws {
+        let r = try await rig()
+        try Data("not JSON".utf8).write(to: r.paths.settingsFile)
+        await r.runner.setShowsInMenuBar(false)
+        #expect(r.log.value == ["window action: setting failed"])
+        #expect(try Data(contentsOf: r.paths.settingsFile) == Data("not JSON".utf8))
+        #expect(r.moved.value == [false])
+        #expect(!r.runner.showsInMenuBar)
+        #expect(AppSettings.inMenuBar(in: r.store))
+    }
+
+    @Test func choosingATerminalKeepsTheMenuBarBox() async throws {
+        let r = try await rig()
+        await r.runner.setShowsInMenuBar(false)
+        _ = await r.runner.chooseTerminal("terminal")
+        let saved = try r.store.loadSettings()
+        #expect(saved.terminal == .appleTerminal)
+        #expect(saved.showsInMenuBar == false)
     }
 
     /// The page opened again forgets the last changes' lines; the next save sets only its own section's.

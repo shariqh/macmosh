@@ -97,6 +97,19 @@ public struct SettingsWriter: Sendable {
             return false
         }
     }
+
+    /// The "Show in menu bar" box (regular-app design, section 3.5): only its key changes, so the terminal choice
+    /// and the updates box stay. False when nothing was saved, for a file that can't be read as much as a failed write.
+    public func saveShowsInMenuBar(_ on: Bool) -> Bool {
+        do {
+            var settings = try store.loadSettings()
+            settings.showsInMenuBar = on
+            try store.saveSettings(settings)
+            return true
+        } catch {
+            return false
+        }
+    }
 }
 
 /// Runs the Settings page's saves (main window design, section 7.1 F, issue 157): one call per change, each a
@@ -123,12 +136,16 @@ public final class SettingsRunner: ObservableObject {
     /// The changes being saved now, as "<section>.<field>". The same field is not saved twice at once: pressing
     /// Return and then leaving the field asks twice for one change.
     @Published public private(set) var saving: Set<String> = []
+    /// The "Show in menu bar" box as this run knows it, which an unreadable file cannot keep (regular-app design,
+    /// rule 15): it changes with every `setShowsInMenuBar`, whether or not the save worked.
+    @Published public private(set) var showsInMenuBar: Bool
 
     private let writer: SettingsWriter
     private let pick: @Sendable () -> TerminalApp
     private let log: @Sendable (String) -> Void
     private let saved: @MainActor @Sendable () async -> Void
     private let check: @MainActor @Sendable () -> Void
+    private let setInMenuBar: @MainActor @Sendable (Bool) -> Void
     /// Tests only: runs after a read of the files and before it is shown, with the read's number.
     var holdRead: (@MainActor @Sendable (Int) async -> Void)?
     /// The reads started, and the newest one shown: a read that started before one already shown changes nothing,
@@ -139,11 +156,16 @@ public final class SettingsRunner: ObservableObject {
     /// `store` is the saved list and settings (the real ones, or a sample's stand-in); `home` and `keyFileExists`
     /// check a key file's path; `pickForMe` is `TabOpener.terminal` with no setting; `log` takes `MenuLog`'s lines;
     /// `saved` runs after each save; `check` asks for one check without waiting for it (`SettingField.asksForCheck`).
+    /// `showsInMenuBar` is the box when the app starts; `setInMenuBar` puts the M in or takes it out of the menu bar.
     public init(store: WorkhorseStore, home: String, keyFileExists: @escaping @Sendable (String) -> Bool,
                 pickForMe: @escaping @Sendable () -> TerminalApp,
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) },
                 saved: @escaping @MainActor @Sendable () async -> Void = {},
-                check: @escaping @MainActor @Sendable () -> Void = {}) {
+                check: @escaping @MainActor @Sendable () -> Void = {},
+                showsInMenuBar: Bool = true,
+                setInMenuBar: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) {
+        self.showsInMenuBar = showsInMenuBar
+        self.setInMenuBar = setInMenuBar
         writer = SettingsWriter(store: store, home: home, keyFileExists: keyFileExists)
         pick = pickForMe
         self.log = log
@@ -244,6 +266,19 @@ public final class SettingsRunner: ObservableObject {
     public func setChecksForUpdates(_ on: Bool) async {
         let writer = self.writer
         let ok = await Task.detached { writer.saveChecksForUpdates(on) }.value
+        log(MenuLog.windowSetting(ok: ok))
+        await reload()
+    }
+
+    /// Saves the "Show in menu bar" box, for the box's click and for the M dragged out (regular-app design, section
+    /// 3.5, step 4): the save runs off the main thread, then the box's value is set and `setInMenuBar` is called once
+    /// with `on` whether or not the save worked, so the M follows the person for this run even when the file cannot
+    /// be written (step 5). It is logged like any setting but has no line under it.
+    public func setShowsInMenuBar(_ on: Bool) async {
+        let writer = self.writer
+        let ok = await Task.detached { writer.saveShowsInMenuBar(on) }.value
+        showsInMenuBar = on
+        setInMenuBar(on)
         log(MenuLog.windowSetting(ok: ok))
         await reload()
     }
