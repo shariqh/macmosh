@@ -114,19 +114,23 @@
 # (regular-app design 7.2). Each check fails on a miss: "MacMosh is a regular app at launch" (app_state's policy=regular,
 # the log's activation policy: regular, and, once a click on the title bar has brought MacMosh to the front,
 # menu-ax.applescript's bars lists two menu bars, one with one item; NOT-SHOWN when it never comes to the front);
-# "the main menu is the design's" (the newest main menu: line, read by design_menu as ruling 1 says; Gate A3); "a click
-# in MacMosh's menu bar logs no menu opened" (MacMosh, File, Edit and Window each clicked, pictured and closed with
-# Escape; it also fails when a title is not in the bar, and is DIFFERS when no menu tracking: object=mainMenu came);
+# "the main menu is the design's" (the newest main menu: line, read by design_menu as ruling 1 says; Gate A3); "the app
+# hid the View and Help menus" (main menu hid: lines since the start that between them name View and Help; Gate A3,
+# MainMenuTrim); "a click in MacMosh's menu bar logs no menu opened" (MacMosh, File, Edit and Window each clicked,
+# pictured and closed with Escape; it also fails when a title is not in the bar, and is DIFFERS when no menu tracking:
+# object=mainMenu came);
 # "About MacMosh opens Settings at About"; "closing the window hides MacMosh"; "a second open shows the window (closed)"
 # and, after Command-Q, "a second open shows the window (hidden)" (open without -n: one window, app reopened, and one
 # MacMosh process, else "a second MacMosh started" and the copy is ended; NOT-SHOWN instead of PASS when MacMosh was
 # not hidden before the open; Gate A4); "Command-Q hides MacMosh and leaves it running"; "Command-Q with no window hides
 # MacMosh" and "the main menu is the design's with the window closed" (the first main menu: line after that Command-Q's
-# app hidden, read as step 2's); "the M's Quit MacMosh has no key" and "the M's Quit MacMosh quits"; and, after a fresh
-# start, "a quit Apple event quits". When MacMosh is found gone before a step, that step's first check fails. Its
-# pictures, each of the whole screen: launch, macmosh-menu, file-menu, edit-menu, window-menu, after-close,
-# reopened-closed, after-command-q and reopened-hidden. Its clicks in MacMosh's own menu bar come before every check
-# that counts menu tracking lines. Every start_app passes -ApplePersistenceIgnoreState YES (start_app says why).
+# app hidden, read as step 2's); "the M's Quit MacMosh has no key" and "the M's Quit MacMosh quits"; after a fresh
+# start, "a quit Apple event quits"; and, last, "the View and Help menus stayed hidden" (the sample's newest main menu:
+# line passes design_menu; the detail counts the sample's main menu hid: lines). When MacMosh is found gone before a
+# step, that step's first check fails. Its pictures, each of the whole screen: launch, macmosh-menu, file-menu,
+# edit-menu, window-menu, after-close, reopened-closed, after-command-q and reopened-hidden. Its clicks in MacMosh's own
+# menu bar come before every check that counts menu tracking lines. Every start_app passes -ApplePersistenceIgnoreState
+# YES (start_app says why).
 # Task 20: drive-window.sh saved-state runs, in place of the samples, one sample of its own, saved-state, with one check,
 # "a start through open shows the window when macOS holds saved state" (saved_state_sample says what fails). It runs in
 # a step of its own after the workflow's step turns the runner's NSQuitAlwaysKeepsWindows on; this script only reads
@@ -3534,10 +3538,11 @@ ra_launch() {
 }
 
 # Step 2 (Gate A3, ruling 1): the newest main-menu line since the start. The debug build writes two each time the window
-# opens, the second about 2 s after the first, so it waits up to 5 s for the second.
+# opens, the second about 2 s after the first, so it waits up to 5 s for the second. Then whether the app hid View and
+# Help: MainMenuTrim writes main menu hid: with the titles it hid each time it hides one (debug builds).
 ra_main_menu() {
-    local c="the main menu is the design's" deadline log line miss
-    if [ -n "${1:-}" ]; then result "$(first_kind "$1")" "$c" "$2"; return 0; fi
+    local c="the main menu is the design's" h="the app hid the View and Help menus" deadline log line miss hids t last
+    if [ -n "${1:-}" ]; then result "$(first_kind "$1")" "$c" "$2"; result NOT-SHOWN "$h" "$2"; return 0; fi
     deadline=$((SECONDS + 5))
     while :; do
         log=$(applog "$launch_since")
@@ -3553,6 +3558,13 @@ ra_main_menu() {
     else
         result FAIL "$c" "$miss; $line"
     fi
+    hids=$(grep -F "main menu hid: " <<< "$log" | sed 's/.*main menu hid: //' |
+        awk -F ', ' '{ for (i = 1; i <= NF; i++) print $i }')
+    miss=""
+    for t in View Help; do grep -qxF "$t" <<< "$hids" || miss="${miss:+$miss, }$t"; done
+    last=$(from_text "main menu hid: " <<< "$log")
+    line="$(grep -cF "main menu hid: " <<< "$log") main menu hid: line(s) since the start; the last: ${last:-none}"
+    if [ -z "$miss" ]; then result PASS "$h" "$line"; else result FAIL "$h" "never named: $miss; $line"; fi
 }
 
 # Step 3 (Review Focus 5): each of MacMosh's own menus opened with a posted click, pictured, and closed with Escape. The
@@ -4044,7 +4056,8 @@ saved_state_steps() {
 # none of their measured stretches.
 regular_app() {
     # The steps read and set these.
-    local bundle_id front=0 stop="" launch_since="" step step_no=0
+    local bundle_id front=0 stop="" launch_since="" step step_no=0 a3_since a3_log a3_line a3_miss a3_count
+    a3_since=$(moment)
     bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null)
     say "regular_app: the app's bundle identifier is ${bundle_id:-not read}"
     for step in ra_launch ra_main_menu ra_menu_bar ra_about ra_close ra_open_closed ra_command_q ra_open_hidden \
@@ -4061,6 +4074,17 @@ regular_app() {
     done
     if [ -n "$app_pid" ]; then stop_app; fi
     ra_quit_event
+    # Gate A3: whether SwiftUI brought View or Help back by the end. The count says how often the app hid them again.
+    a3_log=$(applog "$a3_since")
+    a3_line=$(from_text "main menu: " <<< "$a3_log")
+    a3_count="$(grep -cF "main menu hid: " <<< "$a3_log") main menu hid: line(s) in the sample"
+    if [ -z "$a3_line" ]; then
+        result FAIL "the View and Help menus stayed hidden" "no main menu: line in the sample's log; $a3_count"
+    elif a3_miss=$(design_menu "$a3_line"); then
+        result PASS "the View and Help menus stayed hidden" "$a3_count; $a3_line"
+    else
+        result FAIL "the View and Help menus stayed hidden" "$a3_miss; $a3_count; $a3_line"
+    fi
 }
 
 ############################################################ the run

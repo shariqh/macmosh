@@ -280,6 +280,9 @@ struct MacMoshApp: App {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The observer of the window's close, kept for the app's life.
     private var closeObserver: NSObjectProtocol?
+    /// The observer that hides the View and Help menus again after each pass of the event loop (`MainMenuTrim`), kept
+    /// for the app's life.
+    private var updateObserver: NSObjectProtocol?
     /// Set in `applicationWillTerminate(_:)`, so a window closed after that does not hide the app on its way out. A
     /// close earlier in the quit still hides it; when SwiftUI does its own work at the quit is not documented.
     private var quitting = false
@@ -317,6 +320,16 @@ struct MacMoshApp: App {
                       closing.sheetParent == nil else { return }
                 NSApp.hide(nil)
             }
+        }
+        // The View and Help menus leave the bar (Gate A3, `MainMenuTrim`), before the launch work, so the first event
+        // already meets the bar trimmed if SwiftUI has built it by now; the observer catches it if not. Apple,
+        // `didUpdateNotification`: "The notification object is `NSApp`."; "The system posts this notification on the
+        // main actor." (regular-app design [S47]).
+        MainMenuTrim.apply()
+        updateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didUpdateNotification, object: NSApp, queue: nil
+        ) { _ in
+            MainActor.assumeIsolated { MainMenuTrim.apply() }
         }
         AppStart.launched()
     }

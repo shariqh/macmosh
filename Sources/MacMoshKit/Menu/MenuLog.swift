@@ -41,6 +41,11 @@ public enum MenuLog {
     public static func activationPolicy(_ policy: AppPolicy) -> String {
         "activation policy: \(policy.rawValue)"
     }
+    /// `main menu hid: View, Help`: the top-level menus the app hid from its menu bar (Gate A3, issue #241), in debug
+    /// builds. It never starts `main menu: `, because the picture run reads lines that do as the menu's summary.
+    public static func mainMenuHid(_ titles: [String]) -> String {
+        "main menu hid: " + titles.joined(separator: ", ")
+    }
     /// The app is about to quit, by whatever path.
     public static let quitting = "app quitting"
     static let listUnreadable = "menu refreshed: the saved list can't be read"

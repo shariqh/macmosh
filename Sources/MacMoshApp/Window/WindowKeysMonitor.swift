@@ -134,10 +134,13 @@ import MacMoshKit
 
     /// What the main menu holds: nil when there is none. Apple, NSApplication `mainMenu`
     /// (https://developer.apple.com/documentation/appkit/nsapplication/mainmenu): "The app's main menu bar."
-    /// Each key is followed by its item's action: `cmd-v>paste:`.
+    /// Each key is followed by its item's action: `cmd-v>paste:`. Top-level items that are hidden are left out, so the
+    /// line says what the bar shows (`MainMenuTrim`). Apple, NSMenuItem `isHidden`: "Hidden menu items (or items with
+    /// a hidden superitem) do not appear in a menu and do not participate in command key matching." (regular-app
+    /// design [S44]).
     static func summary(_ menu: NSMenu?) -> [WindowKeys.MenuSummary]? {
         guard let menu else { return nil }
-        return menu.items.map { top in
+        return menu.items.filter { !$0.isHidden }.map { top in
             WindowKeys.MenuSummary(title: top.submenu?.title ?? top.title,
                                    keys: (top.submenu?.items ?? []).filter { !$0.keyEquivalent.isEmpty }.map { item in
                                        keyName(item) + (item.action.map { ">" + NSStringFromSelector($0) } ?? "")

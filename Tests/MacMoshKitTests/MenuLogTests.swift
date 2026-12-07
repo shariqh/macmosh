@@ -92,6 +92,12 @@ private final class Lines: @unchecked Sendable {
         #expect(MenuTrackingObject.allCases.map(\.rawValue) == ["mainMenu", "statusMenu", "popUp", "other"])
     }
 
+    /// Gate A3 (issue #241): the line is not read as the menu's summary, which starts `main menu: `.
+    @Test func theHidLineNamesTheHiddenMenus() {
+        #expect(MenuLog.mainMenuHid(["View", "Help"]) == "main menu hid: View, Help")
+        #expect(!MenuLog.mainMenuHid(["View", "Help"]).hasPrefix("main menu: "))
+    }
+
     @Test func onlyTheMainMenuItselfCountsAsTheMainMenu() {
         let main = NSMenu(title: "Main")
         let sameTitle = NSMenu(title: "Main")

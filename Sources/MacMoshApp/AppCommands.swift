@@ -20,7 +20,8 @@ import SwiftUI
 /// - New, Import and Export, Print, the Help item, and the sidebar and toolbar items are replaced with nothing: MacMosh
 ///   has no documents, no full-screen layout, no toolbar, no sidebar that hides and no help book (design 1.2).
 ///   Apple's pages do not say whether SwiftUI then drops a View menu left empty, or what the Help menu shows with no
-///   help item (regular-app design [S25], risk 15); CI's main-menu line shows it (Gate A3).
+///   help item (regular-app design [S25], risk 15). GitHub's run showed both kept in the bar, empty, on macOS 15 and
+///   26 (Gate A3); `MainMenuTrim` hides the two.
 /// - Hide MacMosh, Hide Others and Show All (`appVisibility`), the Edit menu and the Window menu stay SwiftUI's.
 struct AppCommands: Commands {
     let board: BoardOnScreen
