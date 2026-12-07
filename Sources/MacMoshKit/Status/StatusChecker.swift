@@ -13,9 +13,12 @@ public struct CheckResult: Sendable, Equatable {
     /// Whether this Mac can reach the workhorse's home address. nil: no home address is known.
     public var homeReachable: Bool?
     public var checkedAt: Date
+    /// The script's version as the report's first line gave it, also when the rest could not be read; nil without a
+    /// header. Given nil, it is `status?.scriptVersion` when that passes `HostStatus.isPlainVersion`.
+    public var reportedScriptVersion: String?
 
     public init(workhorse: Workhorse, state: WorkhorseState, status: HostStatus?, probes: ProbeSet,
-                answeredAt: String?, homeReachable: Bool?, checkedAt: Date) {
+                answeredAt: String?, homeReachable: Bool?, checkedAt: Date, reportedScriptVersion: String? = nil) {
         self.workhorse = workhorse
         self.state = state
         self.status = status
@@ -23,6 +26,8 @@ public struct CheckResult: Sendable, Equatable {
         self.answeredAt = answeredAt
         self.homeReachable = homeReachable
         self.checkedAt = checkedAt
+        self.reportedScriptVersion = reportedScriptVersion
+            ?? status.map(\.scriptVersion).flatMap { HostStatus.isPlainVersion($0) ? $0 : nil }
     }
 }
 
@@ -83,6 +88,11 @@ public struct StatusChecker: Sendable {
         }
         var report: HostStatus?
         if case .success(let s)? = parsed { report = s }
+        // The version on the first line is kept whether or not the rest could be read.
+        var reportedScriptVersion: String?
+        if let stop = stoppedAt, let outcome = outcome(of: probes, slot: stop.slot), case .ok(let text) = outcome {
+            reportedScriptVersion = HostStatus.headerVersion(text)
+        }
 
         // The hints only matter when nothing gave a report (the reason for "Can't reach it", and
         // whether a refusal at a Tailscale address can be the locked screen), so they are asked only then.
@@ -99,7 +109,8 @@ public struct StatusChecker: Sendable {
         let answeredAt = stoppedAt?.address ?? (state == .locked ? refusedAddress(probes, w) : nil)
         let homeReachable = await homeReachable(updated, probes: probes, hasReport: report != nil, stoppedAt: stoppedAt)
         return CheckResult(workhorse: updated, state: state, status: report, probes: probes,
-                           answeredAt: answeredAt, homeReachable: homeReachable, checkedAt: checkedAt)
+                           answeredAt: answeredAt, homeReachable: homeReachable, checkedAt: checkedAt,
+                           reportedScriptVersion: reportedScriptVersion)
     }
 
     /// All the workhorses at the same time. The results come back in the order given.
