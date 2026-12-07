@@ -472,9 +472,11 @@ check_image_contents() {
         fail ".DS_Store in $image_name is not scripts/disk-image/layout.DS_Store."
     cmp -s "$mount/.background/background.tiff" scripts/disk-image/background.tiff ||
         fail ".background/background.tiff in $image_name is not scripts/disk-image/background.tiff."
-    # Files and bytes with diff -q, which names the files that differ and prints none of their lines; links as links:
-    # diff does not follow them and does not say whether two agree, so the lists of the links in each tree, with their
-    # targets, are compared too (Ruling 19).
+    # Files and bytes with diff -q, which names the files that differ and prints none of their lines; links as links
+    # (Ruling 19). The manual says only that diff does not follow links [P8], not how it compares two. On macOS 27.3
+    # diff -rq --no-dereference was seen to report a link that points elsewhere (6 December 2026, a trial, not a
+    # documented rule), so the lists of the links in each tree, with their targets, are compared too: that check does
+    # not depend on diff.
     if [ -L "$mount/MacMosh.app" ] || [ ! -d "$mount/MacMosh.app" ] ||
         ! diff -rq --no-dereference "$mount/MacMosh.app" "$app" >&2 ||
         ! link_list "$mount/MacMosh.app" > "$out/image-app-links.txt" ||

@@ -89,15 +89,18 @@ private func imageHarness(link: Bool = false) throws -> ReleaseHarness {
 
 /// An image the test makes itself, through the stand-in's `create`, from a folder shaped like a good image's: the
 /// stand-in app, the committed layout and picture, and `Applications` a link to `applications` (a folder when nil);
-/// `background: false` leaves `.background` out, `extra` adds one more entry at the top level, and `appLinkTo` makes
-/// `MacMosh.app` a link.
+/// `background: false` leaves `.background` out, `otherPicture` gives `.background/background.tiff` other bytes, `extra`
+/// adds one more entry at the top level, `appLinkTo` makes `MacMosh.app` a link, and `appIsAFile` a regular file.
 private func makeCustomImage(_ h: ReleaseHarness, applications: String? = "/Applications", background: Bool = true,
-                             extra: String? = nil, appLinkTo: String? = nil) throws -> String {
+                             otherPicture: Bool = false, extra: String? = nil, appLinkTo: String? = nil,
+                             appIsAFile: Bool = false) throws -> String {
     let files = FileManager.default
     let folder = h.repo.appendingPathComponent("dist/custom-src")
     let layout = h.repo.appendingPathComponent("scripts/disk-image")
     try files.createDirectory(at: folder, withIntermediateDirectories: true)
-    if let appLinkTo {
+    if appIsAFile {
+        try "not an app\n".write(to: folder.appendingPathComponent("MacMosh.app"), atomically: true, encoding: .utf8)
+    } else if let appLinkTo {
         try files.createSymbolicLink(atPath: folder.appendingPathComponent("MacMosh.app").path, withDestinationPath: appLinkTo)
     } else {
         try files.copyItem(at: h.repo.appendingPathComponent(imageApp), to: folder.appendingPathComponent("MacMosh.app"))
@@ -105,7 +108,11 @@ private func makeCustomImage(_ h: ReleaseHarness, applications: String? = "/Appl
     try files.copyItem(at: layout.appendingPathComponent("layout.DS_Store"), to: folder.appendingPathComponent(".DS_Store"))
     if background {
         try files.createDirectory(at: folder.appendingPathComponent(".background"), withIntermediateDirectories: true)
-        try files.copyItem(at: layout.appendingPathComponent("background.tiff"), to: folder.appendingPathComponent(".background/background.tiff"))
+        if otherPicture {
+            try "stand-in other picture\n".write(to: folder.appendingPathComponent(".background/background.tiff"), atomically: true, encoding: .utf8)
+        } else {
+            try files.copyItem(at: layout.appendingPathComponent("background.tiff"), to: folder.appendingPathComponent(".background/background.tiff"))
+        }
     }
     if let applications {
         try files.createSymbolicLink(atPath: folder.appendingPathComponent("Applications").path, withDestinationPath: applications)
@@ -121,9 +128,10 @@ private func makeCustomImage(_ h: ReleaseHarness, applications: String? = "/Appl
 }
 
 /// `image-built` on `image` and the stand-in app, version 0.1.0, into dist/checks.
-private func runImageBuilt(_ h: ReleaseHarness, image: String = imageFile, version: String = "0.1.0",
-                           fault: String? = nil) -> (exitCode: Int32, stdout: String, stderr: String) {
-    h.run(["image-built", "--image", image, "--app", imageApp, "--version", version, "--out", "dist/checks"], script: checks, fault: fault)
+private func runImageBuilt(_ h: ReleaseHarness, image: String = imageFile, version: String = "0.1.0", fault: String? = nil,
+                           environment: [String: String?] = [:]) -> (exitCode: Int32, stdout: String, stderr: String) {
+    h.run(["image-built", "--image", image, "--app", imageApp, "--version", version, "--out", "dist/checks"], script: checks, fault: fault,
+          environment: environment)
 }
 
 /// The `hdiutil` calls from call number `since` on.
@@ -459,13 +467,46 @@ extension HostScriptTests {
             #expect(other.exitCode == 1)
             #expect(lastLine(other.stderr) == "release-checks.sh: FAILED: the app in \(imageName) is not \(imageApp) file for file.", "\(other.stderr)") }
 
-        /// An app that is a link in the image, whatever it points to, is not the signed app.
-        @Test func imageBuiltRefusesAnAppThatIsALink() throws {
+        /// The picture in the image must be the committed one, byte for byte.
+        @Test func imageBuiltStopsOnAnotherPicture() throws {
             let h = try imageHarness(); defer { h.cleanUp() }
-            let image = try makeCustomImage(h, appLinkTo: "../app/MacMosh.app")
+            let image = try makeCustomImage(h, otherPicture: true)
+            let out = runImageBuilt(h, image: image)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: .background/background.tiff in \(imageName) is not scripts/disk-image/background.tiff.", "\(out.stderr)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// An app that is a link in the image is not the signed app, even when the link leads to a real app with the same
+        /// files (the harness's own, by its absolute path), and a regular file named MacMosh.app is not one either.
+        @Test(arguments: [true, false])
+        func imageBuiltRefusesAnAppThatIsNotAFolder(_ link: Bool) throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let image = link ? try makeCustomImage(h, appLinkTo: h.repo.appendingPathComponent(imageApp).path)
+                : try makeCustomImage(h, appIsAFile: true)
             let out = runImageBuilt(h, image: image)
             #expect(out.exitCode == 1)
             #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in \(imageName) is not \(imageApp) file for file.", "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// On macOS 27.3 `diff -rq --no-dereference` also reports a link that points elsewhere (seen on 6 December 2026,
+        /// a trial, not a documented rule), so this run puts a `diff` of its own first on `PATH` that says nothing and
+        /// exits 0: only the lists of the links in each app, compared with cmp, can then catch the retargeted link.
+        @Test func imageBuiltCatchesARetargetedLinkWhenDiffSeesNothing() throws {
+            let h = try imageHarness(link: true); defer { h.cleanUp() }
+            let folder = h.root.appendingPathComponent("silent-diff")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let program = folder.appendingPathComponent("diff")
+            try "#!/bin/bash\nexit 0\n".write(to: program, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+            let path = "\(folder.path):\(h.root.path)/stubs:/usr/bin:/bin:/usr/sbin:/sbin"
+            let plain = runImageBuilt(h, environment: ["PATH": path])
+            #expect(plain.exitCode == 0, "\(plain.stderr)")
+            let out = runImageBuilt(h, fault: "image-other-link", environment: ["PATH": path])
+            #expect(out.exitCode == 1)
+            #expect(out.stderr.components(separatedBy: "differ").count == 1, "diff said nothing: \(out.stderr)")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in \(imageName) is not \(imageApp) file for file.", "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
             #expect(try mountFolders(h).isEmpty) }
 
         /// Rule 4.1.5: the top level is the four entries and only the entries `image_allowed_extras` lists.
