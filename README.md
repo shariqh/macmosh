@@ -96,6 +96,7 @@ macOS asks once per terminal app, the first time MacMosh opens a tab there, and 
 - **`check.sh` stops at a `shellcheck` line**: shellcheck isn't installed. Run `brew install shellcheck`.
 - **macOS asks for the permissions again**: `build-app.sh` warns that this happens after every rebuild. Choose Allow again.
 - **A desk won't open with mosh** and the checklist says the firewall is on: switch that Mac to Plain ssh in Settings, or allow mosh-server in the firewall's options at the remote Mac.
+- **Selecting text in a desk doesn't copy it**: in iTerm2, turn on "Applications in terminal may access clipboard" under Settings > General > Selection.
 
 ## How it is built
 
