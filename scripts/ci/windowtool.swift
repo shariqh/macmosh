@@ -33,6 +33,11 @@
 //   windowtool <pid> isselected <identifier>  that element's AXSelected attribute (the SDK's kAXSelectedAttribute):
 //                                       "isselected true" or "isselected false", "isselected none" when it has none,
 //                                       or "notfound" (look step 2: VoiceOver hears that a desk's details are open)
+//   windowtool <pid> order              the owners of the on-screen windows at layer 0, any app's, front to back,
+//                                       each with its bounds: "order MacMosh [x,y wxh] > Finder [x,y wxh]"; windows
+//                                       smaller than 100 by 100 points left out; "order none" when there is none,
+//                                       "order unreadable" when the list cannot be read. Owner names and bounds only,
+//                                       never a window's title (issue #265)
 //
 // find, value, text, button, enabled and selected look in the MacMosh window first (its sheets are inside it), then in
 // the app's other windows, where a dialog may be.
@@ -46,7 +51,7 @@ import ApplicationServices
 
 let args = CommandLine.arguments
 guard args.count >= 3, let pid = pid_t(args[1]) else {
-    print("usage: windowtool <pid> windows|front|app|focused|frame|size|find|value|text|close|button|enabled|selected|radio|chosen|checked|box|help|isselected|dump [argument]")
+    print("usage: windowtool <pid> windows|front|app|focused|frame|size|find|value|text|close|button|enabled|selected|radio|chosen|checked|box|help|isselected|order|dump [argument]")
     exit(2)
 }
 let command = args[2]
@@ -137,6 +142,28 @@ if command == "app" {
     @unknown default: policy = "unknown"
     }
     print("app policy=\(policy) hidden=\(running.isHidden) active=\(running.isActive)")
+    exit(0)
+}
+if command == "order" {
+    // Only reads, and not through the accessibility API: the window server's list of every app's on-screen windows, so
+    // it needs no window of the app's and ignores the pid. Apple, CGWindowListOption.optionOnScreenOnly: "List all
+    // windows that are currently onscreen. Windows are returned in order from front to back." (regular-app design
+    // [S63]). As issue #265's probe read it.
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] else {
+        print("order unreadable")
+        exit(0)
+    }
+    var parts: [String] = []
+    for info in list {
+        guard (info[kCGWindowLayer as String] as? Int) == 0,
+              let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: boundsInfo as CFDictionary),
+              bounds.width >= 100, bounds.height >= 100 else { continue }
+        let owner = info[kCGWindowOwnerName as String] as? String ?? "?"
+        parts.append("\(owner) [\(Int(bounds.origin.x)),\(Int(bounds.origin.y)) \(Int(bounds.width))x\(Int(bounds.height))]")
+    }
+    print(parts.isEmpty ? "order none" : "order " + parts.joined(separator: " > "))
     exit(0)
 }
 if command == "focused" {

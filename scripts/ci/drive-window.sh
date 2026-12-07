@@ -163,7 +163,8 @@
 # there and no menu opened line since the first click), with a picture of the open File menu, file-menu-form-open,
 # before the click on Close. In "window-names", after Cancel closes the Name its window… sheet, "a form's
 # Cancel leaves MacMosh showing" (app_state says hidden=false and the app has one MacMosh window; reads only).
-# Script update (issue #253) adds the "window-script-update" sample, run last; script_update_sample says what fails.
+# Script update (issue #253) adds the "window-script-update" sample, run last but one (before window-behind);
+# script_update_sample says what fails.
 # This Mac's two boxes (issue #241) adds three functions, run after settings_sample, each failing on a miss unless it
 # says otherwise, none clicking in the M's menu: login_sample (the "window-login" sample) clicks Open at login through
 # every row of the login rule with a stand-in that answers from a script, never from macOS, and pictures each row
@@ -180,6 +181,17 @@
 # person's Mac or a self-hosted runner: it starts nothing unless GITHUB_ACTIONS is set and RUNNER_ENVIRONMENT is
 # github-hosted (regular-app design [S59]). Each of login_sample and no_m_sample also fails when
 # its start is logged as a start at login, or when a click sets off the menu-open signal.
+# Open MacMosh with the window behind another app's (issue #265) adds the "window-behind" sample, run last, on the
+# "no-workhorses" sample menu with MACMOSH_SAMPLE_NO_ACTIVATE=1, so that Open MacMosh leaves out its request to become
+# the active app (window_behind_sample says how): "Open MacMosh puts the window in front of another app's window" fails
+# unless windowtool's order (every app's on-screen windows, front to back) names MacMosh first 1 s or 3 s after the
+# click, with a Finder window set over the screen before it; "without the request MacMosh is in front and not the active
+# app" is a finding (DIFFERS when app_state says active=true 3 s after the click, never FAIL); both are NOT-SHOWN when
+# the window is not open and showing after the start, when it is still first after the cover, or when Open MacMosh
+# could not be clicked. Its picture: after-click. In "window-settings", look step 7's state line, clicked with Finder
+# brought forward, adds the finding "with MacMosh behind another app, the M's line brings its window in front" (PASS when
+# windowtool's order names MacMosh first within 3 s of the click, DIFFERS otherwise; the detail has the order before the
+# click, since Finder may have no window there, and after it).
 set -uo pipefail
 
 # No argument: every sample. saved-state: only saved_state_sample. Anything else is refused before anything is started
@@ -216,6 +228,11 @@ support_dir=""
 settings_since=""
 # The moment login_sample started, from which login_count and login_lines read the log (issue #241).
 login_since=""
+# The moment (now) of menu_line_page's last click; the order lines state_line_order read after it, and the owner of the
+# front window at its last read (issue #265).
+line_clicked_at=""
+behind_after=""
+behind_first=none
 run_since=$(date '+%Y-%m-%d %H:%M:%S')
 
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
@@ -363,21 +380,23 @@ close_menu() {
 # hides MacMosh (regular-app design rule 5, [S12]), so the steps that follow open the window from the menu as before;
 # with keep the window stays open. When the window does not open at launch or does not close, it stops the app and
 # is false, as when the app does not start; when a window is still counted but MacMosh reports itself hidden, the
-# close is a FAIL and the sample goes on.
+# close is a FAIL and the sample goes on. A third argument, <NAME=value>, adds that one variable to the app's
+# environment (window_behind_sample's MACMOSH_SAMPLE_NO_ACTIVATE=1, issue #265); pass "" as the second to close the
+# window as usual.
 start_app() {
     sample=$1
     shotn=0
     local since n opened missing cx cy deadline state
     since=$(moment)
     support_dir=$(mktemp -d)
-    say "== $sample: start the app"
+    say "== $sample: start the app${3:+ with $3}"
     # -ApplePersistenceIgnoreState YES: while macOS holds saved state for the app, it presents no window at a direct
     # start of the program (Apple: the launch behaviour applies "in the absence of any previously saved state",
     # regular-app design [S5]). The drives end the app with a kill, which leaves saved state once the app has run a
     # while, and the two arguments make macOS ignore it. Apple documents no such argument, so the proof is the check "the
     # window opens at launch", which fails at a job's second start if the arguments stop working (regular-app design 3.2,
     # note of 6 December 2026). drive-menu.sh's start_app and drive-menu-bar.sh's one_sample point here.
-    env MACMOSH_SAMPLE_MENU="$sample" MACMOSH_SUPPORT_DIR="$support_dir" "$APP/Contents/MacOS/MacMosh" \
+    env ${3:+"$3"} MACMOSH_SAMPLE_MENU="$sample" MACMOSH_SUPPORT_DIR="$support_dir" "$APP/Contents/MacOS/MacMosh" \
         -ApplePersistenceIgnoreState YES >> "$OUT/app-stderr.txt" 2>&1 &
     app_pid=$!
     if ! wait_log "$since" "sample menu: $sample" 25 || ! kill -0 "$app_pid" 2>/dev/null; then
@@ -830,9 +849,11 @@ two_workhorses() {
 
 # menu_line_page <line> <headline> <check> <step> [opens]: opens the menu, clicks its top-level line whose accessibility
 # name starts <line> (since look step 7 after the owner's look, a Mac's name: its line starts with it), and checks
-# that the window's page.headline then reads <headline>; with "opens", also that the click opened the window.
+# that the window's page.headline then reads <headline>; with "opens", also that the click opened the window. It sets
+# line_clicked_at to the moment of its click (now), empty when there was none (issue #265, state_line_order).
 menu_line_page() {
     local since idx x y name n v
+    line_clicked_at=""
     if ! open_menu; then
         result FAIL "$3" "no menu window within 6 s of the click on the menu-bar item"
         return 1
@@ -846,6 +867,7 @@ menu_line_page() {
     since=$(moment)
     say "click on line $idx [$name] at $x,$y"
     tool click "$x" "$y" > /dev/null
+    line_clicked_at=$(now)
     if [ "${5:-}" = opens ]; then
         n=$(wait_windows 1 10)
         if ! wait_log "$since" "window opened" 10 || [ "${n:-0}" -lt 1 ]; then
@@ -3222,7 +3244,7 @@ PY
     # menu. The field sends what it holds before the page changes, as it does for a click in the sidebar. Finder is
     # brought forward with open, as try-select.sh does, on a GitHub runner only.
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
-        local front
+        local front behind_before
         into_view settings.spare.name
         clear_field "settings.spare.name" && tool type "Den" > /dev/null
         sleep 0.5
@@ -3231,9 +3253,20 @@ PY
         front=$(wax front | grep '^front' | tail -n 1)
         result "$([[ "$front" == *"active=false"* ]] && echo PASS || echo DIFFERS)" \
             "with Finder brought forward MacMosh is not the active app" "${front:-no answer}"
+        # Issue #265: the windows' order before the click. Finder has no window of its own here unless one is open, so
+        # MacMosh's window may already be first.
+        behind_before=$(order_line)
         settings_step "a value typed and not sent is sent when a state line shows another page" workhorses.json \
-            "spare.name=Den" ok menu_line_page "Attic" "Attic · Ready" \
+            "spare.name=Den" ok state_line_order "Attic" "Attic · Ready" \
             "with MacMosh behind another app, a state line shows its Mac's page" typed-then-state-line
+        if [ -z "$behind_after" ]; then
+            result NOT-SHOWN "with MacMosh behind another app, the M's line brings its window in front" \
+                "Attic's line was not clicked; before: ${behind_before:-no order line}"
+        else
+            result "$([ "$behind_first" = MacMosh ] && echo PASS || echo DIFFERS)" \
+                "with MacMosh behind another app, the M's line brings its window in front" \
+                "before the click: ${behind_before:-no order line}; after it: $behind_after"
+        fi
         lim 15 osascript -e 'tell application "Finder" to close every window' >> "$LOG" 2>&1 \
             || say "Finder's windows were not closed"
     else
@@ -4828,6 +4861,173 @@ login_trial() {
     fi
 }
 
+############################################################ the window behind another app's (issue #265)
+# order_line: windowtool's order line, every app's on-screen windows front to back with their bounds ("order MacMosh
+# [x,y wxh] > Finder [x,y wxh]", "order none", "order unreadable"); nothing when there is no app started.
+order_line() { wax order | grep '^order' | tail -n 1; }
+
+# first_owner <order line>: the owner of the front window; none when there is none, unreadable when the list was not
+# read.
+first_owner() {
+    case "$1" in
+        "" | "order none") echo none ;;
+        "order unreadable") echo unreadable ;;
+        *) sed 's/^order //; s/ \[.*//' <<< "$1" ;;
+    esac
+}
+
+# after_click <moment>: the seconds from that moment (a now) to now, to one decimal.
+after_click() { awk -v a="$1" -v b="$(now)" 'BEGIN { printf "%.1f", b - a }'; }
+
+# until_3s <moment>: sleeps until 3 s after that moment (a now); at once when they have passed.
+until_3s() { sleep "$(awk -v a="$1" -v b="$(now)" 'BEGIN { r = 3 - (b - a); if (r < 0) r = 0; printf "%.2f", r }')"; }
+
+# state_line_order <menu_line_page's arguments>: menu_line_page, then windowtool's order once it returns and, when
+# MacMosh's window is not first then, again 3 s after the click. behind_after holds each read with its seconds after the
+# click, behind_first the front window's owner at the last read; nothing is read, and behind_after stays empty, when
+# there was no click. For look step 7's state line in settings_sample, so that step's own checks are menu_line_page's.
+state_line_order() {
+    local o
+    behind_after=""
+    behind_first=none
+    menu_line_page "$@"
+    [ -n "$line_clicked_at" ] || return 0
+    behind_after="at $(after_click "$line_clicked_at") s:"
+    o=$(order_line)
+    behind_after="$behind_after ${o:-no order line}"
+    behind_first=$(first_owner "$o")
+    if [ "$behind_first" != MacMosh ]; then
+        until_3s "$line_clicked_at"
+        behind_after="$behind_after; at $(after_click "$line_clicked_at") s:"
+        o=$(order_line)
+        behind_after="$behind_after ${o:-no order line}"
+        behind_first=$(first_owner "$o")
+    fi
+}
+
+# window_behind_sample, last in the run so that nothing it leaves behind can reach another sample: the "window-behind"
+# checks, on the "no-workhorses" sample menu, with the debug app started with MACMOSH_SAMPLE_NO_ACTIVATE=1 (start_app's
+# third argument), so that Open MacMosh leaves out its request to become the active app, as when macOS does not grant
+# it; GitHub's runners granted it in every try of issue #265's probe. start_app names its own two checks after the
+# sample menu it starts, no-workhorses; this sample's rows are under window-behind. The window is kept open at the
+# start, a Finder window is set over the screen's visible part (the probe's cover), and Open MacMosh is clicked in the
+# M's menu as open_window finds and clicks it; open_window itself is not called, because it waits for a window opened
+# line, which a window already open does not write, and then clicks the title bar, which makes MacMosh active.
+# "Open MacMosh puts the window in front of another app's window" fails unless windowtool's order names MacMosh first 1 s
+# or 3 s after the click; its detail holds the order before and after, app_state's line and whether the log has the
+# no-activation line. "without the request MacMosh is in front and not the active app" is a finding, never a failure:
+# PASS when app_state says active=false 3 s after the click, DIFFERS when it says active=true (macOS activated it
+# anyway). Both are NOT-SHOWN when the window is not open or MacMosh is hidden after the start, when MacMosh's window is
+# still first after the cover, or when Open MacMosh could not be clicked. A picture of the window's place on the
+# screen (snap, after-click) shows which window is in front there. Every Finder window is closed at the end, whatever
+# happened. On a GitHub runner only, as look step 7 brings Finder forward.
+window_behind_sample() {
+    local c1="Open MacMosh puts the window in front of another app's window"
+    local c2="without the request MacMosh is in front and not the active app"
+    local why="" n state screen_h vx vy vw vh fl ft fr fb r st o0="" o1 o3 s3 since t0 idx x y name try noact detail
+    sample=window-behind
+    shotn=0
+    if [ -z "${GITHUB_ACTIONS:-}" ]; then
+        result NOT-SHOWN "$c1" "not on a GitHub runner, so no other app is brought forward"
+        result NOT-SHOWN "$c2" "not on a GitHub runner, so no other app is brought forward"
+        return 0
+    fi
+    if ! start_app no-workhorses keep MACMOSH_SAMPLE_NO_ACTIVATE=1; then
+        sample=window-behind
+        result NOT-SHOWN "$c1" "the app did not start with its window open (see: the app starts, the window opens at launch, under no-workhorses)"
+        result NOT-SHOWN "$c2" "the app did not start with its window open (see: the app starts, the window opens at launch, under no-workhorses)"
+        return 0
+    fi
+    sample=window-behind
+
+    # 1. The window is open and MacMosh is not hidden.
+    n=$(windows)
+    state=$(app_state)
+    if [ "${n:-0}" -lt 1 ] || [[ "$state" != *" hidden=false "* ]]; then
+        why="after the start: windows=${n:-none}; ${state:-no app line}"
+    fi
+
+    # 2. Cover: Finder in front, with a window over the main screen's visible part, as the probe's cover set it: menutool's
+    # "display main bounds=(0.0, 0.0, 1024.0, 768.0) screens=["(…) visible=(0.0, 62.0, 1024.0, 681.0) …"]" (AppKit counts
+    # y up from the bottom), turned into Finder's {left, top, right, bottom}, which counts y down from the top; 1024 by 768
+    # with the visible part at 0, 63, 1024 by 680 when not read.
+    if [ -z "$why" ]; then
+        screen_h=$(sed -n 's/.*display main bounds=([0-9.]*, [0-9.]*, [0-9.]*, \([0-9]*\).*/\1/p' <<< "$preflight" | head -n 1)
+        read -r vx vy vw vh <<< "$(sed -n 's/.*visible=(\([0-9-]*\)[0-9.]*, \([0-9-]*\)[0-9.]*, \([0-9-]*\)[0-9.]*, \([0-9-]*\)[0-9.]*).*/\1 \2 \3 \4/p' <<< "$preflight" | head -n 1)"
+        screen_h=${screen_h:-768}
+        vx=${vx:-0}; vy=${vy:-63}; vw=${vw:-1024}; vh=${vh:-680}
+        fl=$vx; ft=$((screen_h - vy - vh)); fr=$((vx + vw)); fb=$((screen_h - vy))
+        lim 15 open "$HOME" >> "$LOG" 2>&1 || say "open of the home folder failed"
+        sleep 1
+        r=$(lim 15 osascript -e "tell application \"Finder\" to set bounds of front window to {$fl, $ft, $fr, $fb}" 2>&1)
+        st=$?
+        say "Finder's bounds set to {$fl, $ft, $fr, $fb}: exit=$st ${r}"
+        sleep 2
+        o0=$(order_line)
+        if [ "$(first_owner "$o0")" = MacMosh ]; then
+            why="MacMosh's window was still first after Finder's window was set over it: ${o0:-no order line} (Finder's bounds: exit $st${r:+, $r})"
+        fi
+    fi
+
+    # 3. Open MacMosh in the M's menu, found and clicked as open_window does, with its scroll for a tall menu.
+    if [ -z "$why" ]; then
+        if ! open_menu; then
+            why="the M's menu did not open"
+        else
+            read -r idx x y name <<< "$(max find top "Open MacMosh" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+            if [ -z "${y:-}" ]; then
+                why="no Open MacMosh line in the M's menu"
+                close_menu
+            else
+                for try in 30 -30; do
+                    [ "$y" -le $((visible_bottom - 12)) ] && break
+                    say "Open MacMosh is at $x,$y, below the visible bottom ($visible_bottom): scroll the menu by $try lines"
+                    tool scroll "$x" $((visible_bottom - 20)) "$try" > /dev/null
+                    sleep 1.5
+                    read -r idx x y name <<< "$(max find top "Open MacMosh" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+                    [ -z "${y:-}" ] && y=$((visible_bottom + 1))
+                done
+                since=$(moment)
+                say "click on line $idx [$name] at $x,$y"
+                tool click "$x" "$y" > /dev/null
+                t0=$(now)
+            fi
+        fi
+    fi
+
+    # 4 and 5. The order at 1 s and 3 s after the click, and whether MacMosh is the active app at 3 s.
+    if [ -z "$why" ]; then
+        sleep 1
+        o1=$(order_line)
+        until_3s "$t0"
+        o3=$(order_line)
+        s3=$(app_state)
+        close_menu
+        snap after-click
+        noact=$(applog "$since" | grep -cF "show MacMosh: no activation request (sample)")
+        detail="before the click: ${o0:-no order line}; 1 s after: ${o1:-no order line}; 3 s after: ${o3:-no order line}; ${s3:-no app line}; the no-activation line in the log: $([ "${noact:-0}" -gt 0 ] && echo yes || echo no)"
+        if [ "$(first_owner "$o1")" = MacMosh ] || [ "$(first_owner "$o3")" = MacMosh ]; then
+            result PASS "$c1" "$detail"
+        else
+            result FAIL "$c1" "$detail"
+        fi
+        case "$s3" in
+            *" active=false"*) result PASS "$c2" "3 s after the click: $s3; ${o3:-no order line}" ;;
+            *" active=true"*) result DIFFERS "$c2" "macOS made MacMosh active anyway: 3 s after the click: $s3; ${o3:-no order line}" ;;
+            *) result NOT-SHOWN "$c2" "no app line 3 s after the click; ${o3:-no order line}" ;;
+        esac
+    else
+        say "window-behind: $why"
+        result NOT-SHOWN "$c1" "$why"
+        result NOT-SHOWN "$c2" "$why"
+    fi
+
+    # 6. Uncover, whatever happened above.
+    lim 15 osascript -e 'tell application "Finder" to close every window' >> "$LOG" 2>&1 \
+        || say "Finder's windows were not closed"
+    stop_app
+}
+
 ############################################################ the run
 say "driving the window of $APP on $os ($(sw_vers -productVersion))"
 # The bottom of the main screen's visible part, above the Dock, from menutool's "display main bounds=(0.0, 0.0, 1024.0,
@@ -4865,6 +5065,7 @@ else
     updates_current_sample
     updates_elsewhere_sample
     script_update_sample
+    window_behind_sample
 fi
 
 applog "$run_since" > "$OUT/app-log.txt"
