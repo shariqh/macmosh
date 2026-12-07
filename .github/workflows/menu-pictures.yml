@@ -61,7 +61,11 @@ name: Menu pictures
 # whose copy fails in the stand-in) and checks Spare's menu line "Spare · Needs an update", its page's line with Finish
 # setting up… under it, the About lines with the triangle on Spare's only, and that the stand-in copied to Spare once and
 # to Attic never.
-# Show in menu bar and Open at login (issue #241): drive-window.sh pictures This Mac's two boxes through every row of the login rule with a stand-in (window-login), starts with the M off and brings it back and removes it with the window closed (window-no-m), and makes the runner's one real registration of the ad hoc debug app (login_trial).
+# Show in menu bar and Open at login (issue #241): drive-window.sh pictures This Mac's two boxes through every row of
+# the login rule with a stand-in (window-login), starts with the M off and brings it back and removes it with the window
+# closed (window-no-m), and makes the runner's one real registration of the ad hoc debug app (login_trial).
+# The window's drive has 50 minutes, its job 66 (pictures) or 56 (window-dark): the last whole run's step took 24 to 27
+# minutes before the script update's sample and the three samples of issue #241.
 on:
   pull_request:
     paths:
@@ -84,7 +88,7 @@ jobs:
   pictures:
     name: pictures (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 56
+    timeout-minutes: 66
     strategy:
       fail-fast: false
       matrix:
@@ -130,7 +134,7 @@ jobs:
       # It runs when the menu's step failed too, so one failure does not hide the other's pictures.
       - name: Drive the window
         if: ${{ !cancelled() && (steps.menu.outcome == 'success' || steps.menu.outcome == 'failure') }}
-        timeout-minutes: 40
+        timeout-minutes: 50
         env:
           MENU_OUT: ${{ runner.temp }}/menu-pictures/window
         run: scripts/ci/drive-window.sh
@@ -184,7 +188,7 @@ jobs:
   window-dark:
     name: window-dark (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 46
+    timeout-minutes: 56
     strategy:
       fail-fast: false
       matrix:
@@ -223,7 +227,7 @@ jobs:
           [ "$style" = Dark ] || { echo "::error::The runner did not switch to dark; no dark pictures were taken."; exit 1; }
 
       - name: Drive the window in dark
-        timeout-minutes: 40
+        timeout-minutes: 50
         env:
           WINDOW_APPEARANCE: dark
           MENU_OUT: ${{ runner.temp }}/window-dark

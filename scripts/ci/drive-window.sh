@@ -4242,11 +4242,14 @@ login_read() {
 
 # login_wait <box 0|1> <button words|no> <line words|no>: reads the page until it shows exactly that of Open at login,
 # for 4 s at most (the box follows the app's model, which changes when the app's work for a click has come back); true
-# when it does. lg_box, lg_allow and lg_line hold the last read.
+# when it does. lg_box, lg_allow and lg_line hold the last read, and lg_first the first one ("checked 1, button no, line
+# no"), so a box that showed the wrong state for a moment leaves a trace in the check's detail.
 login_wait() {
     local deadline=$((SECONDS + 4))
+    lg_first=""
     while :; do
         login_read
+        [ -n "$lg_first" ] || lg_first="$lg_box, button $lg_allow, line $lg_line"
         if [ "$lg_box" = "checked $1" ] && [ "$lg_allow" = "$2" ] && [ "$lg_line" = "$3" ]; then return 0; fi
         [ "$SECONDS" -ge "$deadline" ] && return 1
         sleep 0.5
@@ -4305,6 +4308,8 @@ login_step() {
         sleep 0.7
     fi
     login_wait "$box" "$allow" "$line" || ok=0
+    # A page opened again writes no line, and a late one must not be missed: wait as settings_step does for none.
+    [ -n "$want" ] || sleep 2
     got=$(login_lines "$login_since" | sed -n "$((n0 + 1))p")
     [ "$got" = "$want" ] || ok=0
     if [ -n "$pic" ]; then
@@ -4313,9 +4318,9 @@ login_step() {
         snap "$pic"
     fi
     if [ "$ok" -eq 1 ]; then
-        result PASS "$check" "log: ${got:-no new login item line}; Open at login: $lg_box; button: $lg_allow; line: $lg_line"
+        result PASS "$check" "log: ${got:-no new login item line}; Open at login: $lg_box; button: $lg_allow; line: $lg_line; first read: $lg_first"
     else
-        result FAIL "$check" "log: ${got:-no new login item line}; Open at login: ${lg_box:-no answer}; button: $lg_allow; line: $lg_line (expected log: ${want:-no new login item line}; checked $box; button: $allow; line: $line)"
+        result FAIL "$check" "log: ${got:-no new login item line}; Open at login: ${lg_box:-no answer}; button: $lg_allow; line: $lg_line; first read: ${lg_first:-none} (expected log: ${want:-no new login item line}; checked $box; button: $allow; line: $line)"
     fi
 }
 
@@ -4378,7 +4383,7 @@ login_sample() {
 
 # wait_m_bar <yes|no> <seconds>: reads menu-ax.applescript's bars until a bar with one item (the M's) is there (yes) or
 # none is (no), for that many seconds at most, one read at least; prints the last bars_now line; true when it is as wanted.
-# MacMosh must be in front for the read, as for regular_app's. A line that is not a bars line is never "no bar".
+# MacMosh must be in front for the read, as for regular_app's. A line with no count in it is never "no bar".
 wait_m_bar() {
     local deadline=$((SECONDS + $2)) b
     while :; do
@@ -4386,7 +4391,7 @@ wait_m_bar() {
         if one_item_bar "$b"; then
             if [ "$1" = yes ]; then echo "$b"; return 0; fi
         elif [ "$1" = no ]; then
-            case "$b" in "bars"*) echo "$b"; return 0 ;; esac
+            case "$b" in "bars "[0-9]*) echo "$b"; return 0 ;; esac
         fi
         [ "$SECONDS" -ge "$deadline" ] && break
         sleep 0.5
@@ -4478,6 +4483,9 @@ no_m_sample() {
     click_id settings.thisMac.showInMenuBar > /dev/null
     why=""
     bars=$(wait_m_bar no 5) || why="a bar with one item is still there after 5 s: $bars"
+    if ! alive; then
+        why="MacMosh (pid ${app_pid:-none}) was no longer running after the box was cleared; log: $(applog "$since" | grep -oE 'app quitting|menu-bar icon removed' | tr '\n' '|' | sed 's/|$//')"
+    fi
     sleep 1.5
     n=$(applog "$since" | grep -cF "menu-bar icon removed")
     [ "$n" -eq 0 ] || why="${why:+$why; }$n 'menu-bar icon removed' line(s) in the log"
@@ -4490,9 +4498,14 @@ no_m_sample() {
 
     # Gate B1 (risk 11): with no M and no window, MacMosh runs on.
     c="removing the M with the window closed keeps MacMosh running"
+    if ! alive; then
+        result FAIL "$c" "MacMosh ended when the M was removed, before the window closed (Gate B1); log: $(applog "$since" | grep -oE 'app quitting|menu-bar icon removed' | tr '\n' '|' | sed 's/|$//')"
+        stop_app
+        return
+    fi
     read -r _ cx cy <<< "$(wax close | grep '^close' | tail -n 1)"
     if ! [[ "${cx:-}" =~ ^[0-9]+$ && "${cy:-}" =~ ^[0-9]+$ ]]; then
-        result NOT-SHOWN "$c" "no close button found; $(app_state)"
+        result FAIL "$c" "no close button found; $(app_state)"
         stop_app
         return
     fi
@@ -4501,7 +4514,7 @@ no_m_sample() {
     n=$(wait_windows 0 5)
     state=$(app_state)
     if [ "$n" -ne 0 ] && ! has "$state" hidden=true; then
-        result NOT-SHOWN "$c" "the window did not close: windows=$n; ${state:-no app line}"
+        result FAIL "$c" "the window did not close: windows=$n; ${state:-no app line}"
         stop_app
         return
     fi
@@ -4568,8 +4581,8 @@ login_trial() {
         [ "$SECONDS" -ge "$deadline" ] && break
         sleep 1
     done
-    [ "$nl" -ge 2 ] || why="${why:+$why; }$nl 'login item: ' line(s), not 2"
-    [ "$ns" -ge 2 ] || why="${why:+$why; }$ns 'login item status: ' line(s), not 2"
+    [ "$nl" -eq 2 ] || why="${why:+$why; }$nl 'login item: ' line(s), not 2"
+    [ "$ns" -eq 2 ] || why="${why:+$why; }$ns 'login item status: ' line(s), not 2"
     if [ -z "$why" ]; then
         result PASS "$c" "$(tr '\n' '|' <<< "$lines" | sed 's/|$//')${st:+ (exit status $st)}"
     else
