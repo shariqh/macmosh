@@ -768,6 +768,232 @@ private final class Saved: @unchecked Sendable {
         await r.refresh()
         #expect(r.checksDone == 3)
     }
+
+    // MARK: the script update (issue #253)
+
+    /// One copy the refresher asked for: to which remote Mac, at which address.
+    private struct Copy: Equatable {
+        let id: String
+        let address: String
+    }
+
+    /// The stand-in copier: records each copy, answers the outcome queued for its remote Mac (else the next one
+    /// queued, else `.ok`), and while shut holds every copy until `open()`. No sleeps.
+    private final class Copies: @unchecked Sendable {
+        private let lock = NSLock()
+        private var made: [Copy] = []
+        private var queued: [ScriptCopyOutcome]
+        private let byId: [String: ScriptCopyOutcome]
+        private var shut: Bool
+        private var held: [CheckedContinuation<Void, Never>] = []
+
+        init(_ queued: [ScriptCopyOutcome] = [], byId: [String: ScriptCopyOutcome] = [:], shut: Bool = false) {
+            self.queued = queued
+            self.byId = byId
+            self.shut = shut
+        }
+
+        var all: [Copy] { lock.withLock { made } }
+
+        func copy(_ w: Workhorse, _ address: String) async -> ScriptCopyOutcome {
+            let wait: Bool = lock.withLock {
+                made.append(Copy(id: w.id, address: address))
+                return shut
+            }
+            if wait {
+                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                    let now: Bool = lock.withLock {
+                        if shut { held.append(c); return false }
+                        return true
+                    }
+                    if now { c.resume() }
+                }
+            }
+            return lock.withLock {
+                if let o = byId[w.id] { return o }
+                return queued.isEmpty ? .ok : queued.removeFirst()
+            }
+        }
+
+        func open() {
+            let waiting: [CheckedContinuation<Void, Never>] = lock.withLock {
+                shut = false
+                defer { held = [] }
+                return held
+            }
+            for c in waiting { c.resume() }
+        }
+    }
+
+    /// A Ready result from that remote Mac, answered at 192.168.1.20, whose report's first line gave `version`.
+    nonisolated private static func reading(_ version: String?, id: String = "attic") -> CheckResult {
+        .sample(.ready(signIns: true), workhorse: .sample(id: id, name: id.capitalized), status: .sampleWithDesk,
+                answeredAt: "192.168.1.20", reportedScriptVersion: version)
+    }
+
+    nonisolated private static func older(id: String = "attic") -> CheckResult { reading("0.13.1", id: id) }
+
+    /// A refresher over `list` whose every gather gives the next scripted answer, the clock fixed at `t0`, the app's
+    /// script `0.14.1` (an example passed in), and `copies` as its copier when given.
+    private func updating(_ steps: [[Gathered]], list: [Workhorse] = [.sample(id: "attic", name: "Attic")],
+                          copies: Copies?, lines: LockedLines) -> MenuRefresher {
+        let script = Script(steps), t0 = Self.t0
+        var copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)?
+        if let copies { copyScript = { w, address in await copies.copy(w, address) } }
+        return MenuRefresher(load: { list }, gather: { _ in script.next() }, save: { _ in },
+                             log: { lines.add($0) }, pause: { _ in }, now: { t0 },
+                             copyScript: copyScript, appScriptVersion: "0.14.1")
+    }
+
+    @Test func anOlderScriptGetsOneCopyToTheAddressThatAnswered() async {
+        let copies = Copies(), lines = LockedLines()
+        let r = updating([[.checked(Self.older())], [.checked(Self.older())]], copies: copies, lines: lines)
+        await r.refresh()
+        await r.copiesEnded()
+        await r.refresh()
+        #expect(copies.all == [Copy(id: "attic", address: "192.168.1.20")])
+        #expect(lines.all.contains("script update: copy 0.13.1 to 0.14.1"))
+    }
+
+    @Test func nothingIsSentToACurrentOrSilentMac() async {
+        let copies = Copies(), lines = LockedLines()
+        let silent: Gathered = .checked(.sample(.cantReach(.nothingAnswers), workhorse: .sample(id: "attic", name: "Attic"),
+                                                reportedScriptVersion: nil))
+        // The third round can't reach it, so it looks a second time: two answers for that round.
+        let r = updating([[.checked(Self.reading("0.14.1"))], [.checked(Self.reading("0.15.0"))], [silent], [silent]],
+                         copies: copies, lines: lines)
+        await r.refresh()
+        await r.refresh()
+        await r.refresh()
+        await r.copiesEnded()
+        #expect(copies.all.isEmpty)
+        #expect(!lines.all.contains { $0.hasPrefix("script update: copy") })
+    }
+
+    @Test func aFailedCopyShowsInTheMenuAtTheNextCheck() async {
+        let copies = Copies([.failed(exitCode: 1)]), lines = LockedLines()
+        let r = updating([[.checked(Self.older())], [.checked(Self.older())]], copies: copies, lines: lines)
+        await r.refresh()
+        await r.copiesEnded()
+        #expect(lines.all.contains("script update: copy failed (exit 1)"))
+        #expect(r.scripts.failed.isEmpty)
+        #expect(macLines(r.menu) == ["Attic"])
+        await r.refresh()
+        // Both set by that one round.
+        #expect(r.scripts.failed == ["attic"])
+        #expect(macLines(r.menu) == ["Attic · Needs an update"])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCopyThatEndsDuringARoundIsJudgedByTheNextOne() async {
+        let copies = Copies([.ok], shut: true), lines = LockedLines(), held = Held(), t0 = Self.t0
+        let r = MenuRefresher(load: { [.sample(id: "attic", name: "Attic")] }, gather: { _ in await held.gather() },
+                              save: { _ in }, log: { lines.add($0) }, pause: { _ in }, now: { t0 },
+                              copyScript: { w, address in await copies.copy(w, address) },
+                              appScriptVersion: "0.14.1")
+        // Round 1 orders the copy, which is held.
+        async let one: Void = r.refresh()
+        await held.untilGathering()
+        held.answer([.checked(Self.older())])
+        await one
+        // Round 2 starts, and its gather is held.
+        async let two: Void = r.refresh()
+        await held.untilGathering()
+        // The copy ends while round 2 is under way.
+        copies.open()
+        await r.copiesEnded()
+        #expect(lines.all.contains("script update: copy ok"))
+        held.answer([.checked(Self.older())])
+        await two
+        #expect(r.scripts.failed.isEmpty)
+        #expect(!lines.all.contains { $0.contains("read after the copy") })
+        // Round 3 started after the copy ended, so it judges it.
+        async let three: Void = r.refresh()
+        await held.untilGathering()
+        held.answer([.checked(Self.older())])
+        await three
+        #expect(r.scripts.failed == ["attic"])
+        #expect(copies.all.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theCopyNeverHoldsUpTheMenu() async {
+        let copies = Copies(shut: true), lines = LockedLines()
+        let r = updating([[.checked(Self.older())], [.checked(Self.older())]], copies: copies, lines: lines)
+        await r.refresh()
+        // The round has ended and the menu is built while the copy still waits.
+        #expect(r.checksDone == 1)
+        #expect(macLines(r.menu) == ["Attic"])
+        await r.refresh()   // the Mac is being copied to: no second copy
+        #expect(r.checksDone == 2)
+        copies.open()
+        await r.copiesEnded()
+        #expect(copies.all.count == 1)
+    }
+
+    @Test func theAutomaticUpdateIsOneCopyAndNeverTheAgent() async {
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        let installer = HostInstaller(runner: runner, paths: .test)
+        let steps: [[Gathered]] = [[.checked(Self.older())]]
+            + Array(repeating: [.checked(Self.reading("0.14.1"))], count: 3)
+        let script = Script(steps), plain = Script(steps), t0 = Self.t0
+        let r = MenuRefresher(load: { [.sample(id: "attic", name: "Attic")] }, gather: { _ in script.next() },
+                              save: { _ in }, log: { _ in }, pause: { _ in }, now: { t0 },
+                              copyScript: { w, address in await installer.replaceScript(on: w, address: address) },
+                              appScriptVersion: "0.14.1")
+        // The same results through a refresher with no copier: what the menu would show with no update at all.
+        let without = MenuRefresher(load: { [.sample(id: "attic", name: "Attic")] }, gather: { _ in plain.next() },
+                                    save: { _ in }, log: { _ in }, pause: { _ in }, now: { t0 },
+                                    appScriptVersion: "0.14.1")
+        await r.refresh()
+        await without.refresh()
+        #expect(r.menu == without.menu)
+        await r.copiesEnded()
+        for _ in 0..<3 {
+            await r.refresh()
+            await without.refresh()
+            #expect(r.menu == without.menu)
+        }
+        await r.copiesEnded()
+        let calls = runner.calls
+        #expect(calls.count == 1)
+        #expect(calls.first.flatMap { sshTarget($0.argv) } == "alex@192.168.1.20")
+        #expect(calls.first?.argv.last?.hasPrefix(
+            "ln -f ~/.macmosh/macmosh-host ~/.macmosh/macmosh-host.previous && cat > ~/.macmosh/macmosh-host.new-") == true)
+        for call in calls {
+            for word in ["install-agent", "sudo", "launchctl"] {
+                #expect(!call.argv.contains { $0.contains(word) })
+            }
+        }
+        #expect(r.scripts.failed.isEmpty)
+    }
+
+    @Test func withNoCopierNothingIsSentOrShown() async {
+        let lines = LockedLines(), script = Script([[.checked(Self.older())], [.checked(Self.older())]]), t0 = Self.t0
+        let r = MenuRefresher(load: { [.sample(id: "attic", name: "Attic")] }, gather: { _ in script.next() },
+                              save: { _ in }, log: { lines.add($0) }, pause: { _ in }, now: { t0 })
+        await r.refresh()
+        await r.refresh()
+        #expect(r.scripts.versions == ["attic": "0.13.1"])
+        #expect(r.scripts.failed.isEmpty)
+        #expect(macLines(r.menu) == ["Attic"])
+        #expect(!lines.all.contains { $0.hasPrefix("script update:") })
+    }
+
+    /// Every order's end reaches the tracker, whatever the outcome: a copy whose end were lost would stay "copying"
+    /// for the rest of the app's run, ordering nothing more and showing nothing.
+    @Test func everyCopysEndIsReported() async {
+        let copies = Copies(byId: ["attic": .timedOut, "spare": .noKey]), lines = LockedLines()
+        let list: [Workhorse] = [.sample(id: "attic", name: "Attic"), .sample(id: "spare", name: "Spare")]
+        let round: [Gathered] = [.checked(Self.older(id: "attic")), .checked(Self.older(id: "spare"))]
+        let r = updating([round, round], list: list, copies: copies, lines: lines)
+        await r.refresh()
+        #expect(lines.all.filter { $0 == "script update: copy 0.13.1 to 0.14.1" }.count == 2)
+        await r.copiesEnded()
+        #expect(lines.all.contains("script update: copy failed (timed out)"))
+        #expect(lines.all.contains("script update: copy failed (no key)"))
+        await r.refresh()
+        #expect(r.scripts.failed == ["attic", "spare"])
+        #expect(Set(copies.all.map(\.id)) == ["attic", "spare"])
+    }
 }
 
 /// Whether a test's saved list reads as damaged now.

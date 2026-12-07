@@ -8,6 +8,10 @@ public final class MenuRefresher: ObservableObject {
     @Published public private(set) var menu: MenuLines
     /// The last sentence from an action, shown as the menu's first line until the next action.
     @Published public private(set) var notice: String?
+    /// What the checks have read of each remote Mac's script, and whose update failed (issue #253); the menu reads
+    /// the failures. Set only at the end of a round, with the menu, so a copy's end shows from the next
+    /// round's end (Ruling 5).
+    @Published public private(set) var scripts = ScriptsSeen()
 
     // What the checks found, kept for the window (main window design, section 7.2). The menu reads
     // none of it: it is built from each check's own results, as before.
@@ -60,6 +64,16 @@ public final class MenuRefresher: ObservableObject {
     /// Which workhorses have just been logged in to and are given a minute to start their desk server (issue #88).
     private var deskServerWait = DeskServerWait()
     private var endedTracker = EndedDeskTracker()
+    /// Sends the app's script to a remote Mac at an address (`HostInstaller.replaceScript`); nil sends nothing.
+    private let copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)?
+    /// The script version this app carries, which the remote Macs' scripts are compared with.
+    private let appScriptVersion: String
+    private var scriptUpdates = ScriptUpdates()
+    /// How many rounds have loaded the list since the app started; a round's number is the count once it is in.
+    private var roundsStarted = 0
+    /// Each copy still running, by its order's `serial`, so that two copies for one remote Mac are both kept.
+    /// A copy's task removes itself when its end has reached `scriptUpdates`; nothing else removes or cancels one.
+    private var copies: [Int: Task<Void, Never>] = [:]
 
     /// How long to wait before looking again at a workhorse that has just stopped answering.
     static let secondLook: Duration = .seconds(5)
@@ -70,6 +84,8 @@ public final class MenuRefresher: ObservableObject {
     /// `pause` is how the wait before a second look is done; tests pass one that doesn't wait.
     /// `tabRecords` are the tab records to clear after good reports, with `now` the time that counts; the live
     /// ones, with `tabTerminal`'s answer, go into each menu (issue #124).
+    /// `copyScript` sends the app's script to a remote Mac whose script is older (issue #253); with none, the default,
+    /// nothing is sent and the versions read are still kept. `appScriptVersion` is the version compared with.
     public init(load: @escaping @Sendable () throws -> [Workhorse],
                 gather: @escaping @Sendable ([Workhorse]) async -> [Gathered],
                 save: @escaping @Sendable (CheckResult) -> Void,
@@ -77,7 +93,9 @@ public final class MenuRefresher: ObservableObject {
                 pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
                 tabRecords: TabRecordStore? = nil,
                 now: @escaping @Sendable () -> Date = { Date() },
-                tabTerminal: @escaping @Sendable () -> TerminalApp = { .iterm2 }) {
+                tabTerminal: @escaping @Sendable () -> TerminalApp = { .iterm2 },
+                copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)? = nil,
+                appScriptVersion: String = HostScript.version) {
         self.load = load
         self.gather = gather
         self.save = save
@@ -86,6 +104,8 @@ public final class MenuRefresher: ObservableObject {
         self.tabRecords = tabRecords
         self.now = now
         self.tabTerminal = tabTerminal
+        self.copyScript = copyScript
+        self.appScriptVersion = appScriptVersion
         self.menu = MenuLines(symbol: MenuModel.stillCheckingSymbol,
                               entries: [MenuEntry(id: "top:checking", title: "Checking…")])
     }
@@ -122,6 +142,8 @@ public final class MenuRefresher: ObservableObject {
             logRefresh(MenuLog.listUnreadable)
             return
         }
+        roundsStarted += 1
+        let round = roundsStarted
 
         // Written only when it changes. That saves a redraw only when nothing changed: in the usual
         // run `checking` goes from empty to every id here and back to empty in `keep`.
@@ -149,14 +171,42 @@ public final class MenuRefresher: ObservableObject {
         // From here to the menu there is no wait, so the window's board takes the new results and the tabs
         // that go with them in the same turn of the main actor.
         keep(gathered, list: list)
+        let (orders, lines) = scriptUpdates.take(checked, round: round, onList: all, appVersion: appScriptVersion,
+                                                 copies: copyScript != nil, now: now)
+        for line in lines { log(line) }
         let seen = TabsSeen(tabs: tabs, at: now)
         if tabsSeen != seen { tabsSeen = seen }
         let waiting = deskServerWait.update(gathered)
         if waitingForDeskServer != waiting { waitingForDeskServer = waiting }
         endedTracker.take(gathered, waiting: waiting, onList: Set(list.map(\.id)))
         publishEnded()
-        menu = MenuModel.build(gathered, waitingForDeskServer: waiting, tabs: tabs, now: now)
+        // `scripts` and the menu one after the other, so the menu and the board change together (Ruling 5).
+        if scripts != scriptUpdates.seen { scripts = scriptUpdates.seen }
+        menu = MenuModel.build(gathered, waitingForDeskServer: waiting, tabs: tabs, updateFailed: scripts.failed,
+                               now: now)
         logRefresh(MenuLog.refreshed(menu, workhorses: list.count))
+        // Each copy in a task of its own: the round never waits for one (Ruling 5).
+        if let copyScript { for order in orders { startCopy(order, with: copyScript) } }
+    }
+
+    /// Sends one ordered copy in its own task. Whatever the copy answers, its end is handed to `scriptUpdates` on
+    /// the main actor with the order's own `serial`, and with the number of the first round to start after it, read
+    /// when it ends: a round already under way then does not judge it (Ruling 6). It does not set `scripts`; the
+    /// next round's end shows it. The task holds the refresher until then, and nothing cancels it.
+    private func startCopy(_ order: ScriptCopyOrder,
+                           with copyScript: @escaping @Sendable (Workhorse, String) async -> ScriptCopyOutcome) {
+        copies[order.serial] = Task { @MainActor in
+            let outcome = await copyScript(order.workhorse, order.address)
+            let lines = self.scriptUpdates.copyEnded(id: order.workhorse.id, serial: order.serial, outcome: outcome,
+                                                     nextRound: self.roundsStarted + 1, now: self.now())
+            for line in lines { self.log(line) }
+            self.copies[order.serial] = nil
+        }
+    }
+
+    /// Waits for every copy started so far (tests).
+    func copiesEnded() async {
+        for task in Array(copies.values) { await task.value }
     }
 
     /// Takes in one check's results: each answer replaces that workhorse's `latest` (and its
@@ -289,12 +339,13 @@ public final class MenuRefresher: ObservableObject {
 
     /// The real thing: this Mac's saved list and folders, the real checks with a 20-second budget,
     /// and `WorkhorseStore.absorb` to keep what the reports teach. With no workhorses saved it
-    /// makes no ssh call at all.
+    /// makes no ssh call at all. The only refresher that sends a remote Mac the app's script (Ruling 13).
     public static func standard() -> MenuRefresher {
         let paths = Paths.standard()
         let store = WorkhorseStore(paths: paths)
         let runner = ProcessRunner()
         let checker = StatusChecker(runner: runner, paths: paths, hints: SystemHints(runner: runner))
+        let installer = HostInstaller(runner: runner, paths: paths)
         return MenuRefresher(
             load: { try store.load() },
             gather: { list in await MenuData.gather(list, checker: checker, budget: .seconds(20)) },
@@ -303,7 +354,8 @@ public final class MenuRefresher: ObservableObject {
             tabTerminal: {
                 TabOpener.terminal(settings: (try? store.loadSettings()) ?? AppSettings(),
                                    fileExists: { FileManager.default.fileExists(atPath: $0) })
-            })
+            },
+            copyScript: { w, address in await installer.replaceScript(on: w, address: address) })
     }
 }
 
