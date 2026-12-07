@@ -779,6 +779,7 @@ extension HostScriptTests {
         @Test(arguments: [
             ("image-verify-fails", "the signature of \(imageName) did not verify (codesign --verify --strict).", 1),
             ("image-other-identifier", "\(imageName) is not signed with the identifier io.example.macmosh.dmg.", 2),
+            ("image-longer-identifier", "\(imageName) is not signed with the identifier io.example.macmosh.dmg.", 2),
             ("no-timestamp", "\(imageName) has no secure timestamp.", 2),
             ("other-certificate", "the certificate that signed \(imageName) is not the one import-signing.sh imported.", 4),
             ("other-team", "the signature on \(imageName) is not from the team in APPLE_TEAM_ID.", 4),
@@ -798,21 +799,29 @@ extension HostScriptTests {
             #expect(signingCalls(h, since: before) == Array(signature.prefix(codesignCalls)), "\(signingCalls(h, since: before))")
             #expect(try mountFolders(h).isEmpty) }
 
-        /// An image that was never signed shows no identifier at all.
+        /// An image nobody signed does not verify: the stand-in's codesign --verify refuses it (the stand-in's choice, as no
+        /// source shows the real tool's words), and the stage stops at the verify, before it reads any identifier.
         @Test func imageSignedStopsOnAnImageNobodySigned() throws {
             let h = try imageHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
             let out = runImageSigned(h)
             #expect(out.exitCode == 1)
-            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: \(imageName) is not signed with the identifier io.example.macmosh.dmg.", "\(out.stderr)") }
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the signature of \(imageName) did not verify (codesign --verify --strict).", "\(out.stderr)")
+            #expect(signingCalls(h, since: before) == ["codesign --verify --strict --verbose=2 \(imageFile)"], "\(signingCalls(h, since: before))") }
 
-        /// The stage reads the identifier from the start of a line: TeamIdentifier= is not an Identifier= line.
+        /// The stage reads the identifier from the start of a line: with a TeamIdentifier= line before the Identifier= line,
+        /// the right image still passes. Read without the anchor, the first line holding "Identifier=" would be the team's.
         @Test func imageSignedReadsTheIdentifierAtTheStartOfALine() throws {
             let h = try imageHarness(); defer { h.cleanUp() }
-            let out = runImageSigned(h, identity: false, team: false)
-            #expect(out.exitCode == 1)
+            signImage(h)
+            let out = runImageSigned(h, fault: "image-team-identifier-first", identity: false, team: false)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout == "release-checks.sh: image-signed: \(imageName) passed\n", "\(out.stdout)")
             let signature = try String(contentsOf: h.repo.appendingPathComponent("dist/checks/signature-disk-image.txt"), encoding: .utf8)
-            #expect(signature.contains("TeamIdentifier=TEAM000000") && !signature.hasPrefix("Identifier="), "\(signature)")
-            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: \(imageName) is not signed with the identifier io.example.macmosh.dmg.", "\(out.stderr)") }
+            let lines = signature.split(separator: "\n").map(String.init)
+            let team = try #require(lines.firstIndex { $0.hasPrefix("TeamIdentifier=") }, "\(signature)")
+            let identifier = try #require(lines.firstIndex { $0.hasPrefix("Identifier=") }, "\(signature)")
+            #expect(team < identifier && lines[team].contains("Identifier=") && lines[identifier] == "Identifier=io.example.macmosh.dmg", "\(signature)") }
 
         @Test func imageSignedStopsWithoutATeamOrAHashOrABundleIdentifier() throws {
             let h = try imageHarness(); defer { h.cleanUp() }
@@ -829,15 +838,15 @@ extension HostScriptTests {
 
         /// The hard rule: what codesign --display says names the certificate's owner, goes to the file and is never printed,
         /// on the passing run and on every failing one; a failure names the image and, for the identifier, the one expected.
-        @Test(arguments: [nil, "image-verify-fails", "image-other-identifier", "no-timestamp", "other-certificate", "other-team",
-                          "image-other-app", "no-certificate"] as [String?])
+        @Test(arguments: [nil, "image-verify-fails", "image-other-identifier", "image-longer-identifier", "no-timestamp",
+                          "other-certificate", "other-team", "image-other-app", "no-certificate"] as [String?])
         func imageSignedKeepsTheOwnerOffTheTerminal(_ fault: String?) throws {
             let h = try imageHarness(); defer { h.cleanUp() }
             signImage(h)
             let out = runImageSigned(h, fault: fault)
             #expect((out.exitCode == 0) == (fault == nil), "\(fault ?? "none"): \(out.stderr)")
             for (stream, text) in [("stdout", out.stdout), ("stderr", out.stderr)] {
-                for forbidden in ["Authority=", "TeamIdentifier=", "Stand-in Signer", "TEAM000000", "TEAM999999", "io.example.other", "Executable=", "CodeDirectory"] {
+                for forbidden in ["Authority=", "TeamIdentifier=", "Stand-in Signer", "TEAM000000", "TEAM999999", "io.example.other", "dmg.evil", "Executable=", "CodeDirectory"] {
                     #expect(!text.contains(forbidden), "\(fault ?? "none") \(stream) shows \(forbidden): \(text)")
                 }
             }
@@ -845,6 +854,17 @@ extension HostScriptTests {
                 let signature = try String(contentsOf: h.repo.appendingPathComponent("dist/checks/signature-disk-image.txt"), encoding: .utf8)
                 #expect(signature.contains("Authority=Stand-in Signer (TEAM000000)"), "\(signature)")
             } }
+
+        /// An Info.plist plutil cannot read gives no identifier, even where plutil writes its error on stdout (as on the
+        /// macos-15 runner): the error text is never taken for the bundle identifier.
+        @Test func imageSignedTakesNoIdentifierFromAPlistPlutilCannotRead() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            signImage(h)
+            try "not a plist\n".write(to: h.repo.appendingPathComponent("App/Info.plist"), atomically: true, encoding: .utf8)
+            let out = runImageSigned(h, fault: "plutil-errors-on-stdout")
+            #expect(out.exitCode == 1)
+            #expect(out.stderr.hasSuffix("release-checks.sh: FAILED: could not read CFBundleIdentifier from App/Info.plist.\n"), "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)") }
 
         @Test func imageSignedRefusesAnImageNotNamedForItsVersion() throws {
             let h = try imageHarness(); defer { h.cleanUp() }
@@ -895,7 +915,7 @@ extension HostScriptTests {
             #expect(trashed(h).contains { $0.hasPrefix(imageMountPrefix) } && trashed(h).contains { $0.hasPrefix(scratchPrefix) }) }
 
         /// The checksum is of the image as it stands: stapled, and so not the bytes the image was made with.
-        @Test func imageNotarizedChecksTheStappedImageAsItStands() throws {
+        @Test func imageNotarizedChecksTheStapledImageAsItStands() throws {
             let h = try notarizedHarness(staple: false); defer { h.cleanUp() }
             let made = try sha256Hex(h.repo.appendingPathComponent(imageFile))
             stapleImage(h)
@@ -983,7 +1003,8 @@ extension HostScriptTests {
             #expect(theImage.exitCode == 1)
             #expect(lastLine(theImage.stderr) == "release-checks.sh: FAILED: could not read the CandidateCDHashFull sha256 of MacMosh.app in \(imageName).", "\(theImage.stderr)") }
 
-        /// The line is read from the start: CandidateCDHash (the short one) is not CandidateCDHashFull.
+        /// The stage reads the CandidateCDHashFull line and not the CandidateCDHash line, which the stand-in prints too (its own
+        /// choice, so that a script reading the wrong line is caught).
         @Test func imageNotarizedReadsTheFullHashFromTheStartOfALine() throws {
             let h = try notarizedHarness(); defer { h.cleanUp() }
             let out = runImageNotarized(h)
@@ -1006,21 +1027,29 @@ extension HostScriptTests {
             #expect(try mountFolders(h).isEmpty) }
 
         /// The hard rule: what codesign --display and spctl say names the certificate's owner. It goes to files and is never
-        /// printed, on the passing run and on every failing one. First that the needles are in what the stand-ins write.
-        @Test(arguments: [nil, "gatekeeper-off", "validate-fails", "image-gatekeeper-rejects", "verify-fails", "image-other-cdhash",
-                          "copy-gatekeeper-rejects", "detach-fails", "image-other-cdhash detach-fails"] as [String?])
-        func imageNotarizedKeepsTheOwnerOffTheTerminal(_ fault: String?) throws {
+        /// printed, on the passing run and on every failing one. The needles are also proven where the stage stops: for each
+        /// fault, what the stand-ins wrote before it stopped holds them (`answers`: Gatekeeper's answer for the image, for the
+        /// mounted app, and codesign's, each as far as the stage got), so no run passes because a needle was never written.
+        @Test(arguments: [
+            (nil, [true, true, true]), ("gatekeeper-off", [false, false, false]), ("validate-fails", [false, false, false]),
+            ("image-gatekeeper-rejects", [true, false, false]), ("verify-fails", [true, false, false]),
+            ("image-other-cdhash", [true, false, true]), ("copy-gatekeeper-rejects", [true, true, true]),
+            ("detach-fails", [true, true, true]), ("image-other-cdhash detach-fails", [true, false, true])] as [(String?, [Bool])])
+        func imageNotarizedKeepsTheOwnerOffTheTerminal(_ fault: String?, _ answers: [Bool]) throws {
             let h = try notarizedHarness(); defer { h.cleanUp() }
             let out = runImageNotarized(h, fault: fault)
             #expect((out.exitCode == 0) == (fault == nil), "\(fault ?? "none"): \(out.stderr)")
-            if fault == nil {
+            let checked = h.repo.appendingPathComponent(notarizedChecks)
+            for (file, written) in [("gatekeeper-disk-image.txt", answers[0]), ("gatekeeper-disk-image-app.txt", answers[1])] where written {
+                let answer = try String(contentsOf: checked.appendingPathComponent(file), encoding: .utf8)
+                #expect(answer.contains("origin=Stand-in Signer (TEAM000000)") && answer.contains("source="), "\(fault ?? "none") \(file): \(answer)")
+            }
+            if answers[2] {
                 let shown = try trashedScratchText(h)
                 for needle in ["Authority=Stand-in Signer", "TeamIdentifier=TEAM000000", "Executable=", "CandidateCDHash sha256=",
                                "CandidateCDHashFull sha256="] {
-                    #expect(shown.contains(needle), "the stand-in's codesign answer lacks \(needle), so this test could not fail: \(shown)")
+                    #expect(shown.contains(needle), "\(fault ?? "none"): the stand-in's codesign answer lacks \(needle), so this test could not fail: \(shown)")
                 }
-                let answer = try String(contentsOf: h.repo.appendingPathComponent("\(notarizedChecks)/gatekeeper-disk-image.txt"), encoding: .utf8)
-                #expect(answer.contains("origin=Stand-in Signer (TEAM000000)") && answer.contains("source=Notarized Developer ID"), "\(answer)")
             }
             for (stream, text) in [("stdout", out.stdout), ("stderr", out.stderr)] {
                 for forbidden in ownerNeedles {
@@ -1060,6 +1089,17 @@ extension HostScriptTests {
             #expect(Array(lines.suffix(3)) == ["release-checks.sh: FAILED: the app in \(imageName) is not the notarized app (its CandidateCDHashFull sha256 differs).",
                                               "hdiutil: couldn't unmount \"\(mount)\" - Resource busy",
                                               "release-checks.sh: FAILED: could not detach \(imageName); it is still attached at \(mount)."], "\(out.stderr)") }
+
+        /// An app whose Info.plist plutil cannot read says no version, even where plutil writes its error on stdout (as on the
+        /// macos-15 runner): the error text is never taken for the version.
+        @Test func imageNotarizedTakesNoVersionFromAPlistPlutilCannotRead() throws {
+            let h = try imageHarness(link: true); defer { h.cleanUp() }
+            stapleImage(h)
+            let out = runImageNotarized(h, fault: "plutil-errors-on-stdout")
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in \(imageName) says version , not 0.1.0.", "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            #expect(try mountFolders(h).isEmpty) }
 
         @Test func imageNotarizedRefusesAnImageNotNamedForItsVersion() throws {
             let h = try notarizedHarness(); defer { h.cleanUp() }

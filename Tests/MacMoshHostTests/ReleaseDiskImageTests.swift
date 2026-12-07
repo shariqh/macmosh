@@ -335,7 +335,8 @@ extension HostScriptTests {
                 #expect(out.stdout == "sign-disk-image.sh: signed MacMosh-0.1.0.dmg (Developer ID)\n", "\(out.stdout)")
                 #expect(out.stderr.isEmpty, "\(out.stderr)") }
 
-            /// The stand-in remembers the identifier a signed image was given, and shows it as the real tool does.
+            /// The stand-in remembers the identifier a signed image was given and shows it on the first line of a --display
+            /// at --verbose=4, as the checks of the stage read it (the stand-in's own choice: no source shows the real order).
             @Test func theStandInShowsTheIdentifierOfASignedImage() throws {
                 let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
                 let shown = h.standIn("codesign", ["--display", "--verbose=4", image])
@@ -348,19 +349,36 @@ extension HostScriptTests {
                 let other = h.standIn("codesign", ["--display", "--verbose=4", image], fault: "image-other-identifier")
                 #expect(other.exitCode == 0 && other.stderr.hasPrefix("Identifier=io.example.other.dmg\n"), "\(other.stderr)") }
 
+            /// The identity is never printed: not on the passing run, and not when codesign refuses it, where the stand-in's
+            /// refusal (a disk image only) names the identity it was given, as the words of the real tool may.
             @Test func neverPrintsTheIdentity() throws {
                 let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
                 let out = h.run(["--image", image, "--identity", hash, "--keychain", keychain], script: signScript)
                 #expect(out.exitCode == 0, "\(out.stderr)")
                 #expect(!(out.stdout + out.stderr).contains("ABCDEF01"))
-                let failed = h.run(["--image", image, "--identity", "0123456789ABCDEF0123456789ABCDEF01234567", "--keychain", keychain], script: signScript)
-                #expect(failed.exitCode == 1)
-                #expect(!(failed.stdout + failed.stderr).contains("0123456789ABCDEF")) }
+                let refused = "0123456789ABCDEF0123456789ABCDEF01234567"
+                // First that the stand-in names the identity it refuses, so the half below could fail.
+                let named = h.standIn("codesign", ["--force", "--timestamp", "--sign", refused, "-i", "io.example.macmosh.dmg", image])
+                #expect(named.exitCode == 97 && named.stderr == "\(refused): no identity found\n", "\(named.stderr)")
+                for given in [refused, refused.lowercased()] {
+                    let failed = h.run(["--image", image, "--identity", given, "--keychain", keychain], script: signScript)
+                    #expect(failed.exitCode == 1)
+                    #expect(failed.stderr == "--identity: no identity found\nsign-disk-image.sh: FAILED: codesign could not sign MacMosh-0.1.0.dmg; its output is above.\n", "\(failed.stderr)")
+                    #expect(!(failed.stdout + failed.stderr).localizedCaseInsensitiveContains("0123456789ABCDEF"), "\(failed.stderr)")
+                } }
+
+            /// The app's signing refuses an identity in silence, as before: only a disk image's refusal names it.
+            @Test func theStandInNamesARefusedIdentityForADiskImageOnly() throws {
+                let (h, _) = try signingHarness(); defer { h.cleanUp() }
+                let app = h.standIn("codesign", ["--force", "--sign", "0123456789ABCDEF0123456789ABCDEF01234567", "dist/signed/MacMosh.app"])
+                #expect(app.exitCode == 97 && app.stderr.isEmpty && app.stdout.isEmpty, "\(app.stderr)") }
 
             @Test func refuses() throws {
                 let missingKey = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleName</key><string>MacMosh</string></dict></plist>\n"
                 let cases: [(name: String, sentence: String)] = [
                     ("a 39-digit identity", "the identity is the certificate's SHA-1 (40 hexadecimal digits)."),
+                    ("a dash for an identity", "the identity is the certificate's SHA-1 (40 hexadecimal digits)."),
+                    ("an identity with a second line", "the identity is the certificate's SHA-1 (40 hexadecimal digits)."),
                     ("a missing keychain", "the keychain missing.keychain-db does not exist."),
                     ("a missing image", "dist/signed/none.dmg does not exist."),
                     ("a plist without the key", "could not read CFBundleIdentifier from App/Info.plist.")]
@@ -369,6 +387,8 @@ extension HostScriptTests {
                     var given = ["--image", image, "--identity", hash, "--keychain", keychain]
                     switch name {
                     case "a 39-digit identity": given[3] = String(hash.dropLast())
+                    case "a dash for an identity": given[3] = "-"
+                    case "an identity with a second line": given[3] = hash + "\nnot a hash"
                     case "a missing keychain": given[5] = "missing.keychain-db"
                     case "a missing image": given[1] = "dist/signed/none.dmg"
                     default: try missingKey.write(to: h.repo.appendingPathComponent("App/Info.plist"), atomically: true, encoding: .utf8)
@@ -377,6 +397,24 @@ extension HostScriptTests {
                     #expect(out.exitCode == 1 && out.stderr == "sign-disk-image.sh: FAILED: " + sentence + "\n", "\(name): \(out.stderr)")
                     #expect(out.stdout.isEmpty, "\(name): \(out.stdout)")
                     #expect(steps(h).isEmpty, "\(name): \(steps(h))") } }
+
+            /// A lower-case SHA-1 is a SHA-1: it reaches codesign as given.
+            @Test func acceptsALowerCaseIdentity() throws {
+                let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
+                let lower = hash.lowercased()
+                let out = h.run(["--image", image, "--identity", lower, "--keychain", keychain], script: signScript)
+                #expect(out.exitCode == 0, "\(out.stderr)")
+                #expect(steps(h) == ["codesign --force --timestamp --keychain \(keychain) --sign \(lower) -i io.example.macmosh.dmg \(image)"], "\(steps(h))")
+                #expect(out.stdout == "sign-disk-image.sh: signed MacMosh-0.1.0.dmg (Developer ID)\n" && out.stderr.isEmpty, "\(out.stdout)\(out.stderr)") }
+
+            /// An Info.plist plutil cannot read gives no identifier, even where plutil writes its error on stdout (as on the
+            /// macos-15 runner): the error text is never taken for the bundle identifier, and nothing is signed.
+            @Test func takesNoIdentifierFromAPlistPlutilCannotRead() throws {
+                let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
+                try "not a plist\n".write(to: h.repo.appendingPathComponent("App/Info.plist"), atomically: true, encoding: .utf8)
+                let out = h.run(["--image", image, "--identity", hash, "--keychain", keychain], script: signScript, fault: "plutil-errors-on-stdout")
+                #expect(out.exitCode == 1 && out.stderr == "sign-disk-image.sh: FAILED: could not read CFBundleIdentifier from App/Info.plist.\n", "\(out.stderr)")
+                #expect(out.stdout.isEmpty && steps(h).isEmpty, "\(out.stdout) \(steps(h))") }
 
             /// A codesign that fails ends in one FAILED line (an identity the stand-in refuses).
             @Test func aFailedCodesignEndsInOneLine() throws {

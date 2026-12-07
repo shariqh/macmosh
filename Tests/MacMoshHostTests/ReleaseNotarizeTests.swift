@@ -261,6 +261,7 @@ extension HostScriptTests {
             #expect(calls[0].hasSuffix("/AuthKey_STANDINKEY.p8 --key-id STANDINKEY --issuer \(issuer) --wait --timeout 30m --output-format json"))
             #expect(calls[1] == "key-file 600")
             #expect(calls[2].hasPrefix("xcrun notarytool log \(id) dist/signed/notary/notary-log.json \(key)"))
+            #expect(calls[2].hasSuffix("/AuthKey_STANDINKEY.p8 --key-id STANDINKEY --issuer \(issuer)"))
             #expect(Array(calls[3...]) == ["xcrun stapler staple \(imagePath)", "xcrun stapler validate \(imagePath)"])
             let after = try sha256Hex(image)
             #expect(after != before, "the stand-in staple appends its ticket to the image")

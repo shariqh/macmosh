@@ -23,8 +23,14 @@ extension ReleaseHarness {
                 case "${args[$i]}" in
                     --sign|-s)
                         case "${args[$((i + 1))]:-}" in
-                            -|"Stand-in Signer (TEAM000000)"|ABCDEF0123456789ABCDEF0123456789ABCDEF01) signing=1 ;;
-                            *) exit 97 ;;
+                            -|"Stand-in Signer (TEAM000000)"|ABCDEF0123456789ABCDEF0123456789ABCDEF01|abcdef0123456789abcdef0123456789abcdef01) signing=1 ;;
+                            *)
+                                # For a disk image only, a refused identity is named in the refusal (issue #246), so a test
+                                # can tell whether a script prints it; the app's signing refuses in silence, as before.
+                                for path in "$@"; do :; done
+                                case "$path" in *.dmg) echo "${args[$((i + 1))]:-}: no identity found" >&2 ;; esac
+                                exit 97
+                                ;;
                         esac
                         ;;
                     --sign=*) exit 97 ;;
@@ -47,9 +53,13 @@ extension ReleaseHarness {
             for path in "$@"; do :; done
             case "${1:-}" in
                 --verify)
-                    # A disk image whose signature does not verify (issue #246).
+                    # A disk image nobody signed does not verify; nor does one with the image-verify-fails fault (issue #246).
                     case "$path" in
                         *.dmg)
+                            if [ ! -f "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ]; then
+                                echo "$path: code object is not signed at all" >&2
+                                exit 1
+                            fi
                             if has image-verify-fails; then
                                 echo "$path: invalid signature (code or signature have been modified)" >&2
                                 exit 1
@@ -114,7 +124,8 @@ extension ReleaseHarness {
                 *" -vvv "*)
                     # An app's full hash (issue #246): the SHA-256 of its program, or another value with image-other-cdhash for
                     # a path outside dist/ (the copy attached from a disk image). An app with no program shows no
-                    # CandidateCDHashFull line. The short CandidateCDHash line is there too, as the real tool prints it.
+                    # CandidateCDHashFull line. A short CandidateCDHash line is there too: no source shows it ([S22] and [P7] name only
+                    # CandidateCDHashFull and CDHash), so it is the stand-in's choice, to catch a script that reads the wrong line.
                     team=TEAM000000
                     has other-team && team=TEAM999999
                     {
@@ -144,7 +155,8 @@ extension ReleaseHarness {
                     esac
                     team=TEAM000000
                     has other-team && team=TEAM999999
-                    # A disk image shows the identifier it was signed with; image-other-identifier shows another one.
+                    # A disk image shows the identifier it was signed with; image-other-identifier shows another one and image-longer-identifier
+                    # the right one with ".evil" after it.
                     shown=""
                     case "$path" in
                         *.dmg)
@@ -152,6 +164,8 @@ extension ReleaseHarness {
                                 *" --verbose=4 "*)
                                     if has image-other-identifier; then
                                         shown=io.example.other.dmg
+                                    elif has image-longer-identifier; then
+                                        shown=$(cat "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")").evil
                                     elif [ -f "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ]; then
                                         shown=$(cat "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")")
                                     fi
@@ -160,6 +174,10 @@ extension ReleaseHarness {
                             ;;
                     esac
                     {
+                        # image-team-identifier-first: the TeamIdentifier= line comes before the Identifier= line.
+                        if has image-team-identifier-first; then
+                            case " $* " in *" --verbose=4 "*) echo "TeamIdentifier=$team" ;; esac
+                        fi
                         [ -z "$shown" ] || echo "Identifier=$shown"
                         echo "Executable=$path"
                         echo "Authority=$MACMOSH_SIGN_IDENTITY"
@@ -478,7 +496,9 @@ extension ReleaseHarness {
                 fi
                 exit 0
             fi
-            # A disk image, as Gatekeeper opens it (issue #246): the answer names the signer on an origin= line.
+            # A disk image, as Gatekeeper opens it (issue #246): [S5] gives this command. No source shows the lines of its
+            # answer, so the source= and origin= lines (the signer's name, here the harness's placeholder) are the stand-in's
+            # choice, made so that a script printing the whole answer is caught.
             if [ "${1:-}" = -a ]; then
                 [ "$#" -eq 7 ] && [ "$2" = -t ] && [ "$3" = open ] && [ "$4" = -vvv ] && [ "$5" = --context ] &&
                     [ "$6" = context:primary-signature ] || exit 97
@@ -502,13 +522,16 @@ extension ReleaseHarness {
             if has copy-gatekeeper-rejects; then
                 case "$path" in dist/*) ;; *) reject=1 ;; esac
             fi
+            # Like the answer for an image, a stand-in's choice (no source shows it): the signer's name on an origin= line.
             if [ "$reject" -eq 1 ]; then
                 echo "$path: rejected" >&2
                 echo "source=Unnotarized Developer ID" >&2
+                echo "origin=$MACMOSH_SIGN_IDENTITY" >&2
                 exit 3
             fi
             echo "$path: accepted" >&2
             echo "source=Notarized Developer ID" >&2
+            echo "origin=$MACMOSH_SIGN_IDENTITY" >&2
             exit 0
             """#),
         ("git", #"""
