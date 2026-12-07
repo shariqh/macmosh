@@ -4675,6 +4675,13 @@ no_m_put_back() {
     # The accessibility count reads 1 for a hidden app's window too, so MacMosh showing again is waited for as well.
     n=$(wait_windows 1 10)
     state=$(wait_state hidden=false 5)
+    # As ra_open_again's one_process does: a second MacMosh the open started is ended by its id (end_strays).
+    end_strays "$app_pid"
+    if [ -n "$strays" ]; then
+        say "a second MacMosh after the open: pgrep -x MacMosh lists [$pids], the app started here is $app_pid; $strays"
+    else
+        say "one MacMosh process after the open: pgrep -x MacMosh lists [$pids]"
+    fi
     if ! click_id sidebar.settings > /dev/null || ! wait_id settings.heading 6; then
         say "the M was not put back: the Settings page did not open (windows=$n; $state)"
         return 0
