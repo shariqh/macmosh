@@ -4077,7 +4077,8 @@ regular_app() {
     # Gate A3: whether SwiftUI brought View or Help back by the end. The count says how often the app hid them again.
     a3_log=$(applog "$a3_since")
     a3_line=$(from_text "main menu: " <<< "$a3_log")
-    a3_count="$(grep -cF "main menu hid: " <<< "$a3_log") main menu hid: line(s) in the sample"
+    a3_count="$(grep -cF "main menu hid: " <<< "$a3_log") main menu hid: line(s) in the sample (two starts, each hides"
+    a3_count="$a3_count the two once: 2 if SwiftUI never showed them again)"
     if [ -z "$a3_line" ]; then
         result FAIL "the View and Help menus stayed hidden" "no main menu: line in the sample's log; $a3_count"
     elif a3_miss=$(design_menu "$a3_line"); then

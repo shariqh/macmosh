@@ -280,8 +280,8 @@ struct MacMoshApp: App {
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The observer of the window's close, kept for the app's life.
     private var closeObserver: NSObjectProtocol?
-    /// The observer that hides the View and Help menus again after each pass of the event loop (`MainMenuTrim`), kept
-    /// for the app's life.
+    /// The observer that hides the View and Help menus again each time AppKit finishes updating its windows
+    /// (`MainMenuTrim`, regular-app design [S47] and [S49]), kept for the app's life.
     private var updateObserver: NSObjectProtocol?
     /// Set in `applicationWillTerminate(_:)`, so a window closed after that does not hide the app on its way out. A
     /// close earlier in the quit still hides it; when SwiftUI does its own work at the quit is not documented.
