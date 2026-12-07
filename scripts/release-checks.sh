@@ -14,6 +14,13 @@
 #       Gatekeeper, once spctl --status says it is on
 #   scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>
 #       makes MacMosh-<version>.zip from the stapled app, checks a copy unpacked from it, and writes its .sha256
+#   scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>
+#       the disk image (issue #246), attached read-only and not opened: it verifies, its top level is MacMosh.app,
+#       Applications (a link to /Applications), .background and .DS_Store and only what image_allowed_extras lists,
+#       .DS_Store and .background/background.tiff are the committed scripts/disk-image/ files byte for byte, .background
+#       holds only background.tiff, none of the three is a link, and the app in it is --app, file for file and link for
+#       link; run from the checkout's root, it detaches the image again.
+#       It calls no codesign and writes only image-listing.txt, image-app-links.txt and app-links.txt to --out
 #
 # Without --check a stage runs every check it has, in the order above, each over Contents/MacOS/MacMosh (or, for the
 # signature checks, MacMosh.app) and then Contents/Helpers/macmosh before the next starts. Check names: built has
@@ -27,12 +34,17 @@
 # Exit codes: 0 when every check passed, 1 for a failed check, 2 for a usage error.
 set -euo pipefail
 
+# Entries hdiutil itself adds at an image's top level, from the listings of the Disk image pictures workflow on macos-15
+# and macos-26 (design rule 4.1.5); set in #246's stage 3, changed only with new listings.
+image_allowed_extras=""
+
 usage() {
     printf '%s\n' \
         "usage: scripts/release-checks.sh built --app <MacMosh.app> --version <X.Y.Z> --sdk <X|X.Y|record> [--check <name>]" \
         "       scripts/release-checks.sh signed --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--team] [--identity-sha1-file <file>] [--check <name>]" \
         "       scripts/release-checks.sh notarized --app <MacMosh.app> --out <folder>" \
-        "       scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>" >&2
+        "       scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>" \
+        "       scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>" >&2
     exit 2
 }
 
@@ -49,10 +61,12 @@ case "$stage" in
     signed) allowed=" --app --version --out --team --identity-sha1-file --check " ;;
     notarized) allowed=" --app --out " ;;
     download) allowed=" --app --version --out " ;;
+    image-built) allowed=" --image --app --version --out " ;;
     *) usage ;;
 esac
 
 app=""
+image=""
 version=""
 sdk=""
 out=""
@@ -69,6 +83,7 @@ while [ "$#" -gt 0 ]; do
             fi
             case "$1" in
                 --app) app=$2 ;;
+                --image) image=$2 ;;
                 --version) version=$2 ;;
                 --sdk) sdk=$2 ;;
                 --out) out=$2 ;;
@@ -98,6 +113,7 @@ case "$stage" in
         ;;
     notarized) [ -n "$out" ] || usage ;;
     download) [ -n "$version" ] && [ -n "$out" ] || usage ;;
+    image-built) [ -n "$image" ] && [ -n "$version" ] && [ -n "$out" ] || usage ;;
 esac
 if [ -n "$only" ]; then
     case " ${names:-} " in *" $only "*) ;; *) usage ;; esac
@@ -105,6 +121,14 @@ if [ -n "$only" ]; then
 fi
 
 [ -d "$app" ] || fail "$app does not exist."
+case "$stage" in
+    image-built)
+        [ -e "$image" ] || fail "$image does not exist."
+        [ -f "$image" ] || fail "$image is not a file."
+        # The passed line is evidence for the version it names.
+        [ "${image##*/}" = "MacMosh-$version.dmg" ] || fail "the disk image ${image##*/} is not named MacMosh-$version.dmg."
+        ;;
+esac
 
 programs="Contents/MacOS/MacMosh Contents/Helpers/macmosh"
 
@@ -370,9 +394,126 @@ run_download() {
     echo "release-checks.sh: download: the unpacked copy passed; $zip_name SHA-256 $sha"
 }
 
+# The disk image (issue #246). It is attached read-only at a folder of its own, made with the template given in full, as
+# every mount folder of this plan is; the EXIT trap detaches it after any failure, and the folder goes to the Trash
+# only once the image is detached. A failed detach leaves the folder where it is and says so, once.
+image_name=${image##*/}
+mount=""
+attached=0
+
+# Moves the mount folder to the Trash; only for a folder nothing is attached at.
+tidy_mount() {
+    if [ -n "$mount" ] && [ -d "$mount" ]; then
+        mkdir -p "$HOME/.Trash" || true
+        mv "$mount" "$HOME/.Trash/" || true
+    fi
+    mount=""
+}
+
+# detach_image <fail|trap>: detaches the image if it is attached. After a failed detach it says where the image is
+# still attached and leaves the folder; with fail it also stops the stage.
+detach_image() {
+    [ "$attached" -eq 1 ] || return 0
+    attached=0
+    if hdiutil detach "$mount" > /dev/null; then
+        tidy_mount
+        return 0
+    fi
+    echo "release-checks.sh: FAILED: could not detach $image_name; it is still attached at $mount." >&2
+    # Nothing tidies a folder an image is still attached at.
+    mount=""
+    [ "${1:-fail}" = trap ] || exit 1
+}
+
+image_net() {
+    detach_image trap
+    tidy_mount
+}
+
+# hdiutil's own output goes nowhere on success: the stage prints its own sentences, and a tool's failure output.
+attach_image() {
+    local base
+    base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
+    # Every -mountpoint is an absolute path.
+    case "$base" in /*) ;; *) base=$PWD/$base ;; esac
+    mount=$(mktemp -d "${base%/}/macmosh-image-mount.XXXXXX") || fail "could not make a folder to attach $image_name at."
+    trap image_net EXIT
+    hdiutil attach "$image" -readonly -nobrowse -noautoopen -mountpoint "$mount" > /dev/null ||
+        fail "could not attach $image_name read-only."
+    attached=1
+}
+
+# The symbolic links under <tree> with their targets, one "<path> -> <target>" line each, sorted.
+link_list() {
+    local tree=$1 link
+    (
+        cd "$tree" &&
+            find . -type l -print | LC_ALL=C sort | while IFS= read -r link; do
+                printf '%s -> %s\n' "$link" "$(readlink "$link")"
+            done
+    )
+}
+
+# Everything after the image verified and is attached at $mount.
+check_image_contents() {
+    local entry listing="$out/image-listing.txt" allowed_entry known
+    mkdir -p "$out"
+    ls -Aq "$mount" > "$listing"
+    for entry in .DS_Store .background Applications MacMosh.app; do
+        [ -e "$mount/$entry" ] || [ -L "$mount/$entry" ] || fail "$image_name lacks $entry at its top level."
+    done
+    while IFS= read -r entry; do
+        known=0
+        for allowed_entry in .DS_Store .background Applications MacMosh.app $image_allowed_extras; do
+            [ "$entry" != "$allowed_entry" ] || known=1
+        done
+        [ "$known" -eq 1 ] || fail "$image_name holds $entry at its top level, which is not allowed."
+    done < "$listing"
+    if [ ! -L "$mount/Applications" ] || [ "$(readlink "$mount/Applications")" != /Applications ]; then
+        fail "Applications in $image_name is not a link to /Applications."
+    fi
+    # Below the top level the image holds exactly the layout and the picture, none of them a link: cmp follows links.
+    if [ -L "$mount/.DS_Store" ] || [ ! -f "$mount/.DS_Store" ] ||
+        ! cmp -s "$mount/.DS_Store" scripts/disk-image/layout.DS_Store; then
+        fail ".DS_Store in $image_name is not scripts/disk-image/layout.DS_Store."
+    fi
+    if [ -L "$mount/.background" ] || [ ! -d "$mount/.background" ] ||
+        [ "$(ls -Aq "$mount/.background")" != background.tiff ]; then
+        fail ".background in $image_name is not a folder that holds only background.tiff."
+    fi
+    if [ -L "$mount/.background/background.tiff" ] || [ ! -f "$mount/.background/background.tiff" ] ||
+        ! cmp -s "$mount/.background/background.tiff" scripts/disk-image/background.tiff; then
+        fail ".background/background.tiff in $image_name is not scripts/disk-image/background.tiff."
+    fi
+    # Files and bytes with diff -q, which names the files that differ and prints none of their lines; links as links
+    # (Ruling 19). The manual says of --no-dereference "do not follow symbolic links" and, of directory mode, "In directory
+    # mode only regular files and directories are compared. If a non-regular file such as a device special file or FIFO
+    # is encountered, a diagnostic message is printed." [P8]; it does not say how two links are compared. On macOS 27.3
+    # diff -rq --no-dereference was seen to report a link that points elsewhere (6 December 2026, a trial, not a
+    # documented rule), so the lists of the links in each tree, with their targets, are compared too: that check does
+    # not depend on diff.
+    if [ -L "$mount/MacMosh.app" ] || [ ! -d "$mount/MacMosh.app" ] ||
+        ! diff -rq --no-dereference "$mount/MacMosh.app" "$app" >&2 ||
+        ! link_list "$mount/MacMosh.app" > "$out/image-app-links.txt" ||
+        ! link_list "$app" > "$out/app-links.txt" ||
+        ! cmp -s "$out/image-app-links.txt" "$out/app-links.txt"; then
+        fail "the app in $image_name is not $app file for file."
+    fi
+}
+
+run_image_built() {
+    mkdir -p "$out"
+    hdiutil verify "$image" > /dev/null || fail "the disk image $image_name did not verify (hdiutil verify)."
+    attach_image
+    check_image_contents
+    detach_image
+    echo "release-checks.sh: image-built: $image_name passed"
+}
+
 case "$stage" in
     built) run_built ;;
     signed) run_signed ;;
     notarized) run_notarized ;;
     download) run_download ;;
+    image-built) run_image_built ;;
 esac
