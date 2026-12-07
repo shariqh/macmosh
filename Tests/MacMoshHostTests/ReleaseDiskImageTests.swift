@@ -393,6 +393,17 @@ extension HostScriptTests {
             for pinned in ["trap ", "mktemp -d", "hdiutil info", "screencapture -x", "codesign --verify --strict", "release-checks.sh image-built",
                            #"exists disk "MacMosh""#, "make-disk-image.sh --app", "-readonly -nobrowse -noautoopen -mountpoint"] {
                 #expect(picturesCode.contains { $0.contains(pinned) }, "pictures: \(pinned)") }
+            // No disk image in the folder that is uploaded (the repository is public): the image is made in the scratch area,
+            // the image's folder of the brief is gone, and the last part looks for a *.dmg under PICTURES_OUT.
+            for gone in [#"PICTURES_OUT/image""#, "PICTURES_OUT/image ", #"$out/image""#, "$out/image "] {
+                #expect(!picturesCode.contains { $0.contains(gone) }, "pictures: \(gone)") }
+            #expect(picturesCode.contains { $0.contains(#"--out "$work/image""#) })
+            #expect(picturesCode.contains { $0.contains(#"find "$out" -iname '*.dmg'"#) })
+            #expect(picturesCode.contains { $0.contains("a disk image was in the folder that is uploaded; it was moved out.") })
+            // Finder is brought to the front before a picture (Finder.sdef: activate), and a picture waits 15 seconds.
+            #expect(picturesCode.contains { $0.contains(#"lim 30 osascript -e 'tell application "Finder" to activate'"#) })
+            #expect(picturesCode.contains { $0 == "    sleep 15" })
+            #expect(!picturesCode.contains { $0 == "    sleep 8" })
             #expect(check.contains("\nshellcheck scripts/ci/disk-image-pictures.sh\n")) }
     }
 }

@@ -8,8 +8,10 @@
 #
 #   PICTURES_OUT=<folder> PICTURES_OS=<macos-15|macos-26> scripts/ci/disk-image-pictures.sh
 #
-# What it leaves in PICTURES_OUT (the workflow uploads the folder):
-#   image/MacMosh-X.Y.Z.dmg                    the image make-disk-image.sh made
+# What it leaves in PICTURES_OUT (the workflow uploads the folder). No disk image is ever in it: the repository is public and
+# a run's artifacts can be downloaded by anyone signed in to GitHub, so an image named like a release, ad hoc signed and
+# not notarized, is not offered there. The image and the signed copy live in the script's scratch folder, which the exit
+# trap moves to the Trash; the last part moves any *.dmg it finds under PICTURES_OUT out and records a failed part.
 #   image-built/                               what release-checks.sh image-built wrote (its listing and its link lists)
 #   disk-image-$PICTURES_OS-listing.txt        ls -A of the attached image's top level (the allowlist is read from it)
 #   disk-image-$PICTURES_OS-signature-lines.txt the two lines the release scripts will read, then what a signed copy of
@@ -257,22 +259,22 @@ part_prepare() {
     fi
 }
 
-# Part 2. The image, by the real script.
+# Part 2. The image, by the real script, into a folder of the scratch area and not of PICTURES_OUT.
 part_make() {
     if [ -z "$version" ] || [ ! -d "$app" ]; then
         part_failed "making the disk image: could not run without the app and its version."
         return 1
     fi
     step "making the disk image with make-disk-image.sh (limit 300 seconds)"
-    if ! lim 300 scripts/make-disk-image.sh --app "$app" --version "$version" --out "$out/image"; then
+    if ! lim 300 scripts/make-disk-image.sh --app "$app" --version "$version" --out "$work/image"; then
         part_failed "making the disk image: make-disk-image.sh did not make MacMosh-$version.dmg, or ran past its 300 seconds; its output is above."
         return 1
     fi
-    if [ ! -f "$out/image/MacMosh-$version.dmg" ]; then
-        part_failed "making the disk image: make-disk-image.sh left no MacMosh-$version.dmg in $out/image."
+    if [ ! -f "$work/image/MacMosh-$version.dmg" ]; then
+        part_failed "making the disk image: make-disk-image.sh left no MacMosh-$version.dmg in $work/image."
         return 1
     fi
-    image="$out/image/MacMosh-$version.dmg"
+    image="$work/image/MacMosh-$version.dmg"
     step "the image is $image"
 }
 
@@ -404,7 +406,17 @@ finder_disk() {
     lim 30 osascript -e 'tell application "Finder"' -e 'tell disk "MacMosh"' -e "$1" -e 'end tell' -e 'end tell'
 }
 
-# show_window <what>: opens the disk's window and prints the bounds Finder reports for it.
+# bring_to_front <what>: Finder's own dictionary has the command: "activate: Activate the specified window (or the Finder)",
+# whose parameter is "the window to activate (if not specified, activates the Finder)" (Finder.sdef, line 16, in
+# /System/Library/CoreServices/Finder.app/Contents/Resources). A failure is a failed part; the picture is still taken.
+bring_to_front() {
+    step "bringing Finder to the front with activate (limit 30 seconds)"
+    if ! lim 30 osascript -e 'tell application "Finder" to activate'; then
+        part_failed "$1: Finder could not be brought to the front; osascript's own words are above."
+    fi
+}
+
+# show_window <what>: opens the disk's window, prints the bounds Finder reports for it and brings Finder to the front.
 show_window() {
     local bounds
     step "telling Finder to open the window of the disk MacMosh (limit 30 seconds)"
@@ -417,13 +429,16 @@ show_window() {
     else
         step "Finder would not report the window's bounds: $bounds"
     fi
+    bring_to_front "$1"
 }
 
 # take_picture <file> <what>: "-x Do not play sounds"; "files where to save the screen capture" [man screencapture], as
-# scripts/ci/icon-pictures.sh takes its pictures: the whole screen, after a wait for Finder to draw.
+# scripts/ci/icon-pictures.sh takes its pictures: the whole screen, after a wait for Finder to draw. The wait is 15
+# seconds, the later of that script's two pictures ("Two pictures, 3 and 15 seconds after the reveal: Finder may still be
+# loading its icons at the first."): one picture for each appearance, taken after the wait.
 take_picture() {
-    step "waiting 8 seconds for Finder to draw, then taking ${1##*/} (limit 30 seconds)"
-    sleep 8
+    step "waiting 15 seconds for Finder to draw, then taking ${1##*/} (limit 30 seconds)"
+    sleep 15
     if ! lim 30 screencapture -x "$1"; then
         part_failed "$2: screencapture did not take ${1##*/}, or ran past its 30 seconds."
         return 1
@@ -513,6 +528,23 @@ part_pictures() {
     shown_attached=""
 }
 
+# The last part. No disk image may be in the folder that is uploaded: any *.dmg under PICTURES_OUT (case ignored) is
+# moved into the scratch area, and that is a failed part.
+part_guard() {
+    local found
+    step "looking for a disk image under $out"
+    found=$(find "$out" -iname '*.dmg' 2> /dev/null || true)
+    if [ -n "$found" ]; then
+        mkdir -p "$work/moved-out"
+        while IFS= read -r line; do
+            if [ -n "$line" ]; then
+                mv "$line" "$work/moved-out/" || echo "disk-image-pictures: could not move $line out of $out" >&2
+            fi
+        done <<< "$found"
+        part_failed "a disk image was in the folder that is uploaded; it was moved out."
+    fi
+}
+
 part_prepare
 part_make
 part_listing
@@ -520,6 +552,7 @@ part_built
 part_signatures
 part_verify
 part_pictures
+part_guard
 
 if [ "$failed_count" -eq 0 ]; then
     step "no part failed"

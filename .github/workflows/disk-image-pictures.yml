@@ -13,8 +13,9 @@ name: Disk image pictures
 # Job pictures (macOS 15 and 26): builds the app ad hoc, takes the layout files from the layout job when it made them,
 # and runs scripts/ci/disk-image-pictures.sh: the real make-disk-image.sh, release-checks.sh image-built, the image's
 # top-level listing, two signature lines, and pictures of the window in light and in dark. The script carries on after a
-# failed part and fails at the end, so one failure does not hide the other parts' files. The pictures job is never a
-# required check.
+# failed part and fails at the end, so one failure does not hide the other parts' files. The uploaded folder holds
+# only pictures, listings, the signature lines and what image-built wrote, never a disk image: the repository is public
+# and artifacts can be downloaded by anyone signed in to GitHub. The pictures job is never a required check.
 on:
   pull_request:
     paths:
