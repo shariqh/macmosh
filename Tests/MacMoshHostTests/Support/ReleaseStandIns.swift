@@ -135,6 +135,115 @@ extension ReleaseHarness {
             [ "${1:-}" = -c ] && has zip-fails && exit 1
             exec /usr/bin/ditto "$@"
             """#),
+        // A disk image is one header line, `stand-in disk image <n>`, and then a tar archive of its source folder, <n>
+        // bytes long. attach reads exactly those <n> bytes, so bytes a stand-in staple appends are never read. Nothing is
+        // mounted: attach unpacks into the mount point, and detach moves what is there to the Trash. A fault named
+        // `image-*` shows on an attached image only.
+        ("hdiutil", #"""
+            #!/bin/bash
+            echo "hdiutil $*" >> "$STANDIN_LOG"
+            \#(has)
+            export COPYFILE_DISABLE=1
+            verb=${1:-}
+            [ "$#" -eq 0 ] || shift
+            case "$verb" in
+                create)
+                    src=""
+                    previous=""
+                    for last in "$@"; do
+                        [ "$previous" = -srcfolder ] && src=$last
+                        previous=$last
+                    done
+                    [ -d "$src" ] && [ -n "$last" ] || exit 97
+                    if has create-fails; then
+                        printf 'stand-in partial image' > "$last"
+                        echo "hdiutil: create failed: stand-in" >&2
+                        exit 1
+                    fi
+                    size=$(/usr/bin/tar -cf - -C "$src" . | wc -c | tr -d '[:space:]')
+                    {
+                        printf 'stand-in disk image %s\n' "$size"
+                        /usr/bin/tar -cf - -C "$src" .
+                    } > "$last"
+                    exit 0
+                    ;;
+                verify)
+                    if has hdiutil-verify-fails; then
+                        echo "hdiutil: verify failed: stand-in" >&2
+                        exit 1
+                    fi
+                    exit 0
+                    ;;
+                attach)
+                    # The image is the one word that is neither an option nor the value of -mountpoint, wherever it stands.
+                    image=""
+                    mount=""
+                    previous=""
+                    for word in "$@"; do
+                        if [ "$previous" = -mountpoint ]; then
+                            mount=$word
+                        else
+                            case "$word" in
+                                -*) ;;
+                                *)
+                                    [ -z "$image" ] || exit 97
+                                    image=$word
+                                    ;;
+                            esac
+                        fi
+                        previous=$word
+                    done
+                    case "$mount" in /*) ;; *) exit 97 ;; esac
+                    [ -n "$image" ] || exit 97
+                    if has attach-fails; then
+                        echo "hdiutil: attach failed: stand-in" >&2
+                        exit 1
+                    fi
+                    header=$(head -n 1 "$image" 2> /dev/null || true)
+                    case "$header" in
+                        "stand-in disk image "[0-9]*) ;;
+                        *)
+                            echo "hdiutil: attach failed: $image is not a stand-in disk image" >&2
+                            exit 1
+                            ;;
+                    esac
+                    size=${header#stand-in disk image }
+                    skip=$(( ${#header} + 1 ))
+                    mkdir -p "$mount"
+                    tail -c +$(( skip + 1 )) "$image" | head -c "$size" | /usr/bin/tar -xpf - -C "$mount" || exit 1
+                    has image-extra-entry && : > "$mount/stand-in-extra"
+                    has image-other-layout && echo "stand-in other layout" > "$mount/.DS_Store"
+                    if has image-other-app && [ -f "$mount/MacMosh.app/Contents/MacOS/MacMosh" ]; then
+                        printf 'X' | dd of="$mount/MacMosh.app/Contents/MacOS/MacMosh" bs=1 seek=0 conv=notrunc 2> /dev/null
+                    fi
+                    if has image-other-link; then
+                        link=$(find "$mount/MacMosh.app" -type l 2> /dev/null | sort | head -n 1)
+                        [ -z "$link" ] || ln -sfn /stand-in-elsewhere "$link"
+                    fi
+                    echo "/dev/disk9s1 Apple_APFS $mount"
+                    exit 0
+                    ;;
+                detach)
+                    mount=""
+                    for word in "$@"; do
+                        case "$word" in -*) ;; *) mount=$word ;; esac
+                    done
+                    [ -n "$mount" ] || exit 97
+                    if has detach-fails; then
+                        echo "hdiutil: couldn't unmount \"$mount\" - Resource busy" >&2
+                        exit 16
+                    fi
+                    [ -d "$mount" ] || exit 1
+                    mkdir -p "$HOME/.Trash"
+                    n=1
+                    while [ -e "$HOME/.Trash/hdiutil-detached-$n" ]; do n=$((n + 1)); done
+                    mkdir "$HOME/.Trash/hdiutil-detached-$n"
+                    find "$mount" -mindepth 1 -maxdepth 1 -exec mv {} "$HOME/.Trash/hdiutil-detached-$n/" \;
+                    exit 0
+                    ;;
+            esac
+            exit 97
+            """#),
         ("xcrun", #"""
             #!/bin/bash
             echo "xcrun $*" >> "$STANDIN_LOG"

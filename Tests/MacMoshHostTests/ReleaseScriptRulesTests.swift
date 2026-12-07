@@ -2,7 +2,7 @@ import Foundation
 import Testing
 
 private let releaseScripts = ["sign-app.sh", "release-tag-gate.sh", "release-checks.sh", "import-signing.sh", "notarize.sh",
-                              "release-approve.sh", "release.sh"]
+                              "release-approve.sh", "release.sh", "make-disk-image.sh"]
 
 private func text(_ name: String) throws -> String {
     try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("scripts/\(name)"), encoding: .utf8)
@@ -46,7 +46,7 @@ extension HostScriptTests {
 
         /// No step before the download check runs MacMosh or macmosh: a command word that is one of the programs.
         @Test func noReleaseScriptRunsTheBuiltApp() throws {
-            for name in ["release-checks.sh", "sign-app.sh", "import-signing.sh", "notarize.sh"] {
+            for name in ["release-checks.sh", "sign-app.sh", "import-signing.sh", "notarize.sh", "make-disk-image.sh"] {
                 for line in codeLines(try text(name)) {
                     let code = line.trimmingCharacters(in: .whitespaces)
                     if code.hasPrefix("echo ") || code.hasPrefix("printf ") { continue }
