@@ -73,7 +73,7 @@ import Testing
     private let t = "0123456789abcdef"
 
     @Test func theAutomaticCommandIsPinned() {
-        // 117992 is an example the test passes, not read from the script (it is 0.14.2's size on this branch today);
+        // 117992 is an example the test passes, not read from the script;
         // the test pins the string's form, and theAutomaticCopyIsOneCallThatKeepsTheOldScript pins the real count
         #expect(HostInstaller.updateCommand(token: t, byteCount: 117992) == "ln -f ~/.macmosh/macmosh-host ~/.macmosh/macmosh-host.previous && cat > ~/.macmosh/macmosh-host.new-0123456789abcdef && wc -c < ~/.macmosh/macmosh-host.new-0123456789abcdef | grep -qx ' *117992' && chmod 755 ~/.macmosh/macmosh-host.new-0123456789abcdef && mv ~/.macmosh/macmosh-host.new-0123456789abcdef ~/.macmosh/macmosh-host || /bin/sh -c 'rm -f ~/.macmosh/macmosh-host.new-0123456789abcdef; exit 1'")
     }
