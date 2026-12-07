@@ -47,6 +47,15 @@ extension ReleaseHarness {
             for path in "$@"; do :; done
             case "${1:-}" in
                 --verify)
+                    # A disk image whose signature does not verify (issue #246).
+                    case "$path" in
+                        *.dmg)
+                            if has image-verify-fails; then
+                                echo "$path: invalid signature (code or signature have been modified)" >&2
+                                exit 1
+                            fi
+                            ;;
+                    esac
                     if has verify-fails; then
                         echo "$path: a sealed resource is missing or invalid" >&2
                         exit 1

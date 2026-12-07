@@ -21,6 +21,12 @@
 #       holds only background.tiff, none of the three is a link, and the app in it is --app, file for file and link for
 #       link; run from the checkout's root, it detaches the image again.
 #       It calls no codesign and writes only image-listing.txt, image-app-links.txt and app-links.txt to --out
+#   scripts/release-checks.sh image-signed --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>
+#                                          [--identity-sha1-file <file>] [--team]
+#       after scripts/sign-disk-image.sh: everything image-built checks, then the signature (codesign --verify --strict),
+#       and from codesign --display --verbose=4, which goes to signature-disk-image.txt in --out and is never printed, the
+#       identifier (CFBundleIdentifier of App/Info.plist followed by .dmg), the secure timestamp, with
+#       --identity-sha1-file the certificate scripts/import-signing.sh imported and with --team the team in APPLE_TEAM_ID
 #
 # Without --check a stage runs every check it has, in the order above, each over Contents/MacOS/MacMosh (or, for the
 # signature checks, MacMosh.app) and then Contents/Helpers/macmosh before the next starts. Check names: built has
@@ -44,7 +50,8 @@ usage() {
         "       scripts/release-checks.sh signed --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--team] [--identity-sha1-file <file>] [--check <name>]" \
         "       scripts/release-checks.sh notarized --app <MacMosh.app> --out <folder>" \
         "       scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>" \
-        "       scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>" >&2
+        "       scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>" \
+        "       scripts/release-checks.sh image-signed --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--identity-sha1-file <file>] [--team]" >&2
     exit 2
 }
 
@@ -62,6 +69,7 @@ case "$stage" in
     notarized) allowed=" --app --out " ;;
     download) allowed=" --app --version --out " ;;
     image-built) allowed=" --image --app --version --out " ;;
+    image-signed) allowed=" --image --app --version --out --team --identity-sha1-file " ;;
     *) usage ;;
 esac
 
@@ -113,7 +121,7 @@ case "$stage" in
         ;;
     notarized) [ -n "$out" ] || usage ;;
     download) [ -n "$version" ] && [ -n "$out" ] || usage ;;
-    image-built) [ -n "$image" ] && [ -n "$version" ] && [ -n "$out" ] || usage ;;
+    image-built | image-signed) [ -n "$image" ] && [ -n "$version" ] && [ -n "$out" ] || usage ;;
 esac
 if [ -n "$only" ]; then
     case " ${names:-} " in *" $only "*) ;; *) usage ;; esac
@@ -122,7 +130,7 @@ fi
 
 [ -d "$app" ] || fail "$app does not exist."
 case "$stage" in
-    image-built)
+    image-built | image-signed)
         [ -e "$image" ] || fail "$image does not exist."
         [ -f "$image" ] || fail "$image is not a file."
         # The passed line is evidence for the version it names.
@@ -205,21 +213,21 @@ run_built() {
     fi
 }
 
-# The two signed items: the app (the bundle), then the command inside it.
+# The signed items: the app (the bundle), then the command inside it; the disk image (image-signed) is a third.
 item_path() {
-    if [ "$1" = app ]; then
-        echo "$app"
-    else
-        echo "$app/Contents/Helpers/macmosh"
-    fi
+    case "$1" in
+        app) echo "$app" ;;
+        disk-image) echo "$image" ;;
+        *) echo "$app/Contents/Helpers/macmosh" ;;
+    esac
 }
 
 item_name() {
-    if [ "$1" = app ]; then
-        echo MacMosh.app
-    else
-        echo Contents/Helpers/macmosh
-    fi
+    case "$1" in
+        app) echo MacMosh.app ;;
+        disk-image) echo "${image##*/}" ;;
+        *) echo Contents/Helpers/macmosh ;;
+    esac
 }
 
 check_signature() {
@@ -260,25 +268,37 @@ check_runtime() {
     done
 }
 
+# timestamp_of <item>: reads <out>/signature-<item>.txt, which display made.
+timestamp_of() {
+    if ! grep -q '^Timestamp=' "$out/signature-$1.txt"; then
+        fail "$(item_name "$1") has no secure timestamp."
+    fi
+}
+
 check_timestamp() {
     local item
     for item in app command; do
         display "$item"
-        if ! grep -q '^Timestamp=' "$out/signature-$item.txt"; then
-            fail "$(item_name "$item") has no secure timestamp."
-        fi
+        timestamp_of "$item"
     done
 }
 
+# team_of <item>: reads <out>/signature-<item>.txt, which display made.
+team_of() {
+    local line
+    [ -n "${APPLE_TEAM_ID:-}" ] || fail "APPLE_TEAM_ID is empty, so the team cannot be checked."
+    line=$(grep -m 1 '^TeamIdentifier=' "$out/signature-$1.txt" || true)
+    if [ "$line" != "TeamIdentifier=$APPLE_TEAM_ID" ]; then
+        fail "the signature on $(item_name "$1") is not from the team in APPLE_TEAM_ID."
+    fi
+}
+
 check_team() {
-    local item line
+    local item
     [ -n "${APPLE_TEAM_ID:-}" ] || fail "APPLE_TEAM_ID is empty, so the team cannot be checked."
     for item in app command; do
         display "$item"
-        line=$(grep -m 1 '^TeamIdentifier=' "$out/signature-$item.txt" || true)
-        if [ "$line" != "TeamIdentifier=$APPLE_TEAM_ID" ]; then
-            fail "the signature on $(item_name "$item") is not from the team in APPLE_TEAM_ID."
-        fi
+        team_of "$item"
     done
 }
 
@@ -291,24 +311,31 @@ fingerprint() {
     tr 'a-f' 'A-F' <<< "$text"
 }
 
-check_identity() {
-    local expected item path name found
+# identity_of <item>: the certificate that signed the item is the one --identity-sha1-file holds. What codesign says
+# goes to <out>/certificates-<item>.txt.
+identity_of() {
+    local expected item=$1 path name found
     if [ "$(grep -c '' "$identity_file" 2> /dev/null || true)" != 1 ] ||
         ! grep -Eqx '[0-9A-Fa-f]{40}' "$identity_file"; then
         fail "$identity_file does not hold a certificate's SHA-1 (40 hexadecimal digits)."
     fi
     expected=$(tr 'a-f' 'A-F' < "$identity_file")
+    path=$(item_path "$item")
+    name=$(item_name "$item")
+    found=""
+    # The prefix only after "=": the real codesign takes a prefix after a space for a second path (trial 2).
+    if codesign --display --extract-certificates="$out/certificate-$item-" "$path" > "$out/certificates-$item.txt" 2>&1; then
+        found=$(openssl x509 -inform DER -in "$out/certificate-$item-0" -noout -fingerprint -sha1 2> /dev/null || true)
+        found=$(fingerprint "$found")
+    fi
+    grep -Eqx '[0-9A-F]{40}' <<< "$found" || fail "could not read the certificate that signed $name."
+    [ "$found" = "$expected" ] || fail "the certificate that signed $name is not the one import-signing.sh imported."
+}
+
+check_identity() {
+    local item
     for item in app command; do
-        path=$(item_path "$item")
-        name=$(item_name "$item")
-        found=""
-        # The prefix only after "=": the real codesign takes a prefix after a space for a second path (trial 2).
-        if codesign --display --extract-certificates="$out/certificate-$item-" "$path" > "$out/certificates-$item.txt" 2>&1; then
-            found=$(openssl x509 -inform DER -in "$out/certificate-$item-0" -noout -fingerprint -sha1 2> /dev/null || true)
-            found=$(fingerprint "$found")
-        fi
-        grep -Eqx '[0-9A-F]{40}' <<< "$found" || fail "could not read the certificate that signed $name."
-        [ "$found" = "$expected" ] || fail "the certificate that signed $name is not the one import-signing.sh imported."
+        identity_of "$item"
     done
 }
 
@@ -501,13 +528,42 @@ check_image_contents() {
     fi
 }
 
-run_image_built() {
+# Everything image-built checks: the image verifies, and what it holds is right. It is detached again afterwards.
+check_image_built() {
     mkdir -p "$out"
     hdiutil verify "$image" > /dev/null || fail "the disk image $image_name did not verify (hdiutil verify)."
     attach_image
     check_image_contents
     detach_image
+}
+
+run_image_built() {
+    check_image_built
     echo "release-checks.sh: image-built: $image_name passed"
+}
+
+# The image after scripts/sign-disk-image.sh. What codesign --display says names the certificate's owner: it goes to
+# <out>/signature-disk-image.txt and is never printed, and a failure names the image and, for the identifier, the one
+# expected, never what was found. Only single lines are read from the file.
+check_image_identifier() {
+    local bundle expected line
+    bundle=$(plutil -extract CFBundleIdentifier raw -o - App/Info.plist 2> /dev/null) || bundle=""
+    [ -n "$bundle" ] || fail "could not read CFBundleIdentifier from App/Info.plist."
+    expected="$bundle.dmg"
+    # From the start of the line: TeamIdentifier= holds the same text.
+    line=$(grep -m 1 '^Identifier=' "$out/signature-disk-image.txt" || true)
+    [ "$line" = "Identifier=$expected" ] || fail "$image_name is not signed with the identifier $expected."
+}
+
+run_image_signed() {
+    check_image_built
+    codesign --verify --strict --verbose=2 "$image" || fail "the signature of $image_name did not verify (codesign --verify --strict)."
+    display disk-image
+    check_image_identifier
+    timestamp_of disk-image
+    [ -z "$identity_file" ] || identity_of disk-image
+    [ "$team" -eq 0 ] || team_of disk-image
+    echo "release-checks.sh: image-signed: $image_name passed"
 }
 
 case "$stage" in
@@ -516,4 +572,5 @@ case "$stage" in
     notarized) run_notarized ;;
     download) run_download ;;
     image-built) run_image_built ;;
+    image-signed) run_image_signed ;;
 esac

@@ -8,6 +8,7 @@ private let usage = """
            scripts/release-checks.sh notarized --app <MacMosh.app> --out <folder>
            scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>
            scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>
+           scripts/release-checks.sh image-signed --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--identity-sha1-file <file>] [--team]
 
     """
 private let checks = "release-checks.sh"
@@ -161,6 +162,32 @@ private func mountFolders(_ h: ReleaseHarness) throws -> [String] {
 
 private func trashed(_ h: ReleaseHarness) -> [String] {
     (try? FileManager.default.contentsOfDirectory(atPath: h.home.appendingPathComponent(".Trash").path)) ?? []
+}
+
+/// Signs `image` through the codesign stand-in as scripts/sign-disk-image.sh does, so the stand-in remembers its identifier.
+private func signImage(_ h: ReleaseHarness, _ image: String = imageFile) {
+    let signed = h.standIn("codesign", ["--force", "--timestamp", "--sign", "ABCDEF0123456789ABCDEF0123456789ABCDEF01",
+                                        "-i", "io.example.macmosh.dmg", image])
+    #expect(signed.exitCode == 0, "\(signed.stderr)")
+}
+
+/// `image-signed` on `image` and the stand-in app, version 0.1.0, into dist/checks, with --identity-sha1-file (holding the
+/// stand-in hash) and --team (APPLE_TEAM_ID=TEAM000000) unless asked not to.
+private func runImageSigned(_ h: ReleaseHarness, image: String = imageFile, version: String = "0.1.0", fault: String? = nil,
+                            identity: Bool = true, team: Bool = true,
+                            environment: [String: String?] = [:]) -> (exitCode: Int32, stdout: String, stderr: String) {
+    let file = h.runnerTemp.appendingPathComponent("id.sha1")
+    try? "ABCDEF0123456789ABCDEF0123456789ABCDEF01\n".write(to: file, atomically: true, encoding: .utf8)
+    var env: [String: String?] = ["APPLE_TEAM_ID": "TEAM000000"]
+    for (name, value) in environment { env[name] = value }
+    return h.run(["image-signed", "--image", image, "--app", imageApp, "--version", version, "--out", "dist/checks"]
+                 + (identity ? ["--identity-sha1-file", file.path] : []) + (team ? ["--team"] : []),
+                 script: checks, fault: fault, environment: env)
+}
+
+/// The codesign and openssl calls from call number `since` on.
+private func signingCalls(_ h: ReleaseHarness, since: Int) -> [String] {
+    h.calls.dropFirst(since).filter { $0.hasPrefix("codesign ") || $0.hasPrefix("openssl ") }
 }
 
 /// The names `image_allowed_extras` lists, read from the script's text.
@@ -656,6 +683,124 @@ extension HostScriptTests {
             #expect(!trashed(h).contains { $0.hasPrefix(imageMountPrefix) })
             #expect(!out.stdout.contains("passed"), "\(out.stdout)") }
 
+        // MARK: image-signed
+
+        @Test func imageSignedPassesASignedImage() throws {
+            let h = try imageHarness(link: true); defer { h.cleanUp() }
+            signImage(h)
+            let before = h.calls.count
+            let out = runImageSigned(h)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout == "release-checks.sh: image-signed: \(imageName) passed\n", "\(out.stdout)")
+            let calls = h.calls.dropFirst(before).filter { $0.hasPrefix("hdiutil ") || $0.hasPrefix("codesign ") || $0.hasPrefix("openssl ") }
+            let mount = "\(h.runnerTemp.path)/\(imageMountPrefix)"
+            try #require(calls.count == 7, "\(calls)")
+            // Everything image-built checks, then the signature, in the brief's order.
+            #expect(calls[0] == "hdiutil verify \(imageFile)", "\(calls)")
+            #expect(calls[1].hasPrefix("hdiutil attach \(imageFile) -readonly -nobrowse -noautoopen -mountpoint \(mount)"), "\(calls)")
+            #expect(calls[2].hasPrefix("hdiutil detach \(mount)"), "\(calls)")
+            #expect(Array(calls[3...]) == ["codesign --verify --strict --verbose=2 \(imageFile)",
+                                            "codesign --display --verbose=4 \(imageFile)",
+                                            "codesign --display --extract-certificates=dist/checks/certificate-disk-image- \(imageFile)",
+                                            "openssl x509 -inform DER -in dist/checks/certificate-disk-image-0 -noout -fingerprint -sha1"], "\(calls)")
+            let checked = h.repo.appendingPathComponent("dist/checks")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: checked.path).sorted()
+                    == ["app-links.txt", "certificate-disk-image-0", "certificate-disk-image-1", "certificate-disk-image-2",
+                        "certificates-disk-image.txt", "image-app-links.txt", "image-listing.txt", "signature-disk-image.txt"])
+            let signature = try String(contentsOf: checked.appendingPathComponent("signature-disk-image.txt"), encoding: .utf8)
+            #expect(signature.hasPrefix("Identifier=io.example.macmosh.dmg\n") && signature.contains("TeamIdentifier=TEAM000000"), "\(signature)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// Without --identity-sha1-file and --team the stage reads neither the certificate nor the team.
+        @Test func imageSignedChecksOnlyWhatItIsAskedTo() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            signImage(h)
+            let before = h.calls.count
+            let out = runImageSigned(h, fault: "other-certificate other-team", identity: false, team: false)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout == "release-checks.sh: image-signed: \(imageName) passed\n", "\(out.stdout)")
+            #expect(signingCalls(h, since: before) == ["codesign --verify --strict --verbose=2 \(imageFile)", "codesign --display --verbose=4 \(imageFile)"]) }
+
+        /// Each failing check, its sentence, and the calls that show where the stage stopped: none after it.
+        @Test(arguments: [
+            ("image-verify-fails", "the signature of \(imageName) did not verify (codesign --verify --strict).", 1),
+            ("image-other-identifier", "\(imageName) is not signed with the identifier io.example.macmosh.dmg.", 2),
+            ("no-timestamp", "\(imageName) has no secure timestamp.", 2),
+            ("other-certificate", "the certificate that signed \(imageName) is not the one import-signing.sh imported.", 4),
+            ("other-team", "the signature on \(imageName) is not from the team in APPLE_TEAM_ID.", 4),
+            ("image-other-app", "the app in \(imageName) is not \(imageApp) file for file.", 0)])
+        func imageSignedStopsOnEachCheck(_ fault: String, _ sentence: String, _ codesignCalls: Int) throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            signImage(h)
+            let before = h.calls.count
+            let out = runImageSigned(h, fault: fault)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: " + sentence, "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            // The calls made: image-built's three, then as many of the four signature calls as the stage reached.
+            let signature = ["codesign --verify --strict --verbose=2 \(imageFile)", "codesign --display --verbose=4 \(imageFile)",
+                             "codesign --display --extract-certificates=dist/checks/certificate-disk-image- \(imageFile)",
+                             "openssl x509 -inform DER -in dist/checks/certificate-disk-image-0 -noout -fingerprint -sha1"]
+            #expect(signingCalls(h, since: before) == Array(signature.prefix(codesignCalls)), "\(signingCalls(h, since: before))")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// An image that was never signed shows no identifier at all.
+        @Test func imageSignedStopsOnAnImageNobodySigned() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let out = runImageSigned(h)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: \(imageName) is not signed with the identifier io.example.macmosh.dmg.", "\(out.stderr)") }
+
+        /// The stage reads the identifier from the start of a line: TeamIdentifier= is not an Identifier= line.
+        @Test func imageSignedReadsTheIdentifierAtTheStartOfALine() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let out = runImageSigned(h, identity: false, team: false)
+            #expect(out.exitCode == 1)
+            let signature = try String(contentsOf: h.repo.appendingPathComponent("dist/checks/signature-disk-image.txt"), encoding: .utf8)
+            #expect(signature.contains("TeamIdentifier=TEAM000000") && !signature.hasPrefix("Identifier="), "\(signature)")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: \(imageName) is not signed with the identifier io.example.macmosh.dmg.", "\(out.stderr)") }
+
+        @Test func imageSignedStopsWithoutATeamOrAHashOrABundleIdentifier() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            signImage(h)
+            let empty = runImageSigned(h, environment: ["APPLE_TEAM_ID": ""])
+            #expect(empty.exitCode == 1 && lastLine(empty.stderr) == "release-checks.sh: FAILED: APPLE_TEAM_ID is empty, so the team cannot be checked.", "\(empty.stderr)")
+            let file = h.runnerTemp.appendingPathComponent("id.sha1")
+            let wrong = h.run(["image-signed", "--image", imageFile, "--app", imageApp, "--version", "0.1.0", "--out", "dist/checks",
+                               "--identity-sha1-file", file.path.replacingOccurrences(of: "id.sha1", with: "none.sha1")], script: checks)
+            #expect(wrong.exitCode == 1 && lastLine(wrong.stderr)?.hasSuffix("does not hold a certificate's SHA-1 (40 hexadecimal digits).") == true, "\(wrong.stderr)")
+            try "<plist version=\"1.0\"><dict></dict></plist>\n".write(to: h.repo.appendingPathComponent("App/Info.plist"), atomically: true, encoding: .utf8)
+            let none = runImageSigned(h)
+            #expect(none.exitCode == 1 && lastLine(none.stderr) == "release-checks.sh: FAILED: could not read CFBundleIdentifier from App/Info.plist.", "\(none.stderr)") }
+
+        /// The hard rule: what codesign --display says names the certificate's owner, goes to the file and is never printed,
+        /// on the passing run and on every failing one; a failure names the image and, for the identifier, the one expected.
+        @Test(arguments: [nil, "image-verify-fails", "image-other-identifier", "no-timestamp", "other-certificate", "other-team",
+                          "image-other-app", "no-certificate"] as [String?])
+        func imageSignedKeepsTheOwnerOffTheTerminal(_ fault: String?) throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            signImage(h)
+            let out = runImageSigned(h, fault: fault)
+            #expect((out.exitCode == 0) == (fault == nil), "\(fault ?? "none"): \(out.stderr)")
+            for (stream, text) in [("stdout", out.stdout), ("stderr", out.stderr)] {
+                for forbidden in ["Authority=", "TeamIdentifier=", "Stand-in Signer", "TEAM000000", "TEAM999999", "io.example.other", "Executable=", "CodeDirectory"] {
+                    #expect(!text.contains(forbidden), "\(fault ?? "none") \(stream) shows \(forbidden): \(text)")
+                }
+            }
+            if fault != "image-verify-fails" && fault != "image-other-app" {
+                let signature = try String(contentsOf: h.repo.appendingPathComponent("dist/checks/signature-disk-image.txt"), encoding: .utf8)
+                #expect(signature.contains("Authority=Stand-in Signer (TEAM000000)"), "\(signature)")
+            } }
+
+        @Test func imageSignedRefusesAnImageNotNamedForItsVersion() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            signImage(h)
+            let before = h.calls.count
+            let out = runImageSigned(h, version: "0.2.0")
+            #expect(out.exitCode == 1)
+            #expect(out.stderr == "release-checks.sh: FAILED: the disk image \(imageName) is not named MacMosh-0.2.0.dmg.\n", "\(out.stderr)")
+            #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("hdiutil ") || $0.hasPrefix("codesign ") }) }
+
         /// An Info.plist plutil cannot read gives no version, even where plutil writes its error on stdout (the
         /// macos-15 runner, seen in CI on pull request #206): the error text is never taken for the version.
         @Test func anUnreadableInfoPlistHasNoVersion() throws {
@@ -689,7 +834,14 @@ extension HostScriptTests {
                               ["image-built", "--image", "x.dmg", "--app", app, "--out", "x"],
                               ["image-built", "--image", "x.dmg", "--app", app, "--version", "0.1.0"],
                               ["image-built", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--check", "team"],
-                              ["image-built", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--team"]] {
+                              ["image-built", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--team"],
+                              ["image-built", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--identity-sha1-file", "x"],
+                              ["image-signed", "--app", app, "--version", "0.1.0", "--out", "x"],
+                              ["image-signed", "--image", "x.dmg", "--version", "0.1.0", "--out", "x"],
+                              ["image-signed", "--image", "x.dmg", "--app", app, "--out", "x"],
+                              ["image-signed", "--image", "x.dmg", "--app", app, "--version", "0.1.0"],
+                              ["image-signed", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--check", "team"],
+                              ["image-signed", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--sdk", "26"]] {
                 let out = h.run(arguments, script: checks)
                 #expect(out.exitCode == 2 && out.stderr == usage, "\(arguments): \(out.stderr)") }
             #expect(steps(h).isEmpty)
