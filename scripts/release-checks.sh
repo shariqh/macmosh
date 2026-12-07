@@ -576,7 +576,7 @@ check_image_identifier() {
     bundle=$(plutil -extract CFBundleIdentifier raw -o - App/Info.plist 2> /dev/null) || bundle=""
     [ -n "$bundle" ] || fail "could not read CFBundleIdentifier from App/Info.plist."
     expected="$bundle.dmg"
-    # From the start of the line: TeamIdentifier= holds the same text.
+    # Read from the start of the line, because another line of the same output, TeamIdentifier=, also contains "Identifier=".
     line=$(grep -m 1 '^Identifier=' "$out/signature-disk-image.txt" || true)
     [ "$line" = "Identifier=$expected" ] || fail "$image_name is not signed with the identifier $expected."
 }
@@ -598,7 +598,8 @@ run_image_signed() {
 # Info.plist.
 
 # cdhash_of <app path> <what to call it in a sentence> <file>: the CandidateCDHashFull sha256 that codesign --display -vvv
-# shows for the app, into $cdhash. The line is read from its start, because CandidateCDHash is the short one.
+# shows for the app, into $cdhash. The line is read from its start and by its whole key, CandidateCDHashFull sha256=,
+# the line [P7] names.
 cdhash=""
 cdhash_of() {
     local line
@@ -646,7 +647,7 @@ run_image_notarized() {
     [ "$found" = "$version" ] || fail "the app in $image_name says version $found, not $version."
     detach_image
     # The checksum, in shasum's own format, of the image as it stands.
-    sum=$(cd "$(dirname "$image")" && shasum -a 256 "$image_name")
+    sum=$(cd "$(dirname "$image")" && shasum -a 256 "$image_name") || fail "could not compute the SHA-256 of $image_name."
     printf '%s\n' "$sum" > "$out/$image_name.sha256"
     echo "release-checks.sh: image-notarized: the mounted copy passed; $image_name SHA-256 ${sum%% *}"
 }

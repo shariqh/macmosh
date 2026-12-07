@@ -21,14 +21,15 @@
 #   APPLE_NOTARY_ISSUER_ID            the team key's issuer (a variable)
 # The key's value is read only by printf (a builtin) into base64 -d, so it never stands on a command line. The key
 # file is named AuthKey_<key ID>.p8, the name Agent Inbox's working releases use (whether notarytool accepts another
-# name is not found); its path is never printed. When notarytool cannot send the zip, what it said is printed with
-# the key ID's and the issuer's values replaced by their names. Everything else Apple answers stays in <out>, which
-# is never uploaded.
+# name is not found); its path is never printed. When notarytool cannot send the zip or the disk image, what it said is
+# printed with the key ID's and the issuer's values replaced by their names. Everything else Apple answers stays in
+# <out>, which is never uploaded.
 #
 # The rm -f line removes the decoded key file. It is removed, not moved to a Trash folder, because a key file moved
 # elsewhere on the runner would stay readable for the rest of the job (plan open point 4).
 #
-# Exit codes: 0 when the app is notarized, stapled and validated, 1 for a refusal or a failure, 2 for a usage error.
+# Exit codes: 0 when the app (or the disk image) is notarized, stapled and validated, 1 for a refusal or a failure, 2 for a
+# usage error.
 set -euo pipefail
 set +o xtrace # a trace the step inherits (SHELLOPTS, BASH_ENV, or bash started with -x) would print the key
 
