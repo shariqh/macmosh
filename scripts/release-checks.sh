@@ -27,6 +27,12 @@
 #       and from codesign --display --verbose=4, which goes to signature-disk-image.txt in --out and is never printed, the
 #       identifier (CFBundleIdentifier of App/Info.plist followed by .dmg), the secure timestamp, with
 #       --identity-sha1-file the certificate scripts/import-signing.sh imported and with --team the team in APPLE_TEAM_ID
+#   scripts/release-checks.sh image-notarized --image <dmg> --app <the notarized MacMosh.app> --version <X.Y.Z> --out <folder>
+#       after Apple notarized the image and it was stapled: Gatekeeper is on, the image has a valid ticket and Gatekeeper
+#       accepts it (gatekeeper-disk-image.txt); then, attached read-only and not opened, the app in it verifies, has the
+#       CandidateCDHashFull sha256 of --app (cdhash.txt, written only when the two are equal), Gatekeeper accepts it
+#       (gatekeeper-disk-image-app.txt) and it says --version; the image is detached again and <image>.sha256 is written.
+#       codesign --display -vvv goes to files in a temporary folder and is never printed; only the one hash line is read
 #
 # Without --check a stage runs every check it has, in the order above, each over Contents/MacOS/MacMosh (or, for the
 # signature checks, MacMosh.app) and then Contents/Helpers/macmosh before the next starts. Check names: built has
@@ -51,7 +57,8 @@ usage() {
         "       scripts/release-checks.sh notarized --app <MacMosh.app> --out <folder>" \
         "       scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>" \
         "       scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>" \
-        "       scripts/release-checks.sh image-signed --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--identity-sha1-file <file>] [--team]" >&2
+        "       scripts/release-checks.sh image-signed --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--identity-sha1-file <file>] [--team]" \
+        "       scripts/release-checks.sh image-notarized --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>" >&2
     exit 2
 }
 
@@ -70,6 +77,7 @@ case "$stage" in
     download) allowed=" --app --version --out " ;;
     image-built) allowed=" --image --app --version --out " ;;
     image-signed) allowed=" --image --app --version --out --team --identity-sha1-file " ;;
+    image-notarized) allowed=" --image --app --version --out " ;;
     *) usage ;;
 esac
 
@@ -121,7 +129,7 @@ case "$stage" in
         ;;
     notarized) [ -n "$out" ] || usage ;;
     download) [ -n "$version" ] && [ -n "$out" ] || usage ;;
-    image-built | image-signed) [ -n "$image" ] && [ -n "$version" ] && [ -n "$out" ] || usage ;;
+    image-built | image-signed | image-notarized) [ -n "$image" ] && [ -n "$version" ] && [ -n "$out" ] || usage ;;
 esac
 if [ -n "$only" ]; then
     case " ${names:-} " in *" $only "*) ;; *) usage ;; esac
@@ -130,7 +138,7 @@ fi
 
 [ -d "$app" ] || fail "$app does not exist."
 case "$stage" in
-    image-built | image-signed)
+    image-built | image-signed | image-notarized)
         [ -e "$image" ] || fail "$image does not exist."
         [ -f "$image" ] || fail "$image is not a file."
         # The passed line is evidence for the version it names.
@@ -366,15 +374,21 @@ run_signed() {
     echo "release-checks.sh: signed: $passed"
 }
 
-# Gatekeeper, the check a Mac makes when a downloaded app first opens. Its answer names the certificate's owner, so
-# it goes to a file; only its source= line is printed. On a Mac where assessments are off its answer proves nothing.
-run_notarized() {
-    local status source
-    mkdir -p "$out"
+# On a Mac where assessments are off, Gatekeeper's answer proves nothing.
+require_gatekeeper_on() {
+    local status
     status=$(spctl --status 2>&1 || true)
     if ! grep -qx 'assessments enabled' <<< "$status"; then
         fail "Gatekeeper is off on this Mac (spctl --status: $(tr '\n' ' ' <<< "$status" | sed 's/ *$//')), so its answer would prove nothing."
     fi
+}
+
+# Gatekeeper, the check a Mac makes when a downloaded app first opens. Its answer names the certificate's owner, so
+# it goes to a file; only its source= line is printed.
+run_notarized() {
+    local source
+    mkdir -p "$out"
+    require_gatekeeper_on
     if ! spctl --assess --type execute -vv "$app" > "$out/gatekeeper.txt" 2>&1; then
         source=$(grep -m 1 '^source=' "$out/gatekeeper.txt" || true)
         fail "Gatekeeper did not accept $app ($source); its whole answer is in $out/gatekeeper.txt."
@@ -427,6 +441,8 @@ run_download() {
 image_name=${image##*/}
 mount=""
 attached=0
+# A folder of the stage's own (image-notarized: codesign's answers), moved to the Trash at exit like the mount folder.
+scratch=""
 
 # Moves the mount folder to the Trash; only for a folder nothing is attached at.
 tidy_mount() {
@@ -452,9 +468,19 @@ detach_image() {
     [ "${1:-fail}" = trap ] || exit 1
 }
 
+# Moves the scratch folder to the Trash.
+tidy_scratch() {
+    if [ -n "$scratch" ] && [ -d "$scratch" ]; then
+        mkdir -p "$HOME/.Trash" || true
+        mv "$scratch" "$HOME/.Trash/" || true
+    fi
+    scratch=""
+}
+
 image_net() {
     detach_image trap
     tidy_mount
+    tidy_scratch
 }
 
 # hdiutil's own output goes nowhere on success: the stage prints its own sentences, and a tool's failure output.
@@ -566,6 +592,65 @@ run_image_signed() {
     echo "release-checks.sh: image-signed: $image_name passed"
 }
 
+# The image after Apple notarized it and it was stapled (design 4.2). What codesign --display and spctl say names the
+# certificate's owner: codesign's answers go to files in a folder of their own, moved to the Trash at exit, Gatekeeper's to
+# files in --out, and none of it is printed but the source= text. It never runs the app: its version is read from its
+# Info.plist.
+
+# cdhash_of <app path> <what to call it in a sentence> <file>: the CandidateCDHashFull sha256 that codesign --display -vvv
+# shows for the app, into $cdhash. The line is read from its start, because CandidateCDHash is the short one.
+cdhash=""
+cdhash_of() {
+    local line
+    codesign --display -vvv "$1" > "$3" 2>&1 || true
+    line=$(grep -m 1 '^CandidateCDHashFull sha256=' "$3" || true)
+    cdhash=${line#CandidateCDHashFull sha256=}
+    grep -Eqx '[0-9A-Fa-f]{64}' <<< "$cdhash" || fail "could not read the CandidateCDHashFull sha256 of $2."
+}
+
+run_image_notarized() {
+    local source base mounted_hex app_hex found sum
+    mkdir -p "$out"
+    require_gatekeeper_on
+    # stapler's own words go to stderr, so that the stage's stdout holds only its own two lines.
+    xcrun stapler validate "$image" >&2 || fail "$image_name has no valid ticket (xcrun stapler validate)."
+    if ! spctl -a -t open -vvv --context context:primary-signature "$image" > "$out/gatekeeper-disk-image.txt" 2>&1; then
+        source=$(grep -m 1 '^source=' "$out/gatekeeper-disk-image.txt" || true)
+        fail "Gatekeeper did not accept the disk image ($source); its whole answer is in $out/gatekeeper-disk-image.txt."
+    fi
+    source=$(grep -m 1 '^source=' "$out/gatekeeper-disk-image.txt" || true)
+    echo "release-checks.sh: image-notarized: Gatekeeper accepted the disk image ($source)"
+
+    base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
+    scratch=$(mktemp -d "${base%/}/macmosh-image-notarized.XXXXXX") || fail "could not make a folder for codesign's answers."
+    trap image_net EXIT
+    attach_image
+    # A link named MacMosh.app is no app in the image, whatever it points at.
+    if [ -L "$mount/MacMosh.app" ] || [ ! -d "$mount/MacMosh.app" ] ||
+        ! codesign --verify --deep --strict --verbose=2 "$mount/MacMosh.app"; then
+        fail "the app in $image_name did not verify (codesign --verify --deep --strict)."
+    fi
+    cdhash_of "$mount/MacMosh.app" "MacMosh.app in $image_name" "$scratch/disk-image-app.txt"
+    mounted_hex=$cdhash
+    cdhash_of "$app" "$app" "$scratch/app.txt"
+    app_hex=$cdhash
+    [ "$mounted_hex" = "$app_hex" ] ||
+        fail "the app in $image_name is not the notarized app (its CandidateCDHashFull sha256 differs)."
+    printf 'app %s\ndisk-image-app %s\n' "$app_hex" "$mounted_hex" > "$out/cdhash.txt"
+    if ! spctl --assess --type execute -vv "$mount/MacMosh.app" > "$out/gatekeeper-disk-image-app.txt" 2>&1; then
+        source=$(grep -m 1 '^source=' "$out/gatekeeper-disk-image-app.txt" || true)
+        fail "Gatekeeper did not accept the app in $image_name ($source)."
+    fi
+    # Only plutil's exit status tells whether it read a version, as in check_version.
+    found=$(plutil -extract CFBundleShortVersionString raw -o - "$mount/MacMosh.app/Contents/Info.plist" 2> /dev/null) || found=""
+    [ "$found" = "$version" ] || fail "the app in $image_name says version $found, not $version."
+    detach_image
+    # The checksum, in shasum's own format, of the image as it stands.
+    sum=$(cd "$(dirname "$image")" && shasum -a 256 "$image_name")
+    printf '%s\n' "$sum" > "$out/$image_name.sha256"
+    echo "release-checks.sh: image-notarized: the mounted copy passed; $image_name SHA-256 ${sum%% *}"
+}
+
 case "$stage" in
     built) run_built ;;
     signed) run_signed ;;
@@ -573,4 +658,5 @@ case "$stage" in
     download) run_download ;;
     image-built) run_image_built ;;
     image-signed) run_image_signed ;;
+    image-notarized) run_image_notarized ;;
 esac

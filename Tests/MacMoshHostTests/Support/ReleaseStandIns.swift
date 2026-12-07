@@ -111,6 +111,28 @@ extension ReleaseHarness {
                     echo "stand-in root" > "${prefix}2"
                     exit 0
                     ;;
+                *" -vvv "*)
+                    # An app's full hash (issue #246): the SHA-256 of its program, or another value with image-other-cdhash for
+                    # a path outside dist/ (the copy attached from a disk image). An app with no program shows no
+                    # CandidateCDHashFull line. The short CandidateCDHash line is there too, as the real tool prints it.
+                    team=TEAM000000
+                    has other-team && team=TEAM999999
+                    {
+                        echo "Executable=$path/Contents/MacOS/MacMosh"
+                        echo "Authority=$MACMOSH_SIGN_IDENTITY"
+                        echo "TeamIdentifier=$team"
+                        if [ -f "$path/Contents/MacOS/MacMosh" ]; then
+                            hash=$(shasum -a 256 "$path/Contents/MacOS/MacMosh" | awk '{ print $1 }')
+                            case "$path" in
+                                dist/*) ;;
+                                *) has image-other-cdhash && hash=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef ;;
+                            esac
+                            echo "CandidateCDHash sha256=${hash:0:40}"
+                            echo "CandidateCDHashFull sha256=$hash"
+                        fi
+                    } >&2
+                    exit 0
+                    ;;
                 *" --verbose=2 "* | *" --verbose=4 "*)
                     flags="0x10000(runtime)"
                     has no-runtime && flags="0x0(none)"
@@ -454,6 +476,23 @@ extension ReleaseHarness {
                 else
                     echo "assessments enabled"
                 fi
+                exit 0
+            fi
+            # A disk image, as Gatekeeper opens it (issue #246): the answer names the signer on an origin= line.
+            if [ "${1:-}" = -a ]; then
+                [ "$#" -eq 7 ] && [ "$2" = -t ] && [ "$3" = open ] && [ "$4" = -vvv ] && [ "$5" = --context ] &&
+                    [ "$6" = context:primary-signature ] || exit 97
+                path=$7
+                case "$path" in *.dmg) ;; *) exit 97 ;; esac
+                if has image-gatekeeper-rejects; then
+                    echo "$path: rejected" >&2
+                    echo "source=Unnotarized Developer ID" >&2
+                    echo "origin=$MACMOSH_SIGN_IDENTITY" >&2
+                    exit 3
+                fi
+                echo "$path: accepted" >&2
+                echo "source=Notarized Developer ID" >&2
+                echo "origin=$MACMOSH_SIGN_IDENTITY" >&2
                 exit 0
             fi
             [ "${1:-}" = --assess ] || exit 97

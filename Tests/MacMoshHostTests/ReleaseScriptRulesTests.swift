@@ -18,6 +18,23 @@ private func codeLines(_ script: String) -> [String] {
 
 private func matches(_ line: String, _ pattern: String) -> Bool { line.range(of: pattern, options: .regularExpression) != nil }
 
+/// Whether a code line runs the built app: a command word that starts under the app, its copy or the unpacked download,
+/// or under the mount of a disk image, or one of the two programs. An echo or a printf only names them.
+private func runsTheBuiltApp(_ line: String) -> Bool {
+    let code = line.trimmingCharacters(in: .whitespaces)
+    if code.hasPrefix("echo ") || code.hasPrefix("printf ") { return false }
+    for command in code.components(separatedBy: CharacterSet(charactersIn: ";|&")) {
+        var words = command.split(separator: " ").map(String.init)
+        while let first = words.first, ["if", "elif", "then", "else", "while", "until", "do", "!", "{", "("].contains(first) {
+            words.removeFirst() }
+        guard var word = words.first else { continue }
+        if word.hasPrefix("$(") { word.removeFirst(2) }
+        let runs = ["\"$app/", "\"$copy/", "\"$check/", "\"$mount/"].contains { word.hasPrefix($0) }
+            || word.hasSuffix("MacOS/MacMosh\"") || word.hasSuffix("Helpers/macmosh\"")
+        if runs { return true } }
+    return false
+}
+
 extension HostScriptTests {
     /// The release scripts' own rules (issue #36; plan Global Constraints and Review Focus 4): bash 3.2 and strict mode,
     /// tools by name, no tracing, no secret printed, the built app never run, and GitHub only read.
@@ -44,20 +61,25 @@ extension HostScriptTests {
                 let script = try text(name)
                 for banned in ["set -x", "set -o xtrace", "bash -x"] { #expect(!script.contains(banned), "\(name): \(banned)") } } }
 
-        /// No step before the download check runs MacMosh or macmosh: a command word that is one of the programs.
+        /// No step before the download check runs MacMosh or macmosh: a command word that is one of the programs, or
+        /// anything under the folder a disk image is attached at.
         @Test func noReleaseScriptRunsTheBuiltApp() throws {
             for name in ["release-checks.sh", "sign-app.sh", "import-signing.sh", "notarize.sh", "make-disk-image.sh", "sign-disk-image.sh"] {
-                for line in codeLines(try text(name)) {
-                    let code = line.trimmingCharacters(in: .whitespaces)
-                    if code.hasPrefix("echo ") || code.hasPrefix("printf ") { continue }
-                    for command in code.components(separatedBy: CharacterSet(charactersIn: ";|&")) {
-                        var words = command.split(separator: " ").map(String.init)
-                        while let first = words.first, ["if", "elif", "then", "else", "while", "until", "do", "!", "{", "("].contains(first) {
-                            words.removeFirst() }
-                        guard let word = words.first else { continue }
-                        let runs = ["\"$app/", "\"$copy/", "\"$check/"].contains { word.hasPrefix($0) }
-                            || word.hasSuffix("MacOS/MacMosh\"") || word.hasSuffix("Helpers/macmosh\"")
-                        #expect(!runs, "\(name): \(line)") } } } }
+                for line in codeLines(try text(name)) { #expect(!runsTheBuiltApp(line), "\(name): \(line)") } } }
+
+        /// The check above catches a command that starts under the mount (issue #246, Ruling 11), and lets a path under
+        /// it be an argument.
+        @Test func theRulesCatchACommandUnderTheMount() {
+            for line in ["\"$mount/MacMosh.app/Contents/Helpers/macmosh\" --version",
+                         "\"$mount/MacMosh.app/Contents/Resources/anything\" --version",
+                         "if \"$mount/tool\" > /dev/null; then",
+                         "! \"$mount/tool\" || exit 1",
+                         "$(\"$mount/tool\")"] {
+                #expect(runsTheBuiltApp(line), "\(line)") }
+            for line in ["plutil -extract CFBundleShortVersionString raw -o - \"$mount/MacMosh.app/Contents/Info.plist\"",
+                         "codesign --verify --deep --strict --verbose=2 \"$mount/MacMosh.app\"",
+                         "echo \"$mount/MacMosh.app/Contents/Helpers/macmosh\""] {
+                #expect(!runsTheBuiltApp(line), "\(line)") } }
 
         /// A line that prints a value names APPLE_ only to pipe it straight into base64 -d (a builtin's output, never
         /// on a command line or the terminal).

@@ -9,6 +9,7 @@ private let usage = """
            scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>
            scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>
            scripts/release-checks.sh image-signed --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--identity-sha1-file <file>] [--team]
+           scripts/release-checks.sh image-notarized --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>
 
     """
 private let checks = "release-checks.sh"
@@ -71,13 +72,25 @@ private let imageMountPrefix = "macmosh-image-mount."
 
 /// A harness with both scripts and the made-up layout files, a stand-in app in dist/app (holding a link,
 /// Contents/Resources/current -> one, when asked), and the image Task 2's script makes from it in dist/out.
-private func imageHarness(link: Bool = false) throws -> ReleaseHarness {
+/// `appVersion` gives the app a readable Info.plist that says that version (image-notarized reads it).
+private func imageHarness(link: Bool = false, appVersion: String? = nil) throws -> ReleaseHarness {
     let h = try ReleaseHarness(scripts: ["make-disk-image.sh", checks], standInBuild: false, diskImageLayout: true)
     let files = FileManager.default
     let contents = h.repo.appendingPathComponent("\(imageApp)/Contents")
     try files.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
     try "stand-in app\n".write(to: contents.appendingPathComponent("MacOS/MacMosh"), atomically: true, encoding: .utf8)
-    try "stand-in plist\n".write(to: contents.appendingPathComponent("Info.plist"), atomically: true, encoding: .utf8)
+    if let appVersion {
+        try """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict>
+            <key>CFBundleShortVersionString</key><string>\(appVersion)</string>
+            </dict></plist>
+
+            """.write(to: contents.appendingPathComponent("Info.plist"), atomically: true, encoding: .utf8)
+    } else {
+        try "stand-in plist\n".write(to: contents.appendingPathComponent("Info.plist"), atomically: true, encoding: .utf8)
+    }
     if link {
         try files.createDirectory(at: contents.appendingPathComponent("Resources"), withIntermediateDirectories: true)
         try "one\n".write(to: contents.appendingPathComponent("Resources/one"), atomically: true, encoding: .utf8)
@@ -189,6 +202,47 @@ private func runImageSigned(_ h: ReleaseHarness, image: String = imageFile, vers
 private func signingCalls(_ h: ReleaseHarness, since: Int) -> [String] {
     h.calls.dropFirst(since).filter { $0.hasPrefix("codesign ") || $0.hasPrefix("openssl ") }
 }
+
+// MARK: image-notarized helpers
+
+private let scratchPrefix = "macmosh-image-notarized."
+
+/// An image whose app says `appVersion`, stapled through the stand-in `xcrun` as Task 9's notarize.sh does.
+private func notarizedHarness(appVersion: String = "0.1.0", staple: Bool = true) throws -> ReleaseHarness {
+    let h = try imageHarness(link: true, appVersion: appVersion)
+    if staple { stapleImage(h) }
+    return h
+}
+
+private func stapleImage(_ h: ReleaseHarness, _ image: String = imageFile) {
+    let stapled = h.standIn("xcrun", ["stapler", "staple", image])
+    #expect(stapled.exitCode == 0, "\(stapled.stderr)")
+}
+
+/// `image-notarized` on `image` and the stand-in app, version 0.1.0, into dist/checks.
+private func runImageNotarized(_ h: ReleaseHarness, image: String = imageFile, version: String = "0.1.0", fault: String? = nil,
+                               environment: [String: String?] = [:]) -> (exitCode: Int32, stdout: String, stderr: String) {
+    h.run(["image-notarized", "--image", image, "--app", imageApp, "--version", version, "--out", "dist/checks"], script: checks,
+          fault: fault, environment: environment)
+}
+
+private let notarizedChecks = "dist/checks"
+
+/// The text of every file in the folder of codesign's answers, which the stage moved to the Trash.
+private func trashedScratchText(_ h: ReleaseHarness) throws -> String {
+    var text = ""
+    for name in trashed(h) where name.hasPrefix(scratchPrefix) {
+        let folder = h.home.appendingPathComponent(".Trash/\(name)")
+        for file in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() {
+            text += try String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
+        }
+    }
+    return text
+}
+
+/// What the owner's name would show as: in the stand-ins' answers, and never on a terminal.
+private let ownerNeedles = ["Authority=", "TeamIdentifier=", "Stand-in Signer", "TEAM000000", "TEAM999999", "origin=", "Executable=",
+                            "CandidateCDHash sha256=", "CandidateCDHashFull sha256=", "CodeDirectory"]
 
 /// The names `image_allowed_extras` lists, read from the script's text.
 private func allowedExtras() throws -> [String] {
@@ -801,6 +855,220 @@ extension HostScriptTests {
             #expect(out.stderr == "release-checks.sh: FAILED: the disk image \(imageName) is not named MacMosh-0.2.0.dmg.\n", "\(out.stderr)")
             #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("hdiutil ") || $0.hasPrefix("codesign ") }) }
 
+        // MARK: image-notarized
+
+        @Test func imageNotarizedPassesAndWritesTheChecksumAndTheCDHashes() throws {
+            let h = try notarizedHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageNotarized(h)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            let hex = try sha256Hex(h.repo.appendingPathComponent(imageFile))
+            #expect(out.stdout == "release-checks.sh: image-notarized: Gatekeeper accepted the disk image (source=Notarized Developer ID)\n"
+                    + "release-checks.sh: image-notarized: the mounted copy passed; \(imageName) SHA-256 \(hex)\n", "\(out.stdout)")
+            // The calls, in design 4.2's order, the mounted app's three before the notarized app's one.
+            let mount = "\(h.runnerTemp.path)/\(imageMountPrefix)"
+            let calls = h.calls.dropFirst(before).filter {
+                $0.hasPrefix("spctl ") || $0.hasPrefix("xcrun ") || $0.hasPrefix("hdiutil ") || $0.hasPrefix("codesign ") }
+            try #require(calls.count == 9, "\(calls)")
+            #expect(calls[0] == "spctl --status", "\(calls)")
+            #expect(calls[1] == "xcrun stapler validate \(imageFile)", "\(calls)")
+            #expect(calls[2] == "spctl -a -t open -vvv --context context:primary-signature \(imageFile)", "\(calls)")
+            #expect(calls[3].hasPrefix("hdiutil attach \(imageFile) -readonly -nobrowse -noautoopen -mountpoint \(mount)"), "\(calls)")
+            let mounted = calls[3].replacingOccurrences(of: "hdiutil attach \(imageFile) -readonly -nobrowse -noautoopen -mountpoint ", with: "")
+            #expect(calls[4] == "codesign --verify --deep --strict --verbose=2 \(mounted)/MacMosh.app", "\(calls)")
+            #expect(calls[5] == "codesign --display -vvv \(mounted)/MacMosh.app", "\(calls)")
+            #expect(calls[6] == "codesign --display -vvv \(imageApp)", "\(calls)")
+            #expect(calls[7] == "spctl --assess --type execute -vv \(mounted)/MacMosh.app", "\(calls)")
+            #expect(calls[8] == "hdiutil detach \(mounted)", "\(calls)")
+            // Nothing ran the app: no call names a program inside it.
+            #expect(!h.calls.dropFirst(before).contains { $0.contains("/Contents/MacOS/") || $0.contains("/Contents/Helpers/") })
+            // Two lines, `app` and `disk-image-app`, with the same hex: the stand-in's, the SHA-256 of the app's program.
+            let checked = h.repo.appendingPathComponent(notarizedChecks)
+            let program = try sha256Hex(h.repo.appendingPathComponent("\(imageApp)/Contents/MacOS/MacMosh"))
+            #expect(try String(contentsOf: checked.appendingPathComponent("cdhash.txt"), encoding: .utf8)
+                    == "app \(program)\ndisk-image-app \(program)\n")
+            #expect(try String(contentsOf: checked.appendingPathComponent("\(imageName).sha256"), encoding: .utf8) == "\(hex)  \(imageName)\n")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: checked.path).sorted()
+                    == ["MacMosh-0.1.0.dmg.sha256", "cdhash.txt", "gatekeeper-disk-image-app.txt", "gatekeeper-disk-image.txt"])
+            #expect(try mountFolders(h).isEmpty)
+            #expect(try !FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).contains { $0.hasPrefix(scratchPrefix) })
+            #expect(trashed(h).contains { $0.hasPrefix(imageMountPrefix) } && trashed(h).contains { $0.hasPrefix(scratchPrefix) }) }
+
+        /// The checksum is of the image as it stands: stapled, and so not the bytes the image was made with.
+        @Test func imageNotarizedChecksTheStappedImageAsItStands() throws {
+            let h = try notarizedHarness(staple: false); defer { h.cleanUp() }
+            let made = try sha256Hex(h.repo.appendingPathComponent(imageFile))
+            stapleImage(h)
+            let out = runImageNotarized(h)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            let stapled = try sha256Hex(h.repo.appendingPathComponent(imageFile))
+            #expect(stapled != made)
+            #expect(lastLine(out.stdout) == "release-checks.sh: image-notarized: the mounted copy passed; \(imageName) SHA-256 \(stapled)", "\(out.stdout)") }
+
+        @Test func imageNotarizedAsksWhetherGatekeeperIsOnFirst() throws {
+            let h = try notarizedHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageNotarized(h, fault: "gatekeeper-off")
+            #expect(out.exitCode == 1)
+            #expect(out.stderr == "release-checks.sh: FAILED: Gatekeeper is off on this Mac (spctl --status: assessments disabled), so its answer would prove nothing.\n", "\(out.stderr)")
+            #expect(out.stdout.isEmpty)
+            #expect(h.calls.dropFirst(before).filter { !$0.hasPrefix("git ") } == ["spctl --status"], "\(h.calls.dropFirst(before))")
+            #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("\(notarizedChecks)/gatekeeper-disk-image.txt").path)) }
+
+        /// Each failing check: its sentence as the last line, the calls that show where the stage stopped, and a detach after
+        /// any attach. `appVersion` is what the stand-in app's Info.plist says; `attached` whether the stage got as far as
+        /// the attach.
+        @Test(arguments: [
+            ("validate-fails", "0.1.0", "\(imageName) has no valid ticket (xcrun stapler validate).", false),
+            ("image-gatekeeper-rejects", "0.1.0",
+             "Gatekeeper did not accept the disk image (source=Unnotarized Developer ID); its whole answer is in \(notarizedChecks)/gatekeeper-disk-image.txt.", false),
+            ("verify-fails", "0.1.0", "the app in \(imageName) did not verify (codesign --verify --deep --strict).", true),
+            ("image-other-cdhash", "0.1.0",
+             "the app in \(imageName) is not the notarized app (its CandidateCDHashFull sha256 differs).", true),
+            ("copy-gatekeeper-rejects", "0.1.0",
+             "Gatekeeper did not accept the app in \(imageName) (source=Unnotarized Developer ID).", true),
+            (nil, "0.0.9", "the app in \(imageName) says version 0.0.9, not 0.1.0.", true)] as [(String?, String, String, Bool)])
+        func imageNotarizedStops(_ fault: String?, _ appVersion: String, _ sentence: String, _ attached: Bool) throws {
+            let h = try notarizedHarness(appVersion: appVersion); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageNotarized(h, fault: fault)
+            #expect(out.exitCode == 1, "\(out.stderr)")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: " + sentence, "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            let calls = hdiutilCalls(h, since: before)
+            if attached {
+                try #require(calls.count == 2 && calls[0].hasPrefix("hdiutil attach \(imageFile) -readonly "), "\(calls)")
+                #expect(calls[1].hasPrefix("hdiutil detach \(h.runnerTemp.path)/\(imageMountPrefix)"), "\(calls)")
+            } else {
+                #expect(calls.isEmpty, "no attach, so no detach: \(calls)")
+                #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("codesign ") }, "nothing reached codesign")
+            }
+            #expect(try mountFolders(h).isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("\(notarizedChecks)/\(imageName).sha256").path)) }
+
+        /// An image that was signed but never stapled has no ticket: the stand-in's exit 65, and no attach.
+        @Test func imageNotarizedStopsOnAnImageNobodyStapled() throws {
+            let h = try notarizedHarness(staple: false); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageNotarized(h)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: \(imageName) has no valid ticket (xcrun stapler validate).", "\(out.stderr)")
+            #expect(h.calls.dropFirst(before).filter { !$0.hasPrefix("git ") }
+                    == ["spctl --status", "xcrun stapler validate \(imageFile)"], "\(h.calls.dropFirst(before))") }
+
+        /// The two hashes are not written, nor the checksum, when they differ: the evidence of an image that is not the app.
+        @Test func imageNotarizedWritesNoCDHashFileWhenTheyDiffer() throws {
+            let h = try notarizedHarness(); defer { h.cleanUp() }
+            let out = runImageNotarized(h, fault: "image-other-cdhash")
+            #expect(out.exitCode == 1)
+            let checked = h.repo.appendingPathComponent(notarizedChecks)
+            let names = try FileManager.default.contentsOfDirectory(atPath: checked.path)
+            #expect(!names.contains("cdhash.txt") && !names.contains("\(imageName).sha256") && !names.contains("gatekeeper-disk-image-app.txt"), "\(names)") }
+
+        /// A hash codesign does not show is read as nothing, and says whose: the mounted app's by name in the image, the
+        /// notarized app's by its path.
+        @Test func imageNotarizedSaysWhoseHashItCouldNotRead() throws {
+            let h = try notarizedHarness(); defer { h.cleanUp() }
+            let tool = h.repo.appendingPathComponent("\(imageApp)/Contents/MacOS/MacMosh")
+            try FileManager.default.removeItem(at: tool)
+            let theApp = runImageNotarized(h)
+            #expect(theApp.exitCode == 1)
+            #expect(lastLine(theApp.stderr) == "release-checks.sh: FAILED: could not read the CandidateCDHashFull sha256 of \(imageApp).", "\(theApp.stderr)")
+            #expect(try !FileManager.default.contentsOfDirectory(atPath: h.repo.appendingPathComponent(notarizedChecks).path).contains("cdhash.txt"))
+            #expect(try mountFolders(h).isEmpty)
+            // An image made from that app has no program to hash either: the mounted copy is the first read.
+            let image = try makeCustomImage(h)
+            stapleImage(h, image)
+            let theImage = runImageNotarized(h, image: image)
+            #expect(theImage.exitCode == 1)
+            #expect(lastLine(theImage.stderr) == "release-checks.sh: FAILED: could not read the CandidateCDHashFull sha256 of MacMosh.app in \(imageName).", "\(theImage.stderr)") }
+
+        /// The line is read from the start: CandidateCDHash (the short one) is not CandidateCDHashFull.
+        @Test func imageNotarizedReadsTheFullHashFromTheStartOfALine() throws {
+            let h = try notarizedHarness(); defer { h.cleanUp() }
+            let out = runImageNotarized(h)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            let shown = try trashedScratchText(h)
+            let short = try #require(shown.split(separator: "\n").first { $0.hasPrefix("CandidateCDHash sha256=") }, "\(shown)")
+            let full = try #require(shown.split(separator: "\n").first { $0.hasPrefix("CandidateCDHashFull sha256=") }, "\(shown)")
+            #expect(short.count < full.count)
+            let written = try String(contentsOf: h.repo.appendingPathComponent("\(notarizedChecks)/cdhash.txt"), encoding: .utf8)
+            #expect(written.contains(full.dropFirst("CandidateCDHashFull sha256=".count)) && !written.contains("CandidateCDHash"), "\(written)") }
+
+        /// A MacMosh.app that is a link is not the app in the image, whatever it points at.
+        @Test func imageNotarizedRefusesAnAppThatIsALink() throws {
+            let h = try notarizedHarness(); defer { h.cleanUp() }
+            let image = try makeCustomImage(h, appLinkTo: h.repo.appendingPathComponent(imageApp).path)
+            stapleImage(h, image)
+            let out = runImageNotarized(h, image: image)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in \(imageName) did not verify (codesign --verify --deep --strict).", "\(out.stderr)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// The hard rule: what codesign --display and spctl say names the certificate's owner. It goes to files and is never
+        /// printed, on the passing run and on every failing one. First that the needles are in what the stand-ins write.
+        @Test(arguments: [nil, "gatekeeper-off", "validate-fails", "image-gatekeeper-rejects", "verify-fails", "image-other-cdhash",
+                          "copy-gatekeeper-rejects", "detach-fails", "image-other-cdhash detach-fails"] as [String?])
+        func imageNotarizedKeepsTheOwnerOffTheTerminal(_ fault: String?) throws {
+            let h = try notarizedHarness(); defer { h.cleanUp() }
+            let out = runImageNotarized(h, fault: fault)
+            #expect((out.exitCode == 0) == (fault == nil), "\(fault ?? "none"): \(out.stderr)")
+            if fault == nil {
+                let shown = try trashedScratchText(h)
+                for needle in ["Authority=Stand-in Signer", "TeamIdentifier=TEAM000000", "Executable=", "CandidateCDHash sha256=",
+                               "CandidateCDHashFull sha256="] {
+                    #expect(shown.contains(needle), "the stand-in's codesign answer lacks \(needle), so this test could not fail: \(shown)")
+                }
+                let answer = try String(contentsOf: h.repo.appendingPathComponent("\(notarizedChecks)/gatekeeper-disk-image.txt"), encoding: .utf8)
+                #expect(answer.contains("origin=Stand-in Signer (TEAM000000)") && answer.contains("source=Notarized Developer ID"), "\(answer)")
+            }
+            for (stream, text) in [("stdout", out.stdout), ("stderr", out.stderr)] {
+                for forbidden in ownerNeedles {
+                    #expect(!text.contains(forbidden), "\(fault ?? "none") \(stream) shows \(forbidden): \(text)")
+                }
+            } }
+
+        /// Ruling 10: after a detach that failed the folder stays and the sentence says where; no passed line.
+        @Test func imageNotarizedLeavesAFolderItCouldNotDetach() throws {
+            let h = try notarizedHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageNotarized(h, fault: "detach-fails")
+            #expect(out.exitCode == 1)
+            let folders = try mountFolders(h)
+            #expect(folders.count == 1, "\(folders)")
+            let mount = "\(h.runnerTemp.path)/\(folders.first ?? "")"
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: could not detach \(imageName); it is still attached at \(mount).", "\(out.stderr)")
+            #expect(out.stderr.components(separatedBy: "could not detach").count == 2, "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            #expect(hdiutilCalls(h, since: before).filter { $0.hasPrefix("hdiutil detach ") }.count == 1)
+            #expect(try !FileManager.default.contentsOfDirectory(atPath: mount).isEmpty)
+            #expect(!trashed(h).contains { $0.hasPrefix(imageMountPrefix) })
+            let names = try FileManager.default.contentsOfDirectory(atPath: h.repo.appendingPathComponent(notarizedChecks).path)
+            #expect(!names.contains("\(imageName).sha256"), "no checksum for an image that could not be closed: \(names)")
+            // Only the mount folder stays; the folder of codesign's answers is tidied.
+            #expect(try !FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).contains { $0.hasPrefix(scratchPrefix) }) }
+
+        /// The same after a failed check: both sentences, once each and in that order.
+        @Test func imageNotarizedSaysSoWhenTheDetachFailsAfterAFailedCheck() throws {
+            let h = try notarizedHarness(); defer { h.cleanUp() }
+            let out = runImageNotarized(h, fault: "image-other-cdhash detach-fails")
+            #expect(out.exitCode == 1)
+            let folders = try mountFolders(h)
+            #expect(folders.count == 1, "\(folders)")
+            let mount = "\(h.runnerTemp.path)/\(folders.first ?? "")"
+            let lines = out.stderr.split(separator: "\n").map(String.init)
+            #expect(Array(lines.suffix(3)) == ["release-checks.sh: FAILED: the app in \(imageName) is not the notarized app (its CandidateCDHashFull sha256 differs).",
+                                              "hdiutil: couldn't unmount \"\(mount)\" - Resource busy",
+                                              "release-checks.sh: FAILED: could not detach \(imageName); it is still attached at \(mount)."], "\(out.stderr)") }
+
+        @Test func imageNotarizedRefusesAnImageNotNamedForItsVersion() throws {
+            let h = try notarizedHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageNotarized(h, version: "0.2.0")
+            #expect(out.exitCode == 1)
+            #expect(out.stderr == "release-checks.sh: FAILED: the disk image \(imageName) is not named MacMosh-0.2.0.dmg.\n", "\(out.stderr)")
+            #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("hdiutil ") || $0.hasPrefix("codesign ") || $0.hasPrefix("spctl ") }) }
+
         /// An Info.plist plutil cannot read gives no version, even where plutil writes its error on stdout (the
         /// macos-15 runner, seen in CI on pull request #206): the error text is never taken for the version.
         @Test func anUnreadableInfoPlistHasNoVersion() throws {
@@ -841,7 +1109,14 @@ extension HostScriptTests {
                               ["image-signed", "--image", "x.dmg", "--app", app, "--out", "x"],
                               ["image-signed", "--image", "x.dmg", "--app", app, "--version", "0.1.0"],
                               ["image-signed", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--check", "team"],
-                              ["image-signed", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--sdk", "26"]] {
+                              ["image-signed", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--sdk", "26"],
+                              ["image-notarized", "--app", app, "--version", "0.1.0", "--out", "x"],
+                              ["image-notarized", "--image", "x.dmg", "--version", "0.1.0", "--out", "x"],
+                              ["image-notarized", "--image", "x.dmg", "--app", app, "--out", "x"],
+                              ["image-notarized", "--image", "x.dmg", "--app", app, "--version", "0.1.0"],
+                              ["image-notarized", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--team"],
+                              ["image-notarized", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--identity-sha1-file", "x"],
+                              ["image-notarized", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--check", "team"]] {
                 let out = h.run(arguments, script: checks)
                 #expect(out.exitCode == 2 && out.stderr == usage, "\(arguments): \(out.stderr)") }
             #expect(steps(h).isEmpty)
