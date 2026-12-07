@@ -243,6 +243,50 @@ private let fullyNamed = Workhorse.sample(mainAddress: "workhorse", homeAddress:
         #expect(try store.load().map(\.id) == ["mini"])
     }
 
+    // MARK: the script's version from the report's first line
+
+    @Test func anOtherProtocolsReportStillGivesItsVersion() async {
+        let r = await checker(sshRunner(["alex@workhorse": FakeRunner.ok("macmosh-host\t2\t0.13.1\nend\n")])).check(.sample())
+        #expect(r.status == nil && r.state == .notSetUp(.hostScriptOutdated))
+        #expect(r.reportedScriptVersion == "0.13.1" && r.answeredAt == "workhorse")
+    }
+
+    @Test func aCutOffReportStillGivesItsVersion() async {
+        let text = "macmosh-host\t1\t0.13.1\nos\t26.1\tarm64\n"
+        let r = await checker(sshRunner(["alex@workhorse": FakeRunner.ok(text)])).check(.sample())
+        #expect(r.status == nil && r.state == .notSetUp(.unreadableReport))
+        #expect(r.reportedScriptVersion == "0.13.1")
+    }
+
+    @Test func aFullReportGivesItsStatusVersion() async throws {
+        let r = await checker(sshRunner(["alex@workhorse": try fullReport()])).check(.sample())
+        #expect(r.status != nil)
+        #expect(r.reportedScriptVersion != nil)
+        #expect(r.reportedScriptVersion == r.status?.scriptVersion)
+    }
+
+    @Test func noAnswerOrNoScriptGivesNoVersion() async {
+        let silent = await checker(sshRunner(["alex@workhorse": sshTimedOut])).check(.sample())
+        #expect(silent.reportedScriptVersion == nil)
+        let missing = await checker(sshRunner(["alex@workhorse": FakeRunner.failed(127, stderr: "zsh: no such file\n")]))
+            .check(.sample())
+        #expect(missing.state == .notSetUp(.hostScriptMissing))
+        #expect(missing.reportedScriptVersion == nil)
+    }
+
+    @Test func aResultBuiltWithAReportCarriesItsVersion() {
+        func result(_ version: String?) -> CheckResult {
+            var s = HostStatus()
+            if let version { s.scriptVersion = version }
+            return .sample(.ready(signIns: true), status: version == nil ? nil : s)
+        }
+        #expect(result("0.12.0").reportedScriptVersion == "0.12.0")
+        #expect(result("dev").reportedScriptVersion == nil)
+        #expect(result("1.").reportedScriptVersion == nil)
+        #expect(result(nil).reportedScriptVersion == nil)
+        #expect(CheckResult.sample(.ready(signIns: true), status: HostStatus(), reportedScriptVersion: "0.9.0").reportedScriptVersion == "0.9.0")
+    }
+
     // MARK: Workhorse.canUnlockOverSSH
 
     @Test func unlockOverSSHFollowsTheSavedVersionAndChip() {

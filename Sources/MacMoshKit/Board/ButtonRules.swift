@@ -40,8 +40,13 @@ public enum ButtonRules {
             if problem == .notPaired {
                 return [ActionButton(key: "pair", title: "Pair…", action: .tab(["pair", id]))]
             }
-            return [ActionButton(key: "finish", title: "Finish setting up…", action: .tab(["prepare", id, "--fix", "--pause"]))]
+            return [finish(id)]
         }
+    }
+
+    /// Finish setting up…: the prepare checklist with its fixes, which also replaces an older script on the remote Mac.
+    public static func finish(_ id: String) -> ActionButton {
+        ActionButton(key: "finish", title: "Finish setting up…", action: .tab(["prepare", id, "--fix", "--pause"]))
     }
 
     /// Every button a Ready workhorse has besides its desks', in the menu's order (issue #107): New desk…,

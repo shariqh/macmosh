@@ -56,12 +56,20 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
     public var pill: StatePill
     /// Whether the last action worked, beside `result`; nil without a result.
     public var resultKind: ResultKind?
+    /// The app's copy of its script to this remote Mac failed and has not been put right (issue #253).
+    public var updateFailed: Bool
+    /// The script version the last check that read one found, in this run of the app; nil before one did.
+    /// It is the version in the report's first line as the last check read it, also when the rest of the report could
+    /// not be read, and is what Settings > About shows; `scriptVersion` is from the report that was read whole and
+    /// decides which features a remote Mac offers.
+    public var lastScriptVersion: String?
 
     public init(id: String, name: String, state: WorkhorseState?, symbol: String, headline: String, hint: String?,
                 checkedAt: Date?, isChecking: Bool, isWaitingForDeskServer: Bool, summary: String?,
                 homeReachable: Bool?, desks: [BoardDesk], ended: [EndedDesk], lastReadyDesks: [BoardDesk]?,
                 lastReadyAt: Date?, buttons: [BoardButton], result: String?, scriptVersion: String? = nil,
-                pill: StatePill, resultKind: ResultKind? = nil) {
+                pill: StatePill, resultKind: ResultKind? = nil, updateFailed: Bool = false,
+                lastScriptVersion: String? = nil) {
         self.id = id
         self.name = name
         self.state = state
@@ -82,6 +90,8 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
         self.scriptVersion = scriptVersion
         self.pill = pill
         self.resultKind = resultKind
+        self.updateFailed = updateFailed
+        self.lastScriptVersion = lastScriptVersion
     }
 }
 

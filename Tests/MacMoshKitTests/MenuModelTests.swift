@@ -586,6 +586,49 @@ private func shortClock(_ date: Date) -> String {
     return f.string(from: date)
 }
 
+/// A remote Mac whose script update failed (issue #253): only a plainly Ready Mac's line says so (Ruling 9).
+extension MenuModelTests {
+    private func readyMenuEntry(_ m: MenuLines) -> MenuEntry? { m.entries.first { $0.id.hasPrefix("wh:") } }
+
+    @Test func aReadyMacWhoseUpdateFailedSaysNeedsAnUpdate() throws {
+        let gathered: [Gathered] = [.checked(.sampleReady(id: "attic", name: "Attic"))]
+        let m = MenuModel.build(gathered, updateFailed: ["attic"])
+        let line = try #require(m.entries.first { $0.id.hasPrefix("wh:") })
+        #expect(macLines(m) == ["Attic · Needs an update"] && line.mark == .attention)
+        #expect(line.spoken == "Attic, Needs an update, needs attention")
+        let before = MenuModel.build(gathered)   // still Ready: the same menu-bar picture, the same submenu and desks
+        #expect(m.symbol == before.symbol && line.submenu == before.entries.first { $0.id.hasPrefix("wh:") }?.submenu)
+        #expect(line.children == before.entries.first { $0.id.hasPrefix("wh:") }?.children)
+    }
+
+    @Test func otherLinesKeepTheirWords() throws {
+        let off: [Gathered] = [.checked(.sample(.ready(signIns: false), workhorse: .sample(id: "attic", name: "Attic"),
+                                                status: .sampleWithDesk, homeReachable: true))]
+        let locked: [Gathered] = [.checked(.sample(.locked, workhorse: .sample(id: "attic", name: "Attic"),
+                                                   status: .sampleWithDesk, homeReachable: true))]
+        for gathered in [off, locked] {
+            let plain = MenuModel.build(gathered), failed = MenuModel.build(gathered, updateFailed: ["attic"])
+            #expect(failed == plain)
+        }
+        #expect(macLines(MenuModel.build(off, updateFailed: ["attic"])) == ["Attic · Sign-ins off"])
+        let ready: [Gathered] = [.checked(.sampleReady(id: "attic", name: "Attic"))]
+        #expect(MenuModel.build(ready, updateFailed: ["gone"]) == MenuModel.build(ready))
+        let line = try #require(readyMenuEntry(MenuModel.build(ready, updateFailed: ["gone"])))
+        #expect(line.title == "Attic" && line.mark == nil && line.spoken == "Attic")
+    }
+
+    @Test func theOrderDoesNotChange() {
+        let gathered: [Gathered] = [.checked(.sampleReady(id: "attic", name: "Attic")),
+                                    .checked(.sampleReady(id: "den", name: "Den"))]
+        #expect(MenuModel.menuOrder(gathered) == [0, 1])
+        let m = MenuModel.build(gathered, updateFailed: ["attic"])
+        #expect(macLines(m) == ["Attic · Needs an update", "Den"])
+        #expect(macLines(MenuModel.build(gathered)) == ["Attic", "Den"])
+        let flipped = MenuModel.build(gathered, updateFailed: ["den"])
+        #expect(macLines(flipped) == ["Attic", "Den · Needs an update"])
+    }
+}
+
 @Suite struct MenuDataTests {
     @Test func rendersWithinTheBudgetWhenNothingAnswers() async {
         let slow = FakeRunner.sleeping(.seconds(30))

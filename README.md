@@ -82,6 +82,8 @@ You need a Mac with Xcode and [Homebrew](https://brew.sh). The package asks for 
 
 ## First use
 
+MacMosh has two parts: the app on this Mac and a small script on the remote Mac. The app keeps the script up to date.
+
 1. **At the remote Mac**, open System Settings > General > Sharing and turn on Remote Login and Screen Sharing.
 2. **On the daily Mac**, choose `Add a Mac…` in the menu. A terminal tab opens.
 3. **In the tab**, type the remote Mac's address and its user name. Compare the key fingerprint with the one at the remote Mac, type `yes`, then type the remote Mac's password into ssh. The tab says `Paired.`

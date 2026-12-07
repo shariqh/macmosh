@@ -50,16 +50,24 @@ public enum MenuMarkArt {
 extension MenuModel {
     /// The words after a Ready Mac's name when sign-ins are off: the window's pill keeps "Ready, sign-ins off".
     static let signInsOffWords = "Sign-ins off"
-    /// What the triangle, the dot and a closed desk's grey say in words (`MenuRow.spoken`).
-    static let attentionWords = "needs attention", inATabWords = "open in a tab", closedWords = "closed"
+    /// What the triangle says in words (`MenuRow.spoken`); public so the About line's triangle can say the same.
+    public static let attentionWords = "needs attention"
+    /// What the dot and a closed desk's grey say in words (`MenuRow.spoken`).
+    static let inATabWords = "open in a tab", closedWords = "closed"
 
     /// One Mac's line in the menu: its title, its mark and what VoiceOver says for it.
     /// - plainly Ready: the name alone, no mark;
     /// - Ready with sign-ins off, and any other state a check found: "<name> · <state>" and the triangle;
     /// - still checking, or waiting for its desk server: "<name> · <words>", no mark (neither needs the person).
-    static func macLine(name: String, block: WorkhorseBlock, state: WorkhorseState?)
+    /// `needsUpdate` (the script update on this remote Mac failed, issue #253) changes only a plainly Ready line, to
+    /// "<name> · Needs an update" with the triangle; every other line keeps its own words.
+    static func macLine(name: String, block: WorkhorseBlock, state: WorkhorseState?, needsUpdate: Bool = false)
         -> (title: String, mark: MenuMark?, spoken: String) {
-        if block.kind == .ready && state == .ready(signIns: true) { return (name, nil, name) }
+        if block.kind == .ready && state == .ready(signIns: true) {
+            guard needsUpdate else { return (name, nil, name) }
+            let words = ScriptUpdateWords.needsUpdate
+            return ("\(name) · \(words)", .attention, "\(name), \(words), \(attentionWords)")
+        }
         let words = block.kind == .ready ? signInsOffWords : StatePill.of(block, state: state).word
         let attention = block.kind == .ready || block.kind == .other
         return ("\(name) · \(words)", attention ? .attention : nil,

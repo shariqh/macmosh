@@ -104,6 +104,7 @@
 # through the update states with stand-ins (SampleUpdates): window-updates, window-updates-current and
 # window-updates-elsewhere. updates_sample, updates_current_sample and updates_elsewhere_sample say what fails. Their
 # pictures are named updates-<state>; the version offered is the running one's next minor (offered_version).
+# Script update (issue #253) adds the "window-script-update" sample, run last; script_update_sample says what fails.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -3117,6 +3118,114 @@ updates_elsewhere_sample() {
     stop_app
 }
 
+############################################################ the script update (issue #253)
+# script_version_in_repo: the version of the remote Mac's script this build carries, MACMOSH_HOST_VERSION in
+# host/macmosh-host, the file the app embeds; false, with a line in the driver's log, when there is none.
+script_version_in_repo() {
+    local v
+    v=$(sed -n 's/^MACMOSH_HOST_VERSION=\([0-9][0-9.]*\)$/\1/p' "$root/host/macmosh-host" | head -n 1)
+    if [ -z "$v" ]; then
+        say "no MACMOSH_HOST_VERSION in host/macmosh-host"
+        return 1
+    fi
+    echo "$v"
+}
+
+# The "window-script-update" sample: Attic, Ready with the app's own script, and Spare, Ready with script 0.13.1, whose
+# copy the stand-in copier fails at once (SampleScriptUpdate); the stand-in sends nothing and writes the fixed line
+# "sample script copy". It fails when Spare's page does not say the update failed with Finish setting up… under the
+# line and Run the checklist… still on the page, a click in the window sets off the menu-open signal, Spare's menu line
+# is not "Spare · Needs an update" or Attic's is not its name alone, an About line does not read its Mac's script
+# version, the triangle is not on Spare's About line or is on Attic's, or the app's log does not hold exactly one
+# stand-in copy with the copy's and its failure's lines.
+script_update_sample() {
+    local v since clicks_since n name ly lh fy fh cy
+    if ! v=$(script_version_in_repo); then
+        sample=window-script-update
+        result FAIL "the script's version is read" "no MACMOSH_HOST_VERSION in host/macmosh-host"
+        return
+    fi
+    # The copy is ordered in the app's first round, which start_app already waits for, so a moment taken after it would
+    # miss the stand-in's line.
+    since=$(moment)
+    start_app window-script-update || return
+    if ! open_window; then stop_app; return; fi
+    clicks_since=$(moment)
+    wait_log "$since" "sample script copy" 10 > /dev/null
+    click_id sidebar.spare > /dev/null
+    expect_value "Spare's page is Ready" "page.headline" "Spare · Ready" 5
+    # The failure shows from the round after the copy: a second or two later in a sample.
+    expect_value "Spare's page says its script update failed" "page.updateLine" "Couldn't update MacMosh's script on Spare." 10
+    expect_value "Finish setting up… is on Spare's page" "button.menu.prepare.spare.--fix.--pause" "Finish setting up…" 3
+    # The boxes are read together, with the page scrolled as it is, so the checklist at the foot is brought into view
+    # first (it may sit below the window) and the page is taken back to its top before the picture. y grows downward,
+    # as in details_beside_and_under: a box starts at its y and ends at y plus its height.
+    into_view button.menu.prepare.spare.--pause
+    read -r _ ly _ lh <<< "$(box page.updateLine)"
+    read -r _ fy _ fh <<< "$(box button.menu.prepare.spare.--fix.--pause)"
+    read -r _ cy _ _ <<< "$(box button.menu.prepare.spare.--pause)"
+    if [ -n "${ly:-}" ] && [ -n "${lh:-}" ] && [ -n "${fy:-}" ] && [ -n "${fh:-}" ] && [ -n "${cy:-}" ] && [ "$fy" -ge $((ly + lh)) ] && [ "$fy" -lt "$cy" ]; then
+        result PASS "Finish setting up… is under the line" \
+            "the line ends at $((ly + lh)), Finish setting up… starts at $fy and the checklist at $cy"
+    else
+        result FAIL "Finish setting up… is under the line" \
+            "the line is at ${ly:-?} high ${lh:-?}, Finish setting up… at ${fy:-?} high ${fh:-?}, the checklist at ${cy:-?} (it starts at or below the line's end and above the checklist)"
+    fi
+    expect_value "Run the checklist… is still on the page" "button.menu.prepare.spare.--pause" "Run the checklist…" 3
+    into_view page.updateLine
+    # The pointer leaves the page before the picture, as after the other scrolls: a help tag once showed in one.
+    rest_on_title
+    snap script-update-page
+
+    n=$(applog "$clicks_since" | grep -cE "menu opened|menu tracking")
+    result "$([ "$n" -eq 0 ] && echo PASS || echo FAIL)" "the window's clicks set off no menu-open signal" \
+        "$n 'menu opened' or 'menu tracking' line(s)"
+    if ! open_menu; then
+        result FAIL "Spare's menu line says it needs an update" "no menu window within 6 s of the click on the menu-bar item"
+        result FAIL "Attic's menu line is its name alone" "no menu window within 6 s of the click on the menu-bar item"
+    else
+        name=""
+        read -r _ _ _ name <<< "$(max find top "Spare" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+        result "$([ "$name" = "Spare · Needs an update" ] && echo PASS || echo FAIL)" \
+            "Spare's menu line says it needs an update" "Spare's line reads: ${name:-nothing}"
+        name=""
+        read -r _ _ _ name <<< "$(max find top "Attic" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+        result "$([ "$name" = "Attic" ] && echo PASS || echo FAIL)" "Attic's menu line is its name alone" \
+            "Attic's line reads: ${name:-nothing}"
+        snap_screen script-update-menu
+    fi
+    close_menu
+
+    if ! click_id "sidebar.settings" || ! wait_id "settings.heading" 6; then
+        result FAIL "Settings in the sidebar opens the page" "no settings.heading"
+        snap no-settings
+    fi
+    sleep 1
+    # A line still out of view fails the checks that read it, not this step.
+    into_view settings.about.script.spare
+    expect_value "About has Attic's script version" "settings.about.script.attic" "Attic: script $v" 5
+    expect_value "About has Spare's script version" "settings.about.script.spare" "Spare: script 0.13.1" 3
+    if wait_id settings.about.script.spare.mark 3; then
+        result PASS "Spare's About line has the triangle" "settings.about.script.spare.mark found"
+    else
+        result FAIL "Spare's About line has the triangle" "no settings.about.script.spare.mark within 3 s"
+    fi
+    if gone_id settings.about.script.attic.mark 2; then
+        result PASS "Attic's About line has no triangle" "no settings.about.script.attic.mark"
+    else
+        result FAIL "Attic's About line has no triangle" "settings.about.script.attic.mark is there"
+    fi
+    snap script-update-about
+
+    # A failed copy is tried again only after 600 s, so the run sees one copy: Spare's. Attic's script is the app's.
+    n=$(applog "$since" | grep -cF "sample script copy")
+    result "$([ "$n" -eq 1 ] && echo PASS || echo FAIL)" "the stand-in copied once, to Spare only" \
+        "$n 'sample script copy' line(s) (expected exactly 1)"
+    expect_log "the log has the copy from 0.13.1" "$since" "script update: copy 0.13.1 to $v"
+    expect_log "the log has the copy's failure" "$since" "script update: copy failed (exit 1)"
+    stop_app
+}
+
 ############################################################ the run
 say "driving the window of $APP on $os ($(sw_vers -productVersion))"
 # The bottom of the main screen's visible part, above the Dock, from menutool's "display main bounds=(0.0, 0.0, 1024.0,
@@ -3146,6 +3255,7 @@ settings_sample
 updates_sample
 updates_current_sample
 updates_elsewhere_sample
+script_update_sample
 
 applog "$run_since" > "$OUT/app-log.txt"
 # Any crash report of the app from this job, the menu's step included.

@@ -49,6 +49,9 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     /// Issue #231: Attic, Ready, offered a version this copy can't install, as from a disk image: Download opens the
     /// release's page, which in a sample is a log line.
     case updatesElsewhere = "window-updates-elsewhere"
+    /// Issue #253: Attic, Ready with the app's own script, and Spare, Ready with script 0.13.1, whose copy fails in the
+    /// stand-in, so the menu, Spare's page and Settings > About show a failed script update (`SampleScriptUpdate`).
+    case scriptUpdate = "window-script-update"
 
     var workhorses: [Workhorse] {
         switch self {
@@ -56,6 +59,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         case .forms, .formsOlderScript, .ended: return [SampleForms.attic]
         case .settings: return [SampleSettings.attic, SampleSettings.spare]
         case .updates, .updatesCurrent, .updatesElsewhere: return [SampleSettings.attic]
+        case .scriptUpdate: return SampleScriptUpdate.remoteMacs
         case .repository: return SampleRepository.workhorses
         case .sidebar: return [SampleMenu.main, Self.attic, SampleMenu.spare, Self.den, Self.loft, Self.annex, Self.shed]
         default: return [SampleMenu.main]
@@ -92,7 +96,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             return [.checked(SampleForms.result(SampleForms.attic, desks: SampleForms.olderDesks))]
         case .ended:
             return [.checked(SampleEnded.result(SampleForms.attic))]
-        case .settings, .updates, .updatesCurrent, .updatesElsewhere:
+        case .settings, .updates, .updatesCurrent, .updatesElsewhere, .scriptUpdate:
             return workhorses.map { .checked(SampleForms.result($0)) }
         case .repository:
             return SampleRepository.gathered(workhorses)
@@ -152,6 +156,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         if self == .ended { return SampleEnded.refresher() }
         if self == .settings { return SampleSettings.refresher() }
         if self == .repository { return SampleRepository.refresher() }
+        if self == .scriptUpdate { return SampleScriptUpdate.refresher() }
         let sample = self
         let checks = OSAllocatedUnfairLock(initialState: 0)
         return MenuRefresher(
