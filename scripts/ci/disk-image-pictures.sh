@@ -289,6 +289,7 @@ part_make() {
 # what image_allowed_extras lists, so this listing is what the list is read from (plan Ruling 6; Gate G3). Printed first,
 # so that a listing exists even when image-built refuses an entry.
 part_listing() {
+    local on_image from_app
     need_image "the listing" || return 1
     attach_hidden "$image" "the listing" || return 1
     step "listing the top level of the image with ls -A"
@@ -303,13 +304,14 @@ part_listing() {
     step "listing the owner-executable files of the app on the image and of the app it was made from (limit 60 seconds each)"
     if on_image=$(cd "$mount/MacMosh.app" && lim 60 find . -type f -perm -u+x | LC_ALL=C sort) &&
         from_app=$(cd "$app" && lim 60 find . -type f -perm -u+x | LC_ALL=C sort); then
-        {
+        if ! {
             echo "the owner-executable files of MacMosh.app on the image:"
             [ -z "$on_image" ] || echo "$on_image"
             echo "the owner-executable files of the app the image was made from:"
             [ -z "$from_app" ] || echo "$from_app"
-        } > "$app_executables"
-        if [ "$on_image" = "$from_app" ]; then
+        } > "$app_executables"; then
+            step "the owner-executable files could not be written to ${app_executables##*/}; nothing was recorded, and the result does not depend on it"
+        elif [ "$on_image" = "$from_app" ]; then
             step "the owner-executable files of the app on the image and of the app it was made from are the same"
         else
             step "the owner-executable files of the app on the image and of the app it was made from differ: $(printf '%s' "$on_image" | grep -c '') lines on the image, $(printf '%s' "$from_app" | grep -c '') lines in the app it was made from"

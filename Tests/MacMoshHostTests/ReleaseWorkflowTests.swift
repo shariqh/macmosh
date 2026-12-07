@@ -88,7 +88,7 @@ enum ReleaseWorkflows {
     static func describeDisplayProblems(_ body: [String]) -> [String] {
         // The echo line is literal text, `$2`, the four yes or no variables and one `wc -l` of the file, from its first
         // character to its last: nothing else may stand in it, and so `"$1"` stands once.
-        let text = #"(?:[^$"\\]|\\.|\$2|\$(?:starts|has)_\w+)*"#
+        let text = #"(?:[^$"\\`]|\\.|\$2|\$(?:starts|has)_\w+)*"#
         let allowed = [#"^\s*grep -q '[^']*' "\$1" && \w+=yes$"#,
                        #"^\s*echo ""# + text + #"\$\(wc -l < "\$1" \| tr -d ' '\)"# + text + #""\s*$"#]
         return body.filter { line in line.contains("$1") && !allowed.contains { pattern in matches(line, pattern) } }
@@ -549,6 +549,7 @@ extension HostScriptTests {
             #expect(ReleaseWorkflows.describeDisplayProblems([describeEcho]) == [])
             #expect(ReleaseWorkflows.describeDisplayProblems([String(describeEcho.dropLast()) + "; $(cat \"$1\")\""]).count == 1)
             #expect(ReleaseWorkflows.describeDisplayProblems([describeEcho + "; cat \"$1\""]).count == 1)
+            #expect(ReleaseWorkflows.describeDisplayProblems(["    echo \"`cat \\$1` $(wc -l < \"$1\" | tr -d ' ') lines\""]).count == 1)
             #expect(ReleaseWorkflows.describeDisplayProblems(["    grep -q 'x' \"$1\" && a=yes; cat \"$1\""]).count == 1)
 
             // The jobs, as the brief gives them.
