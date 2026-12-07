@@ -64,9 +64,14 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
         let p = try scriptPage(.ready(signIns: true), status: try report(),
                                scripts: ScriptsSeen(versions: ["attic": "0.13.1"], failed: ["attic"]))
         #expect(p.updateLine == "Couldn't update MacMosh's script on Attic.")
-        #expect(p.updateButton?.title == "Run the checklist…")
-        #expect(p.updateButton?.action == .menu(.tab(["prepare", "attic", "--pause"])))
-        #expect(!titles(p.foot).contains("Run the checklist…"))
+        #expect(p.updateButton?.title == "Finish setting up…")
+        #expect(p.updateButton?.action == .menu(.tab(["prepare", "attic", "--fix", "--pause"])))
+        #expect(p.foot.last?.title == "Run the checklist…")
+        #expect(p.foot.last?.action == .menu(.tab(["prepare", "attic", "--pause"])))
+        let deskButtons = p.deskButtons + p.desks.flatMap { ($0.open.map { [$0] } ?? []) + $0.detailButtons }
+        #expect(!titles(p.foot).contains("Finish setting up…"))
+        #expect(!titles(p.underHint).contains("Finish setting up…"))
+        #expect(!titles(deskButtons).contains("Finish setting up…"))
         #expect(p.headline == "Attic · Ready")
         #expect(p.pill.word == "Ready")
     }

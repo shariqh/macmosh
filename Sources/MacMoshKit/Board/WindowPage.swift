@@ -120,7 +120,7 @@ public struct WorkhorsePage: Sendable, Equatable {
     /// Under the name of a Ready remote Mac whose script the app could not replace: "Couldn't update MacMosh's script
     /// on <name>." (issue #253, Ruling 10); nil otherwise.
     public var updateLine: String?
-    /// Run the checklist…, taken out of `foot` and drawn under `updateLine` while that is set; nil otherwise.
+    /// Finish setting up…, drawn under `updateLine` while that is set; nil otherwise. The checklist stays in `foot`.
     public var updateButton: BoardButton?
     /// "Home address reachable from here: yes", the menu's line.
     public var home: String?
@@ -175,8 +175,7 @@ public struct WorkhorsePage: Sendable, Equatable {
         if case .ready? = w.state { isReady = true }
         if w.updateFailed, isReady {
             updateLine = ScriptUpdateWords.couldntUpdate(w.name)
-            let checklist = BoardButton(ButtonRules.checklist(w.id))
-            if let at = foot.firstIndex(of: checklist) { updateButton = foot.remove(at: at) } else { updateButton = nil }
+            updateButton = BoardButton(ButtonRules.finish(w.id))
         } else {
             updateLine = nil
             updateButton = nil

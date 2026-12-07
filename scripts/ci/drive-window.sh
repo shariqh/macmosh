@@ -3133,12 +3133,13 @@ script_version_in_repo() {
 
 # The "window-script-update" sample: Attic, Ready with the app's own script, and Spare, Ready with script 0.13.1, whose
 # copy the stand-in copier fails at once (SampleScriptUpdate); the stand-in sends nothing and writes the fixed line
-# "sample script copy". It fails when Spare's page does not say the update failed with Run the checklist… under it, a
-# click in the window sets off the menu-open signal, Spare's menu line is not "Spare · Needs an update" or Attic's is not
-# its name alone, an About line does not read its Mac's script version, the triangle is not on Spare's About line or is
-# on Attic's, or the app's log does not hold exactly one stand-in copy with the copy's and its failure's lines.
+# "sample script copy". It fails when Spare's page does not say the update failed with Finish setting up… under the
+# line and Run the checklist… still on the page, a click in the window sets off the menu-open signal, Spare's menu line
+# is not "Spare · Needs an update" or Attic's is not its name alone, an About line does not read its Mac's script
+# version, the triangle is not on Spare's About line or is on Attic's, or the app's log does not hold exactly one
+# stand-in copy with the copy's and its failure's lines.
 script_update_sample() {
-    local v since clicks_since n name
+    local v since clicks_since n name ly lh fy fh cy
     if ! v=$(script_version_in_repo); then
         sample=window-script-update
         result FAIL "the script's version is read" "no MACMOSH_HOST_VERSION in host/macmosh-host"
@@ -3155,7 +3156,23 @@ script_update_sample() {
     expect_value "Spare's page is Ready" "page.headline" "Spare · Ready" 5
     # The failure shows from the round after the copy: a second or two later in a sample.
     expect_value "Spare's page says its script update failed" "page.updateLine" "Couldn't update MacMosh's script on Spare." 10
-    expect_value "Run the checklist… is under the line" "button.menu.prepare.spare.--pause" "Run the checklist…" 3
+    expect_value "Finish setting up… is on Spare's page" "button.menu.prepare.spare.--fix.--pause" "Finish setting up…" 3
+    # The boxes are read together, with the page scrolled as it is, so the checklist at the foot is brought into view
+    # first (it may sit below the window) and the page is taken back to its top before the picture. y grows downward,
+    # as in details_beside_and_under: a box starts at its y and ends at y plus its height.
+    into_view button.menu.prepare.spare.--pause
+    read -r _ ly _ lh <<< "$(box page.updateLine)"
+    read -r _ fy _ fh <<< "$(box button.menu.prepare.spare.--fix.--pause)"
+    read -r _ cy _ _ <<< "$(box button.menu.prepare.spare.--pause)"
+    if [ -n "${ly:-}" ] && [ -n "${lh:-}" ] && [ -n "${fy:-}" ] && [ -n "${fh:-}" ] && [ -n "${cy:-}" ] && [ "$fy" -ge $((ly + lh)) ] && [ "$fy" -lt "$cy" ]; then
+        result PASS "Finish setting up… is under the line" \
+            "the line ends at $((ly + lh)), Finish setting up… starts at $fy and the checklist at $cy"
+    else
+        result FAIL "Finish setting up… is under the line" \
+            "the line is at ${ly:-?} high ${lh:-?}, Finish setting up… at ${fy:-?} high ${fh:-?}, the checklist at ${cy:-?} (it starts at or below the line's end and above the checklist)"
+    fi
+    expect_value "Run the checklist… is still on the page" "button.menu.prepare.spare.--pause" "Run the checklist…" 3
+    into_view page.updateLine
     snap script-update-page
 
     n=$(applog "$clicks_since" | grep -cE "menu opened|menu tracking")
