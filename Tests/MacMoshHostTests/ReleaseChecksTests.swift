@@ -113,14 +113,17 @@ private func makeCustomImage(_ h: ReleaseHarness, applications: String? = "/Appl
         try files.createDirectory(at: folder.appendingPathComponent("Applications"), withIntermediateDirectories: true)
     }
     if let extra { try files.createDirectory(at: folder.appendingPathComponent(extra), withIntermediateDirectories: true) }
-    let made = h.standIn("hdiutil", ["create", "-srcfolder", "dist/custom-src", "dist/custom.dmg"])
+    // Named for the version the stage is given, as the stage requires.
+    try files.createDirectory(at: h.repo.appendingPathComponent("dist/custom"), withIntermediateDirectories: true)
+    let made = h.standIn("hdiutil", ["create", "-srcfolder", "dist/custom-src", "dist/custom/\(imageName)"])
     #expect(made.exitCode == 0, "\(made.stderr)")
-    return "dist/custom.dmg"
+    return "dist/custom/\(imageName)"
 }
 
 /// `image-built` on `image` and the stand-in app, version 0.1.0, into dist/checks.
-private func runImageBuilt(_ h: ReleaseHarness, image: String = imageFile, fault: String? = nil) -> (exitCode: Int32, stdout: String, stderr: String) {
-    h.run(["image-built", "--image", image, "--app", imageApp, "--version", "0.1.0", "--out", "dist/checks"], script: checks, fault: fault)
+private func runImageBuilt(_ h: ReleaseHarness, image: String = imageFile, version: String = "0.1.0",
+                           fault: String? = nil) -> (exitCode: Int32, stdout: String, stderr: String) {
+    h.run(["image-built", "--image", image, "--app", imageApp, "--version", version, "--out", "dist/checks"], script: checks, fault: fault)
 }
 
 /// The `hdiutil` calls from call number `since` on.
@@ -414,9 +417,9 @@ extension HostScriptTests {
 
         /// Images the test makes itself: a link to somewhere else, a folder for the link, and no `.background`.
         @Test(arguments: [
-            ("/tmp" as String?, true, "Applications in custom.dmg is not a link to /Applications."),
-            (nil, true, "Applications in custom.dmg is not a link to /Applications."),
-            ("/Applications", false, "custom.dmg lacks .background at its top level.")] as [(String?, Bool, String)])
+            ("/tmp" as String?, true, "Applications in \(imageName) is not a link to /Applications."),
+            (nil, true, "Applications in \(imageName) is not a link to /Applications."),
+            ("/Applications", false, "\(imageName) lacks .background at its top level.")] as [(String?, Bool, String)])
         func imageBuiltStopsOnAnImageTheTestMade(_ applications: String?, _ background: Bool, _ sentence: String) throws {
             let h = try imageHarness(); defer { h.cleanUp() }
             let image = try makeCustomImage(h, applications: applications, background: background)
@@ -424,6 +427,28 @@ extension HostScriptTests {
             #expect(out.exitCode == 1)
             #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: " + sentence, "\(out.stderr)")
             #expect(try mountFolders(h).isEmpty) }
+
+        /// The `passed` line is evidence for the version it names, so an image not named for its version stops before
+        /// any tool runs (the coordinator's ruling on Task 3).
+        @Test func imageBuiltRefusesAnImageNotNamedForItsVersion() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageBuilt(h, version: "0.2.0")
+            #expect(out.exitCode == 1)
+            #expect(out.stderr == "release-checks.sh: FAILED: the disk image \(imageName) is not named MacMosh-0.2.0.dmg.\n", "\(out.stderr)")
+            #expect(hdiutilCalls(h, since: before).isEmpty)
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// A failed run names the files that differ and prints none of their lines (here a text file, which diff
+        /// without -q would print line by line).
+        @Test func imageBuiltNamesTheFilesThatDifferAndPrintsNoBytes() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let out = runImageBuilt(h, fault: "image-other-app")
+            #expect(out.exitCode == 1)
+            #expect(out.stderr.contains("Contents/MacOS/MacMosh"), "\(out.stderr)")
+            #expect(!out.stderr.contains("tand-in app"), "\(out.stderr)")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in \(imageName) is not \(imageApp) file for file.", "\(out.stderr)") }
 
         /// Pre-flight ruling P-4: only an app that holds a link shows the fault.
         @Test func imageBuiltComparesLinksAsLinks() throws {
@@ -440,7 +465,7 @@ extension HostScriptTests {
             let image = try makeCustomImage(h, appLinkTo: "../app/MacMosh.app")
             let out = runImageBuilt(h, image: image)
             #expect(out.exitCode == 1)
-            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in custom.dmg is not \(imageApp) file for file.", "\(out.stderr)")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in \(imageName) is not \(imageApp) file for file.", "\(out.stderr)")
             #expect(try mountFolders(h).isEmpty) }
 
         /// Rule 4.1.5: the top level is the four entries and only the entries `image_allowed_extras` lists.
@@ -454,7 +479,7 @@ extension HostScriptTests {
                     #expect(out.exitCode == 0, "\(name): \(out.stderr)")
                 } else {
                     #expect(out.exitCode == 1, "\(name)")
-                    #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: custom.dmg holds \(name) at its top level, which is not allowed.", "\(name): \(out.stderr)")
+                    #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: \(imageName) holds \(name) at its top level, which is not allowed.", "\(name): \(out.stderr)")
                 }
             } }
 

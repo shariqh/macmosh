@@ -121,7 +121,11 @@ fi
 
 [ -d "$app" ] || fail "$app does not exist."
 case "$stage" in
-    image-built) [ -f "$image" ] || fail "$image does not exist." ;;
+    image-built)
+        [ -f "$image" ] || fail "$image does not exist."
+        # The passed line is evidence for the version it names.
+        [ "${image##*/}" = "MacMosh-$version.dmg" ] || fail "the disk image ${image##*/} is not named MacMosh-$version.dmg."
+        ;;
 esac
 
 programs="Contents/MacOS/MacMosh Contents/Helpers/macmosh"
@@ -468,10 +472,11 @@ check_image_contents() {
         fail ".DS_Store in $image_name is not scripts/disk-image/layout.DS_Store."
     cmp -s "$mount/.background/background.tiff" scripts/disk-image/background.tiff ||
         fail ".background/background.tiff in $image_name is not scripts/disk-image/background.tiff."
-    # Files and bytes with diff, links as links: diff does not follow them and does not say whether two agree, so the
-    # lists of the links in each tree, with their targets, are compared too (Ruling 19).
+    # Files and bytes with diff -q, which names the files that differ and prints none of their lines; links as links:
+    # diff does not follow them and does not say whether two agree, so the lists of the links in each tree, with their
+    # targets, are compared too (Ruling 19).
     if [ -L "$mount/MacMosh.app" ] || [ ! -d "$mount/MacMosh.app" ] ||
-        ! diff -r --no-dereference "$mount/MacMosh.app" "$app" >&2 ||
+        ! diff -rq --no-dereference "$mount/MacMosh.app" "$app" >&2 ||
         ! link_list "$mount/MacMosh.app" > "$out/image-app-links.txt" ||
         ! link_list "$app" > "$out/app-links.txt" ||
         ! cmp -s "$out/image-app-links.txt" "$out/app-links.txt"; then
