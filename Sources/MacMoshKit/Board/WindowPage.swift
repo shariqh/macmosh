@@ -117,6 +117,11 @@ public struct WorkhorsePage: Sendable, Equatable {
     /// The desks of the last Ready check, for a workhorse that is not Ready now.
     public var stale: StaleDesks?
     public var foot: [BoardButton]
+    /// Under the name of a Ready remote Mac whose script the app could not replace: "Couldn't update MacMosh's script
+    /// on <name>." (issue #253, Ruling 10); nil otherwise.
+    public var updateLine: String?
+    /// Finish setting up…, drawn under `updateLine` while that is set; nil otherwise. The checklist stays in `foot`.
+    public var updateButton: BoardButton?
     /// "Home address reachable from here: yes", the menu's line.
     public var home: String?
     /// What the last action on it said (set from step 4 on).
@@ -168,6 +173,13 @@ public struct WorkhorsePage: Sendable, Equatable {
         }
         var isReady = false
         if case .ready? = w.state { isReady = true }
+        if w.updateFailed, isReady {
+            updateLine = ScriptUpdateWords.couldntUpdate(w.name)
+            updateButton = BoardButton(ButtonRules.finish(w.id))
+        } else {
+            updateLine = nil
+            updateButton = nil
+        }
         desksHeading = isReady ? WindowWords.desks : nil
         let version = w.scriptVersion ?? ""
         let canRename = HostInstaller.isAtLeast(version, Self.renameNeeds)

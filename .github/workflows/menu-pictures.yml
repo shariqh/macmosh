@@ -57,6 +57,10 @@ name: Menu pictures
 # app with -ApplePersistenceIgnoreState YES, because macOS presents no window at a direct start while it holds saved
 # state for the app; drive-window.sh saved-state checks a start through open in that state, in a step of its own in the
 # pictures job, with windows kept at quit by a setting the workflow turns on before it and off after it.
+# Script update (issue #253): drive-window.sh starts window-script-update (Attic with the app's script, Spare with 0.13.1,
+# whose copy fails in the stand-in) and checks Spare's menu line "Spare · Needs an update", its page's line with Run the
+# checklist… under it, the About lines with the triangle on Spare's only, and that the stand-in copied to Spare once and
+# to Attic never.
 on:
   pull_request:
     paths:

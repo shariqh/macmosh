@@ -46,6 +46,7 @@ public final class BoardOnScreen: ObservableObject {
         var results: [String: String] = [:]
         var resultKinds: [String: ResultKind] = [:]
         var ended: [String: [EndedDesk]] = [:]
+        var scripts = ScriptsSeen()
     }
 
     private let load: @Sendable () throws -> [Workhorse]
@@ -75,11 +76,11 @@ public final class BoardOnScreen: ObservableObject {
         pagesAsked = asks.publisher
         inputs = Inputs(latest: refresher.latest, lastReady: refresher.lastReady, checking: refresher.checking,
                         waitingForDeskServer: refresher.waitingForDeskServer, tabs: refresher.tabsSeen,
-                        ended: refresher.ended)
+                        ended: refresher.ended, scripts: refresher.scripts)
         notice = refresher.notice
         board = BoardModel.build(latest: inputs.latest, lastReady: inputs.lastReady, checking: inputs.checking,
                                  order: [], waitingForDeskServer: inputs.waitingForDeskServer, tabs: inputs.tabs,
-                                 now: now(), timeZone: timeZone)
+                                 scripts: inputs.scripts, now: now(), timeZone: timeZone)
         // Apple, Published (https://developer.apple.com/documentation/combine/published): "publishing
         // occurs in the property's willSet block, meaning subscribers receive the new value before it's
         // actually set on the property". So the new values are read from the publishers, never from the
@@ -97,7 +98,8 @@ public final class BoardOnScreen: ObservableObject {
                     guard let self else { return }
                     self.take(Inputs(latest: latest, lastReady: lastReady, checking: checking,
                                      waitingForDeskServer: waiting, tabs: tabs, results: self.inputs.results,
-                                     resultKinds: self.inputs.resultKinds, ended: self.inputs.ended))
+                                     resultKinds: self.inputs.resultKinds, ended: self.inputs.ended,
+                                     scripts: self.inputs.scripts))
                 }
             })
         // The result line of the window's last action on each workhorse (step 4), and whether it worked. Only the
@@ -117,6 +119,16 @@ public final class BoardOnScreen: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, self.inputs.ended != ended else { return }
                 self.inputs.ended = ended
+                self.rebuild()
+            }
+        })
+        // The script versions the checks read and the updates that failed (issue #253). A round sets `latest` first and
+        // `scripts` after it with no wait between (Ruling 5), so the `$latest` sink above rebuilds the board with the
+        // `scripts` it holds, and this one rebuilds it in the same run of the main actor, with no hop, as `$ended` does.
+        watches.append(refresher.$scripts.sink { [weak self] scripts in
+            MainActor.assumeIsolated {
+                guard let self, self.inputs.scripts != scripts else { return }
+                self.inputs.scripts = scripts
                 self.rebuild()
             }
         })
@@ -194,7 +206,7 @@ public final class BoardOnScreen: ObservableObject {
         let next = BoardModel.build(latest: inputs.latest, lastReady: inputs.lastReady, checking: inputs.checking,
                                     order: order, waitingForDeskServer: inputs.waitingForDeskServer, tabs: inputs.tabs,
                                     ended: inputs.ended, results: inputs.results, resultKinds: inputs.resultKinds,
-                                    now: now(), timeZone: timeZone)
+                                    scripts: inputs.scripts, now: now(), timeZone: timeZone)
         if next != board { board = next }
     }
 }

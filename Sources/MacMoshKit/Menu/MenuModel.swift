@@ -130,8 +130,10 @@ public enum MenuModel {
     /// as "Still checking…" adds nothing. `now` and `timeZone` shape the time in "Last seen 14:02"; a test fixes them.
     /// `tabs` are this Mac's live tab records and where its tabs open: with them, a desk past
     /// `WindowLinesGate` gets a line per window (issue #124), and `now` also dates the records.
+    /// `updateFailed` names the remote Macs whose script update failed (issue #253): a plainly Ready one says
+    /// "Needs an update" on its line (`macLine`); the order and the icon do not read it.
     public static func build(_ gathered: [Gathered], waitingForDeskServer: Set<String> = [],
-                             tabs: TabsOnThisMac = TabsOnThisMac(),
+                             tabs: TabsOnThisMac = TabsOnThisMac(), updateFailed: Set<String> = [],
                              now: Date = Date(), timeZone: TimeZone = .current) -> MenuLines {
         if gathered.isEmpty {
             return MenuLines(symbol: noWorkhorsesSymbol, entries: [
@@ -150,7 +152,8 @@ public enum MenuModel {
                 let block = WorkhorseBlock.of(result, waitingForDeskServer: waitingForDeskServer, now: now,
                                               timeZone: timeZone, tabs: tabs)
                 if block.kind != .waitingForDeskServer { states.append(result.state) }
-                entries.append(self.entry(for: block, state: result.state, workhorse: result.workhorse))
+                entries.append(self.entry(for: block, state: result.state, workhorse: result.workhorse,
+                                          needsUpdate: updateFailed.contains(result.workhorse.id)))
             case .stillChecking(let w):
                 entries.append(self.entry(for: .stillChecking(w), state: nil, workhorse: w))
             }
@@ -195,9 +198,10 @@ public enum MenuModel {
     /// opens a submenu of the lines used rarely (issue #107) and has its desks and New desk… under it at the top
     /// level. Every other line is that one line: its explanation, its own buttons and the checklist are on the Mac's
     /// page (`WorkhorsePage`), not in the menu.
-    private static func entry(for block: WorkhorseBlock, state: WorkhorseState?, workhorse: Workhorse) -> MenuEntry {
+    private static func entry(for block: WorkhorseBlock, state: WorkhorseState?, workhorse: Workhorse,
+                              needsUpdate: Bool = false) -> MenuEntry {
         let id = "wh:\(workhorse.id)", page = MenuAction.showPage(workhorse: workhorse.id)
-        let line = macLine(name: workhorse.name, block: block, state: state)
+        let line = macLine(name: workhorse.name, block: block, state: state, needsUpdate: needsUpdate)
         guard block.kind == .ready else {
             return MenuEntry(id: id, title: line.title, action: page, mark: line.mark, spoken: line.spoken)
         }
