@@ -3173,6 +3173,8 @@ script_update_sample() {
     fi
     expect_value "Run the checklist… is still on the page" "button.menu.prepare.spare.--pause" "Run the checklist…" 3
     into_view page.updateLine
+    # The pointer leaves the page before the picture, as after the other scrolls: a help tag once showed in one.
+    rest_on_title
     snap script-update-page
 
     n=$(applog "$clicks_since" | grep -cE "menu opened|menu tracking")
