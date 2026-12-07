@@ -52,13 +52,19 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     /// Issue #253: Attic, Ready with the app's own script, and Spare, Ready with script 0.13.1, whose copy fails in the
     /// stand-in, so the menu, Spare's page and Settings > About show a failed script update (`SampleScriptUpdate`).
     case scriptUpdate = "window-script-update"
+    /// Issue #241: Attic, Ready, for the Open at login box in each state of rule 12; its stand-in answers from a script
+    /// (`SampleLoginItem.windowLogin`), never from macOS.
+    case login = "window-login"
+    /// Issue #241: Attic, alternately Ready and Locked at each check, started with Show in menu bar cleared in the
+    /// sample's own settings.json, so the window opens with no M and the checks still log.
+    case noMenuBarIcon = "window-no-m"
 
     var workhorses: [Workhorse] {
         switch self {
         case .unreadableList: return []
         case .forms, .formsOlderScript, .ended: return [SampleForms.attic]
         case .settings: return [SampleSettings.attic, SampleSettings.spare]
-        case .updates, .updatesCurrent, .updatesElsewhere: return [SampleSettings.attic]
+        case .updates, .updatesCurrent, .updatesElsewhere, .login, .noMenuBarIcon: return [SampleSettings.attic]
         case .scriptUpdate: return SampleScriptUpdate.remoteMacs
         case .repository: return SampleRepository.workhorses
         case .sidebar: return [SampleMenu.main, Self.attic, SampleMenu.spare, Self.den, Self.loft, Self.annex, Self.shed]
@@ -98,6 +104,12 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             return [.checked(SampleEnded.result(SampleForms.attic))]
         case .settings, .updates, .updatesCurrent, .updatesElsewhere, .scriptUpdate:
             return workhorses.map { .checked(SampleForms.result($0)) }
+        case .login:
+            return [.checked(SampleForms.result(SampleSettings.attic))]
+        case .noMenuBarIcon:
+            // `menu refreshed` is written only when the menu changes, so each check must change it (ruling 11).
+            if check % 2 == 0 { return [.checked(SampleForms.result(SampleSettings.attic))] }
+            return [.checked(SampleMenu.result(SampleSettings.attic, .locked, report: nil, home: nil))]
         case .repository:
             return SampleRepository.gathered(workhorses)
         case .sidebar:
@@ -195,6 +207,9 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     public let updates: UpdateController
     /// What start-up found, as `UpdateStartup.run()` says it; a sample never runs that, so this is made up with the rest.
     public let updateStartup: StartupResult
+    /// What the Open at login box talks to (issue #241): `window-login`'s script, or for any other sample a stand-in that
+    /// starts not registered. Never macOS's login-item service.
+    public let loginItem: LoginItemService
 
     /// The sample with that name, or nil when there is none.
     public static func named(_ name: String) -> SampleRun? {
@@ -204,7 +219,8 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             return SampleRun(startedLine: menu.startedLine, workhorses: list, load: { list },
                              refresher: menu.refresher(), actions: SampleMenu.actions, ssh: SampleNoCommands(),
                              paths: SampleForms.paths, settingsPaths: settingsPaths,
-                             updates: SampleUpdates.quiet(paths: settingsPaths), updateStartup: .carryOn)
+                             updates: SampleUpdates.quiet(paths: settingsPaths), updateStartup: .carryOn,
+                             loginItem: SampleLoginItem())
         }
         if let window = SampleWindow(rawValue: name) {
             let paths: Paths
@@ -219,12 +235,17 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             case .unreadableList: settingsPaths = SampleSettings.paths(forSample: window.rawValue, list: nil)
             default: settingsPaths = SampleSettings.paths(forSample: window.rawValue, list: window.workhorses)
             }
+            // The box is cleared in the sample's own folder (`settingsPaths`, a temporary folder), never the person's.
+            if window == .noMenuBarIcon {
+                try? WorkhorseStore(paths: settingsPaths).saveSettings(AppSettings(showsInMenuBar: false))
+            }
             let stand = SampleUpdates.stand(window)
             return SampleRun(startedLine: "sample menu: \(window.rawValue)", workhorses: window.workhorses,
                              load: { try window.load() }, refresher: window.refresher(), actions: SampleMenu.actions,
                              ssh: Self.ssh(window), paths: paths, settingsPaths: settingsPaths,
                              updates: SampleUpdates.controller(stand, paths: settingsPaths),
-                             updateStartup: SampleUpdates.startup(stand))
+                             updateStartup: SampleUpdates.startup(stand),
+                             loginItem: window == .login ? SampleLoginItem.windowLogin() : SampleLoginItem())
         }
         return nil
     }
