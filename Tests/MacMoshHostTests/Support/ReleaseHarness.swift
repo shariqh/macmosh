@@ -6,8 +6,8 @@ import Testing
 /// Safety rules, kept in one place:
 /// - `PATH` is `<root>/stubs:/usr/bin:/bin:/usr/sbin:/sbin`, and every tool that could sign, reach Apple, read the
 ///   keychain or reach GitHub (`codesign`, `xcrun`, `spctl`, `gh`, `curl`, `security`) is a stand-in there; `git`,
-///   `ditto`, `lipo`, `otool`, `openssl` and `sleep` are stand-ins too, so each call is written to `calls.log`
-///   (the bodies are in ReleaseStandIns.swift);
+///   `ditto`, `lipo`, `otool`, `openssl`, `hdiutil` and `sleep` are stand-ins too, so each call is written to
+///   `calls.log` (the bodies are in ReleaseStandIns.swift; the `hdiutil` image is a tar archive, and nothing is mounted);
 /// - `HOME`, `TMPDIR` and `RUNNER_TEMP` are inside the harness folder, so the Trash, the `mktemp` folders and every
 ///   private file are too;
 /// - every `APPLE_*`, `MACMOSH_*`, `GH_*`, `GITHUB_*`, `RUNNER_*`, `STANDIN_*` and `GIT_*` variable the tests
@@ -47,12 +47,16 @@ final class ReleaseHarness {
     private var baseEnvironment: [String: String]
     private let scripts: [String]
     private let standInBuild: Bool
+    private let diskImageLayout: Bool
 
     /// `scripts` names files under the real `scripts/`, copied into `repo/scripts/` with their mode; `standInBuild`
-    /// writes the stand-in `scripts/build-app.sh`.
-    init(scripts: [String] = ["release.sh"], standInBuild: Bool = true) throws {
+    /// writes the stand-in `scripts/build-app.sh`; `diskImageLayout` writes the made-up files of the disk image
+    /// (`scripts/disk-image/layout.DS_Store` and `background.tiff`, and `App/Info.plist` with a made-up bundle
+    /// identifier), which only the disk image tests ask for (issue #246).
+    init(scripts: [String] = ["release.sh"], standInBuild: Bool = true, diskImageLayout: Bool = false) throws {
         self.scripts = scripts
         self.standInBuild = standInBuild
+        self.diskImageLayout = diskImageLayout
         let hex = (0..<4).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("macmosh-release-test-" + hex)
         var env = ProcessInfo.processInfo.environment
@@ -111,6 +115,19 @@ final class ReleaseHarness {
         try files.copyItem(at: real.appendingPathComponent("App/MacMosh.entitlements"),
                            to: repo.appendingPathComponent("App/MacMosh.entitlements"))
         try Self.write("dist/\n", to: repo.appendingPathComponent(".gitignore"), executable: false)
+        if diskImageLayout {
+            try files.createDirectory(at: repo.appendingPathComponent("scripts/disk-image"), withIntermediateDirectories: true)
+            try Self.write("stand-in layout\n", to: repo.appendingPathComponent("scripts/disk-image/layout.DS_Store"), executable: false)
+            try Self.write("stand-in picture\n", to: repo.appendingPathComponent("scripts/disk-image/background.tiff"), executable: false)
+            try Self.write("""
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+                <plist version="1.0"><dict>
+                <key>CFBundleIdentifier</key><string>io.example.macmosh</string>
+                </dict></plist>
+
+                """, to: repo.appendingPathComponent("App/Info.plist"), executable: false)
+        }
 
         let origin = root.appendingPathComponent("origin.git")
         for (arguments, folder) in [(["init", "--bare", "-q", "-b", "main", origin.path], root),
