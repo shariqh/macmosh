@@ -273,7 +273,10 @@ struct MacMoshApp: App {
         // The window opens at launch (regular-app design 3.2 A, rule 1). Apple, SceneLaunchBehavior.presented: "The
         // scene will present itself in the absence of any previously restored scenes." (regular-app design [S6]). With
         // the restoration below disabled, "The scene’s windows will not be restored." (regular-app design [S7]), so
-        // there never is a restored one, and it presents itself at every launch. Apple,
+        // there never is a restored one. That is not the whole condition: Apple's page for the modifier says the
+        // behaviour applies "in the absence of any previously saved state" (regular-app design [S5]), and with saved
+        // state a direct start of the program inside the bundle presents no window, while a start through `open`
+        // (Finder, the Dock, Spotlight) presents it (the note in regular-app design 3.2). Apple,
         // defaultLaunchBehavior(_:): "On macOS, this behavior will also be used to determine which scene is presented
         // when clicking on the icon of a running application with no visible windows." (regular-app design [S5]), so
         // a Dock click with the window closed presents it too. That the runners present it is shown by the required
@@ -377,13 +380,29 @@ struct MacMoshApp: App {
         ) { _ in
             MainActor.assumeIsolated { MainMenuTrim.apply() }
         }
-        // The app's active and hidden state goes to the log, so a run that finds the app not in front can say when it
-        // became active, gave that up, hid or showed again (issue #241). Apple, each notification: "Posted immediately
-        // after the app becomes active." (`didBecomeActiveNotification`, regular-app design [S50]); "Posted immediately
-        // after the app gives up its active status to another app." (`didResignActiveNotification`, [S51]); "Posted at
-        // the end of the hide(_:) method to indicate that the app is now hidden." (`didHideNotification`, [S52]);
-        // "Posted at the end of the unhideWithoutActivation() method to indicate that the app is now visible."
-        // (`didUnhideNotification`, [S53]); and for all four: "The system posts this notification on the main actor."
+        // Installed in `applicationWillFinishLaunching(_:)` already when SwiftUI passes that call on; see there.
+        installAppStateLines()
+        AppStart.launched()
+    }
+
+    /// Installs the app-state lines before the open event, so a start at login's hide is logged too
+    /// (`installAppStateLines()`). `applicationDidFinishLaunching(_:)` calls the same function, because Apple does not
+    /// document that SwiftUI's delegate adaptor passes `applicationWillFinishLaunching(_:)` on; the lines are evidence
+    /// the picture run and the owner's sitting read, so they are never missing, and never installed twice.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        installAppStateLines()
+    }
+
+    /// The app's active and hidden state goes to the log, so a run that finds the app not in front can say when it
+    /// became active, gave that up, hid or showed again (issue #241). Apple, each notification: "Posted immediately
+    /// after the app becomes active." (`didBecomeActiveNotification`, regular-app design [S50]); "Posted immediately
+    /// after the app gives up its active status to another app." (`didResignActiveNotification`, [S51]); "Posted at
+    /// the end of the hide(_:) method to indicate that the app is now hidden." (`didHideNotification`, [S52]);
+    /// "Posted at the end of the unhideWithoutActivation() method to indicate that the app is now visible."
+    /// (`didUnhideNotification`, [S53]); and for all four: "The system posts this notification on the main actor."
+    /// Does nothing when they are already installed.
+    private func installAppStateLines() {
+        guard appStateObservers.isEmpty else { return }
         let appStateLines: [(Notification.Name, String)] = [
             (NSApplication.didBecomeActiveNotification, MenuLog.appBecameActive),
             (NSApplication.didResignActiveNotification, MenuLog.appResignedActive),
@@ -395,7 +414,6 @@ struct MacMoshApp: App {
                 MainActor.assumeIsolated { MenuLog.write(line) }
             }
         }
-        AppStart.launched()
     }
 
     /// A second open while MacMosh runs: a click on the Dock icon, or opening it again from Finder (regular-app design

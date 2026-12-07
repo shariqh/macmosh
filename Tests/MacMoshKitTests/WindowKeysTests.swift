@@ -111,12 +111,6 @@ private func press(_ c: String, command: Bool = true, shift: Bool = false, optio
         #expect(!WindowKeys.closes(sheetOpen: false, making: true))
     }
 
-    @Test func fileCloseFollowsCommandWsRule() {               // Review Focus 3
-        // the same four cases as commandWClosesTheWindowOnlyWithNothingOpenOnIt: only (false, false) closes
-        #expect([(false, false), (true, false), (true, true), (false, true)].map { WindowKeys.closes(sheetOpen: $0.0, making: $0.1) }
-                == [true, false, false, false])
-    }
-
     // MARK: the log line
 
     @Test func theMainMenuLineNamesItsMenusAndKeys() {
