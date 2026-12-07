@@ -134,23 +134,48 @@ public struct HostStatus: Sendable, Equatable {
                                    arch: arch.isEmpty ? nil : arch)
     }
 
-    public static func parse(_ text: String) throws -> HostStatus {
-        // "\r\n" is one Character in Swift, so it is turned into "\n" before the text is split.
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n")
+    /// The report's lines, each split at tabs. "\r\n" is one Character in Swift, so it is turned into "\n" first.
+    private static func fields(of text: String) -> [[String]] {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
+    }
 
-        // The header: the first line that has the header's name and a protocol number.
-        var headerAt: Int?
-        var protocolNumber = 0
+    /// The header: the first line that has the header's name and a protocol number.
+    private static func findHeader(in lines: [[String]]) -> (index: Int, protocolNumber: Int)? {
         for (i, f) in lines.enumerated() where f.count >= 2 && f[0] == "macmosh-host" {
-            if let n = Int(f[1]) {
-                headerAt = i
-                protocolNumber = n
-                break
-            }
+            if let n = Int(f[1]) { return (i, n) }
         }
-        guard let start = headerAt else { throw HostStatusError.noHeader }
+        return nil
+    }
+
+    /// The version on the report's header line, found as `parse` finds the header (the first line whose first field is
+    /// `macmosh-host` and whose second is a whole number), whatever the protocol and whether or not an `end` line
+    /// follows (design rule 2). nil without a header, or when the third field is not whole numbers joined by single
+    /// dots (`isPlainVersion`).
+    public static func headerVersion(_ text: String) -> String? {
+        let lines = fields(of: text)
+        guard let header = findHeader(in: lines), lines[header.index].count > 2 else { return nil }
+        let version = lines[header.index][2]
+        return isPlainVersion(version) ? version : nil
+    }
+
+    /// One or more parts, each one or more ASCII digits that `Int` can hold, joined by single dots. A part too large
+    /// for `Int` is not plain because `HostInstaller.decide` reads a part it cannot hold as 0.
+    static func isPlainVersion(_ v: String) -> Bool {
+        let parts = v.utf8.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
+        return !v.isEmpty && parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }
+                && Int(Substring(part)) != nil
+        }
+    }
+
+    public static func parse(_ text: String) throws -> HostStatus {
+        let lines = fields(of: text)
+
+        guard let header = findHeader(in: lines) else { throw HostStatusError.noHeader }
+        let start = header.index
+        let protocolNumber = header.protocolNumber
         guard protocolNumber == supportedProtocol else { throw HostStatusError.unsupportedProtocol(protocolNumber) }
 
         guard let end = lines[(start + 1)...].firstIndex(where: { $0 == ["end"] }) else {

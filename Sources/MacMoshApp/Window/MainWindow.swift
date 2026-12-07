@@ -66,7 +66,7 @@ struct MainWindow: View {
                     // "Republishes all elements that match a provided closure."
                     // `forms` is observed here, so Install and Restart follows an action that starts or ends.
                     SettingsPageView(settings: settings, updates: updates, windowBusy: forms.anyActionRunning,
-                                     atAbout: $aboutAsked, run: run)
+                                     atAbout: $aboutAsked, scripts: ScriptLine.list(screen.board), run: run)
                         .onReceive(screen.refresher.$isRefreshing.filter { $0 }) { _ in
                             let settings = settings
                             Task { await settings.reload() }
@@ -267,6 +267,8 @@ enum WindowMarks {
     static let endedHeading = "ended.heading"
     static let result = "page.result"
     static let headline = "page.headline"
+    /// The failure line under a remote Mac's name when its script could not be updated (issue #253).
+    static let updateLine = "page.updateLine"
     static let addMac = "page.addMac"
     /// A setting's sentence on the Add a Mac page, one static text: `page.addMac.step.1` (look step 3).
     static func addMacStep(_ number: Int) -> String { "page.addMac.step.\(number)" }

@@ -9,7 +9,9 @@ import SwiftUI
 /// Beside the version and under it, the panel draws the in-app updates' rows (in-app updates design, section 1) exactly
 /// as `UpdateRows` gives them: the one button, or the download's bar and Cancel; "MacMosh is up to date." before the
 /// button; the lines under the version, with Release Notes as a plain button; and the checkbox. Every word, every
-/// tone and whether a button is on are `UpdateRows`'s; this adds no word, help line or tooltip. The bar is the system's
+/// tone and whether a button is on are `UpdateRows`'s. Under the update rows it also draws one line for each remote Mac
+/// whose script version a check has read (`ScriptLine`), with the menu's warning mark on one whose update failed;
+/// every word is `ScriptLine`'s. This adds no word, help line or tooltip. The bar is the system's
 /// determinate linear progress view with no label (the plan's open point 1, decided).
 ///
 /// The icon is the app's own, the one Finder and the Dock show. Apple, NSApplication.applicationIconImage
@@ -26,6 +28,8 @@ struct AboutPanel: View {
     let about: AboutSection
     let rows: UpdateRows
     let run: (UpdateRows.Action) -> Void
+    /// A line per remote Mac whose script a check has read, after the update rows' lines and before the checkbox.
+    let scripts: [ScriptLine]
     /// Saves the "Check for updates automatically" box.
     let setAutomatic: (Bool) -> Void
 
@@ -45,6 +49,21 @@ struct AboutPanel: View {
                     versionRow
                     ForEach(Array(rows.lines.enumerated()), id: \.offset) { index, line in
                         UpdateLineView(line: line, mark: SettingsMarks.updateLine(index), run: run)
+                    }
+                    ForEach(scripts) { script in
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(verbatim: script.words)
+                                .font(.system(size: LookSize.secondFont))
+                                .foregroundStyle(LookColor.text(.secondary, on: .surface))
+                                .accessibilityIdentifier(SettingsMarks.aboutScript(script.id))
+                            if script.needsUpdate {
+                                Image(nsImage: MenuMarkImage.image(for: .attention))
+                                    .resizable()
+                                    .frame(width: 12, height: 12)
+                                    .accessibilityLabel(Text(verbatim: MenuModel.attentionWords))
+                                    .accessibilityIdentifier(SettingsMarks.aboutScriptMark(script.id))
+                            }
+                        }
                     }
                     if let box = rows.box {
                         Toggle(isOn: Binding(get: { box.isOn }, set: { setAutomatic($0) })) {

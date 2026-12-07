@@ -30,6 +30,8 @@ struct SettingsPageView: View {
     /// True when the page is to be shown at its About panel (the menu's update line, `PageAsk.atAbout`). The page
     /// scrolls there and sets it back: once it has read what is saved when it appears, or at once when it is on screen.
     @Binding var atAbout: Bool
+    /// One line per remote Mac whose script a check has read, which the About panel draws (issue #253).
+    let scripts: [ScriptLine]
     /// Runs a tab button the way the menu runs its line (`MainWindow.run`).
     let run: (BoardButton) -> Void
     /// The workhorses whose Advanced part is open. Closed by default, and again when the window opens.
@@ -75,7 +77,7 @@ struct SettingsPageView: View {
                     AboutPanel(about: page.about,
                                rows: UpdateRows.build(updates.phase, automatic: settings.checksAutomatically,
                                                       windowBusy: windowBusy),
-                               run: runUpdate, setAutomatic: setAutomatic)
+                               run: runUpdate, scripts: scripts, setAutomatic: setAutomatic)
                     .id(Self.aboutPanel)
                 }
                 .font(.system(size: LookSize.bodyFont))
@@ -474,4 +476,8 @@ enum SettingsMarks {
     static func updateLine(_ i: Int) -> String { "settings.about.update.line.\(i)" }
     static let releaseNotes = "settings.about.update.releaseNotes"
     static let updateAutomatic = "settings.about.update.automatic"
+    /// A remote Mac's script line, and its triangle when the update failed: `settings.about.script.<id>`,
+    /// `settings.about.script.<id>.mark` (issue #253).
+    static func aboutScript(_ id: String) -> String { "settings.about.script.\(id)" }
+    static func aboutScriptMark(_ id: String) -> String { "settings.about.script.\(id).mark" }
 }
