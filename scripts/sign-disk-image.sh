@@ -12,7 +12,7 @@
 # There is no ad hoc form: an image the release publishes is always signed with the certificate. The release's Sign
 # stage calls it, after scripts/make-disk-image.sh and before the signing key goes. It never verifies (the image-signed
 # check does), and it never prints the identity: its one line of output names the image and says "Developer ID", and
-# what codesign says when it fails is printed with the identity replaced by --identity.
+# nothing codesign writes is printed, on success or on failure: a failure prints fixed phrases and the exit status.
 #
 # Exit codes: 0 when the image is signed, 1 for a refusal or a failed codesign, 2 for a usage error.
 set -euo pipefail
@@ -61,21 +61,32 @@ fi
 bundle=$(plutil -extract CFBundleIdentifier raw -o - App/Info.plist 2> /dev/null) || bundle=""
 [ -n "$bundle" ] || fail "could not read CFBundleIdentifier from App/Info.plist."
 
-# codesign's own words may repeat the identity it was refused: each line is printed with the identity (as given, and in
-# the other letter case) replaced by its name, as notarize.sh's masked does for the notary's key.
-lower=$(tr 'A-F' 'a-f' <<< "$identity")
-upper=$(tr 'a-f' 'A-F' <<< "$identity")
-masked() {
-    local line
-    while IFS= read -r line || [ -n "$line" ]; do
-        line=${line//"$identity"/--identity}
-        line=${line//"$lower"/--identity}
-        line=${line//"$upper"/--identity}
-        printf '%s\n' "$line" >&2
-    done <<< "$1"
-}
+# Nothing codesign writes is printed: its words can name the certificate, and the release's log is public. The tool's
+# own strings (`strings` on the codesign program, macOS 27.3, read on 7 December 2026) hold
+# `%s: ambiguous (matches "%s" and "%s" in %s)`, `%s: ambiguous (matches "%s" in %s and "%s" in %s)` and
+# `Using identity "%s"`. When codesign fails, only the phrases of this list that its output holds are printed, in the
+# list's order, never a part of its line. The first five are in the tool's own strings (the same reading); the last two
+# are looked for without a source (Apple's forum post on them could not be fetched), and a phrase that never matches
+# costs nothing.
+phrases=(
+    "no identity found"
+    "ambiguous (matches"
+    "this identity cannot be used for signing code"
+    "is already signed"
+    "check your system clock"
+    "errSecInternalComponent"
+    "The timestamp service is not available"
+)
 status=0
 said=$(codesign --force --timestamp --keychain "$keychain" --sign "$identity" -i "$bundle.dmg" "$image" 2>&1) || status=$?
-[ -z "$said" ] || masked "$said"
-[ "$status" -eq 0 ] || fail "codesign could not sign $name; its output is above."
+if [ "$status" -ne 0 ]; then
+    shown=0
+    [ -z "$said" ] || shown=$(printf '%s\n' "$said" | wc -l)
+    for phrase in "${phrases[@]}"; do
+        if [[ $said == *"$phrase"* ]]; then
+            echo "sign-disk-image.sh: codesign said: $phrase" >&2
+        fi
+    done
+    fail "codesign could not sign $name (exit $status, $((shown)) line(s) of output not shown: they can name the certificate)."
+fi
 echo "sign-disk-image.sh: signed $name (Developer ID)"

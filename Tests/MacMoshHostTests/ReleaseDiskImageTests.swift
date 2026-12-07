@@ -313,6 +313,8 @@ extension HostScriptTests {
             private let signUsage = "usage: scripts/sign-disk-image.sh --image <file.dmg> --identity <SHA-1> --keychain <file>\n"
             private let image = "dist/signed/MacMosh-0.1.0.dmg"
             private let hash = "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
+            /// An Info.plist that reads but has no CFBundleIdentifier.
+            private let missingKey = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleName</key><string>MacMosh</string></dict></plist>\n"
 
             /// A harness with sign-disk-image.sh, the made-up bundle identifier, an image in dist/signed and a keychain file.
             private func signingHarness() throws -> (h: ReleaseHarness, keychain: String) {
@@ -349,23 +351,52 @@ extension HostScriptTests {
                 let other = h.standIn("codesign", ["--display", "--verbose=4", image], fault: "image-other-identifier")
                 #expect(other.exitCode == 0 && other.stderr.hasPrefix("Identifier=io.example.other.dmg\n"), "\(other.stderr)") }
 
-            /// The identity is never printed: not on the passing run, and not when codesign refuses it, where the stand-in's
-            /// refusal (a disk image only) names the identity it was given, as the words of the real tool may.
+            /// Nothing codesign writes is printed, on success or on failure: its words can name the certificate (the tool's own
+            /// strings hold `Using identity "%s"` and `%s: ambiguous (matches "%s" and "%s" in %s)`). A refusal prints only a fixed
+            /// phrase from a list, and the exit status. First that the stand-in's refusals say what these cases rely on.
             @Test func neverPrintsTheIdentity() throws {
                 let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
                 let out = h.run(["--image", image, "--identity", hash, "--keychain", keychain], script: signScript)
                 #expect(out.exitCode == 0, "\(out.stderr)")
                 #expect(!(out.stdout + out.stderr).contains("ABCDEF01"))
                 let refused = "0123456789ABCDEF0123456789ABCDEF01234567"
-                // First that the stand-in names the identity it refuses, so the half below could fail.
                 let named = h.standIn("codesign", ["--force", "--timestamp", "--sign", refused, "-i", "io.example.macmosh.dmg", image])
                 #expect(named.exitCode == 97 && named.stderr == "\(refused): no identity found\n", "\(named.stderr)")
                 for given in [refused, refused.lowercased()] {
                     let failed = h.run(["--image", image, "--identity", given, "--keychain", keychain], script: signScript)
                     #expect(failed.exitCode == 1)
-                    #expect(failed.stderr == "--identity: no identity found\nsign-disk-image.sh: FAILED: codesign could not sign MacMosh-0.1.0.dmg; its output is above.\n", "\(failed.stderr)")
+                    #expect(failed.stderr == "sign-disk-image.sh: codesign said: no identity found\n"
+                            + "sign-disk-image.sh: FAILED: codesign could not sign MacMosh-0.1.0.dmg (exit 97, 1 line(s) of output not shown: they can name the certificate).\n", "\(failed.stderr)")
+                    #expect(failed.stdout.isEmpty, "\(failed.stdout)")
                     #expect(!(failed.stdout + failed.stderr).localizedCaseInsensitiveContains("0123456789ABCDEF"), "\(failed.stderr)")
                 } }
+
+            /// codesign's words about two certificates with one name hold the owner's name and team: none of it is printed,
+            /// only the phrase `ambiguous (matches` and the exit status.
+            @Test func neverPrintsWhatCodesignSaysOfAnAmbiguousIdentity() throws {
+                let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
+                let said = h.standIn("codesign", ["--force", "--timestamp", "--keychain", keychain, "--sign", hash, "-i", "io.example.macmosh.dmg", image],
+                                     fault: "image-sign-ambiguous")
+                #expect(said.exitCode == 1 && said.stderr.contains("Alex Example (EXAMPLE123)") && said.stderr.contains("\""), "\(said.stderr)")
+                let out = h.run(["--image", image, "--identity", hash, "--keychain", keychain], script: signScript, fault: "image-sign-ambiguous")
+                #expect(out.exitCode == 1)
+                #expect(out.stderr == "sign-disk-image.sh: codesign said: ambiguous (matches\n"
+                        + "sign-disk-image.sh: FAILED: codesign could not sign MacMosh-0.1.0.dmg (exit 1, 1 line(s) of output not shown: they can name the certificate).\n", "\(out.stderr)")
+                let all = out.stdout + out.stderr
+                #expect(out.stdout.isEmpty, "\(out.stdout)")
+                for forbidden in ["Alex Example", "EXAMPLE123", "\"", hash, hash.lowercased(), keychain] {
+                    #expect(!all.contains(forbidden), "\(forbidden): \(all)")
+                } }
+
+            /// On success nothing codesign writes is printed either: the script's one line only.
+            @Test func printsOnlyItsOwnLineWhenCodesignSaysSomething() throws {
+                let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
+                let said = h.standIn("codesign", ["--force", "--timestamp", "--keychain", keychain, "--sign", hash, "-i", "io.example.macmosh.dmg", image],
+                                     fault: "image-sign-says")
+                #expect(said.exitCode == 0 && said.stderr.contains("Using identity \"Developer ID Application: Alex Example (EXAMPLE123)\""), "\(said.stderr)")
+                let out = h.run(["--image", image, "--identity", hash, "--keychain", keychain], script: signScript, fault: "image-sign-says")
+                #expect(out.exitCode == 0, "\(out.stderr)")
+                #expect(out.stdout == "sign-disk-image.sh: signed MacMosh-0.1.0.dmg (Developer ID)\n" && out.stderr.isEmpty, "\(out.stdout)\(out.stderr)") }
 
             /// The app's signing refuses an identity in silence, as before: only a disk image's refusal names it.
             @Test func theStandInNamesARefusedIdentityForADiskImageOnly() throws {
@@ -374,7 +405,6 @@ extension HostScriptTests {
                 #expect(app.exitCode == 97 && app.stderr.isEmpty && app.stdout.isEmpty, "\(app.stderr)") }
 
             @Test func refuses() throws {
-                let missingKey = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleName</key><string>MacMosh</string></dict></plist>\n"
                 let cases: [(name: String, sentence: String)] = [
                     ("a 39-digit identity", "the identity is the certificate's SHA-1 (40 hexadecimal digits)."),
                     ("a dash for an identity", "the identity is the certificate's SHA-1 (40 hexadecimal digits)."),
@@ -411,7 +441,7 @@ extension HostScriptTests {
             /// macos-15 runner): the error text is never taken for the bundle identifier, and nothing is signed.
             @Test func takesNoIdentifierFromAPlistPlutilCannotRead() throws {
                 let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
-                try "not a plist\n".write(to: h.repo.appendingPathComponent("App/Info.plist"), atomically: true, encoding: .utf8)
+                try missingKey.write(to: h.repo.appendingPathComponent("App/Info.plist"), atomically: true, encoding: .utf8)
                 let out = h.run(["--image", image, "--identity", hash, "--keychain", keychain], script: signScript, fault: "plutil-errors-on-stdout")
                 #expect(out.exitCode == 1 && out.stderr == "sign-disk-image.sh: FAILED: could not read CFBundleIdentifier from App/Info.plist.\n", "\(out.stderr)")
                 #expect(out.stdout.isEmpty && steps(h).isEmpty, "\(out.stdout) \(steps(h))") }
@@ -421,7 +451,7 @@ extension HostScriptTests {
                 let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
                 let out = h.run(["--image", image, "--identity", "0123456789ABCDEF0123456789ABCDEF01234567", "--keychain", keychain], script: signScript)
                 #expect(out.exitCode == 1, "\(out.stderr)")
-                #expect(out.stderr.split(separator: "\n").last == "sign-disk-image.sh: FAILED: codesign could not sign MacMosh-0.1.0.dmg; its output is above.", "\(out.stderr)")
+                #expect(out.stderr.split(separator: "\n").last == "sign-disk-image.sh: FAILED: codesign could not sign MacMosh-0.1.0.dmg (exit 97, 1 line(s) of output not shown: they can name the certificate).", "\(out.stderr)")
                 #expect(steps(h).count == 1)
                 #expect(out.stdout.isEmpty) }
 

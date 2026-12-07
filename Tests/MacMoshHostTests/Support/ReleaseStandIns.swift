@@ -23,7 +23,7 @@ extension ReleaseHarness {
                 case "${args[$i]}" in
                     --sign|-s)
                         case "${args[$((i + 1))]:-}" in
-                            -|"Stand-in Signer (TEAM000000)"|ABCDEF0123456789ABCDEF0123456789ABCDEF01|abcdef0123456789abcdef0123456789abcdef01) signing=1 ;;
+                            -|"Stand-in Signer (TEAM000000)"|ABCDEF0123456789ABCDEF0123456789ABCDEF01|abcdef0123456789abcdef0123456789abcdef01) signing=1; given=${args[$((i + 1))]} ;;
                             *)
                                 # For a disk image only, a refused identity is named in the refusal (issue #246), so a test
                                 # can tell whether a script prints it; the app's signing refuses in silence, as before.
@@ -45,8 +45,23 @@ extension ReleaseHarness {
                     [ "$previous" = -i ] && identifier=$path
                     previous=$path
                 done
+                # For a disk image only, signing can be made to say something (issue #246): image-sign-ambiguous is a refusal
+                # that names two certificates, as the tool's own strings show ("%s: ambiguous (matches "%s" and "%s" in %s)",
+                # read with strings on macOS 27.3); image-sign-says is a success that writes a line. The names are made up.
                 case "$path" in
-                    *.dmg) [ -z "$identifier" ] || echo "$identifier" > "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ;;
+                    *.dmg)
+                        if has image-sign-ambiguous; then
+                            previous=""
+                            keychain=""
+                            for word in "$@"; do
+                                [ "$previous" = --keychain ] && keychain=$word
+                                previous=$word
+                            done
+                            echo "$given: ambiguous (matches \"Developer ID Application: Alex Example (EXAMPLE123)\" and \"Developer ID Application: Alex Example (EXAMPLE123)\" in $keychain)" >&2
+                            exit 1
+                        fi
+                        has image-sign-says && echo "Using identity \"Developer ID Application: Alex Example (EXAMPLE123)\"" >&2
+                        [ -z "$identifier" ] || echo "$identifier" > "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ;;
                 esac
                 exit 0
             fi
