@@ -564,6 +564,7 @@ extension HostScriptTests {
             #expect(layout.steps[3].with == ["name": "disk-image-layout", "path": "${{ runner.temp }}/disk-image-layout",
                                              "if-no-files-found": "error", "retention-days": "7"])
             #expect((layout.steps[1].run ?? "").contains("scripts/disk-image/layout.DS_Store"))
+            #expect((layout.steps[1].run ?? "").contains("take effect only after layout.DS_Store and background.tiff are moved out."))
             let pictures = try #require(file.jobs.first { $0.id == "pictures" })
             #expect(pictures.needs == ["layout"] && pictures.runsOn == "${{ matrix.os }}" && file.scalar("jobs.pictures.timeout-minutes") == "40")
             #expect(file.list("jobs.pictures.strategy.matrix.os") == ["macos-15", "macos-26"])

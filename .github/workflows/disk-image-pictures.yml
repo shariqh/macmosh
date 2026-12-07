@@ -59,7 +59,7 @@ jobs:
         run: |
           if [ -f scripts/disk-image/layout.DS_Store ]; then
             echo "made=false" >> "$GITHUB_OUTPUT"
-            echo "A layout is committed (scripts/disk-image/layout.DS_Store); none is made."
+            echo "A layout is committed (scripts/disk-image/layout.DS_Store); none is made. Changes to layout-settings.txt, draw-background.swift or disk-image-layout.sh take effect only after layout.DS_Store and background.tiff are moved out."
           else
             echo "made=true" >> "$GITHUB_OUTPUT"
             echo "No layout is committed; one is made."

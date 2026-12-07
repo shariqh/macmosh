@@ -14,9 +14,11 @@
 #
 # What the window looks like is set in scripts/disk-image/layout-settings.txt, read here with sed and never sourced.
 #
-# Every step says what it is about to do on a line starting "disk-image-layout: ", and names the time limit of the tool
-# it runs. A step that fails prints the tool's own output first, then "disk-image-layout: FAILED: <what>" and exits 1, so
-# a run that stops says which step and why. A tool that hangs ends as such a failure line, not as the workflow's kill.
+# Every step says what it is about to do on a line starting "disk-image-layout: ". Every call that can wait on Finder, on
+# a mount or on the screen has a time limit, and says so; `hdiutil detach` has four tries instead of a limit, and
+# sw_vers, stat, cp and ls have none. A step that fails prints the tool's own output first, then "disk-image-layout:
+# FAILED: <what>" and exits 1, so a run that stops says which step and why. A call that hangs ends as such a failure
+# line, not as the workflow's kill.
 #
 # Finder saves its .DS_Store on its own schedule: "since Finder saves its .DS_Store files asynchronously, it is hard to
 # guarantee that the changes will actually be saved when you want them to be" [S15]; "Finder may not save the changes to
@@ -211,9 +213,9 @@ cp "$out/background.tiff" "$staging/.background/background.tiff" || fail "could 
 # (JHFS+), HFSX, JHFS+X, APFS, ..." [S8]; "-volname volname The newly-created filesystem will be named volname." [S8];
 # "-srcfolder source ... Its size will be that of the source data plus some padding for filesystem overhead." [S8]
 # The release image is APFS (design 4.1.3), so the layout is made on the same kind of disk it is shown on. The layout
-# finds the picture through an Alias record, "whose format is not documented" [S14], and whether Finder finds the picture
-# on another disk of the same name is not known (design section 8, risk 1); so the disk's name is kept the same as the
-# release image's, MacMosh.
+# finds the picture through an Alias record, of which "The format of this structure is not documented" [S14], and whether
+# Finder finds the picture on another disk of the same name is not known (design section 8, risk 1); so the disk's name
+# is kept the same as the release image's, MacMosh.
 image="$work/layout.dmg"
 step "making a writable APFS disk image named MacMosh with hdiutil create (limit 120 seconds)"
 if ! lim 120 hdiutil create -volname MacMosh -srcfolder "$staging" -fs APFS -format UDRW "$image"; then

@@ -7,8 +7,9 @@
 //   <out-folder>/background.png      640 by 400 pixels
 //   <out-folder>/background@2x.png   1280 by 800 pixels, the same drawing at twice the scale
 // It draws in sRGB with no alpha channel and asks ImageIO for 72 dpi and 144 dpi. Those are what the program asks for:
-// no source says what ImageIO writes. The safeguard is the layout script's check, which fails on any warning that
-// `tiffutil -cathidpicheck` prints about the two pictures (scripts/ci/disk-image-layout.sh).
+// no source says what ImageIO writes. `tiffutil -cathidpicheck` "will generate warnings if the supplied images do not
+// have the recommended size relationship" [S11], which says nothing of the dpi; the layout script passes only the one
+// line tiffutil prints on success and stops on any other (scripts/ci/disk-image-layout.sh).
 //
 // What it draws, in points from the window's top left corner: the ground #EFEFF2; between the two icons, at the
 // icons' height (y = 200), a short arrow of five dots in #9D90D1 (radius 4, centres x = 256, 276, 296, 316 and 336) and
