@@ -1,5 +1,8 @@
 import Foundation
 
+/// How one automatic copy of the script ended (design rule 5).
+public enum ScriptCopyOutcome: Sendable, Equatable { case ok, failed(exitCode: Int32), timedOut, noKey }
+
 /// Why the script or its login agent didn't install. The text is plain words for a person.
 public enum HostInstallerError: Error, Equatable {
     /// MacMosh's key can't be used, so no ssh call was made.
@@ -27,10 +30,66 @@ public struct HostInstaller: Sendable {
 
     private let runner: CommandRunner
     private let paths: Paths
+    private let token: @Sendable () -> String
 
-    public init(runner: CommandRunner, paths: Paths) {
+    public init(runner: CommandRunner, paths: Paths, token: @escaping @Sendable () -> String = HostInstaller.newToken) {
         self.runner = runner
         self.paths = paths
+        self.token = token
+    }
+
+    /// 16 lower-case hexadecimal characters from `UInt64.random(in: .min ... .max)`, zero-padded.
+    public static func newToken() -> String {
+        let hex = String(UInt64.random(in: .min ... .max), radix: 16)
+        return String(repeating: "0", count: 16 - hex.count) + hex
+    }
+
+    /// The remote command of the automatic update (design rules 3 and 7), with `token` in the name of its one
+    /// temporary file and `byteCount` the bytes the app sends on standard input. The script arrives on standard
+    /// input. One line, so every login shell reads it alike. `~` is left for the remote shell.
+    ///
+    /// Why each step is safe:
+    /// - `ln -f` first gives the old script a second name, `macmosh-host.previous`, before anything is written:
+    ///   `man 1 ln` says "-f If the target file already exists, then unlink it so that the link may occur."
+    ///   `macmosh-host` itself is not touched until the last step. If the script has gone, `ln` fails and the
+    ///   `&&` chain sends nothing further. There is no `mkdir -p`: a copy is only sent to a Mac that reported a script.
+    /// - `cat > …new-T` writes this call's own file, so no two calls write one file and the checklist's
+    ///   `macmosh-host.new` is never used here.
+    /// - `wc -c < … | grep -qx ' *N'` is the cut-off check: `man wc` says "-c The number of bytes in each input file
+    ///   is written to the standard output"; no page states that macOS `wc` pads the number with spaces, which is why
+    ///   the pattern allows them. `man grep` says "-q … Quiet mode" and "-x … Only input lines selected against an
+    ///   entire fixed string or regular expression are considered to be matching lines." So `grep` exits 0 only when
+    ///   the file holds exactly `byteCount` bytes. A call cut off by the time limit leaves `cat` at the end of its
+    ///   input with exit 0 (no page states it directly), so without this a partial file would be put in place.
+    /// - `chmod 755`, then `mv … macmosh-host` in the same folder. `man 2 rename` says "The rename() system call
+    ///   guarantees that an instance of new will always exist, even if the system should crash in the middle of the
+    ///   operation." `man 1 mv` says "As the rename(2) call does not work across file systems, mv uses cp(1) and
+    ///   rm(1) to accomplish the move."; no page states directly that `mv` within one file system calls rename(2).
+    ///   Running desks and a kept desk's `macmosh-host keep` helper hold the old file open or run from it, and are
+    ///   not stopped or reloaded.
+    /// - `&&` and `||`: `man zshmisc` says "If two pipelines are separated by `&&', the second pipeline is executed
+    ///   only if the first succeeds (returns a zero status)." and "Both operators have equal precedence and are left
+    ///   associative." `man bash` says "command2 is executed if, and only if, command1 returns an exit status of zero."
+    ///   and "Of these list operators, && and || have equal precedence". `man csh` says "Commands and pipelines can
+    ///   also be joined into sequences with `||' or `&&', indicating, as in the C language, that the second is to be
+    ///   executed only if the first fails or succeeds respectively."; in C `&&` binds tighter than `||`, and
+    ///   `a && b && c || d` groups as `(a && b && c) || d` under either rule. So the part after `||` runs only when a
+    ///   step before it failed. No page on this Mac states how fish groups `&&` and `||`; the checklist's command
+    ///   already needs fish 3.0 or later for `&&`.
+    /// - `~` at the start of a word, also after `<` and `>`, is expanded by the remote shell, as the checklist's
+    ///   command relies on: `man bash` says "The word following the redirection operator in the following
+    ///   descriptions, unless otherwise noted, is subjected to brace expansion, tilde expansion, parameter expansion,
+    ///   …" and `man csh` says "< name Open file name (which is first variable, command and filename expanded) as the
+    ///   standard input." and "The character `~' at the beginning of a filename refers to home directories." No page
+    ///   read here states it for fish.
+    /// - The failure part is `/bin/sh -c '…'` so that the cleanup and the exit 1 work alike in every login shell:
+    ///   inside single quotes the remote shell passes `~` to `/bin/sh` unexpanded, and `/bin/sh` expands it. It
+    ///   removes only this call's own file, so another call's file is never touched.
+    /// - The command runs through the remote user's shell with `-c`: `man sshd` says "execution of a non-interactive
+    ///   command, which sshd will execute via the user's shell using its -c option".
+    public static func updateCommand(token: String, byteCount: Int) -> String {
+        let new = "~/.macmosh/macmosh-host.new-\(token)"
+        return "ln -f ~/.macmosh/macmosh-host ~/.macmosh/macmosh-host.previous && cat > \(new) && wc -c < \(new) | grep -qx ' *\(byteCount)' && chmod 755 \(new) && mv \(new) ~/.macmosh/macmosh-host || /bin/sh -c 'rm -f \(new); exit 1'"
     }
 
     /// Whether to put the built-in script on a workhorse that has `installed` (nil: none). Versions
@@ -79,6 +138,16 @@ public struct HostInstaller: Sendable {
         guard agent.exitCode == 0, !agent.timedOut else {
             throw HostInstallerError.agentFailed(Self.reason(agent))
         }
+    }
+
+    /// The automatic update: key first (`.noKey`, no ssh), then one batch ssh call to `address` with the script on
+    /// standard input. Never the agent's call, so nothing running is reloaded (design rule 3).
+    public func replaceScript(on w: Workhorse, address: String) async -> ScriptCopyOutcome {
+        guard KeyManager(paths: paths, runner: runner).identityState(for: w) == .usable else { return .noKey }
+        let command = Self.updateCommand(token: token(), byteCount: HostScript.source.utf8.count)
+        let result = await ssh(w, address, command, stdin: Data(HostScript.source.utf8))
+        if result.timedOut { return .timedOut }
+        return result.exitCode == 0 ? .ok : .failed(exitCode: result.exitCode)
     }
 
     private func ssh(_ w: Workhorse, _ address: String, _ remote: String, stdin: Data?) async -> CommandResult {
