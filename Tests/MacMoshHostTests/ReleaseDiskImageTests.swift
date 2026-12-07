@@ -34,8 +34,16 @@ private func harness() throws -> ReleaseHarness {
     return h
 }
 
+/// The names in the committed layout folder, sorted, without Finder's own `.DS_Store` (make-disk-image.sh copies two
+/// named files, so that name can never reach an image).
+private func layoutFolderNames(_ folder: URL) throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != ".DS_Store" }.sorted()
+}
+
 /// The script's arguments for the stand-in app, version 0.1.0, into dist/out.
 private let arguments = ["--app", "dist/app/MacMosh.app", "--version", "0.1.0", "--out", "dist/out"]
+
+private let committedLayoutNames = ["background.png", "background.tiff", "background@2x.png", "draw-background.swift", "layout-settings.txt", "layout.DS_Store"]
 
 private func hdiutilCalls(_ h: ReleaseHarness) -> [String] { h.calls.filter { $0.hasPrefix("hdiutil ") } }
 
@@ -305,5 +313,183 @@ extension HostScriptTests {
             #expect(out.exitCode == 2, "\(given)")
             #expect(out.stderr.hasPrefix(usage), "\(out.stderr)")
             #expect(hdiutilCalls(h).isEmpty) }
+
+        /// The layout job's settings (Ruling 3): exactly the design's six keys, as `key=value` lines the script reads
+        /// with `sed`. No test runs the layout job: only a runner does (Gate G1).
+        @Test func theLayoutSettingsAreTheDesigns() throws {
+            let url = HostHarness.repoRoot().appendingPathComponent("scripts/disk-image/layout-settings.txt")
+            let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            var values: [String: String] = [:]
+            for line in lines {
+                let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                #expect(parts.count == 2 && values[parts[0]] == nil, "\(line)")
+                if parts.count == 2 { values[parts[0]] = parts[1] } }
+            #expect(Set(values.keys) == ["icon_size", "content_width", "content_height", "window_origin", "app_position", "applications_position"], "\(values)")
+            #expect(lines.count == 6, "\(lines)")
+            #expect(values["icon_size"] == "128" && values["content_width"] == "640" && values["content_height"] == "400", "\(values)")
+            func point(_ key: String) -> (Int, Int)? {
+                let numbers = (values[key] ?? "").split(separator: ",", omittingEmptySubsequences: false).map { Int($0) }
+                guard numbers.count == 2, let x = numbers[0], let y = numbers[1] else { return nil }
+                return (x, y) }
+            let origin = point("window_origin"), app = point("app_position"), applications = point("applications_position")
+            #expect(origin != nil && app != nil && applications != nil, "\(values)")
+            if let app, let applications {
+                #expect(app.1 == applications.1, "the two icons stand at the same height: \(values)")
+                #expect(app.0 < applications.0, "MacMosh stands left of Applications: \(values)") } }
+
+        /// The committed layout every release copies (design 4.1.5, 4.1.6): the layout job's saved files beside its script
+        /// and settings, exactly these six names, each a non-empty regular file.
+        @Test func theCommittedLayoutIsComplete() throws {
+            let folder = HostHarness.repoRoot().appendingPathComponent("scripts/disk-image")
+            let names = try layoutFolderNames(folder)
+            #expect(names == committedLayoutNames, "\(names)")
+            for name in names {
+                let attributes = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)
+                #expect(attributes[.type] as? FileAttributeType == .typeRegular, "\(name) is not a regular file")
+                #expect(((attributes[.size] as? NSNumber)?.intValue ?? 0) > 0, "\(name) is empty") } }
+
+        /// The listing rule of the test above, on a temporary copy of the folder: Finder's own `.DS_Store` does not count
+        /// (it is ignored by .gitignore), and any other extra name still does.
+        @Test(arguments: [(".DS_Store", true), (".DS_Store2", false), ("notes.txt", false)])
+        func theLayoutListingLeavesOutOnlyFindersOwnFile(extra: String, passes: Bool) throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("macmosh-layout-copy-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try FileManager.default.copyItem(at: HostHarness.repoRoot().appendingPathComponent("scripts/disk-image"), to: folder)
+            try "x\n".write(to: folder.appendingPathComponent(extra), atomically: true, encoding: .utf8)
+            let names = try layoutFolderNames(folder)
+            #expect((names == committedLayoutNames) == passes, "\(extra): \(names)") }
+
+        /// The layout job's script keeps the design's limits (Q1: our own script, no third-party tool, no secret, no
+        /// variable of the repository) and reads the settings file as text, never as a script.
+        @Test func theLayoutAndPictureScriptsKeepTheirLimits() throws {
+            let root = HostHarness.repoRoot()
+            let url = root.appendingPathComponent("scripts/ci/disk-image-layout.sh")
+            let script = try String(contentsOf: url, encoding: .utf8)
+            #expect(FileManager.default.isExecutableFile(atPath: url.path))
+            #expect(script.contains("-fs APFS -format UDRW") && script.contains("-volname MacMosh"))
+            // "pipefail" is the shell's own option, not the Python installer; leave it out before looking for the tool.
+            let withoutPipefail = script.replacingOccurrences(of: "pipefail", with: "")
+            for banned in ["secrets.", "vars.", "curl", "pip", "brew", "npm", "dmgbuild", "defaults write", "/usr/bin/", "set -x"] {
+                #expect(!withoutPipefail.contains(banned), "\(banned)") }
+            #expect(script.hasPrefix("#!/bin/bash\n"))
+            let firstCode = script.split(separator: "\n").dropFirst().first { !$0.hasPrefix("#") }
+            #expect(firstCode == "set -euo pipefail")
+            #expect(script.range(of: #"(^|[\s;|&(])rm\s"#, options: .regularExpression) == nil)
+            for line in script.split(separator: "\n").map(String.init) {
+                #expect(line.range(of: #"(^|\s)(\.|source)\s+\S*layout-settings"#, options: .regularExpression) == nil, "\(line)") }
+            #expect(script.contains("layout-settings.txt") && script.contains("sed -n"))
+            // What the script does, pinned on its code lines (comments do not count): the tools and forms a run relies on.
+            let code = script.split(separator: "\n").map(String.init).filter {
+                let line = $0.trimmingCharacters(in: .whitespaces)
+                return !line.isEmpty && !line.hasPrefix("#") }
+            for pinned in ["tiffutil -cathidpicheck", "-readonly", "mktemp -d", "trap ", #"exists disk "MacMosh""#,
+                           "set arrangement to not arranged", #"set position of item "MacMosh.app" to"#,
+                           #"set position of item "Applications" to"#] {
+                #expect(code.contains { $0.contains(pinned) }, "\(pinned)") }
+            #expect(!script.contains(" of theWindow"))
+            // tiffutil prints one line when it succeeds (GitHub's run of 7 December 2026): that line passes, built from the path the
+            // call writes to and compared for equality; anything else fails. Not "any output fails".
+            #expect(code.contains(#"expected_line="2 images written to $out/background.tiff.""#))
+            #expect(code.contains(#"if [ "$tiffed" != "$expected_line" ]; then"#))
+            #expect(!code.contains { $0.contains(#"[ -n "$tiffed" ]"#) }, "a rule that fails on any output")
+            // The script sources nothing at all: no `.` and no `source` stands as a command, at the start of a line or
+            // after `;`, `&&`, `||`, `then`, `do`, `else`, `{` or `(`.
+            for line in code {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                #expect(trimmed.range(of: #"(^|;|&&|\|\||\bthen\b|\bdo\b|\belse\b|\{|\()\s*(\.|source)(\s|$)"#, options: .regularExpression) == nil,
+                        "the script sources a file: \(line)") }
+            let drawing = try String(contentsOf: root.appendingPathComponent("scripts/disk-image/draw-background.swift"), encoding: .utf8)
+            for banned in ["URLSession", "Process("] { #expect(!drawing.contains(banned), "\(banned)") }
+            let check = try String(contentsOf: root.appendingPathComponent("scripts/check.sh"), encoding: .utf8)
+            #expect(check.contains("\nswiftc -typecheck scripts/disk-image/draw-background.swift\n"))
+            #expect(check.contains("\nshellcheck scripts/ci/disk-image-layout.sh\n"))
+
+            // The picture script (Task 5) keeps the same limits. It carries on after a failed part and says so at the end,
+            // so its first code line is `set -uo pipefail`, as scripts/ci/icon-pictures.sh has it, not `set -e`.
+            let picturesURL = root.appendingPathComponent("scripts/ci/disk-image-pictures.sh")
+            let pictures = try String(contentsOf: picturesURL, encoding: .utf8)
+            #expect(FileManager.default.isExecutableFile(atPath: picturesURL.path))
+            let picturesWithoutPipefail = pictures.replacingOccurrences(of: "pipefail", with: "")
+            for banned in ["secrets.", "vars.", "curl", "pip", "brew", "npm", "dmgbuild", "defaults write", "/usr/bin/", "set -x"] {
+                #expect(!picturesWithoutPipefail.contains(banned), "pictures: \(banned)") }
+            #expect(pictures.hasPrefix("#!/bin/bash\n"))
+            let picturesCode = pictures.split(separator: "\n").map(String.init).filter {
+                let line = $0.trimmingCharacters(in: .whitespaces)
+                return !line.isEmpty && !line.hasPrefix("#") }
+            #expect(picturesCode.first == "set -uo pipefail")
+            #expect(pictures.range(of: #"(^|[\s;|&(])rm\s"#, options: .regularExpression) == nil)
+            for line in picturesCode {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                #expect(trimmed.range(of: #"(^|;|&&|\|\||\bthen\b|\bdo\b|\belse\b|\{|\()\s*(\.|source)(\s|$)"#, options: .regularExpression) == nil,
+                        "the picture script sources a file: \(line)") }
+            // No code line prints a whole `codesign --display` output (pre-flight ruling P-5): each goes to a file, no other
+            // line prints a file, and the helper that describes a missing line reads its file only to count and to answer.
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(picturesCode) == [])
+            #expect(ReleaseWorkflows.displayFileProblems(picturesCode) == [])
+            // The code lines of a function: after its first line up to the first line that is a lone `}`.
+            func body(_ name: String) -> [String] {
+                guard let first = picturesCode.firstIndex(of: "\(name)() {"),
+                      let last = picturesCode[first...].firstIndex(of: "}") else { return [] }
+                return Array(picturesCode[(first + 1)..<last]) }
+            // `ordered` names the first of the prefixes that does not follow the one before it, in the lines.
+            func ordered(_ lines: [String], _ prefixes: [String]) -> String? {
+                var position = 0
+                for prefix in prefixes {
+                    guard let found = lines[position...].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(prefix) }) else { return prefix }
+                    position = found + 1 }
+                return nil }
+            let describing = body("describe_display")
+            #expect(!describing.isEmpty && ReleaseWorkflows.describeDisplayProblems(describing) == [])
+            // The parts, as the script calls them, in order: removing or moving one changes the list. The guard comes last,
+            // before the summary of failed parts.
+            let calls = picturesCode.filter { $0.hasPrefix("part_") && !$0.contains("(") }
+            #expect(calls == ["part_prepare", "part_make", "part_listing", "part_built", "part_signatures", "part_verify",
+                              "part_pictures", "part_guard"], "\(calls)")
+            #expect(ordered(picturesCode, ["part_guard", #"if [ "$failed_count" -eq 0 ]; then"#]) == nil)
+            #expect(picturesCode.last == #"[ "$failed_count" -eq 0 ]"#)
+            // Finder is brought to the front after the window opens, in show_window, and each picture follows show_window.
+            #expect(ordered(body("show_window"), ["if ! finder_disk open; then", #"bring_to_front "$1""#]) == nil)
+            // The pictures part: the free-name check before the visible attach, the picture in light, the switch to dark and
+            // its read-back, the failed part when it stayed light, the close and the reopen before the dark picture.
+            #expect(picturesCode.contains(#"volume="/Volumes/MacMosh""#))
+            #expect(ordered(body("part_pictures"), [
+                #"if [ -e "$volume" ]; then"#, "if ! text=$(lim 120 hdiutil attach -readonly -noautoopen",
+                #"show_window "the light picture" && take_picture "$light_picture" "the light picture""#,
+                "lim 30 osascript -e 'tell application \"System Events\" to tell appearance preferences to set dark mode to true'",
+                #"style=$(lim 10 defaults read -g AppleInterfaceStyle"#, #"if [ "$style" = Dark ]; then"#,
+                "finder_disk close", #"show_window "the dark picture" && take_picture "$dark_picture" "the dark picture""#,
+                "else", #"part_failed "the dark picture: The runner did not switch to dark; no dark pictures were taken.""#]) == nil)
+            // The listing part, while the image is mounted, also records which files of the app are owner-executable, on the
+            // image and in the app it was made from, in a file of its own (inside MacMosh.app's paths only), and says in
+            // one step line whether the two lists are the same. A record: nothing in it calls `fail` or marks the part failed.
+            #expect(picturesCode.contains(#"app_executables="$out/disk-image-$os-app-executables.txt""#))
+            let listingBody = body("part_listing")
+            let recordingAt = listingBody.firstIndex { $0.contains(#"step "listing the owner-executable files"#) }
+            let detachAt = listingBody.firstIndex { $0.contains("detach_hidden") }
+            #expect(recordingAt != nil && detachAt != nil && (recordingAt ?? 0) < (detachAt ?? 0), "\(listingBody)")
+            let recording = recordingAt != nil && detachAt != nil && recordingAt! < detachAt! ? Array(listingBody[recordingAt!..<detachAt!]) : []
+            #expect(recording.filter { $0.contains("lim 60 find . -type f -perm -u+x | LC_ALL=C sort") }.count == 2, "\(recording)")
+            #expect(recording.contains { $0.contains(#"cd "$mount/MacMosh.app""#) } && recording.contains { $0.contains(#"cd "$app" "#) }, "\(recording)")
+            #expect(recording.contains { $0.contains(#"> "$app_executables""#) }, "\(recording)")
+            #expect(recording.contains { $0.contains("are the same") } && recording.contains { $0.contains("differ") }, "\(recording)")
+            #expect(!recording.contains { $0.contains("fail") }, "a record, never a failed part: \(recording)")
+            // image-built's check, and hdiutil info after it, whether or not there was an image.
+            #expect(ordered(body("part_built"), ["if need_image", "if ! lim 300 scripts/release-checks.sh image-built", "fi", "step \"what is attached now", "if ! lim 60 hdiutil info"]) == nil)
+            #expect(picturesCode.contains { $0.contains("codesign --display") }, "the script reads the two signature lines")
+            for pinned in ["trap ", "mktemp -d", "hdiutil info", "screencapture -x", "codesign --verify --strict", "release-checks.sh image-built",
+                           #"exists disk "MacMosh""#, "make-disk-image.sh --app", "-readonly -nobrowse -noautoopen -mountpoint"] {
+                #expect(picturesCode.contains { $0.contains(pinned) }, "pictures: \(pinned)") }
+            // No disk image in the folder that is uploaded (the repository is public): the image is made in the scratch area,
+            // the image's folder of the brief is gone, and the last part looks for a *.dmg under PICTURES_OUT.
+            for gone in [#"PICTURES_OUT/image""#, "PICTURES_OUT/image ", #"$out/image""#, "$out/image "] {
+                #expect(!picturesCode.contains { $0.contains(gone) }, "pictures: \(gone)") }
+            #expect(picturesCode.contains { $0.contains(#"--out "$work/image""#) })
+            #expect(picturesCode.contains { $0.contains(#"find "$out" -iname '*.dmg'"#) })
+            #expect(picturesCode.contains { $0.contains("a disk image was in the folder that is uploaded; it was moved out.") })
+            // Finder is brought to the front before a picture (Finder.sdef: activate), and a picture waits 15 seconds.
+            #expect(picturesCode.contains { $0.contains(#"lim 30 osascript -e 'tell application "Finder" to activate'"#) })
+            #expect(picturesCode.contains { $0 == "    sleep 15" })
+            #expect(!picturesCode.contains { $0 == "    sleep 8" })
+            #expect(check.contains("\nshellcheck scripts/ci/disk-image-pictures.sh\n")) }
     }
 }
