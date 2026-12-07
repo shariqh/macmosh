@@ -1,13 +1,19 @@
 #!/bin/bash
-# Has Apple notarize MacMosh, and staples the ticket to the app (issue #36; the release's Notarize job).
+# Has Apple notarize MacMosh, and staples the ticket (issue #36; the release's Notarize job).
 #
 #   scripts/notarize.sh --zip <for-notary.zip> --app <MacMosh.app> --out <folder>
+#   scripts/notarize.sh --disk-image <MacMosh-X.Y.Z.dmg> --out <folder>      (issue #246)
 #
 # It decodes the App Store Connect team key into a private file under RUNNER_TEMP, removed when the script ends
-# whatever happened; sends the zip with xcrun notarytool and waits up to 30 minutes; requires Apple's answer to be
-# Accepted; downloads Apple's log, checks it is for this submission and this zip, and lists its issues; then staples
-# the ticket to the app and validates it, trying again after a passing network fault as Agent Inbox's release does
-# (15, 30, 60 and 120 seconds, five tries). Last it writes <out>/notary-receipt.json.
+# whatever happened; sends the zip (or the disk image) with xcrun notarytool and waits up to 30 minutes; requires
+# Apple's answer to be Accepted; downloads Apple's log, checks it is for this submission and this file, and lists its
+# issues; then staples the ticket to the app (or the disk image) and validates it, trying again after a passing network
+# fault as Agent Inbox's release does (15, 30, 60 and 120 seconds, five tries). Last it writes
+# <out>/notary-receipt.json.
+#
+# The two forms print the same lines. They differ in the prefix of every line the script writes itself (`notarize.sh: `
+# for the zip, `notarize.sh: disk image: ` for the disk image; the output of stapler is relayed as it is), in the lead
+# of an issue line, in the receipt's key for the file sent (zip_sha256, sent_sha256) and in what is stapled.
 #
 # It reads, from the step's environment (names only):
 #   APPLE_NOTARY_PRIVATE_KEY_BASE64   the team key's .p8 file in base64 (a secret)
@@ -28,26 +34,32 @@ set +o xtrace # a trace the step inherits (SHELLOPTS, BASH_ENV, or bash started 
 
 usage() {
     echo "usage: scripts/notarize.sh --zip <for-notary.zip> --app <MacMosh.app> --out <folder>" >&2
+    echo "       scripts/notarize.sh --disk-image <MacMosh-X.Y.Z.dmg> --out <folder>" >&2
     exit 2
 }
 
+# Every line the script writes itself starts with the prefix of its form, set once the arguments are read.
+prefix="notarize.sh: "
+
 fail() {
-    echo "notarize.sh: FAILED: $1" >&2
+    echo "${prefix}FAILED: $1" >&2
     exit 1
 }
 
 zip=""
 app=""
+image=""
 out=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --zip | --app | --out)
+        --zip | --app | --disk-image | --out)
             if [ "$#" -lt 2 ] || [ -z "$2" ]; then
                 usage
             fi
             case "$1" in
                 --zip) zip=$2 ;;
                 --app) app=$2 ;;
+                --disk-image) image=$2 ;;
                 --out) out=$2 ;;
             esac
             shift
@@ -56,16 +68,31 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
-if [ -z "$zip" ] || [ -z "$app" ] || [ -z "$out" ]; then
-    usage
+if [ -n "$image" ]; then
+    if [ -n "$zip" ] || [ -n "$app" ] || [ -z "$out" ]; then
+        usage
+    fi
+    form=image
+    prefix="notarize.sh: disk image: "
+    sent=$image
+    staple_target=$image
+else
+    if [ -z "$zip" ] || [ -z "$app" ] || [ -z "$out" ]; then
+        usage
+    fi
+    form=zip
+    sent=$zip
+    staple_target=$app
 fi
 
 for name in APPLE_NOTARY_PRIVATE_KEY_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
     [ -n "${!name:-}" ] || fail "$name is empty; set it in the macos-release environment."
 done
-[ -f "$zip" ] || fail "$zip does not exist."
-[ -d "$app" ] || fail "$app does not exist."
-zip_name=${zip##*/}
+[ -f "$sent" ] || fail "$sent does not exist."
+if [ "$form" = zip ]; then
+    [ -d "$app" ] || fail "$app does not exist."
+fi
+sent_name=${sent##*/}
 
 umask 077
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/macmosh-notary.XXXXXXXX")
@@ -87,7 +114,7 @@ masked() {
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line//"$APPLE_NOTARY_KEY_ID"/APPLE_NOTARY_KEY_ID}
         line=${line//"$APPLE_NOTARY_ISSUER_ID"/APPLE_NOTARY_ISSUER_ID}
-        echo "notarize.sh: notarytool said: $line" >&2
+        echo "${prefix}notarytool said: $line" >&2
     done < "$1"
 }
 
@@ -100,8 +127,8 @@ json() {
     fi
 }
 
-echo "notarize.sh: sending $zip_name to Apple's notary service; this waits up to 30 minutes"
-xcrun notarytool submit "$zip" --key "$key" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID" \
+echo "${prefix}sending $sent_name to Apple's notary service; this waits up to 30 minutes"
+xcrun notarytool submit "$sent" --key "$key" --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID" \
     --wait --timeout 30m --output-format json > "$out/notary-submit.json" 2> "$out/notary-submit.err" || true
 id=$(json id "$out/notary-submit.json")
 status=$(json status "$out/notary-submit.json")
@@ -110,7 +137,7 @@ if [ -z "$id" ]; then
     # printed here, masked.
     masked "$out/notary-submit.err"
     masked "$out/notary-submit.json"
-    fail "notarytool could not send $zip_name to Apple; what it said is above."
+    fail "notarytool could not send $sent_name to Apple; what it said is above."
 fi
 if [ -z "$status" ] || [ "$status" = "In Progress" ]; then
     fail "Apple had not finished after 30 minutes; submission $id goes on without this run."
@@ -122,23 +149,28 @@ if ! xcrun notarytool log "$id" "$log" --key "$key" --key-id "$APPLE_NOTARY_KEY_
     > "$out/notary-log.txt" 2>&1; then
     fail "could not download Apple's notary log for submission $id, so nothing was stapled."
 fi
-zip_sha=$(shasum -a 256 "$zip" | sed 's/ .*//')
+sent_sha=$(shasum -a 256 "$sent" | sed 's/ .*//')
 logged_sha=$(json sha256 "$log" | tr 'A-F' 'a-f')
 # Apple's documented log shows the submission ID in upper case, and submit prints it in lower case.
-if [ "$(json jobId "$log" | tr 'A-F' 'a-f')" != "$(tr 'A-F' 'a-f' <<< "$id")" ] || [ "$(json archiveFilename "$log")" != "$zip_name" ] || [ "$logged_sha" != "$zip_sha" ]; then
-    fail "Apple's notary log is not for submission $id of $zip_name (job ID, file name or SHA-256 differ), so nothing was stapled."
+if [ "$(json jobId "$log" | tr 'A-F' 'a-f')" != "$(tr 'A-F' 'a-f' <<< "$id")" ] || [ "$(json archiveFilename "$log")" != "$sent_name" ] || [ "$logged_sha" != "$sent_sha" ]; then
+    fail "Apple's notary log is not for submission $id of $sent_name (job ID, file name or SHA-256 differ), so nothing was stapled."
 fi
 issues=$(json issues "$log")
 case "$issues" in
     "" | *[!0-9]*) issues=0 ;;
 esac
 if [ "$issues" -eq 0 ]; then
-    echo "notarize.sh: Apple's notary log lists no issues."
+    echo "${prefix}Apple's notary log lists no issues."
 else
-    echo "notarize.sh: Apple's notary log lists $issues issue(s):"
+    echo "${prefix}Apple's notary log lists $issues issue(s):"
+    # The zip form indents an issue line; the disk image form starts it with its prefix, so that every line has one.
+    lead="  "
+    if [ "$form" = image ]; then
+        lead="${prefix}issue: "
+    fi
     i=0
     while [ "$i" -lt "$issues" ]; do
-        echo "  $(json "issues.$i.severity" "$log"): $(json "issues.$i.path" "$log"): $(json "issues.$i.message" "$log")"
+        echo "$lead$(json "issues.$i.severity" "$log"): $(json "issues.$i.path" "$log"): $(json "issues.$i.message" "$log")"
         i=$((i + 1))
     done
 fi
@@ -150,13 +182,13 @@ log_code=$(json statusCode "$log")
 if [ "$log_status" != Accepted ] || [ "$log_code" != 0 ]; then
     fail "Apple's notary log for submission $id says $log_status (status code $log_code), not Accepted, so nothing was stapled; the whole log is in $log."
 fi
-echo "notarize.sh: Apple accepted submission $id"
+echo "${prefix}Apple accepted submission $id"
 
 # staple_action <staple|validate>: up to five tries; a passing fault waits 15, 30, 60 then 120 seconds.
 staple_action() {
     local action=$1 try=1 wait
     while :; do
-        if xcrun stapler "$action" "$app" > "$out/stapler-$action.txt" 2>&1; then
+        if xcrun stapler "$action" "$staple_target" > "$out/stapler-$action.txt" 2>&1; then
             cat "$out/stapler-$action.txt" >&2
             return 0
         fi
@@ -169,12 +201,12 @@ staple_action() {
                 3) wait=60 ;;
                 *) wait=120 ;;
             esac
-            echo "notarize.sh: xcrun stapler $action hit a passing fault; trying again in $wait seconds (try $try of 5)"
+            echo "${prefix}xcrun stapler $action hit a passing fault; trying again in $wait seconds (try $try of 5)"
             sleep "$wait"
             try=$((try + 1))
             continue
         fi
-        fail "xcrun stapler $action $app failed after $try tries; its output is above."
+        fail "xcrun stapler $action $staple_target failed after $try tries; its output is above."
     done
 }
 staple_action staple
@@ -185,8 +217,12 @@ staple_action validate
     printf '  "schema": 1,\n'
     printf '  "submission_id": "%s",\n' "$id"
     printf '  "status": "%s",\n' "$status"
-    printf '  "zip_sha256": "%s",\n' "$zip_sha"
+    if [ "$form" = image ]; then
+        printf '  "sent_sha256": "%s",\n' "$sent_sha"
+    else
+        printf '  "zip_sha256": "%s",\n' "$sent_sha"
+    fi
     printf '  "stapled": true\n'
     printf '}\n'
 } > "$out/notary-receipt.json"
-echo "notarize.sh: stapled and validated $app"
+echo "${prefix}stapled and validated $staple_target"

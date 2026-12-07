@@ -421,7 +421,11 @@ extension ReleaseHarness {
                         echo "Error: NSURLErrorDomain stand-in"
                         exit 65
                     fi
-                    touch "$last/Contents/stand-in-ticket"
+                    case "$last" in
+                        # A disk image gets its ticket as a last line after the stand-in archive, which attach never reads.
+                        *.dmg) printf '\nstand-in ticket' >> "$last" ;;
+                        *) touch "$last/Contents/stand-in-ticket" ;;
+                    esac
                     echo "The staple and validate action worked!"
                     exit 0
                     ;;
@@ -430,7 +434,10 @@ extension ReleaseHarness {
                         echo "stand-in: the ticket did not validate"
                         exit 65
                     fi
-                    [ -f "$last/Contents/stand-in-ticket" ] || exit 65
+                    case "$last" in
+                        *.dmg) tail -n 1 "$last" | grep -qxFa "stand-in ticket" || exit 65 ;;
+                        *) [ -f "$last/Contents/stand-in-ticket" ] || exit 65 ;;
+                    esac
                     echo "The validate action worked!"
                     exit 0
                     ;;
