@@ -459,6 +459,20 @@ extension HostScriptTests {
                 #"style=$(lim 10 defaults read -g AppleInterfaceStyle"#, #"if [ "$style" = Dark ]; then"#,
                 "finder_disk close", #"show_window "the dark picture" && take_picture "$dark_picture" "the dark picture""#,
                 "else", #"part_failed "the dark picture: The runner did not switch to dark; no dark pictures were taken.""#]) == nil)
+            // The listing part, while the image is mounted, also records which files of the app are owner-executable, on the
+            // image and in the app it was made from, in a file of its own (inside MacMosh.app's paths only), and says in
+            // one step line whether the two lists are the same. A record: nothing in it calls `fail` or marks the part failed.
+            #expect(picturesCode.contains(#"app_executables="$out/disk-image-$os-app-executables.txt""#))
+            let listingBody = body("part_listing")
+            let recordingAt = listingBody.firstIndex { $0.contains(#"step "listing the owner-executable files"#) }
+            let detachAt = listingBody.firstIndex { $0.contains("detach_hidden") }
+            #expect(recordingAt != nil && detachAt != nil && (recordingAt ?? 0) < (detachAt ?? 0), "\(listingBody)")
+            let recording = recordingAt != nil && detachAt != nil && recordingAt! < detachAt! ? Array(listingBody[recordingAt!..<detachAt!]) : []
+            #expect(recording.filter { $0.contains("lim 60 find . -type f -perm -u+x | LC_ALL=C sort") }.count == 2, "\(recording)")
+            #expect(recording.contains { $0.contains(#"cd "$mount/MacMosh.app""#) } && recording.contains { $0.contains(#"cd "$app" "#) }, "\(recording)")
+            #expect(recording.contains { $0.contains(#"> "$app_executables""#) }, "\(recording)")
+            #expect(recording.contains { $0.contains("are the same") } && recording.contains { $0.contains("differ") }, "\(recording)")
+            #expect(!recording.contains { $0.contains("fail") }, "a record, never a failed part: \(recording)")
             // image-built's check, and hdiutil info after it, whether or not there was an image.
             #expect(ordered(body("part_built"), ["if need_image", "if ! lim 300 scripts/release-checks.sh image-built", "fi", "step \"what is attached now", "if ! lim 60 hdiutil info"]) == nil)
             #expect(picturesCode.contains { $0.contains("codesign --display") }, "the script reads the two signature lines")

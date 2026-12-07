@@ -15,6 +15,8 @@
 # trap moves to the Trash; the last part moves any *.dmg it finds under PICTURES_OUT out and records a failed part.
 #   image-built/                               what release-checks.sh image-built wrote (its listing and its link lists)
 #   disk-image-$PICTURES_OS-listing.txt        ls -A of the attached image's top level (the allowlist is read from it)
+#   disk-image-$PICTURES_OS-app-executables.txt the owner-executable files of MacMosh.app on the image, then of the app it was
+#                                              made from (paths inside the app only; a record, never a failed part)
 #   disk-image-$PICTURES_OS-signature-lines.txt the two lines the release scripts will read, then what a signed copy of
 #                                              the image showed before and after one attach
 #   disk-image-$PICTURES_OS-light.png          the screen with the image's window open, in light
@@ -164,6 +166,7 @@ image_display="$work/image-display.txt"
 app_display="$work/app-display.txt"
 listing="$out/disk-image-$os-listing.txt"
 signature_lines="$out/disk-image-$os-signature-lines.txt"
+app_executables="$out/disk-image-$os-app-executables.txt"
 light_picture="$out/disk-image-$os-light.png"
 dark_picture="$out/disk-image-$os-dark.png"
 : > "$signature_lines"
@@ -294,6 +297,25 @@ part_listing() {
     else
         step "the top level of ${image##*/}:"
         sed 's/^/disk-image-pictures:     /' "$listing"
+    fi
+    # Which files of the app are owner-executable, on the image and in the app it was made from: a record for the decision
+    # about file modes, never a failed part. The paths are inside MacMosh.app only.
+    step "listing the owner-executable files of the app on the image and of the app it was made from (limit 60 seconds each)"
+    if on_image=$(cd "$mount/MacMosh.app" && lim 60 find . -type f -perm -u+x | LC_ALL=C sort) &&
+        from_app=$(cd "$app" && lim 60 find . -type f -perm -u+x | LC_ALL=C sort); then
+        {
+            echo "the owner-executable files of MacMosh.app on the image:"
+            [ -z "$on_image" ] || echo "$on_image"
+            echo "the owner-executable files of the app the image was made from:"
+            [ -z "$from_app" ] || echo "$from_app"
+        } > "$app_executables"
+        if [ "$on_image" = "$from_app" ]; then
+            step "the owner-executable files of the app on the image and of the app it was made from are the same"
+        else
+            step "the owner-executable files of the app on the image and of the app it was made from differ: $(printf '%s' "$on_image" | grep -c '') lines on the image, $(printf '%s' "$from_app" | grep -c '') lines in the app it was made from"
+        fi
+    else
+        step "could not list the owner-executable files within 60 seconds each; nothing was recorded, and the result does not depend on it"
     fi
     detach_hidden "the listing" || return 1
 }
