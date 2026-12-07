@@ -305,5 +305,99 @@ extension HostScriptTests {
             #expect(out.exitCode == 2, "\(given)")
             #expect(out.stderr.hasPrefix(usage), "\(out.stderr)")
             #expect(hdiutilCalls(h).isEmpty) }
+
+        /// scripts/sign-disk-image.sh (design 4.2): signs the made image with the Developer ID certificate. In a suite of
+        /// its own inside this one, so `refusesAWrongShape` here does not meet make-disk-image.sh's of the same name.
+        @Suite struct SigningTheImage {
+            private let signScript = "sign-disk-image.sh"
+            private let signUsage = "usage: scripts/sign-disk-image.sh --image <file.dmg> --identity <SHA-1> --keychain <file>\n"
+            private let image = "dist/signed/MacMosh-0.1.0.dmg"
+            private let hash = "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
+
+            /// A harness with sign-disk-image.sh, the made-up bundle identifier, an image in dist/signed and a keychain file.
+            private func signingHarness() throws -> (h: ReleaseHarness, keychain: String) {
+                let h = try ReleaseHarness(scripts: [signScript], standInBuild: false, diskImageLayout: true)
+                try FileManager.default.createDirectory(at: h.repo.appendingPathComponent("dist/signed"), withIntermediateDirectories: true)
+                try "stand-in image\n".write(to: h.repo.appendingPathComponent(image), atomically: true, encoding: .utf8)
+                let keychain = h.runnerTemp.appendingPathComponent("k.keychain-db").path
+                FileManager.default.createFile(atPath: keychain, contents: Data())
+                return (h, keychain)
+            }
+
+            /// Every stand-in call but git's.
+            private func steps(_ h: ReleaseHarness) -> [String] { h.calls.filter { !$0.hasPrefix("git ") } }
+
+            @Test func signsTheImageWithItsIdentifier() throws {
+                let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
+                let out = h.run(["--image", image, "--identity", hash, "--keychain", keychain], script: signScript)
+                #expect(out.exitCode == 0, "\(out.stderr)")
+                #expect(steps(h) == ["codesign --force --timestamp --keychain \(keychain) --sign \(hash) -i io.example.macmosh.dmg \(image)"], "\(steps(h))")
+                #expect(out.stdout == "sign-disk-image.sh: signed MacMosh-0.1.0.dmg (Developer ID)\n", "\(out.stdout)")
+                #expect(out.stderr.isEmpty, "\(out.stderr)") }
+
+            /// The stand-in remembers the identifier a signed image was given, and shows it as the real tool does.
+            @Test func theStandInShowsTheIdentifierOfASignedImage() throws {
+                let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
+                let shown = h.standIn("codesign", ["--display", "--verbose=4", image])
+                #expect(shown.exitCode == 0 && !shown.stderr.contains("\nIdentifier=") && !shown.stderr.hasPrefix("Identifier="), "\(shown.stderr)")
+                let signed = h.run(["--image", image, "--identity", hash, "--keychain", keychain], script: signScript)
+                #expect(signed.exitCode == 0, "\(signed.stderr)")
+                #expect(try String(contentsOf: h.root.appendingPathComponent("identifier-MacMosh-0.1.0.dmg"), encoding: .utf8) == "io.example.macmosh.dmg\n")
+                let after = h.standIn("codesign", ["--display", "--verbose=4", image])
+                #expect(after.exitCode == 0 && after.stderr.hasPrefix("Identifier=io.example.macmosh.dmg\n"), "\(after.stderr)")
+                let other = h.standIn("codesign", ["--display", "--verbose=4", image], fault: "image-other-identifier")
+                #expect(other.exitCode == 0 && other.stderr.hasPrefix("Identifier=io.example.other.dmg\n"), "\(other.stderr)") }
+
+            @Test func neverPrintsTheIdentity() throws {
+                let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
+                let out = h.run(["--image", image, "--identity", hash, "--keychain", keychain], script: signScript)
+                #expect(out.exitCode == 0, "\(out.stderr)")
+                #expect(!(out.stdout + out.stderr).contains("ABCDEF01"))
+                let failed = h.run(["--image", image, "--identity", "0123456789ABCDEF0123456789ABCDEF01234567", "--keychain", keychain], script: signScript)
+                #expect(failed.exitCode == 1)
+                #expect(!(failed.stdout + failed.stderr).contains("0123456789ABCDEF")) }
+
+            @Test func refuses() throws {
+                let missingKey = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleName</key><string>MacMosh</string></dict></plist>\n"
+                let cases: [(name: String, sentence: String)] = [
+                    ("a 39-digit identity", "the identity is the certificate's SHA-1 (40 hexadecimal digits)."),
+                    ("a missing keychain", "the keychain missing.keychain-db does not exist."),
+                    ("a missing image", "dist/signed/none.dmg does not exist."),
+                    ("a plist without the key", "could not read CFBundleIdentifier from App/Info.plist.")]
+                for (name, sentence) in cases {
+                    let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
+                    var given = ["--image", image, "--identity", hash, "--keychain", keychain]
+                    switch name {
+                    case "a 39-digit identity": given[3] = String(hash.dropLast())
+                    case "a missing keychain": given[5] = "missing.keychain-db"
+                    case "a missing image": given[1] = "dist/signed/none.dmg"
+                    default: try missingKey.write(to: h.repo.appendingPathComponent("App/Info.plist"), atomically: true, encoding: .utf8)
+                    }
+                    let out = h.run(given, script: signScript)
+                    #expect(out.exitCode == 1 && out.stderr == "sign-disk-image.sh: FAILED: " + sentence + "\n", "\(name): \(out.stderr)")
+                    #expect(out.stdout.isEmpty, "\(name): \(out.stdout)")
+                    #expect(steps(h).isEmpty, "\(name): \(steps(h))") } }
+
+            /// A codesign that fails ends in one FAILED line (an identity the stand-in refuses).
+            @Test func aFailedCodesignEndsInOneLine() throws {
+                let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
+                let out = h.run(["--image", image, "--identity", "0123456789ABCDEF0123456789ABCDEF01234567", "--keychain", keychain], script: signScript)
+                #expect(out.exitCode == 1, "\(out.stderr)")
+                #expect(out.stderr.split(separator: "\n").last == "sign-disk-image.sh: FAILED: codesign could not sign MacMosh-0.1.0.dmg; its output is above.", "\(out.stderr)")
+                #expect(steps(h).count == 1)
+                #expect(out.stdout.isEmpty) }
+
+            @Test func refusesAWrongShape() throws {
+                let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
+                let whole = ["--image", image, "--identity", hash, "--keychain", keychain]
+                let shapes: [[String]] = [[], whole + ["--adhoc"], Array(whole.prefix(4)), Array(whole.suffix(4)), ["--image"],
+                                          ["--image", "", "--identity", hash, "--keychain", keychain],
+                                          ["--image", image, "--identity", "", "--keychain", keychain],
+                                          ["--image", image, "--identity", hash, "--keychain", ""], whole + ["extra"]]
+                for given in shapes {
+                    let out = h.run(given, script: signScript)
+                    #expect(out.exitCode == 2 && out.stderr == signUsage, "\(given): \(out.stderr)")
+                    #expect(steps(h).isEmpty, "\(given)") } }
+        }
     }
 }

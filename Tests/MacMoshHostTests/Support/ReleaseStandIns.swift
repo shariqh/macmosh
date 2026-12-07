@@ -31,7 +31,19 @@ extension ReleaseHarness {
                 esac
                 i=$((i + 1))
             done
-            [ "$signing" -eq 1 ] && exit 0
+            if [ "$signing" -eq 1 ]; then
+                # A disk image signed with -i <identifier> keeps it, for the --display of a later check (issue #246).
+                previous=""
+                identifier=""
+                for path in "$@"; do
+                    [ "$previous" = -i ] && identifier=$path
+                    previous=$path
+                done
+                case "$path" in
+                    *.dmg) [ -z "$identifier" ] || echo "$identifier" > "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ;;
+                esac
+                exit 0
+            fi
             for path in "$@"; do :; done
             case "${1:-}" in
                 --verify)
@@ -101,7 +113,23 @@ extension ReleaseHarness {
                     esac
                     team=TEAM000000
                     has other-team && team=TEAM999999
+                    # A disk image shows the identifier it was signed with; image-other-identifier shows another one.
+                    shown=""
+                    case "$path" in
+                        *.dmg)
+                            case " $* " in
+                                *" --verbose=4 "*)
+                                    if has image-other-identifier; then
+                                        shown=io.example.other.dmg
+                                    elif [ -f "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ]; then
+                                        shown=$(cat "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")")
+                                    fi
+                                    ;;
+                            esac
+                            ;;
+                    esac
                     {
+                        [ -z "$shown" ] || echo "Identifier=$shown"
                         echo "Executable=$path"
                         echo "Authority=$MACMOSH_SIGN_IDENTITY"
                         echo "CodeDirectory v=20500 size=100 flags=$flags hashes=1+7 location=embedded"
