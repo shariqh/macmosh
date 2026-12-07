@@ -207,7 +207,7 @@ Read on developer.apple.com (through its documentation data endpoint) for this d
 
 **The app's minimum macOS is 15.0**: `Package.swift` sets `platforms: [.macOS(.v15)]`, `App/Info.plist` sets `LSMinimumSystemVersion` to 15.0, and `AppBundleTests` checks it. Every API this design names is available there. `defaultLaunchBehavior(_:)` with `.suppressed` and `restorationBehavior(_:)` came in macOS 15.0 [4], and `NSApplication.activate()` in macOS 14.0 [6] (availability re-read on Apple's data endpoint for this revision).
 
-Two consequences follow. A Settings scene would have no menu to open it from, because the app has no menu bar, so settings belong in the window. And because the menu-tracking signal can't yet tell the menu-bar menu from a menu in the window, the window must not contain one (section 7.2).
+Two consequences follow. A Settings scene would have no menu to open it from, because the app has no menu bar, so settings belong in the window (amended 2026-12-07, issue #241: no longer so; see the note after section 4's Non-goals). And because the menu-tracking signal can't yet tell the menu-bar menu from a menu in the window, the window must not contain one (section 7.2).
 
 Apple's pages do not say whether `openWindow` from a menu-bar app with no Dock icon brings the window in front of other apps, whether paste and other edit shortcuts work in its text fields without an app menu, or how a Dock icon shown only while a window is open behaves. Section 11 says how each is settled.
 
@@ -241,10 +241,10 @@ Three designs were drawn up and judged against the code and Apple's pages.
 Taken from the smallest design:
 
 - The first PR splits `MenuModel.build` into a structured model and a step that flattens it back into the menu, with a test that the menu is unchanged for every sample state and the 44 existing `MenuModelTests` passing with their bodies unchanged (section 8, step 1, says how).
-- Quit when the icon is removed, as today: the `isInserted` binding's setter calls `terminate`.
+- Quit when the icon is removed, as today: the `isInserted` binding's setter calls `terminate` (amended 2026-12-07, issue #241: no longer so; see the note after section 4's Non-goals).
 - No polling of its own: one check when the window opens, then the menu's schedule.
 - A strict list of controls: no context menu, SwiftUI `Menu` or toolbar, and a pop-up button only where a person picks one of several things (amended 2026-12-01, section 7.2).
-- The window never opens at launch and is never restored.
+- The window never opens at launch and is never restored (amended 2026-12-07, issue #241: no longer so; see the note after section 4's Non-goals).
 
 Taken from the home design:
 
