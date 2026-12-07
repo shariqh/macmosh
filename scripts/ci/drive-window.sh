@@ -126,7 +126,8 @@
 # start, "a quit Apple event quits". When MacMosh is found gone before a step, that step's first check fails. Its
 # pictures, each of the whole screen: launch, macmosh-menu, file-menu, edit-menu, window-menu, after-close,
 # reopened-closed, after-command-q and reopened-hidden. Its clicks in MacMosh's own menu bar come before every check
-# that counts menu tracking lines.
+# that counts menu tracking lines. Its last check (Task 20), "a start through open shows the window when macOS holds
+# saved state", fails as ra_saved_state says; every start_app passes -ApplePersistenceIgnoreState YES (start_app says why).
 # Under the same rules (Task 9), each failing on a miss: window_keys adds "Command-W hides MacMosh" (app_state says
 # hidden=true within 3 s), and its last check is now "Command-Q with the window in front hides MacMosh" (the process
 # still runs, app_state says hidden=true and the log has app hidden; NOT-SHOWN when MacMosh does not come to the front
@@ -313,8 +314,14 @@ start_app() {
     since=$(moment)
     support_dir=$(mktemp -d)
     say "== $sample: start the app"
+    # -ApplePersistenceIgnoreState YES: while macOS holds saved state for the app, it presents no window at a direct
+    # start of the program (Apple: the launch behaviour applies "in the absence of any previously saved state",
+    # regular-app design [S5]). The drives end the app with a kill, which leaves saved state once the app has run a
+    # while, and the two arguments make macOS ignore it. Apple documents no such argument, so the proof is the check "the
+    # window opens at launch", which fails at a job's second start if the arguments stop working (regular-app design 3.2,
+    # note of 6 December 2026). drive-menu.sh's start_app and drive-menu-bar.sh's one_sample point here.
     env MACMOSH_SAMPLE_MENU="$sample" MACMOSH_SUPPORT_DIR="$support_dir" "$APP/Contents/MacOS/MacMosh" \
-        >> "$OUT/app-stderr.txt" 2>&1 &
+        -ApplePersistenceIgnoreState YES >> "$OUT/app-stderr.txt" 2>&1 &
     app_pid=$!
     if ! wait_log "$since" "sample menu: $sample" 25 || ! kill -0 "$app_pid" 2>/dev/null; then
         result FAIL "the app starts" "no 'sample menu: $sample' line, or the process ended"
@@ -3878,10 +3885,146 @@ ra_quit_event() {
     if [ -n "$app_pid" ]; then stop_app; fi
 }
 
+# opened_pid <ids before>: a MacMosh process that pgrep -x MacMosh lists now and did not list before (the ids on one line),
+# taken only when ps -o pid=,command= -p <id> reads its command as this run's app ($APP/Contents/MacOS/MacMosh), as
+# end_strays reads one, never by name alone; nothing, and false, when there is none.
+opened_pid() {
+    local id line
+    for id in $(pgrep -x MacMosh | tr '\n' ' '); do
+        case " $1 " in *" $id "*) continue ;; esac
+        line=$(ps -o pid=,command= -p "$id" | sed 's/^ *//; s/^\([0-9]*\)  */\1 /')
+        case "$line" in
+            "$id $APP/Contents/MacOS/MacMosh" | "$id $APP/Contents/MacOS/MacMosh "*) echo "$id"; return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# keep_windows_back <had> <old>: puts the runner's global NSQuitAlwaysKeepsWindows back as ra_saved_state found it:
+# deleted when it did not exist (had 0), else written with the old value (a boolean reads 1 or 0), and logs what it then
+# reads.
+keep_windows_back() {
+    if [ "$1" -eq 0 ]; then
+        lim 10 defaults delete -g NSQuitAlwaysKeepsWindows >> "$LOG" 2>&1
+    else
+        case "$2" in
+            1) lim 10 defaults write -g NSQuitAlwaysKeepsWindows -bool true >> "$LOG" 2>&1 ;;
+            0) lim 10 defaults write -g NSQuitAlwaysKeepsWindows -bool false >> "$LOG" 2>&1 ;;
+            *) lim 10 defaults write -g NSQuitAlwaysKeepsWindows "$2" >> "$LOG" 2>&1 ;;
+        esac
+    fi
+    say "NSQuitAlwaysKeepsWindows put back (it existed: $1): it now reads: $(lim 10 defaults read -g NSQuitAlwaysKeepsWindows 2>&1)"
+}
+
+# Step 12 (Task 20, regular-app design rule 1 and 3.2, note of 6 December 2026): "a start through open shows the window
+# when macOS holds saved state". It guards a person who keeps windows at quit (System Settings' "Close windows when
+# quitting an application" turned off, regular-app design [S41]): opening MacMosh must still show the window (rule 1).
+# The probe runs showed it on both machines; nothing else checks a person's start in that state. ra_saved_state turns
+# the runner's global NSQuitAlwaysKeepsWindows on, runs saved_state_steps, and then always puts the setting back
+# (keep_windows_back), whichever way the steps ended.
+ra_saved_state() {
+    local c="a start through open shows the window when macOS holds saved state" had=0 old
+    if [ -z "$bundle_id" ]; then
+        result NOT-SHOWN "$c" "no CFBundleIdentifier read from $APP/Contents/Info.plist, so no quit event; nothing was changed"
+        return 0
+    fi
+    if old=$(lim 10 defaults read -g NSQuitAlwaysKeepsWindows 2>&1); then had=1; fi
+    say "NSQuitAlwaysKeepsWindows before the check (it exists: $had): ${old:-nothing}"
+    lim 10 defaults write -g NSQuitAlwaysKeepsWindows -bool true >> "$LOG" 2>&1
+    saved_state_steps "$c"
+    keep_windows_back "$had" "$old"
+}
+
+# saved_state_steps <check>: the steps of ra_saved_state, with NSQuitAlwaysKeepsWindows on. A start as start_app makes it,
+# its window kept open, ended with a quit Apple event as ra_quit_event sends one, leaves saved state (the window was open
+# at a quit with windows kept). Then open -n, with the sample's two variables passed as ra_open_again passes them, and
+# the process found by opened_pid. PASS when, within 15 s, the log since the open has window opened and windowtool counts
+# one MacMosh window; FAIL otherwise, saying what was missing; NOT-SHOWN when open exits other than 0 (with its words), or
+# when the first start or its quit did not happen, since then no saved state is known. The process open started is
+# ended with a quit Apple event, and by its id when it still runs 5 s later.
+saved_state_steps() {
+    local c=$1 reads out st since support before pid="" opened=0 n="" deadline quit="" miss="" detail ended=""
+    reads=$(lim 10 defaults read -g NSQuitAlwaysKeepsWindows 2>&1)
+    if [ "$reads" != 1 ]; then
+        result NOT-SHOWN "$c" "defaults write -g NSQuitAlwaysKeepsWindows -bool true did not take: it reads ${reads:-nothing}"
+        return 0
+    fi
+    if ! start_app no-workhorses keep; then
+        result NOT-SHOWN "$c" "the first start failed, so no saved state was made (see: the app starts, the window opens at launch)"
+        return 0
+    fi
+    since=$(moment)
+    say "quit the app with its window open: tell application id $bundle_id to quit"
+    out=$(lim 20 osascript -e "tell application id \"$bundle_id\" to quit" 2>&1)
+    st=$?
+    deadline=$((SECONDS + 10))
+    while alive && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.5; done
+    if alive; then
+        detail="the first start still ran 10 s after a quit event (osascript exit $st${out:+: $out}); $(app_state)"
+        stop_app
+        result NOT-SHOWN "$c" "$detail; it was ended by its id, so no saved state from a quit with windows kept is known"
+        return 0
+    fi
+    wait "$app_pid" 2>/dev/null
+    app_pid=""
+    if wait_log "$since" "app quitting" 5 > /dev/null; then quit="the first start quit (log: app quitting)"
+    else quit="the first start ended within 10 s of a quit event, with no app quitting line"; fi
+
+    support=$(mktemp -d)
+    before=$(pgrep -x MacMosh | tr '\n' ' ' | sed 's/ *$//')
+    since=$(moment)
+    say "open the app with saved state: open -n --env MACMOSH_SAMPLE_MENU=no-workhorses --env MACMOSH_SUPPORT_DIR=$support $APP"
+    out=$(lim 20 open -n --env MACMOSH_SAMPLE_MENU=no-workhorses --env MACMOSH_SUPPORT_DIR="$support" "$APP" 2>&1)
+    st=$?
+    [ -n "$out" ] && say "open said: $out"
+    if [ "$st" -eq 0 ]; then
+        deadline=$((SECONDS + 15))
+        while :; do
+            if [ -z "$pid" ]; then pid=$(opened_pid "$before") && app_pid=$pid; fi
+            if [ "$opened" -eq 0 ] && grep -qF "window opened" <<< "$(applog "$since")"; then opened=1; fi
+            [ -n "$pid" ] && n=$(windows)
+            [ -n "$pid" ] && [ "$opened" -eq 1 ] && [ "${n:-0}" = 1 ] && break
+            [ "$SECONDS" -ge "$deadline" ] && break
+            sleep 0.5
+        done
+    else
+        pid=$(opened_pid "$before") && app_pid=$pid
+    fi
+
+    if [ -n "$pid" ]; then
+        say "quit the app open started (pid $pid): tell application id $bundle_id to quit"
+        lim 20 osascript -e "tell application id \"$bundle_id\" to quit" >> "$LOG" 2>&1
+        deadline=$((SECONDS + 5))
+        while alive && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.5; done
+        if alive; then
+            say "MacMosh $pid still runs 5 s after the quit event: end it by its id"
+            ended="pid $pid still ran 5 s after a quit event and was ended by its id"
+            stop_app
+        else
+            ended="pid $pid quit on a quit event"
+            app_pid=""
+        fi
+    fi
+
+    if [ "$st" -ne 0 ]; then
+        result NOT-SHOWN "$c" "open exited $st: ${out:-no output}${ended:+; a MacMosh started anyway: $ended}; $quit"
+        return 0
+    fi
+    [ -n "$pid" ] || miss="no process: pgrep -x MacMosh lists [$(pgrep -x MacMosh | tr '\n' ' ' | sed 's/ *$//')], none new with this run's app as its command (before the open: [$before])"
+    [ "$opened" -eq 1 ] || miss="${miss:+$miss; }no 'window opened' line"
+    if [ -n "$pid" ] && [ "${n:-0}" != 1 ]; then miss="${miss:+$miss; }windows=${n:-?}"; fi
+    if [ -z "$miss" ]; then
+        result PASS "$c" "within 15 s: windows=1; log: window opened; $ended; $quit"
+    else
+        result FAIL "$c" "within 15 s: $miss${ended:+; $ended}; $quit"
+    fi
+}
+
 # regular_app (regular-app design 1.2, 1.4 and 7.2, Task 8), first in the run, on the no-workhorses sample: steps 1 to
 # 10 run on one start with the window kept open, in this order, and each step after the first runs only while the app
 # still runs. When the app is found gone before a step, that step's first check FAILs, saying so and naming the last
-# step that ran, and every later one is NOT-SHOWN; step 11 starts the app again. No check that counts
+# step that ran, and every later one is NOT-SHOWN; step 11 starts the app again, and step 12 (Task 20) starts it twice
+# more, the second time through open with saved state. No check that counts
 # menu tracking lines runs here, and every other sample runs after it, so its clicks in MacMosh's own menu bar fall in
 # none of their measured stretches.
 regular_app() {
@@ -3903,6 +4046,7 @@ regular_app() {
     done
     if [ -n "$app_pid" ]; then stop_app; fi
     ra_quit_event
+    ra_saved_state
 }
 
 ############################################################ the run

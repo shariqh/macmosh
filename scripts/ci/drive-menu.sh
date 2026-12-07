@@ -196,8 +196,9 @@ start_app() {
     since=$(moment)
     support=$(mktemp -d)
     say "== $sample: start the app"
+    # -ApplePersistenceIgnoreState YES: why, in drive-window.sh's start_app.
     env MACMOSH_SAMPLE_MENU="$sample" MACMOSH_SUPPORT_DIR="$support" "$APP/Contents/MacOS/MacMosh" \
-        >> "$OUT/app-stderr.txt" 2>&1 &
+        -ApplePersistenceIgnoreState YES >> "$OUT/app-stderr.txt" 2>&1 &
     app_pid=$!
     if ! wait_log "$since" "sample menu: $sample" 25 || ! kill -0 "$app_pid" 2>/dev/null; then
         result FAIL "the app starts" "no 'sample menu: $sample' line, or the process ended"

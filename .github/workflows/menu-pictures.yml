@@ -53,7 +53,9 @@ name: Menu pictures
 # and Restart in the sample never quits, and that the box saves into the sample's settings.json.
 # Regular app (issue #241): the window opens at launch; drive-window.sh checks the app's own menus, that closing the
 # window and Command-Q hide MacMosh, that a second open shows the window with one process, that the M's Quit and a quit
-# Apple event quit, and pictures each; drive-menu.sh and drive-menu-bar.sh close the window first.
+# Apple event quit, and pictures each; drive-menu.sh and drive-menu-bar.sh close the window first. The drives start the
+# app with -ApplePersistenceIgnoreState YES, because macOS presents no window at a direct start while it holds saved
+# state for the app; drive-window.sh checks a start through open in that state.
 on:
   pull_request:
     paths:

@@ -315,8 +315,9 @@ one_sample() {
     say "== $sample: start the app"
     local marks=""
     [ "$sample" = locked ] && marks=$(mktemp -d)
+    # -ApplePersistenceIgnoreState YES: why, in drive-window.sh's start_app.
     env MACMOSH_SAMPLE_MENU="$sample" MACMOSH_SUPPORT_DIR="$support" MACMOSH_SAMPLE_MARKS="$marks" \
-        "$APP/Contents/MacOS/MacMosh" >> "$OUT/app-stderr.txt" 2>&1 &
+        "$APP/Contents/MacOS/MacMosh" -ApplePersistenceIgnoreState YES >> "$OUT/app-stderr.txt" 2>&1 &
     app_pid=$!
     if ! wait_log "$since" "sample menu: $sample" 25 || ! kill -0 "$app_pid" 2>/dev/null; then
         result FAIL "the app starts" "no 'sample menu: $sample' line, or the process ended"
