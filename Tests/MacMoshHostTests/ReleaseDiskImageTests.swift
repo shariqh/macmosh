@@ -357,6 +357,11 @@ extension HostScriptTests {
                            #"set position of item "Applications" to"#] {
                 #expect(code.contains { $0.contains(pinned) }, "\(pinned)") }
             #expect(!script.contains(" of theWindow"))
+            // tiffutil prints one line when it succeeds (GitHub's run of 7 December 2026): that line passes, built from the path the
+            // call writes to and compared for equality; anything else fails. Not "any output fails".
+            #expect(code.contains(#"expected_line="2 images written to $out/background.tiff.""#))
+            #expect(code.contains(#"if [ "$tiffed" != "$expected_line" ]; then"#))
+            #expect(!code.contains { $0.contains(#"[ -n "$tiffed" ]"#) }, "a rule that fails on any output")
             // The script sources nothing at all: no `.` and no `source` stands as a command, at the start of a line or
             // after `;`, `&&`, `||`, `then`, `do`, `else`, `{` or `(`.
             for line in code {

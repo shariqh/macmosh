@@ -181,17 +181,21 @@ fi
 # 2. One TIFF holding both. "-cathidpicheck can be used to write an output file conforming to Apple's guidelines for
 # resolution independent bitmap images, and will generate warnings if the supplied images do not have the recommended
 # size relationship. For best results, ensure that the larger file has a filename of the form <basename>@2x.png." [S11]
-# So any line it prints is a failure: a warning means the TIFF is not the pair Finder expects. This check is also the
-# safeguard for the dpi the drawing asks ImageIO for.
+# The manual gives no wording for a warning. GitHub's run of 7 December 2026 (macOS 15.8.2) printed, with exit status 0,
+# the one line "2 images written to <the -out path>." So exactly that line, built from the path the call writes to,
+# passes; any other line, any further line and no line at all fail, with tiffutil's output shown, because a warning would
+# mean the TIFF is not the pair Finder expects.
 step "joining the two pictures into background.tiff with tiffutil -cathidpicheck (limit 60 seconds)"
 if ! tiffed=$(lim 60 tiffutil -cathidpicheck "$out/background.png" "$out/background@2x.png" -out "$out/background.tiff" 2>&1); then
     echo "$tiffed" >&2
     fail "tiffutil could not make background.tiff, or ran past its 60 seconds; its output is above."
 fi
-if [ -n "$tiffed" ]; then
+expected_line="2 images written to $out/background.tiff."
+if [ "$tiffed" != "$expected_line" ]; then
     echo "$tiffed" >&2
-    fail "tiffutil printed a warning about the two pictures; its output is above."
+    fail "tiffutil printed something other than its line on success (\"2 images written to …\"); its output is above."
 fi
+step "tiffutil: $tiffed"
 [ -s "$out/background.tiff" ] || fail "tiffutil left no background.tiff in $out."
 
 # 3. What the writable disk holds: an empty folder named MacMosh.app, the link named Applications, and the picture in

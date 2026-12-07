@@ -487,6 +487,7 @@ Building the layout job's script added the points below to section 7.2, item 1. 
 3. **The window's size.** Section 4.1 gives the content area as 640 by 400 points. Finder's dictionary gives a window's `bounds` as "the boundary rectangle for the window" [S23], and create-dmg's help calls the same numbers the "size of the folder window" [S25]. No source gives the height of the title bar. The job sets the bounds to 640 by 400 and prints what Finder reports back; the pictures of section 7.2 show whether the content area is shorter than the picture, and Gate G2 decides.
 4. **The job prints what Finder reports** after the layout: the window's bounds, both positions, the icon size, the arrangement, the view, and whether the toolbar and the status bar show.
 5. **Every tool in the job has a time limit**, so a tool that hangs ends as a failure line of the job.
+6. **`tiffutil` prints one line when it succeeds.** The layout job's first run (macOS 15.8.2, 7 December 2026) printed "2 images written to <folder>/background.tiff." with exit status 0. The manual [S11] says `-cathidpicheck` "will generate warnings" about the size relationship and gives no wording for one, so the job passes exactly that line and stops on anything else.
 
 ## 9. Sources
 
