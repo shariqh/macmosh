@@ -8,7 +8,7 @@
 #
 # It verifies nothing and attaches nothing: those are checks (scripts/release-checks.sh), which run after the signing
 # key is gone. It refuses an --out folder that already holds a disk image, so no stage passes on a second one. Every
-# file in the staging folder is the user's own, because hdiutil prompts when it meets one that is not, and nobody
+# file in the staging folder is the user's own, because hdiutil prompts when it meets one that is not [S8], and nobody
 # answers a prompt on a runner. The staging folder goes to the Trash at the end, and a partial image after a failure.
 #
 # Exit codes: 0 when the image was made, 1 for a refusal or a failure, 2 for a usage error.
@@ -48,16 +48,21 @@ done
 
 name="MacMosh-$version.dmg"
 
-[ -d "$app" ] || fail "$app does not exist."
+[ -e "$app" ] || fail "$app does not exist."
+[ -d "$app" ] || fail "$app is not a folder."
 for file in layout.DS_Store background.tiff; do
     [ -f "scripts/disk-image/$file" ] || fail "scripts/disk-image/$file is missing."
 done
-# Never overwrite, and never leave two images for a later stage to choose from.
+# Never overwrite, and never leave two images for a later stage to choose from, whatever the case of the ending: on a disk
+# that ignores case, hdiutil create would fail on MacMosh-X.Y.Z.DMG, and the branch below that moves a partial image to
+# the Trash would move a file this run did not write.
+shopt -s nocaseglob
 for other in "$out"/*.dmg; do
     if [ -e "$other" ] || [ -L "$other" ]; then
         fail "$out already holds a disk image (${other##*/})."
     fi
 done
+shopt -u nocaseglob
 mkdir -p "$out" || fail "could not make the folder $out."
 
 # Moves the staging folder to the Trash; mktemp gave it a name that is its own.
@@ -69,7 +74,9 @@ tidy() {
     fi
     staging=""
 }
-# The template is given in full: mktemp -t would use the per-user temporary folder before TMPDIR.
+# The template is given in full: mktemp -t would use the per-user temporary folder before TMPDIR. man mktemp on macOS:
+# with -t the template is "based on the prefix and the _CS_DARWIN_USER_TEMP_DIR configuration variable if available.
+# Fallback locations if _CS_DARWIN_USER_TEMP_DIR is not available are TMPDIR, the -p option's tmpdir if set, and /tmp."
 base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 prepared="could not prepare the contents of $name; the failing command's output is above."
 staging=$(mktemp -d "${base%/}/macmosh-disk-image.XXXXXX") || fail "$prepared"

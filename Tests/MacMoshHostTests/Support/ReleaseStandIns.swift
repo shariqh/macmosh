@@ -171,6 +171,17 @@ extension ReleaseHarness {
                         previous=$last
                     done
                     [ -d "$src" ] && [ -n "$last" ] || exit 97
+                    # The real tool does not overwrite unless given -ov (man hdiutil: "-ov overwrite an existing file. The
+                    # default is not to overwrite existing files."), so neither does the stand-in.
+                    if [ -e "$last" ] || [ -L "$last" ]; then
+                        case " $* " in
+                            *" -ov "*) ;;
+                            *)
+                                echo "hdiutil: create failed - File exists" >&2
+                                exit 1
+                                ;;
+                        esac
+                    fi
                     if has create-fails; then
                         printf 'stand-in partial image' > "$last"
                         echo "hdiutil: create failed: stand-in" >&2

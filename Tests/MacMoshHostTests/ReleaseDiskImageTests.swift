@@ -12,7 +12,7 @@ private func makeSource(_ h: ReleaseHarness) throws -> URL {
     return source
 }
 
-/// A made-up mount folder in the harness, absolute, as `hdiutil attach -mountpoint` wants.
+/// A made-up mount folder in the harness, absolute, as the stand-in requires (Ruling 16).
 private func makeMount(_ h: ReleaseHarness, _ name: String) throws -> URL {
     let mount = h.root.appendingPathComponent(name)
     try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
@@ -159,6 +159,23 @@ extension HostScriptTests {
             #expect(relative.stderr.contains("outside the harness"), "\(relative.stderr)")
         }
 
+        /// The real tool does not overwrite: `man hdiutil` says "-ov overwrite an existing file. The default is not to
+        /// overwrite existing files." So the stand-in refuses to, unless it is given -ov.
+        @Test func theStandInCreateRefusesAnExistingFile() throws {
+            let h = try ReleaseHarness(scripts: [], standInBuild: false, diskImageLayout: true); defer { h.cleanUp() }
+            _ = try makeSource(h)
+            let image = h.repo.appendingPathComponent("dist/i.dmg")
+            #expect(h.standIn("hdiutil", ["create", "-srcfolder", "dist/src", "dist/i.dmg"]).exitCode == 0)
+            let first = try Data(contentsOf: image)
+            try "three\n".write(to: h.repo.appendingPathComponent("dist/src/c.txt"), atomically: true, encoding: .utf8)
+            let second = h.standIn("hdiutil", ["create", "-srcfolder", "dist/src", "dist/i.dmg"])
+            #expect(second.exitCode == 1, "\(second.stderr)")
+            #expect(second.stderr == "hdiutil: create failed - File exists\n", "\(second.stderr)")
+            #expect(try Data(contentsOf: image) == first)
+            let forced = h.standIn("hdiutil", ["create", "-ov", "-srcfolder", "dist/src", "dist/i.dmg"])
+            #expect(forced.exitCode == 0, "\(forced.stderr)")
+            #expect(try Data(contentsOf: image) != first) }
+
         @Test func everyDiskImageToolHasAStandIn() {
             let names = ReleaseHarness.stubs.map(\.0)
             for tool in ["hdiutil", "codesign", "xcrun", "spctl", "ditto", "plutil"] { #expect(names.contains(tool), "\(tool)") } }
@@ -193,6 +210,17 @@ extension HostScriptTests {
             let out = h.run(arguments, script: script)
             #expect(out.exitCode == 1)
             #expect(out.stderr == "make-disk-image.sh: FAILED: dist/out already holds a disk image (Other.dmg).\n", "\(out.stderr)")
+            #expect(hdiutilCalls(h).isEmpty) }
+
+        /// An existing image is refused whatever the case of its ending: on a disk that ignores case, `hdiutil create`
+        /// would fail on the same name, and the partial-image branch would then move a file this run did not write.
+        @Test func refusesAFolderThatAlreadyHoldsADiskImageInAnyCase() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            try FileManager.default.createDirectory(at: h.repo.appendingPathComponent("dist/out"), withIntermediateDirectories: true)
+            try "other\n".write(to: h.repo.appendingPathComponent("dist/out/Other.DMG"), atomically: true, encoding: .utf8)
+            let out = h.run(arguments, script: script)
+            #expect(out.exitCode == 1)
+            #expect(out.stderr == "make-disk-image.sh: FAILED: dist/out already holds a disk image (Other.DMG).\n", "\(out.stderr)")
             #expect(hdiutilCalls(h).isEmpty) }
 
         @Test func leavesNoImageWhenHdiutilFails() throws {
@@ -230,6 +258,21 @@ extension HostScriptTests {
             #expect(try FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).filter { $0.hasPrefix("macmosh-disk-image.") }.isEmpty)
             #expect(try trash(h).contains { $0.hasPrefix("macmosh-disk-image.") }) }
 
+        /// The `ditto` step's failure: a file `ditto` cannot read (mode 000), which the stand-in hands on to the real tool.
+        @Test func saysSoWhenTheAppCannotBeCopied() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let file = h.repo.appendingPathComponent("dist/app/MacMosh.app/Contents/unreadable")
+            try "hidden\n".write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+            let out = h.run(arguments, script: script)
+            #expect(out.exitCode == 1, "\(out.stderr)")
+            #expect(lastLine(out.stderr) == "make-disk-image.sh: FAILED: could not prepare the contents of MacMosh-0.1.0.dmg; the failing command's output is above.", "\(out.stderr)")
+            #expect(hdiutilCalls(h).isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/out/MacMosh-0.1.0.dmg").path))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).filter { $0.hasPrefix("macmosh-disk-image.") }.isEmpty)
+            #expect(try trash(h).contains { $0.hasPrefix("macmosh-disk-image.") }) }
+
         @Test func saysSoWhenTheOutFolderCannotBeMade() throws {
             let h = try harness(); defer { h.cleanUp() }
             try "a file\n".write(to: h.repo.appendingPathComponent("dist/blocker"), atomically: true, encoding: .utf8)
@@ -243,6 +286,15 @@ extension HostScriptTests {
             let out = h.run(["--app", "dist/none/MacMosh.app", "--version", "0.1.0", "--out", "dist/out"], script: script)
             #expect(out.exitCode == 1)
             #expect(out.stderr == "make-disk-image.sh: FAILED: dist/none/MacMosh.app does not exist.\n", "\(out.stderr)")
+            #expect(hdiutilCalls(h).isEmpty) }
+
+        /// A path that exists and is not a folder is not "missing".
+        @Test func refusesAnAppThatIsAFile() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            try "not an app\n".write(to: h.repo.appendingPathComponent("dist/afile"), atomically: true, encoding: .utf8)
+            let out = h.run(["--app", "dist/afile", "--version", "0.1.0", "--out", "dist/out"], script: script)
+            #expect(out.exitCode == 1)
+            #expect(out.stderr == "make-disk-image.sh: FAILED: dist/afile is not a folder.\n", "\(out.stderr)")
             #expect(hdiutilCalls(h).isEmpty) }
 
         @Test(arguments: [[], ["--app", "dist/app/MacMosh.app", "--version", "0.1.0"], arguments + ["--adhoc"],
