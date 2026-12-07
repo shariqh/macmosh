@@ -383,6 +383,11 @@ private let mismatches: [Mismatch] = [
         try replace(h, "logs/5004.txt", "notarize.sh: stapled and validated dist/app/MacMosh.app",
                     "notarize.sh: stapled and validated dist/app/MacMosh.app.extra") },
              sentence: { _ in "Notarize shows no validated staple." }),
+    Mismatch(name: "publish: the app's staple line naming another path", stage: .publish, change: { h, _ in
+        try noArtifacts(h)
+        try replace(h, "logs/5004.txt", "notarize.sh: stapled and validated dist/app/MacMosh.app",
+                    "notarize.sh: stapled and validated dist/signed/MacMosh-0.1.0.dmg") },
+             sentence: { _ in "Notarize shows no validated staple." }),
     Mismatch(name: "publish: the log shows no Accepted answer", stage: .publish, change: { h, _ in
         try noArtifacts(h); try replace(h, "logs/5004.txt", "notarize.sh: Apple accepted submission ", "notarize.sh: Apple answered submission ") },
              sentence: { _ in "Notarize shows no Accepted answer with a submission ID." }),
@@ -530,8 +535,9 @@ extension HostScriptTests {
             #expect(out.stdout.isEmpty, "\(mismatch.name)") }
 
         /// Ruling 15 of the disk-image plan (#246): no refusal test is dropped or renamed. The three sets are written out
-        /// by hand, as the three files stood before the disk image's work began; they are not computed from the code,
-        /// which would always agree with itself. A later task may add a case; a renamed or dropped one fails here.
+        /// by hand, not computed from the code, which would always agree with itself: copied from the files as they stood at
+        /// 06175fd, plus the names the disk image's stage 4 added since (Task 11's two and this fix wave's one, in the
+        /// first set). A later task may add a case; a renamed or dropped one fails here.
         @Test func noRefusalTestIsDropped() {
             let approveMismatches: Set<String> = [
                 "1 path",
@@ -615,6 +621,9 @@ extension HostScriptTests {
                 "publish: another commit",
                 "publish: no SHA-256",
                 "publish: the log shows no staple",
+                "publish: the log shows only the disk image's staple",
+                "publish: the app's staple line with more after it",
+                "publish: the app's staple line naming another path",
                 "publish: the log shows no Accepted answer",
                 "publish: the log shows no Gatekeeper acceptance",
                 "publish: the log shows no passed copy",
