@@ -19,10 +19,13 @@ public enum BoardModel {
     /// - `ended`: the ended desks by workhorse id (`MenuRefresher.ended`, from `EndedDeskTracker`).
     /// - `results`: the last action's sentence by workhorse id; `resultKinds`, whether it worked
     ///   (`MenuRefresher.resultKinds`).
+    /// - `scripts`: the script versions the checks read and the remote Macs whose update failed
+    ///   (`MenuRefresher.scripts`, issue #253).
     public static func build(latest: [String: CheckResult], lastReady: [String: CheckResult], checking: Set<String>,
                              order: [Workhorse], waitingForDeskServer: Set<String>, tabs: TabsSeen? = nil,
                              ended: [String: [EndedDesk]] = [:], results: [String: String] = [:],
-                             resultKinds: [String: ResultKind] = [:], now: Date, timeZone: TimeZone) -> Board {
+                             resultKinds: [String: ResultKind] = [:], scripts: ScriptsSeen = ScriptsSeen(), now: Date,
+                             timeZone: TimeZone) -> Board {
         if order.isEmpty { return Board(workhorses: [], symbol: MenuModel.noWorkhorsesSymbol) }
         var seen: Set<String> = []
         var workhorses: [BoardWorkhorse] = []
@@ -70,7 +73,8 @@ public enum BoardModel {
                 lastReadyDesks: lastReadyDesks, lastReadyAt: lastReadyAt,
                 buttons: buttons(block, desks: lines, workhorse: id), result: results[id],
                 scriptVersion: r?.status?.scriptVersion, pill: StatePill.of(block, state: r?.state),
-                resultKind: results[id] == nil ? nil : resultKinds[id]))
+                resultKind: results[id] == nil ? nil : resultKinds[id],
+                updateFailed: scripts.failed.contains(id), lastScriptVersion: scripts.versions[id]))
         }
         return Board(workhorses: workhorses, symbol: MenuModel.symbol(forAll: states))
     }

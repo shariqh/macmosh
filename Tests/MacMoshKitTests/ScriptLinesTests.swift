@@ -14,4 +14,19 @@ import Testing
             $0.contains("\u{2019}") || $0.lowercased().contains("workhorse")
         })
     }
+
+    @Test func aboutHasOneLinePerMacWithAKnownVersion() {
+        let order: [Workhorse] = [.sample(id: "attic", name: "Attic"), .sample(id: "spare", name: "Spare"),
+                                  .sample(id: "den", name: "Den")]
+        let latest = Dictionary(uniqueKeysWithValues: order.map {
+            ($0.id, CheckResult.sample(.locked, workhorse: $0))
+        })
+        let board = BoardModel.build(latest: latest, lastReady: [:], checking: [], order: order, waitingForDeskServer: [],
+                                     scripts: ScriptsSeen(versions: ["attic": "0.14.1", "spare": "0.13.1"], failed: ["spare"]),
+                                     now: formatNow, timeZone: formatZone)
+        #expect(ScriptLine.list(board) == [
+            ScriptLine(id: "attic", words: "Attic: script 0.14.1", needsUpdate: false),
+            ScriptLine(id: "spare", words: "Spare: script 0.13.1", needsUpdate: true),
+        ])
+    }
 }

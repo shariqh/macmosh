@@ -20,3 +20,27 @@ public enum ScriptUpdateWords {
     /// The README's sentence under "First use".
     public static let readme = "MacMosh has two parts: the app on this Mac and a small script on the remote Mac. The app keeps the script up to date."
 }
+
+/// One line of Settings > About: a remote Mac and the script version a check read from it (issue #253, Ruling 11).
+public struct ScriptLine: Sendable, Equatable, Identifiable {
+    public var id: String
+    /// `ScriptUpdateWords.aboutLine`.
+    public var words: String
+    /// The update failed: the line carries the menu's triangle.
+    public var needsUpdate: Bool
+
+    public init(id: String, words: String, needsUpdate: Bool) {
+        self.id = id
+        self.words = words
+        self.needsUpdate = needsUpdate
+    }
+
+    /// One per remote Mac on the board, in its order, that has a `lastScriptVersion`.
+    public static func list(_ board: Board) -> [ScriptLine] {
+        board.workhorses.compactMap { w in
+            w.lastScriptVersion.map {
+                ScriptLine(id: w.id, words: ScriptUpdateWords.aboutLine(w.name, version: $0), needsUpdate: w.updateFailed)
+            }
+        }
+    }
+}
