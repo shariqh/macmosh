@@ -79,6 +79,61 @@ extension HostScriptTests {
             #expect(out.stdout.contains("\nnotarize.sh: Apple accepted submission \(id)\n"))
             #expect(lastLine(out.stdout) == "notarize.sh: stapled and validated dist/c/MacMosh.app") }
 
+        /// Every line the zip form prints, on both streams, as it printed them before the disk image form was added
+        /// (issue #246): the success path, each fault the tests above use, and the notary log's issue shapes.
+        @Test func theZipFormPrintsExactlyWhatItPrintsToday() throws {
+            let sending = "notarize.sh: sending for-notary.zip to Apple's notary service; this waits up to 30 minutes\n"
+            let noIssues = "notarize.sh: Apple's notary log lists no issues.\n"
+            let accepted = "notarize.sh: Apple accepted submission 2efe2717-0000-4000-8000-000000000036\n"
+            let stapled = "notarize.sh: stapled and validated dist/c/MacMosh.app\n"
+            let passing = "notarize.sh: xcrun stapler staple hit a passing fault; trying again in "
+            let worked = "The staple and validate action worked!\nThe validate action worked!\n"
+            let notYours = "notarize.sh: FAILED: Apple's notary log is not for submission 2efe2717-0000-4000-8000-000000000036 of for-notary.zip (job ID, file name or SHA-256 differ), so nothing was stapled.\n"
+            let cases: [(name: String, fault: String?, exit: Int32, stdout: String, stderr: String)] = [
+                ("success", nil, 0, sending + noIssues + accepted + stapled, worked),
+                ("json-upload-fails", "json-upload-fails", 1, sending,
+                 "notarize.sh: notarytool said: Error: stand-in upload failure for key APPLE_NOTARY_KEY_ID, issuer APPLE_NOTARY_ISSUER_ID\n"
+                 + "notarize.sh: FAILED: notarytool could not send for-notary.zip to Apple; what it said is above.\n"),
+                ("json-notary-unfinished", "json-notary-unfinished", 1, sending,
+                 "notarize.sh: FAILED: Apple had not finished after 30 minutes; submission 2efe2717-0000-4000-8000-000000000036 goes on without this run.\n"),
+                ("log-fails", "log-fails", 1, sending,
+                 "notarize.sh: FAILED: could not download Apple's notary log for submission 2efe2717-0000-4000-8000-000000000036, so nothing was stapled.\n"),
+                ("log-other-sha", "log-other-sha", 1, sending, notYours),
+                ("log-other-job", "log-other-job", 1, sending, notYours),
+                ("log-other-name", "log-other-name", 1, sending, notYours),
+                ("json-notary-invalid", "json-notary-invalid", 1, sending + noIssues,
+                 "notarize.sh: FAILED: Apple's answer is Invalid, not Accepted, so nothing was stapled; the whole log is in dist/c/notary/notary-log.json.\n"),
+                ("log-not-accepted", "log-not-accepted", 1, sending + noIssues,
+                 "notarize.sh: FAILED: Apple's notary log for submission 2efe2717-0000-4000-8000-000000000036 says Invalid (status code 2), not Accepted, so nothing was stapled; the whole log is in dist/c/notary/notary-log.json.\n"),
+                ("log-no-issues", "log-no-issues", 0, sending + noIssues + accepted + stapled, worked),
+                ("log-upper-job", "log-upper-job", 0, sending + noIssues + accepted + stapled, worked),
+                ("log-issues", "log-issues", 0,
+                 sending + "notarize.sh: Apple's notary log lists 1 issue(s):\n  warning: MacMosh.app/Contents/Helpers/macmosh: stand-in warning\n" + accepted + stapled, worked),
+                ("log-issues with plutil errors on stdout", "log-issues plutil-errors-on-stdout", 0,
+                 sending + "notarize.sh: Apple's notary log lists 1 issue(s):\n  warning: MacMosh.app/Contents/Helpers/macmosh: stand-in warning\n" + accepted + stapled, worked),
+                ("log-no-issues with plutil errors on stdout", "log-no-issues plutil-errors-on-stdout", 0,
+                 sending + noIssues + accepted + stapled, worked),
+                ("staple-passing-once", "staple-passing-once", 0,
+                 sending + noIssues + accepted + passing + "15 seconds (try 1 of 5)\n" + stapled,
+                 "Error: NSURLErrorDomain stand-in\n" + worked),
+                ("staple-passing-always", "staple-passing-always", 1,
+                 sending + noIssues + accepted + passing + "15 seconds (try 1 of 5)\n" + passing + "30 seconds (try 2 of 5)\n"
+                 + passing + "60 seconds (try 3 of 5)\n" + passing + "120 seconds (try 4 of 5)\n",
+                 String(repeating: "Error: NSURLErrorDomain stand-in\n", count: 5)
+                 + "notarize.sh: FAILED: xcrun stapler staple dist/c/MacMosh.app failed after 5 tries; its output is above.\n"),
+                ("validate-fails", "validate-fails", 1, sending + noIssues + accepted,
+                 "The staple and validate action worked!\nstand-in: the ticket did not validate\n"
+                 + "notarize.sh: FAILED: xcrun stapler validate dist/c/MacMosh.app failed after 1 tries; its output is above.\n"),
+                ("staple-fails", "staple-fails", 1, sending + noIssues + accepted,
+                 "notarize.sh: FAILED: xcrun stapler staple dist/c/MacMosh.app failed after 1 tries; its output is above.\n"),
+            ]
+            for item in cases {
+                let h = try harness(); defer { h.cleanUp() }
+                let out = notarize(h, fault: item.fault)
+                #expect(out.exitCode == item.exit, "\(item.name)")
+                #expect(out.stdout.replacingOccurrences(of: h.root.path, with: "<root>") == item.stdout, "\(item.name) stdout: \(out.stdout)")
+                #expect(out.stderr.replacingOccurrences(of: h.root.path, with: "<root>") == item.stderr, "\(item.name) stderr: \(out.stderr)") } }
+
         @Test(arguments: stops.indices)
         func stopsBeforeStapling(_ index: Int) throws {
             let (fault, sentence) = stops[index]
