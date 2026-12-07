@@ -286,6 +286,17 @@ public enum SettingsRules {
     }
 }
 
+/// The Open at login box as the page shows it (regular-app design rule 12): ticked or clear, and at most one line.
+public struct LoginBox: Sendable, Equatable {
+    public var isOn: Bool
+    public var line: LoginLine?
+
+    public init(isOn: Bool = false, line: LoginLine? = nil) {
+        self.isOn = isOn
+        self.line = line
+    }
+}
+
 /// The Settings page (main window design, section 7.1 F): This Mac's terminal, then one section per saved
 /// workhorse in the saved list's order, each with the line of its last change.
 public struct SettingsPage: Sendable, Equatable {
@@ -306,12 +317,15 @@ public struct SettingsPage: Sendable, Equatable {
 
     /// `list` is the saved list (empty when `listProblem` says why it can't be read); `settings` the app's settings
     /// (nil when `settingsProblem` says why); `pickForMe` what Pick for me picks on this Mac now; `lines` the last
-    /// change's line by section (`thisMacID` or a workhorse id).
+    /// change's line by section (`thisMacID` or a workhorse id). `login` is the Open at login box and `showsInMenuBar`
+    /// the Show in menu bar box, both as this run knows them: neither is read from `settings`, which may be nil
+    /// (regular-app design rule 15).
     public init(list: [Workhorse], listProblem: String?, settings: AppSettings?, settingsProblem: String?,
-                pickForMe: TerminalApp, lines: [String: SettingLine]) {
+                pickForMe: TerminalApp, lines: [String: SettingLine], login: LoginBox = LoginBox(),
+                showsInMenuBar: Bool = true) {
         heading = SettingsWords.heading
         thisMac = ThisMacSettings(settings: settings, problem: settingsProblem, pickForMe: pickForMe,
-                                  line: lines[Self.thisMacID])
+                                  line: lines[Self.thisMacID], login: login, showsInMenuBar: showsInMenuBar)
         // Where tabs open: `TabOpener.terminal`'s rule, the setting else Pick for me's; an unreadable file is Pick for me.
         let tabsOpenIn = settings?.terminal ?? pickForMe
         workhorses = list.map { WorkhorseSettings($0, line: lines[$0.id], tabsOpenIn: tabsOpenIn) }
@@ -326,7 +340,7 @@ public struct SettingsPage: Sendable, Equatable {
     }
 }
 
-/// This Mac's section: the terminal tabs open in.
+/// This Mac's section: the terminal tabs open in, and the two boxes of regular-app design 1.9.
 public struct ThisMacSettings: Sendable, Equatable {
     public var heading = SettingsWords.thisMac
     public var label = SettingsWords.terminal
@@ -337,10 +351,21 @@ public struct ThisMacSettings: Sendable, Equatable {
     public var pickLine: String
     /// The last change's line, or the store's sentence when the settings file can't be read.
     public var line: SettingLine?
+    public var openAtLoginLabel = SettingsWords.openAtLogin
+    /// macOS's record, not a saved setting (regular-app design rule 12).
+    public var openAtLogin: Bool
+    /// The one line under Open at login, when the rule says so.
+    public var loginLine: LoginLine?
+    public var showInMenuBarLabel = SettingsWords.showInMenuBar
+    public var showInMenuBar: Bool
 
-    init(settings: AppSettings?, problem: String?, pickForMe: TerminalApp, line: SettingLine?) {
+    init(settings: AppSettings?, problem: String?, pickForMe: TerminalApp, line: SettingLine?,
+         login: LoginBox = LoginBox(), showsInMenuBar: Bool = true) {
         chosen = settings.map(SettingsRules.terminalValue)
         pickLine = SettingsWords.pickForMe(pickForMe)
+        openAtLogin = login.isOn
+        loginLine = login.line
+        showInMenuBar = showsInMenuBar
         if let problem {
             self.line = SettingLine(field: .terminal, words: problem, isProblem: true)
         } else {

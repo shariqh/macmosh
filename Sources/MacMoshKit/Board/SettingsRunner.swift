@@ -139,6 +139,10 @@ public final class SettingsRunner: ObservableObject {
     /// The "Show in menu bar" box as this run knows it, which an unreadable file cannot keep (regular-app design,
     /// rule 15): it changes with every `setShowsInMenuBar`, whether or not the save worked.
     @Published public private(set) var showsInMenuBar: Bool
+    /// The Open at login box: macOS's own record (`LoginRule.isOn`), never a saved setting (regular-app design rule 12).
+    @Published public private(set) var openAtLogin = false
+    /// The one line under that box (`LoginRule.line`), from the status and the last change.
+    @Published public private(set) var loginLine: LoginLine?
 
     private let writer: SettingsWriter
     private let pick: @Sendable () -> TerminalApp
@@ -146,6 +150,9 @@ public final class SettingsRunner: ObservableObject {
     private let saved: @MainActor @Sendable () async -> Void
     private let check: @MainActor @Sendable () -> Void
     private let setInMenuBar: @MainActor @Sendable (Bool) -> Void
+    private let loginItem: LoginItemService
+    /// How the last `register()` or `unregister()` ended, until the page opens again (ruling 5).
+    private var lastLoginChange: LoginItemChange?
     /// Tests only: runs after a read of the files and before it is shown, with the read's number.
     var holdRead: (@MainActor @Sendable (Int) async -> Void)?
     /// The reads started, and the newest one shown: a read that started before one already shown changes nothing,
@@ -156,16 +163,19 @@ public final class SettingsRunner: ObservableObject {
     /// `store` is the saved list and settings (the real ones, or a sample's stand-in); `home` and `keyFileExists`
     /// check a key file's path; `pickForMe` is `TabOpener.terminal` with no setting; `log` takes `MenuLog`'s lines;
     /// `saved` runs after each save; `check` asks for one check without waiting for it (`SettingField.asksForCheck`).
-    /// `showsInMenuBar` is the box when the app starts; `setInMenuBar` puts the M in or takes it out of the menu bar.
+    /// `loginItem` is macOS's login-item service, or a stand-in. `showsInMenuBar` is the box when the app starts;
+    /// `setInMenuBar` puts the M in or takes it out of the menu bar.
     public init(store: WorkhorseStore, home: String, keyFileExists: @escaping @Sendable (String) -> Bool,
                 pickForMe: @escaping @Sendable () -> TerminalApp,
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) },
                 saved: @escaping @MainActor @Sendable () async -> Void = {},
                 check: @escaping @MainActor @Sendable () -> Void = {},
+                loginItem: LoginItemService,
                 showsInMenuBar: Bool = true,
                 setInMenuBar: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) {
         self.showsInMenuBar = showsInMenuBar
         self.setInMenuBar = setInMenuBar
+        self.loginItem = loginItem
         writer = SettingsWriter(store: store, home: home, keyFileExists: keyFileExists)
         pick = pickForMe
         self.log = log
@@ -176,7 +186,8 @@ public final class SettingsRunner: ObservableObject {
     /// The page, from what was last read and the last change of each section.
     public var page: SettingsPage {
         SettingsPage(list: list, listProblem: listProblem, settings: settings, settingsProblem: settingsProblem,
-                     pickForMe: pickForMe, lines: lines)
+                     pickForMe: pickForMe, lines: lines, login: LoginBox(isOn: openAtLogin, line: loginLine),
+                     showsInMenuBar: showsInMenuBar)
     }
 
     /// What is stored for that field now, as the page shows it: a field goes back to it after a refusal.
@@ -187,19 +198,21 @@ public final class SettingsRunner: ObservableObject {
     /// Reads the saved list and settings again, off the main thread. `clearingLines`, as when the page comes on
     /// screen again, forgets the "Saved." lines but keeps a refusal under its field, so a value refused as the page
     /// was left is still explained (a line about a workhorse no longer listed goes too). A read that started before
-    /// one already shown changes nothing.
+    /// one already shown changes nothing. The same read asks macOS for the login item's status and nothing else: it
+    /// never registers or unregisters. `clearingLines` also forgets how the last change of Open at login ended, so
+    /// its line goes; a read without it keeps that line (ruling 5).
     public func reload(clearingLines: Bool = false) async {
         reads &+= 1
         let mine = reads
-        let store = writer.store, pick = self.pick
-        let read = await Task.detached { () -> (Result<[Workhorse], ReadProblem>, Result<AppSettings, ReadProblem>, TerminalApp) in
+        let store = writer.store, pick = self.pick, loginItem = self.loginItem
+        let read = await Task.detached { () -> (Result<[Workhorse], ReadProblem>, Result<AppSettings, ReadProblem>, TerminalApp, LoginItemStatus) in
             let list: Result<[Workhorse], ReadProblem>
             do { list = .success(try store.load()) } catch { list = .failure(ReadProblem(StatusFormat.storeMessage(error))) }
             let settings: Result<AppSettings, ReadProblem>
             do { settings = .success(try store.loadSettings()) } catch {
                 settings = .failure(ReadProblem(StatusFormat.storeMessage(error)))
             }
-            return (list, settings, pick())
+            return (list, settings, pick(), loginItem.status())
         }.value
         if let holdRead { await holdRead(mine) }
         guard mine > shownRead else { return }
@@ -221,6 +234,8 @@ public final class SettingsRunner: ObservableObject {
             settingsProblem = problem.words
         }
         if pickForMe != read.2 { pickForMe = read.2 }
+        if clearingLines { lastLoginChange = nil }
+        showLogin(status: read.3)
         if clearingLines {
             let listed = Set(list.map(\.id))
             lines = lines.filter { $0.value.isProblem && ($0.key == SettingsPage.thisMacID || listed.contains($0.key)) }
@@ -281,6 +296,34 @@ public final class SettingsRunner: ObservableObject {
         setInMenuBar(on)
         log(MenuLog.windowSetting(ok: ok))
         await reload()
+    }
+
+    /// Ticks or clears Open at login (regular-app design rule 12): `register()` or `unregister()`, then `status()`,
+    /// off the main thread; the box and its line then come from that status and how the change ended, and one log
+    /// line says `login item: on ok`, `off ok` or `failed`. "Already registered" and "already unregistered" are what
+    /// the person asked for, so they are `ok`; a refusal for approval is `failed`. It does not read the settings
+    /// file or the list, and writes nothing to `settings.json`: macOS's record is the only one.
+    public func setOpenAtLogin(_ on: Bool) async {
+        let loginItem = self.loginItem
+        let (change, status) = await Task.detached { () -> (LoginItemChange, LoginItemStatus) in
+            let change = on ? loginItem.register() : loginItem.unregister()
+            return (change, loginItem.status())
+        }.value
+        lastLoginChange = change
+        showLogin(status: status)
+        log(MenuLog.loginItem(on: on, ok: change == .done || change == .alreadyRegistered || change == .jobNotFound))
+    }
+
+    /// The button's action: System Settings at Login Items.
+    public func allowInLoginItems() {
+        loginItem.openSystemSettingsLoginItems()
+    }
+
+    private func showLogin(status: LoginItemStatus) {
+        let isOn = LoginRule.isOn(status)
+        if openAtLogin != isOn { openAtLogin = isOn }
+        let line = LoginRule.line(status: status, change: lastLoginChange)
+        if loginLine != line { loginLine = line }
     }
 
     private func finish(_ outcome: SettingOutcome, section: String, field: SettingField) async {

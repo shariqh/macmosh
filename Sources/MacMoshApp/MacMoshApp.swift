@@ -49,7 +49,8 @@ struct MacMoshApp: App {
                                                  menuActions: sample.actions)
             forms = sampleForms
             // The sample's stand-in store, never the person's saved list or settings.
-            settings = Self.settingsRunner(WorkhorseStore(paths: sample.settingsPaths), board: sampleBoard)
+            settings = Self.settingsRunner(WorkhorseStore(paths: sample.settingsPaths), board: sampleBoard,
+                                           loginItem: sample.loginItem)
             // A sample checks every second and its check takes most of one, so a background check asked for while
             // another runs would keep that one's loop going (`MenuRefresher.refresh` runs one more for every ask),
             // and a window action whose check owns the loop would wait for its result line behind them (look step 1,
@@ -99,7 +100,8 @@ struct MacMoshApp: App {
         let realForms = WindowActionRunner(refresher: refresher, commands: ProcessRunner(), paths: Paths.standard(),
                                            menuActions: actions)
         forms = realForms
-        settings = Self.settingsRunner(WorkhorseStore(paths: Paths.standard()), board: realBoard)
+        settings = Self.settingsRunner(WorkhorseStore(paths: Paths.standard()), board: realBoard,
+                                       loginItem: SystemLoginItem())
         let realUpdates = UpdateController(
             parts: .standard(installedApp: Bundle.main.bundleURL, runningVersion: runningVersion, bundleID: bundleID,
                              paths: Paths.standard(),
@@ -147,7 +149,12 @@ struct MacMoshApp: App {
     /// the page's heading show a new name at once. After a connection or terminal save it asks the refresher for one
     /// ordinary check, which nothing waits for (`refresh` folds a request made during a check into one more), so a
     /// desk's window lines follow the new connection.
-    private static func settingsRunner(_ store: WorkhorseStore, board: BoardOnScreen) -> SettingsRunner {
+    ///
+    /// `loginItem` is macOS's login-item service on the real path and a sample's stand-in on the sample path (rule 14).
+    /// `showsInMenuBar` and `setInMenuBar` keep the runner's defaults until the app wires the M to the box.
+    private static func settingsRunner(_ store: WorkhorseStore, board: BoardOnScreen, loginItem: LoginItemService,
+                                       showsInMenuBar: Bool = true,
+                                       setInMenuBar: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) -> SettingsRunner {
         SettingsRunner(
             store: store, home: FileManager.default.homeDirectoryForCurrentUser.path,
             keyFileExists: { path in
@@ -159,7 +166,8 @@ struct MacMoshApp: App {
             check: {
                 let refresher = board.refresher
                 Task { await refresher.refresh() }
-            })
+            },
+            loginItem: loginItem, showsInMenuBar: showsInMenuBar, setInMenuBar: setInMenuBar)
     }
 
     /// Whether the M is in the menu bar (regular-app design 3.5, rule 9). Apple, MenuBarExtra

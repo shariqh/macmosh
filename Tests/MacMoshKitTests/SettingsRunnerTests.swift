@@ -19,9 +19,12 @@ import Testing
         let checks: Box<Int>
         /// What the M was told, one value per `setInMenuBar` call.
         let moved: Box<[Bool]>
+        /// macOS's login item, as this rig's stand-in answers.
+        let login: FakeLoginItem
     }
 
-    private func rig(_ list: [Workhorse]? = nil, keyFiles: Set<String> = []) async throws -> Rig {
+    private func rig(_ list: [Workhorse]? = nil, keyFiles: Set<String> = [],
+                     login: FakeLoginItem = FakeLoginItem(status: .notRegistered)) async throws -> Rig {
         let paths = try temporaryPaths()
         let store = WorkhorseStore(paths: paths)
         try store.save(list ?? [attic, spare])
@@ -29,9 +32,10 @@ import Testing
         let runner = SettingsRunner(store: store, home: "/Users/alex", keyFileExists: { keyFiles.contains($0) },
                                     pickForMe: { .iterm2 }, log: { line in log.value.append(line) },
                                     saved: { reloaded.value += 1 }, check: { checks.value += 1 },
-                                    showsInMenuBar: true, setInMenuBar: { moved.value.append($0) })
+                                    loginItem: login, showsInMenuBar: true, setInMenuBar: { moved.value.append($0) })
         await runner.reload()
-        return Rig(paths: paths, store: store, runner: runner, log: log, reloaded: reloaded, checks: checks, moved: moved)
+        return Rig(paths: paths, store: store, runner: runner, log: log, reloaded: reloaded, checks: checks, moved: moved,
+                   login: login)
     }
 
     /// The saved list's fields as JSON objects, to show exactly which changed.
@@ -223,6 +227,105 @@ import Testing
         #expect(saved.showsInMenuBar == false)
     }
 
+    // MARK: Open at login
+
+    /// macOS's record is the only one: the page reads it when it opens and never changes it (regular-app design rule 12).
+    @Test func theBoxReadsMacOSsRecordWhenThePageOpens() async throws {
+        let cases: [(LoginItemStatus, Bool, LoginLine?)] = [(.enabled, true, nil), (.requiresApproval, true, .allow),
+                                                            (.notRegistered, false, nil), (.notFound, false, nil)]
+        for (status, isOn, line) in cases {
+            let login = FakeLoginItem(status: status)
+            let r = try await rig(login: login)
+            await r.runner.reload(clearingLines: true)
+            #expect(r.runner.openAtLogin == isOn)
+            #expect(r.runner.loginLine == line)
+            #expect(r.runner.page.thisMac.openAtLogin == isOn)
+            #expect(r.runner.page.thisMac.loginLine == line)
+            #expect(!login.calls.contains("register"))
+            #expect(!login.calls.contains("unregister"))
+            #expect(login.calls.allSatisfy { $0 == "status" })
+            #expect(r.log.value.isEmpty)
+        }
+    }
+
+    @Test func tickingRegistersAndClearingUnregisters() async throws {
+        let login = FakeLoginItem(status: .notRegistered)
+        let r = try await rig(login: login)
+        await r.runner.reload()
+        var before = login.calls.count
+        await r.runner.setOpenAtLogin(true)
+        #expect(Array(login.calls.dropFirst(before)) == ["register", "status"])
+        #expect(r.runner.openAtLogin)
+        #expect(r.runner.loginLine == nil)
+        #expect(r.log.value == ["login item: on ok"])
+        before = login.calls.count
+        await r.runner.setOpenAtLogin(false)
+        #expect(Array(login.calls.dropFirst(before)) == ["unregister", "status"])
+        #expect(!r.runner.openAtLogin)
+        #expect(r.runner.loginLine == nil)
+        #expect(r.log.value == ["login item: on ok", "login item: off ok"])
+    }
+
+    @Test func approvalShowsTheButton() async throws {
+        let login = FakeLoginItem(status: .notRegistered, register: .launchDeniedByUser, registered: .requiresApproval)
+        let r = try await rig(login: login)
+        await r.runner.setOpenAtLogin(true)
+        #expect(r.runner.openAtLogin)
+        #expect(r.runner.loginLine == .allow)
+        #expect(r.runner.page.thisMac.loginLine == .allow)
+        #expect(r.log.value == ["login item: failed"])
+        r.runner.allowInLoginItems()
+        #expect(login.calls.last == "open")
+    }
+
+    /// Ruling 5: the line stays through the background re-reads and goes when the page opens again.
+    @Test func aRefusalShowsItsLineUntilThePageOpensAgain() async throws {
+        let login = FakeLoginItem(status: .notRegistered, register: .failed, registered: .notRegistered)
+        let r = try await rig(login: login)
+        await r.runner.setOpenAtLogin(true)
+        #expect(!r.runner.openAtLogin)
+        #expect(r.runner.loginLine == .failed)
+        #expect(r.log.value == ["login item: failed"])
+        await r.runner.reload()
+        #expect(r.runner.loginLine == .failed)
+        #expect(r.runner.page.thisMac.loginLine == .failed)
+        await r.runner.reload(clearingLines: true)
+        #expect(r.runner.loginLine == nil)
+    }
+
+    @Test func alreadyAskedIsNoLine() async throws {
+        let login = FakeLoginItem(status: .notRegistered, register: .alreadyRegistered, registered: .enabled,
+                                  unregister: .jobNotFound, unregistered: .notRegistered)
+        let r = try await rig(login: login)
+        await r.runner.setOpenAtLogin(true)
+        #expect(r.runner.openAtLogin)
+        #expect(r.runner.loginLine == nil)
+        #expect(r.log.value == ["login item: on ok"])
+        await r.runner.setOpenAtLogin(false)
+        #expect(!r.runner.openAtLogin)
+        #expect(r.runner.loginLine == nil)
+        #expect(r.log.value == ["login item: on ok", "login item: off ok"])
+    }
+
+    @Test func nothingAboutLoginIsSaved() async throws {
+        let r = try await rig()
+        try r.store.saveSettings(AppSettings(terminal: .iterm2))
+        let bytes = try Data(contentsOf: r.paths.settingsFile)
+        await r.runner.setOpenAtLogin(true)
+        #expect(try Data(contentsOf: r.paths.settingsFile) == bytes)
+        await r.runner.setOpenAtLogin(false)
+        #expect(try Data(contentsOf: r.paths.settingsFile) == bytes)
+        // An unreadable file does not stop the box: it does not use the file (rule 15).
+        let damaged = try await rig()
+        try Data("not JSON".utf8).write(to: damaged.paths.settingsFile)
+        await damaged.runner.reload()
+        await damaged.runner.setOpenAtLogin(true)
+        #expect(damaged.login.calls.contains("register"))
+        #expect(damaged.runner.openAtLogin)
+        #expect(damaged.runner.settings == nil)
+        #expect(try Data(contentsOf: damaged.paths.settingsFile) == Data("not JSON".utf8))
+    }
+
     /// The page opened again forgets the last changes' lines; the next save sets only its own section's.
     @Test func openingThePageAgainClearsTheLinesAndTheNextSaveSetsOnlyItsOwn() async throws {
         let r = try await rig()
@@ -246,7 +349,8 @@ import Testing
         let gate = Gate(), asked = Box(0)
         let runner = SettingsRunner(store: store, home: "/Users/alex", keyFileExists: { _ in true },
                                     pickForMe: { .iterm2 }, log: { _ in },
-                                    check: { asked.value += 1; Task { await gate.hold() } })
+                                    check: { asked.value += 1; Task { await gate.hold() } },
+                                    loginItem: FakeLoginItem(status: .notRegistered))
         await runner.reload()
         _ = await runner.save(.connection, of: "attic", typed: "tabs")
         #expect(asked.value == 1)
