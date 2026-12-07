@@ -76,18 +76,21 @@ enum ReleaseWorkflows {
     /// the file are caught, with the line shown.
     static func displayFileProblems(_ lines: [String]) -> [String] {
         let names = ["image-display.txt", "app-display.txt", "image_display", "app_display"]
-        let allowed = [#"^\s*(image|app)_display="\$work/(image|app)-display\.txt"$"#,
-                       #"codesign\s.*>\s*"\$(image|app)_display"\s+2>&1\s*$"#,
-                       #"grep -m 1 '\^(Identifier=|CandidateCDHashFull sha256=)' "\$(image|app)_display" \|\| true\)$"#,
-                       #"describe_display "\$(image|app)_display" "\$status"\)$"#]
+        let allowed = [#"^\s*(image|app)_display="\$work/(image|app)-display\.txt"\s*$"#,
+                       #"^\s*lim \d+ codesign\s[^;|&]*>\s*"\$(image|app)_display"\s+2>&1\s*$"#,
+                       #"^\s*(image|app)_line=\$\(grep -m 1 '\^(Identifier=|CandidateCDHashFull sha256=)' "\$(image|app)_display" \|\| true\)\s*$"#,
+                       #"^\s*(image|app)_line=\$\(describe_display "\$(image|app)_display" "\$status"\)\s*$"#]
         return lines.filter { line in names.contains { line.contains($0) } && !allowed.contains { matches(line, $0) } }
     }
 
     /// The lines of `describe_display`'s body that use its file argument other than as the input of `grep -q` or `wc -l`
     /// (the only things that print a yes, a no or a number and nothing of the file).
     static func describeDisplayProblems(_ body: [String]) -> [String] {
+        // The echo line is literal text, `$2`, the four yes or no variables and one `wc -l` of the file, from its first
+        // character to its last: nothing else may stand in it, and so `"$1"` stands once.
+        let text = #"(?:[^$"\\]|\\.|\$2|\$(?:starts|has)_\w+)*"#
         let allowed = [#"^\s*grep -q '[^']*' "\$1" && \w+=yes$"#,
-                       #"^\s*echo ".*\$\(wc -l < "\$1" \| tr -d ' '\) lines;"#]
+                       #"^\s*echo ""# + text + #"\$\(wc -l < "\$1" \| tr -d ' '\)"# + text + #""\s*$"#]
         return body.filter { line in line.contains("$1") && !allowed.contains { pattern in matches(line, pattern) } }
     }
 
@@ -515,6 +518,10 @@ extension HostScriptTests {
             // No run line prints a whole `codesign --display` output.
             for job in file.jobs { for step in job.steps {
                 #expect(ReleaseWorkflows.wholeDisplayOutputs((step.run ?? "").components(separatedBy: "\n")) == [], "\(job.id)/\(ReleaseWorkflows.label(step))") } }
+            // No expression in a run: this workflow runs on pull requests in a public repository, and an expression in a run
+            // line is how a pull request's text reaches a shell.
+            for job in file.jobs { for step in job.steps {
+                #expect(!(step.run ?? "").contains("${{"), "\(job.id)/\(ReleaseWorkflows.label(step))") } }
             // The rule itself: it catches a line that would print the output, and lets a redirection to a file through.
             #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display --verbose=4 \"$copy\""]).count == 1)
             #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display --verbose=4 \"$copy\" 2>&1 | head -n 3"]).count == 1)
@@ -532,6 +539,17 @@ extension HostScriptTests {
             #expect(ReleaseWorkflows.displayFileProblems(["    app_line=$(grep -m 1 '^CandidateCDHashFull sha256=' \"$app_display\" || true)"]) == [])
             #expect(ReleaseWorkflows.describeDisplayProblems(["    cat \"$1\""]).count == 1)
             #expect(ReleaseWorkflows.describeDisplayProblems(["    grep -q 'x' \"$1\" && a=yes"]) == [])
+            // A guard holds a whole line: a line that prints the file first and then holds an allowed form is refused.
+            #expect(ReleaseWorkflows.displayFileProblems(["cat \"$app_display\"; app_line=$(grep -m 1 '^CandidateCDHashFull sha256=' \"$app_display\" || true)"]).count == 1)
+            #expect(ReleaseWorkflows.displayFileProblems(["cat \"$app_display\"; lim 60 codesign --display -vvv \"$app\" > \"$app_display\" 2>&1"]).count == 1)
+            #expect(ReleaseWorkflows.displayFileProblems(["        lim 60 codesign --display --verbose=4 \"$copy\" > \"$image_display\" 2>&1"]) == [])
+            #expect(ReleaseWorkflows.displayFileProblems(["            image_line=$(describe_display \"$image_display\" \"$status\")"]) == [])
+            #expect(ReleaseWorkflows.displayFileProblems(["    app_display=\"$work/app-display.txt\"; cat \"$app_display\""]).count == 1)
+            let describeEcho = "    echo \"none (codesign --display exited $2; $(wc -l < \"$1\" | tr -d ' ') lines; a line starting \\\"Identifier=\\\": $starts_identifier)\""
+            #expect(ReleaseWorkflows.describeDisplayProblems([describeEcho]) == [])
+            #expect(ReleaseWorkflows.describeDisplayProblems([String(describeEcho.dropLast()) + "; $(cat \"$1\")\""]).count == 1)
+            #expect(ReleaseWorkflows.describeDisplayProblems([describeEcho + "; cat \"$1\""]).count == 1)
+            #expect(ReleaseWorkflows.describeDisplayProblems(["    grep -q 'x' \"$1\" && a=yes; cat \"$1\""]).count == 1)
 
             // The jobs, as the brief gives them.
             #expect(file.jobs.map(\.id) == ["layout", "pictures"])

@@ -34,8 +34,16 @@ private func harness() throws -> ReleaseHarness {
     return h
 }
 
+/// The names in the committed layout folder, sorted, without Finder's own `.DS_Store` (make-disk-image.sh copies two
+/// named files, so that name can never reach an image).
+private func layoutFolderNames(_ folder: URL) throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != ".DS_Store" }.sorted()
+}
+
 /// The script's arguments for the stand-in app, version 0.1.0, into dist/out.
 private let arguments = ["--app", "dist/app/MacMosh.app", "--version", "0.1.0", "--out", "dist/out"]
+
+private let committedLayoutNames = ["background.png", "background.tiff", "background@2x.png", "draw-background.swift", "layout-settings.txt", "layout.DS_Store"]
 
 private func hdiutilCalls(_ h: ReleaseHarness) -> [String] { h.calls.filter { $0.hasPrefix("hdiutil ") } }
 
@@ -333,12 +341,23 @@ extension HostScriptTests {
         /// and settings, exactly these six names, each a non-empty regular file.
         @Test func theCommittedLayoutIsComplete() throws {
             let folder = HostHarness.repoRoot().appendingPathComponent("scripts/disk-image")
-            let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
-            #expect(names == ["background.png", "background.tiff", "background@2x.png", "draw-background.swift", "layout-settings.txt", "layout.DS_Store"], "\(names)")
+            let names = try layoutFolderNames(folder)
+            #expect(names == committedLayoutNames, "\(names)")
             for name in names {
                 let attributes = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)
                 #expect(attributes[.type] as? FileAttributeType == .typeRegular, "\(name) is not a regular file")
                 #expect(((attributes[.size] as? NSNumber)?.intValue ?? 0) > 0, "\(name) is empty") } }
+
+        /// The listing rule of the test above, on a temporary copy of the folder: Finder's own `.DS_Store` does not count
+        /// (it is ignored by .gitignore), and any other extra name still does.
+        @Test(arguments: [(".DS_Store", true), (".DS_Store2", false), ("notes.txt", false)])
+        func theLayoutListingLeavesOutOnlyFindersOwnFile(extra: String, passes: Bool) throws {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("macmosh-layout-copy-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try FileManager.default.copyItem(at: HostHarness.repoRoot().appendingPathComponent("scripts/disk-image"), to: folder)
+            try "x\n".write(to: folder.appendingPathComponent(extra), atomically: true, encoding: .utf8)
+            let names = try layoutFolderNames(folder)
+            #expect((names == committedLayoutNames) == passes, "\(extra): \(names)") }
 
         /// The layout job's script keeps the design's limits (Q1: our own script, no third-party tool, no secret, no
         /// variable of the repository) and reads the settings file as text, never as a script.
