@@ -55,7 +55,8 @@ name: Menu pictures
 # window and Command-Q hide MacMosh, that a second open shows the window with one process, that the M's Quit and a quit
 # Apple event quit, and pictures each; drive-menu.sh and drive-menu-bar.sh close the window first. The drives start the
 # app with -ApplePersistenceIgnoreState YES, because macOS presents no window at a direct start while it holds saved
-# state for the app; drive-window.sh checks a start through open in that state.
+# state for the app; drive-window.sh saved-state checks a start through open in that state, in a step of its own in the
+# pictures job, with windows kept at quit by a setting the workflow turns on before it and off after it.
 on:
   pull_request:
     paths:
@@ -78,7 +79,7 @@ jobs:
   pictures:
     name: pictures (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 52
+    timeout-minutes: 56
     strategy:
       fail-fast: false
       matrix:
@@ -128,6 +129,35 @@ jobs:
         env:
           MENU_OUT: ${{ runner.temp }}/menu-pictures/window
         run: scripts/ci/drive-window.sh
+
+      # A person's start with saved state (regular-app design 3.2, note of 6 December 2026): drive-window.sh saved-state
+      # checks that a start through open shows the window after a quit with windows kept. Windows are kept at quit by
+      # the global NSQuitAlwaysKeepsWindows, which is turned on here, on the runner, and never by a script (no script in
+      # the repository changes a setting). The last of the three steps turns it off again whatever happened after it was
+      # turned on, a failure or a cancel included, before the menu bar is pictured.
+      - name: Keep windows at quit
+        id: keep
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: |
+          defaults write -g NSQuitAlwaysKeepsWindows -bool true
+          v=$(defaults read -g NSQuitAlwaysKeepsWindows 2>&1 || true)
+          echo "NSQuitAlwaysKeepsWindows reads: ${v:-nothing}"
+
+      - name: A start through open with saved state
+        if: ${{ !cancelled() && steps.keep.outcome == 'success' }}
+        timeout-minutes: 4
+        env:
+          MENU_OUT: ${{ runner.temp }}/menu-pictures/window-saved-state
+        run: scripts/ci/drive-window.sh saved-state
+
+      - name: Close windows at quit again
+        if: ${{ always() && steps.keep.outcome != 'skipped' }}
+        timeout-minutes: 2
+        run: |
+          defaults delete -g NSQuitAlwaysKeepsWindows 2>/dev/null || true
+          v=$(defaults read -g NSQuitAlwaysKeepsWindows 2>&1 || true)
+          echo "NSQuitAlwaysKeepsWindows reads: ${v:-nothing}"
 
       - name: Picture the menu bar
         if: ${{ !cancelled() }}

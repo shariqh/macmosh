@@ -126,8 +126,13 @@
 # start, "a quit Apple event quits". When MacMosh is found gone before a step, that step's first check fails. Its
 # pictures, each of the whole screen: launch, macmosh-menu, file-menu, edit-menu, window-menu, after-close,
 # reopened-closed, after-command-q and reopened-hidden. Its clicks in MacMosh's own menu bar come before every check
-# that counts menu tracking lines. Its last check (Task 20), "a start through open shows the window when macOS holds
-# saved state", fails as ra_saved_state says; every start_app passes -ApplePersistenceIgnoreState YES (start_app says why).
+# that counts menu tracking lines. Every start_app passes -ApplePersistenceIgnoreState YES (start_app says why).
+# Task 20: drive-window.sh saved-state runs, in place of the samples, one sample of its own, saved-state, with one check,
+# "a start through open shows the window when macOS holds saved state" (saved_state_sample says what fails). It runs in
+# a step of its own after the workflow's step turns the runner's NSQuitAlwaysKeepsWindows on; this script only reads
+# that setting, because no script in the repository changes one (AppBundleTests). Any other argument: exit 2.
+#
+#   MENU_OUT=<folder> scripts/ci/drive-window.sh saved-state
 # Under the same rules (Task 9), each failing on a miss: window_keys adds "Command-W hides MacMosh" (app_state says
 # hidden=true within 3 s), and its last check is now "Command-Q with the window in front hides MacMosh" (the process
 # still runs, app_state says hidden=true and the log has app hidden; NOT-SHOWN when MacMosh does not come to the front
@@ -141,6 +146,16 @@
 # opened line since the first click). In "window-names", after Cancel closes the Name its window… sheet, "a form's
 # Cancel leaves MacMosh showing" (app_state says hidden=false and the app has one MacMosh window; reads only).
 set -uo pipefail
+
+# No argument: every sample. saved-state: only saved_state_sample. Anything else is refused before anything is started
+# or written.
+mode=${1:-}
+case "$#:$mode" in
+    0: | 1:saved-state) ;;
+    *)
+        echo "usage: scripts/ci/drive-window.sh (every sample) or scripts/ci/drive-window.sh saved-state (only the start through open with saved state)" >&2
+        exit 2 ;;
+esac
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -3900,59 +3915,51 @@ opened_pid() {
     return 1
 }
 
-# keep_windows_back <had> <old>: puts the runner's global NSQuitAlwaysKeepsWindows back as ra_saved_state found it:
-# deleted when it did not exist (had 0), else written with the old value (a boolean reads 1 or 0), and logs what it then
-# reads.
-keep_windows_back() {
-    if [ "$1" -eq 0 ]; then
-        lim 10 defaults delete -g NSQuitAlwaysKeepsWindows >> "$LOG" 2>&1
-    else
-        case "$2" in
-            1) lim 10 defaults write -g NSQuitAlwaysKeepsWindows -bool true >> "$LOG" 2>&1 ;;
-            0) lim 10 defaults write -g NSQuitAlwaysKeepsWindows -bool false >> "$LOG" 2>&1 ;;
-            *) lim 10 defaults write -g NSQuitAlwaysKeepsWindows "$2" >> "$LOG" 2>&1 ;;
-        esac
-    fi
-    say "NSQuitAlwaysKeepsWindows put back (it existed: $1): it now reads: $(lim 10 defaults read -g NSQuitAlwaysKeepsWindows 2>&1)"
-}
-
-# Step 12 (Task 20, regular-app design rule 1 and 3.2, note of 6 December 2026): "a start through open shows the window
-# when macOS holds saved state". It guards a person who keeps windows at quit (System Settings' "Close windows when
-# quitting an application" turned off, regular-app design [S41]): opening MacMosh must still show the window (rule 1).
-# The probe runs showed it on both machines; nothing else checks a person's start in that state. ra_saved_state turns
-# the runner's global NSQuitAlwaysKeepsWindows on, runs saved_state_steps, and then always puts the setting back
-# (keep_windows_back), whichever way the steps ended.
-ra_saved_state() {
-    local c="a start through open shows the window when macOS holds saved state" had=0 old
-    if [ -z "$bundle_id" ]; then
-        result NOT-SHOWN "$c" "no CFBundleIdentifier read from $APP/Contents/Info.plist, so no quit event; nothing was changed"
+# saved_state_sample (Task 20, regular-app design rule 1 and 3.2, note of 6 December 2026), the only sample of
+# drive-window.sh saved-state: one check, "a start through open shows the window when macOS holds saved state". It
+# guards a person who keeps windows at quit (System Settings' "Close windows when quitting an application" turned off,
+# regular-app design [S41]): opening MacMosh must still show the window (rule 1). The probe runs showed it on both
+# machines; nothing else checks a person's start in that state. It needs the runner's global NSQuitAlwaysKeepsWindows on.
+# No script in the repository changes a setting (AppBundleTests), so the pictures job's step "Keep windows at quit" turns
+# it on, on the runner, before this run, and its step "Close windows at quit again" turns it off after it, whatever
+# happened. This script only reads it: when it does not read 1, the check is NOT-SHOWN and nothing is started.
+saved_state_sample() {
+    local c="a start through open shows the window when macOS holds saved state" bundle_id reads
+    sample=saved-state
+    shotn=0
+    say "== $sample: a start through open with saved state"
+    reads=$(lim 10 defaults read -g NSQuitAlwaysKeepsWindows 2>&1)
+    say "NSQuitAlwaysKeepsWindows reads: ${reads:-nothing}"
+    if [ "$reads" != 1 ]; then
+        result NOT-SHOWN "$c" "the runner's global NSQuitAlwaysKeepsWindows reads ${reads:-nothing}, not 1; the workflow's step Keep windows at quit turns it on before this run; nothing was started"
         return 0
     fi
-    if old=$(lim 10 defaults read -g NSQuitAlwaysKeepsWindows 2>&1); then had=1; fi
-    say "NSQuitAlwaysKeepsWindows before the check (it exists: $had): ${old:-nothing}"
-    lim 10 defaults write -g NSQuitAlwaysKeepsWindows -bool true >> "$LOG" 2>&1
+    bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist" 2>/dev/null)
+    if [ -z "$bundle_id" ]; then
+        result NOT-SHOWN "$c" "no CFBundleIdentifier read from $APP/Contents/Info.plist, so no quit event; nothing was started"
+        return 0
+    fi
     saved_state_steps "$c"
-    keep_windows_back "$had" "$old"
 }
 
-# saved_state_steps <check>: the steps of ra_saved_state, with NSQuitAlwaysKeepsWindows on. A start as start_app makes it,
-# its window kept open, ended with a quit Apple event as ra_quit_event sends one, leaves saved state (the window was open
-# at a quit with windows kept). Then open -n, with the sample's two variables passed as ra_open_again passes them, and
-# the process found by opened_pid. PASS when, within 15 s, the log since the open has window opened and windowtool counts
+# saved_state_steps <check>: the steps of saved_state_sample, with NSQuitAlwaysKeepsWindows on. A start as start_app makes
+# it, its window kept open, ended with a quit Apple event as ra_quit_event sends one, leaves saved state (the window was
+# open at a quit with windows kept). Then open -n, with the two variables passed as ra_open_again passes them, and the
+# process found by opened_pid. PASS when, within 15 s, the log since the open has window opened and windowtool counts
 # one MacMosh window; FAIL otherwise, saying what was missing; NOT-SHOWN when open exits other than 0 (with its words), or
 # when the first start or its quit did not happen, since then no saved state is known. The process open started is
-# ended with a quit Apple event, and by its id when it still runs 5 s later.
+# ended with a quit Apple event, and by its id when it still runs 5 s later. Last, opened_pid looks again for any process
+# of this run's app that was not there before the open, and each one found is ended by its id, so none is left running
+# for the steps after this one. start_app names its own two checks after the sample menu it starts, no-workhorses; the
+# check's row is under saved-state.
 saved_state_steps() {
-    local c=$1 reads out st since support before pid="" opened=0 n="" deadline quit="" miss="" detail ended=""
-    reads=$(lim 10 defaults read -g NSQuitAlwaysKeepsWindows 2>&1)
-    if [ "$reads" != 1 ]; then
-        result NOT-SHOWN "$c" "defaults write -g NSQuitAlwaysKeepsWindows -bool true did not take: it reads ${reads:-nothing}"
-        return 0
-    fi
+    local c=$1 out st since support before pid="" opened=0 n="" deadline quit="" miss="" detail ended="" id left="" seen
     if ! start_app no-workhorses keep; then
+        sample=saved-state
         result NOT-SHOWN "$c" "the first start failed, so no saved state was made (see: the app starts, the window opens at launch)"
         return 0
     fi
+    sample=saved-state
     since=$(moment)
     say "quit the app with its window open: tell application id $bundle_id to quit"
     out=$(lim 20 osascript -e "tell application id \"$bundle_id\" to quit" 2>&1)
@@ -4005,6 +4012,15 @@ saved_state_steps() {
             app_pid=""
         fi
     fi
+    # No process open started is left running: one more look, by command and against the list taken before the open.
+    seen=$before
+    while id=$(opened_pid "$seen"); do
+        say "end MacMosh process $id, which was not there before the open and still runs: $(ps -o command= -p "$id")"
+        kill "$id" 2>/dev/null
+        left="${left:+$left, }$id"
+        seen="$seen $id"
+    done
+    [ -n "$left" ] && ended="${ended:+$ended; }still running at the end and ended by its id: $left"
 
     if [ "$st" -ne 0 ]; then
         result NOT-SHOWN "$c" "open exited $st: ${out:-no output}${ended:+; a MacMosh started anyway: $ended}; $quit"
@@ -4023,8 +4039,7 @@ saved_state_steps() {
 # regular_app (regular-app design 1.2, 1.4 and 7.2, Task 8), first in the run, on the no-workhorses sample: steps 1 to
 # 10 run on one start with the window kept open, in this order, and each step after the first runs only while the app
 # still runs. When the app is found gone before a step, that step's first check FAILs, saying so and naming the last
-# step that ran, and every later one is NOT-SHOWN; step 11 starts the app again, and step 12 (Task 20) starts it twice
-# more, the second time through open with saved state. No check that counts
+# step that ran, and every later one is NOT-SHOWN; step 11 starts the app again. No check that counts
 # menu tracking lines runs here, and every other sample runs after it, so its clicks in MacMosh's own menu bar fall in
 # none of their measured stretches.
 regular_app() {
@@ -4046,7 +4061,6 @@ regular_app() {
     done
     if [ -n "$app_pid" ]; then stop_app; fi
     ra_quit_event
-    ra_saved_state
 }
 
 ############################################################ the run
@@ -4060,25 +4074,29 @@ visible_low=$(sed -n 's/.*visible=([0-9.]*, \([0-9]*\).*/\1/p' <<< "$preflight" 
 visible_bottom=$(( ${screen_bottom:-768} - ${visible_low:-63} ))
 lim 10 "$TOOL" move 600 500 > /dev/null
 
-regular_app
-forms_sample
-forms_older_script
-repository_sample
-window_keys
-window_names_sample
-six_desks
-windows_sample
-ready_then_locked
-two_workhorses
-sidebar_sample
-long_folder
-unreadable_list
-no_workhorses
-ended_sample
-settings_sample
-updates_sample
-updates_current_sample
-updates_elsewhere_sample
+if [ "$mode" = saved-state ]; then
+    saved_state_sample
+else
+    regular_app
+    forms_sample
+    forms_older_script
+    repository_sample
+    window_keys
+    window_names_sample
+    six_desks
+    windows_sample
+    ready_then_locked
+    two_workhorses
+    sidebar_sample
+    long_folder
+    unreadable_list
+    no_workhorses
+    ended_sample
+    settings_sample
+    updates_sample
+    updates_current_sample
+    updates_elsewhere_sample
+fi
 
 applog "$run_since" > "$OUT/app-log.txt"
 # Any crash report of the app from this job, the menu's step included.
@@ -4089,7 +4107,7 @@ sample=""
 say "done: $failures failed check(s)"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     {
-        echo "### Window pictures on $os"
+        echo "### Window pictures on $os${mode:+ ($mode)}"
         echo
         echo "| result | sample | check | detail |"
         echo "|---|---|---|---|"
