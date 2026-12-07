@@ -329,6 +329,17 @@ extension HostScriptTests {
                 #expect(app.1 == applications.1, "the two icons stand at the same height: \(values)")
                 #expect(app.0 < applications.0, "MacMosh stands left of Applications: \(values)") } }
 
+        /// The committed layout every release copies (design 4.1.5, 4.1.6): the layout job's saved files beside its script
+        /// and settings, exactly these six names, each a non-empty regular file.
+        @Test func theCommittedLayoutIsComplete() throws {
+            let folder = HostHarness.repoRoot().appendingPathComponent("scripts/disk-image")
+            let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+            #expect(names == ["background.png", "background.tiff", "background@2x.png", "draw-background.swift", "layout-settings.txt", "layout.DS_Store"], "\(names)")
+            for name in names {
+                let attributes = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)
+                #expect(attributes[.type] as? FileAttributeType == .typeRegular, "\(name) is not a regular file")
+                #expect(((attributes[.size] as? NSNumber)?.intValue ?? 0) > 0, "\(name) is empty") } }
+
         /// The layout job's script keeps the design's limits (Q1: our own script, no third-party tool, no secret, no
         /// variable of the repository) and reads the settings file as text, never as a script.
         @Test func theLayoutAndPictureScriptsKeepTheirLimits() throws {
