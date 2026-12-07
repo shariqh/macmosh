@@ -58,7 +58,7 @@ for other in "$out"/*.dmg; do
         fail "$out already holds a disk image (${other##*/})."
     fi
 done
-mkdir -p "$out"
+mkdir -p "$out" || fail "could not make the folder $out."
 
 # Moves the staging folder to the Trash; mktemp gave it a name that is its own.
 staging=""
@@ -71,14 +71,15 @@ tidy() {
 }
 # The template is given in full: mktemp -t would use the per-user temporary folder before TMPDIR.
 base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
-staging=$(mktemp -d "${base%/}/macmosh-disk-image.XXXXXX")
+prepared="could not prepare the contents of $name; the failing command's output is above."
+staging=$(mktemp -d "${base%/}/macmosh-disk-image.XXXXXX") || fail "$prepared"
 trap tidy EXIT
 
-ditto "$app" "$staging/MacMosh.app"
-ln -s /Applications "$staging/Applications"
-mkdir "$staging/.background"
-cp scripts/disk-image/background.tiff "$staging/.background/background.tiff"
-cp scripts/disk-image/layout.DS_Store "$staging/.DS_Store"
+ditto "$app" "$staging/MacMosh.app" || fail "$prepared"
+ln -s /Applications "$staging/Applications" || fail "$prepared"
+mkdir "$staging/.background" || fail "$prepared"
+cp scripts/disk-image/background.tiff "$staging/.background/background.tiff" || fail "$prepared"
+cp scripts/disk-image/layout.DS_Store "$staging/.DS_Store" || fail "$prepared"
 
 if ! hdiutil create -volname MacMosh -srcfolder "$staging" -fs APFS -format UDZO "$out/$name"; then
     # A partial file under the image's name would look like an image to a later stage.

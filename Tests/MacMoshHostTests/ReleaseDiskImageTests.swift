@@ -181,6 +181,28 @@ extension HostScriptTests {
             #expect(out.stderr == "make-disk-image.sh: FAILED: scripts/disk-image/\(file) is missing.\n", "\(out.stderr)")
             #expect(hdiutilCalls(h).isEmpty) }
 
+        /// Design 4.2: every failure prints `FAILED: <what>`; a tool's own exit status is not always 1.
+        @Test func saysSoWhenTheContentsCannotBePrepared() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let picture = h.repo.appendingPathComponent("scripts/disk-image/background.tiff")
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: picture.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: picture.path) }
+            let out = h.run(arguments, script: script)
+            #expect(out.exitCode == 1)
+            #expect(out.stderr.hasSuffix("make-disk-image.sh: FAILED: could not prepare the contents of MacMosh-0.1.0.dmg; the failing command's output is above.\n"), "\(out.stderr)")
+            #expect(hdiutilCalls(h).isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/out/MacMosh-0.1.0.dmg").path))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).filter { $0.hasPrefix("macmosh-disk-image.") }.isEmpty)
+            #expect(try trash(h).contains { $0.hasPrefix("macmosh-disk-image.") }) }
+
+        @Test func saysSoWhenTheOutFolderCannotBeMade() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            try "a file\n".write(to: h.repo.appendingPathComponent("dist/blocker"), atomically: true, encoding: .utf8)
+            let out = h.run(["--app", "dist/app/MacMosh.app", "--version", "0.1.0", "--out", "dist/blocker/out"], script: script)
+            #expect(out.exitCode == 1)
+            #expect(out.stderr.hasSuffix("make-disk-image.sh: FAILED: could not make the folder dist/blocker/out.\n"), "\(out.stderr)")
+            #expect(hdiutilCalls(h).isEmpty) }
+
         @Test func refusesAMissingApp() throws {
             let h = try harness(); defer { h.cleanUp() }
             let out = h.run(["--app", "dist/none/MacMosh.app", "--version", "0.1.0", "--out", "dist/out"], script: script)
