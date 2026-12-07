@@ -160,11 +160,13 @@ public struct HostStatus: Sendable, Equatable {
         return isPlainVersion(version) ? version : nil
     }
 
-    /// One or more parts, each one or more ASCII digits, joined by single dots.
+    /// One or more parts, each one or more ASCII digits that `Int` can hold, joined by single dots. A part too large
+    /// for `Int` is not plain because `HostInstaller.decide` reads a part it cannot hold as 0.
     static func isPlainVersion(_ v: String) -> Bool {
         let parts = v.utf8.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
         return !v.isEmpty && parts.allSatisfy { part in
             !part.isEmpty && part.allSatisfy { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }
+                && Int(Substring(part)) != nil
         }
     }
 

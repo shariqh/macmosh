@@ -123,11 +123,16 @@ private func versionLine(in text: String) -> String {
 
     @Test(arguments: ["", "not a report\n", "macmosh-host\tx\t0.13.1\n", "macmosh-host\t1\n", "macmosh-host\t1\t\n",
                       "macmosh-host\t1\tdev\n", "macmosh-host\t1\t0.13.1-beta\n", "macmosh-host\t1\t 0.13.1\n",
-                      "macmosh-host\t1\t.\n", "macmosh-host\t1\t1.\n", "macmosh-host\t1\t.1\n", "macmosh-host\t1\t1..2\n"])
+                      "macmosh-host\t1\t.\n", "macmosh-host\t1\t1.\n", "macmosh-host\t1\t.1\n", "macmosh-host\t1\t1..2\n",
+                      "macmosh-host\t1\t99999999999999999999.0.0\n", "macmosh-host\t1\t0.13.1 \n",
+                      "macmosh-host\t1\t0.13.1\r", "macmosh-host\t1\t\u{0663}.1\n",
+                      "macmosh-host\t1\tdev\nmacmosh-host\t1\t0.13.1\n"])
     func noPlainVersionIsNil(_ text: String) { #expect(HostStatus.headerVersion(text) == nil) }
 
     @Test(arguments: [("0.13.1", true), ("1", true), ("10.0.12", true), (".", false), ("1.", false), (".1", false),
-                      ("1..2", false), ("", false), ("dev", false), ("0.13.1-beta", false), ("\u{0663}.1", false)])
+                      ("1..2", false), ("", false), ("dev", false), ("0.13.1-beta", false), ("\u{0663}.1", false),
+                      ("99999999999999999999.0", false), ("0.99999999999999999999", false),
+                      ("9223372036854775807", true), ("9223372036854775808", false)])
     func aPlainVersionIsWholeNumbersJoinedByDots(_ v: String, _ plain: Bool) {
         #expect(HostStatus.isPlainVersion(v) == plain)
     }
