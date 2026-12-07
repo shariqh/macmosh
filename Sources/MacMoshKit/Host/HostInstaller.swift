@@ -46,7 +46,8 @@ public struct HostInstaller: Sendable {
 
     /// The remote command of the automatic update (design rules 3 and 7), with `token` in the name of its one
     /// temporary file and `byteCount` the bytes the app sends on standard input. The script arrives on standard
-    /// input. One line, so every login shell reads it alike. `~` is left for the remote shell.
+    /// input. The command is one line; `ScriptUpdateCommandTests` runs it through `/bin/sh`, `/bin/zsh`, `/bin/bash`
+    /// and `/bin/csh`, and no page states that every login shell reads one line alike. `~` is left for the remote shell.
     ///
     /// Why each step is safe:
     /// - `ln -f` first gives the old script a second name, `macmosh-host.previous`, before anything is written:
@@ -65,8 +66,12 @@ public struct HostInstaller: Sendable {
     ///   guarantees that an instance of new will always exist, even if the system should crash in the middle of the
     ///   operation." `man 1 mv` says "As the rename(2) call does not work across file systems, mv uses cp(1) and
     ///   rm(1) to accomplish the move."; no page states directly that `mv` within one file system calls rename(2).
-    ///   Running desks and a kept desk's `macmosh-host keep` helper hold the old file open or run from it, and are
-    ///   not stopped or reloaded.
+    ///   Running desks and a kept desk's `macmosh-host keep` helper are not stopped or reloaded: this command stops
+    ///   and reloads nothing. For a file a process has open when its name is replaced, `man 2 rename` says "If new
+    ///   exists, it is first removed." and `man 2 unlink` says "If one or more process have the file open when the
+    ///   last link is removed, the link is removed, but the removal of the file is delayed until all references to it
+    ///   have been closed." Here the old file keeps a name besides: the command's own `ln -f` keeps it as
+    ///   `macmosh-host.previous`. No page states whether a running desk or its helper holds the old file open.
     /// - `&&` and `||`: `man zshmisc` says "If two pipelines are separated by `&&', the second pipeline is executed
     ///   only if the first succeeds (returns a zero status)." and "Both operators have equal precedence and are left
     ///   associative." `man bash` says "command2 is executed if, and only if, command1 returns an exit status of zero."

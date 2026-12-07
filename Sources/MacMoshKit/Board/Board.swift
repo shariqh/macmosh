@@ -59,6 +59,9 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
     /// The app's copy of its script to this remote Mac failed and has not been put right (issue #253).
     public var updateFailed: Bool
     /// The script version the last check that read one found, in this run of the app; nil before one did.
+    /// It is the version in the report's first line as the last check read it, also when the rest of the report could
+    /// not be read, and is what Settings > About shows; `scriptVersion` is from the report that was read whole and
+    /// decides which features a remote Mac offers.
     public var lastScriptVersion: String?
 
     public init(id: String, name: String, state: WorkhorseState?, symbol: String, headline: String, hint: String?,

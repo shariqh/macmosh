@@ -794,6 +794,7 @@ private final class Saved: @unchecked Sendable {
         }
 
         var all: [Copy] { lock.withLock { made } }
+        var isShut: Bool { lock.withLock { shut } }
 
         func copy(_ w: Workhorse, _ address: String) async -> ScriptCopyOutcome {
             let wait: Bool = lock.withLock {
@@ -891,10 +892,13 @@ private final class Saved: @unchecked Sendable {
                               copyScript: { w, address in await copies.copy(w, address) },
                               appScriptVersion: "0.14.1")
         // Round 1 orders the copy, which is held.
-        async let one: Void = r.refresh()
+        // The handler sits on the `async let`, not on `await one`: "capturing 'async let' variables is not supported"
+        // (the compiler). This child task is cancelled with the test, so the handler still opens the held copy.
+        async let one: Void = withTaskCancellationHandler { await r.refresh() } onCancel: { copies.open() }
         await held.untilGathering()
         held.answer([.checked(Self.older())])
         await one
+        #expect(copies.isShut)
         // Round 2 starts, and its gather is held.
         async let two: Void = r.refresh()
         await held.untilGathering()
@@ -918,11 +922,14 @@ private final class Saved: @unchecked Sendable {
     @Test(.timeLimit(.minutes(1))) func theCopyNeverHoldsUpTheMenu() async {
         let copies = Copies(shut: true), lines = LockedLines()
         let r = updating([[.checked(Self.older())], [.checked(Self.older())]], copies: copies, lines: lines)
-        await r.refresh()
+        await withTaskCancellationHandler { await r.refresh() } onCancel: { copies.open() }
+        #expect(copies.isShut)
         // The round has ended and the menu is built while the copy still waits.
         #expect(r.checksDone == 1)
         #expect(macLines(r.menu) == ["Attic"])
-        await r.refresh()   // the Mac is being copied to: no second copy
+        // The Mac is being copied to: no second copy.
+        await withTaskCancellationHandler { await r.refresh() } onCancel: { copies.open() }
+        #expect(copies.isShut)
         #expect(r.checksDone == 2)
         copies.open()
         await r.copiesEnded()

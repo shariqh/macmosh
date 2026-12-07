@@ -69,10 +69,10 @@ extension HostScriptTests {
             let home = try Home(); defer { home.cleanUp() }
             let r = try await home.run(shell, input: Data(HostScript.source.utf8))
             #expect(!r.timedOut && r.exitCode == 0, Self.describe(shell, r))
-            #expect(try home.bytes(home.script) == Data(HostScript.source.utf8), Self.describe(shell, r))
-            #expect(try home.mode(home.script) == 0o755, Self.describe(shell, r))
-            #expect(try home.bytes(home.previous) == Data(Self.oldScript.utf8), Self.describe(shell, r))
-            #expect(try home.leftovers().isEmpty, Self.describe(shell, r))
+            #expect((try? home.bytes(home.script)) == Data(HostScript.source.utf8), Self.describe(shell, r))
+            #expect((try? home.mode(home.script)) == 0o755, Self.describe(shell, r))
+            #expect((try? home.bytes(home.previous)) == Data(Self.oldScript.utf8), Self.describe(shell, r))
+            #expect((try? home.leftovers()) == [], Self.describe(shell, r))
         }
 
         @Test(arguments: shells)
@@ -80,9 +80,9 @@ extension HostScriptTests {
             let home = try Home(); defer { home.cleanUp() }
             let r = try await home.run(shell, input: Data(HostScript.source.utf8.prefix(50_000)))
             #expect(!r.timedOut && r.exitCode != 0, Self.describe(shell, r))
-            #expect(try home.bytes(home.script) == Data(Self.oldScript.utf8), Self.describe(shell, r))
-            #expect(try home.mode(home.script) == 0o755, Self.describe(shell, r))
-            #expect(try home.leftovers().isEmpty, Self.describe(shell, r))
+            #expect((try? home.bytes(home.script)) == Data(Self.oldScript.utf8), Self.describe(shell, r))
+            #expect((try? home.mode(home.script)) == 0o755, Self.describe(shell, r))
+            #expect((try? home.leftovers()) == [], Self.describe(shell, r))
         }
 
         @Test(arguments: shells)
@@ -94,9 +94,9 @@ extension HostScriptTests {
             #expect(!first.timedOut && first.exitCode != 0, Self.describe(shell, first))
             let second = try await home.run(shell, input: Data(HostScript.source.utf8))
             #expect(!second.timedOut && second.exitCode == 0, Self.describe(shell, second))
-            #expect(try home.bytes(home.script) == Data(HostScript.source.utf8), Self.describe(shell, second))
-            #expect(try home.bytes(home.previous) == Data(Self.oldScript.utf8), Self.describe(shell, second))
-            #expect(try home.leftovers().isEmpty, Self.describe(shell, second))
+            #expect((try? home.bytes(home.script)) == Data(HostScript.source.utf8), Self.describe(shell, second))
+            #expect((try? home.bytes(home.previous)) == Data(Self.oldScript.utf8), Self.describe(shell, second))
+            #expect((try? home.leftovers()) == [], Self.describe(shell, second))
         }
     }
 }

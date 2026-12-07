@@ -255,7 +255,9 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
         #expect(screen.board.workhorses.first?.lastScriptVersion == "0.13.1")
     }
 
-    /// Ruling 5: `latest` is set before `scripts` in a round, so the board is rebuilt twice, and ends in step.
+    /// Ruling 5: the round that changes `scripts` rebuilds the board through the `$scripts` sink; the following round
+    /// changes only `latest`, and the board still carries the update's facts, which is what fails if the `$latest`
+    /// sink drops `scripts`.
     @Test func aRoundThatChangesScriptsLeavesTheBoardInStep() async {
         let (refresher, screen) = updating([[older()], [older()], [older(at: checkedAt.addingTimeInterval(60))]])
         await screen.reloadList()

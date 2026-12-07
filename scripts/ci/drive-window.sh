@@ -3177,8 +3177,10 @@ script_update_sample() {
     fi
     close_menu
 
-    click_id sidebar.settings > /dev/null
-    wait_id settings.heading 6
+    if ! click_id "sidebar.settings" || ! wait_id "settings.heading" 6; then
+        result FAIL "Settings in the sidebar opens the page" "no settings.heading"
+        snap no-settings
+    fi
     sleep 1
     # A line still out of view fails the checks that read it, not this step.
     into_view settings.about.script.spare

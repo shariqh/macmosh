@@ -82,17 +82,18 @@ public struct StatusChecker: Sendable {
         }
 
         // A report is read only from an `.ok` answer; the parse result goes on whether or not it worked.
-        var parsed: Result<HostStatus, HostStatusError>?
+        var okText: String?
         if let stop = stoppedAt, let outcome = outcome(of: probes, slot: stop.slot), case .ok(let text) = outcome {
+            okText = text
+        }
+        var parsed: Result<HostStatus, HostStatusError>?
+        if let text = okText {
             parsed = Result { try HostStatus.parse(text) }.mapError { $0 as? HostStatusError ?? .noHeader }
         }
         var report: HostStatus?
         if case .success(let s)? = parsed { report = s }
         // The version on the first line is kept whether or not the rest could be read.
-        var reportedScriptVersion: String?
-        if let stop = stoppedAt, let outcome = outcome(of: probes, slot: stop.slot), case .ok(let text) = outcome {
-            reportedScriptVersion = HostStatus.headerVersion(text)
-        }
+        let reportedScriptVersion = okText.flatMap(HostStatus.headerVersion)
 
         // The hints only matter when nothing gave a report (the reason for "Can't reach it", and
         // whether a refusal at a Tailscale address can be the locked screen), so they are asked only then.

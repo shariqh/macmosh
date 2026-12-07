@@ -9,7 +9,9 @@ import SwiftUI
 /// Beside the version and under it, the panel draws the in-app updates' rows (in-app updates design, section 1) exactly
 /// as `UpdateRows` gives them: the one button, or the download's bar and Cancel; "MacMosh is up to date." before the
 /// button; the lines under the version, with Release Notes as a plain button; and the checkbox. Every word, every
-/// tone and whether a button is on are `UpdateRows`'s; this adds no word, help line or tooltip. The bar is the system's
+/// tone and whether a button is on are `UpdateRows`'s. Under the update rows it also draws one line for each remote Mac
+/// whose script version a check has read (`ScriptLine`), with the menu's warning mark on one whose update failed;
+/// every word is `ScriptLine`'s. This adds no word, help line or tooltip. The bar is the system's
 /// determinate linear progress view with no label (the plan's open point 1, decided).
 ///
 /// The icon is the app's own, the one Finder and the Dock show. Apple, NSApplication.applicationIconImage
