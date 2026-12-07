@@ -97,11 +97,16 @@ final class FakeLoginItem: LoginItemService, @unchecked Sendable {
     func letRegisterGo() { registerGo.signal() }
     func letStatusGo() { statusGo.signal() }
 
+    /// The blocking wait runs on a Dispatch queue, not on a thread of Swift's shared pool: a wait there would take one of
+    /// the pool's few threads (three on a CI runner) while the held call it waits for needs one to begin. The
+    /// continuation is resumed once, with the wait's result.
     private static func began(_ semaphore: DispatchSemaphore) async -> Bool {
-        await Task.detached { signalled(semaphore) }.value
+        await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            DispatchQueue.global().async { done.resume(returning: signalled(semaphore)) }
+        }
     }
 
-    /// A blocking wait of at most five seconds, for detached work only.
+    /// A blocking wait of at most five seconds, for a Dispatch queue only.
     private static func signalled(_ semaphore: DispatchSemaphore) -> Bool {
         semaphore.wait(timeout: .now() + 5) == .success
     }

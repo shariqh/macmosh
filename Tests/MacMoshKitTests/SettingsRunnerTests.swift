@@ -555,76 +555,7 @@ import Testing
         #expect(r.runner.page.workhorses[0].name == "Loft")
     }
 
-    // MARK: One order for the runner's work
-
-    /// Work asked second waits until the work asked first has ended, however long that takes.
-    @Test func workRunsInTheOrderAsked() async throws {
-        let r = try await rig()
-        let recorded = Box<[String]>([])
-        let gate = DispatchSemaphore(value: 0)
-        let first = Task {
-            await r.runner.inOrder {
-                _ = gate.wait(timeout: .now() + 10)
-                recorded.value.append("a")
-            }
-        }
-        let second = Task { await r.runner.inOrder { recorded.value.append("b") } }
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(recorded.value.isEmpty)
-        gate.signal()
-        await first.value
-        await second.value
-        #expect(recorded.value == ["a", "b"])
-    }
-
-    /// A tick then a clear, the second asked while the first's `register()` is still running: macOS ends with the
-    /// item unregistered and the box clear.
-    @Test func tickedThenClearedLeavesItClear() async throws {
-        let login = FakeLoginItem(status: .notRegistered, holdFirstRegister: true)
-        let r = try await rig(login: login)
-        let before = login.calls.count
-        let tick = Task { await r.runner.setOpenAtLogin(true) }
-        #expect(await login.registerBegan())
-        let clear = Task { await r.runner.setOpenAtLogin(false) }
-        try await Task.sleep(for: .milliseconds(100))
-        login.letRegisterGo()
-        await tick.value
-        await clear.value
-        #expect(Array(login.calls.dropFirst(before)) == ["register", "status", "unregister", "status"])
-        #expect(!r.runner.openAtLogin)
-        #expect(r.log.value == ["login item: on ok", "login item: off ok"])
-    }
-
-    /// A read asked before a tick, whose `status()` was still running: its older answer never undoes the tick's.
-    @Test func anOlderReadDoesNotUndoAChange() async throws {
-        let login = FakeLoginItem(status: .notRegistered, holdFirstStatus: true)
-        let r = try await rig(login: login, readFirst: false)
-        let read = Task { await r.runner.reload() }
-        #expect(await login.statusBegan())
-        let tick = Task { await r.runner.setOpenAtLogin(true) }
-        try await Task.sleep(for: .milliseconds(100))
-        login.letStatusGo()
-        await read.value
-        await tick.value
-        #expect(r.runner.openAtLogin)
-    }
-
-    /// The menu-bar box's save, asked while Open at login's `register()` runs, waits until that ends.
-    @Test func theMenuBarSaveWaitsItsTurn() async throws {
-        let login = FakeLoginItem(status: .notRegistered, holdFirstRegister: true)
-        let r = try await rig(login: login)
-        let tick = Task { await r.runner.setOpenAtLogin(true) }
-        #expect(await login.registerBegan())
-        let menuBar = Task { await r.runner.setShowsInMenuBar(false) }
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(AppSettings.inMenuBar(in: r.store))
-        #expect(r.runner.showsInMenuBar)
-        login.letRegisterGo()
-        await tick.value
-        await menuBar.value
-        #expect(try r.store.loadSettings().showsInMenuBar == false)
-        #expect(r.moved.value == [false])
-    }
+    // MARK: One order for the runner's work (the tests that hold a call are in `HeldCalls`, below)
 
     /// Off then on, asked one after the other: the file, the box and the M end on, every time.
     @Test func offThenOnKeepsOn() async throws {
@@ -694,6 +625,89 @@ import Testing
         _ = await r.runner.save(.name, of: "attic", typed: "Loft")
         let w = try r.store.find("attic")
         #expect(w.name == "Loft" && w.mode == .ssh)
+    }
+}
+
+
+/// The tests that hold a call of the runner's work, `register()` or `status()` until they let it go. A held call blocks
+/// one thread of Swift's shared pool while it is held, because the runner runs that work off the main thread by design,
+/// and the pool is small (three threads on a CI runner; see the comment at the top of
+/// `Tests/MacMoshHostTests/Support/HostScriptTests.swift`). `.serialized` keeps it to one held call at a time in the
+/// whole run, each held for at most a few hundred milliseconds; the stand-in's wait for a held call to begin
+/// (`FakeLoginItem.registerBegan()`, `statusBegan()`) runs on a Dispatch queue, outside the pool.
+extension SettingsRunnerTests {
+    @MainActor @Suite(.serialized) struct HeldCalls {
+        /// The enclosing suite's rig and its two workhorses.
+        private let outer = SettingsRunnerTests()
+
+        /// Work asked second waits until the work asked first has ended, however long that takes.
+        @Test func workRunsInTheOrderAsked() async throws {
+            let r = try await outer.rig()
+            let recorded = Box<[String]>([])
+            let gate = DispatchSemaphore(value: 0)
+            let first = Task {
+                await r.runner.inOrder {
+                    _ = gate.wait(timeout: .now() + 10)
+                    recorded.value.append("a")
+                }
+            }
+            let second = Task { await r.runner.inOrder { recorded.value.append("b") } }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(recorded.value.isEmpty)
+            gate.signal()
+            await first.value
+            await second.value
+            #expect(recorded.value == ["a", "b"])
+        }
+
+        /// A tick then a clear, the second asked while the first's `register()` is still running: macOS ends with the
+        /// item unregistered and the box clear.
+        @Test func tickedThenClearedLeavesItClear() async throws {
+            let login = FakeLoginItem(status: .notRegistered, holdFirstRegister: true)
+            let r = try await outer.rig(login: login)
+            let before = login.calls.count
+            let tick = Task { await r.runner.setOpenAtLogin(true) }
+            #expect(await login.registerBegan())
+            let clear = Task { await r.runner.setOpenAtLogin(false) }
+            try await Task.sleep(for: .milliseconds(100))
+            login.letRegisterGo()
+            await tick.value
+            await clear.value
+            #expect(Array(login.calls.dropFirst(before)) == ["register", "status", "unregister", "status"])
+            #expect(!r.runner.openAtLogin)
+            #expect(r.log.value == ["login item: on ok", "login item: off ok"])
+        }
+
+        /// A read asked before a tick, whose `status()` was still running: its older answer never undoes the tick's.
+        @Test func anOlderReadDoesNotUndoAChange() async throws {
+            let login = FakeLoginItem(status: .notRegistered, holdFirstStatus: true)
+            let r = try await outer.rig(login: login, readFirst: false)
+            let read = Task { await r.runner.reload() }
+            #expect(await login.statusBegan())
+            let tick = Task { await r.runner.setOpenAtLogin(true) }
+            try await Task.sleep(for: .milliseconds(100))
+            login.letStatusGo()
+            await read.value
+            await tick.value
+            #expect(r.runner.openAtLogin)
+        }
+
+        /// The menu-bar box's save, asked while Open at login's `register()` runs, waits until that ends.
+        @Test func theMenuBarSaveWaitsItsTurn() async throws {
+            let login = FakeLoginItem(status: .notRegistered, holdFirstRegister: true)
+            let r = try await outer.rig(login: login)
+            let tick = Task { await r.runner.setOpenAtLogin(true) }
+            #expect(await login.registerBegan())
+            let menuBar = Task { await r.runner.setShowsInMenuBar(false) }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(AppSettings.inMenuBar(in: r.store))
+            #expect(r.runner.showsInMenuBar)
+            login.letRegisterGo()
+            await tick.value
+            await menuBar.value
+            #expect(try r.store.loadSettings().showsInMenuBar == false)
+            #expect(r.moved.value == [false])
+        }
     }
 }
 
