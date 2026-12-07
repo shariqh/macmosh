@@ -69,6 +69,18 @@ import Testing
         #expect(read(noAssets) == .noOffer)
     }
 
+    /// Design #246 section 0: an image and its checksum beside the zip change nothing the updater reads.
+    @Test func aDiskImageBesideTheZipIsTheSameOffer() {
+        let image: [String: Any] = ["name": "MacMosh-1.1.0.dmg", "size": 23_456_789,
+                                    "browser_download_url": Self.base + "MacMosh-1.1.0.dmg", "digest": Self.digest]
+        let imageSum: [String: Any] = ["name": "MacMosh-1.1.0.dmg.sha256", "size": 100,
+                                       "browser_download_url": Self.base + "MacMosh-1.1.0.dmg.sha256", "digest": NSNull()]
+        #expect(read(answer(assets: [image, imageSum, zip(), sum()])) == read(answer(assets: [zip(), sum()])))
+        #expect(read(answer(assets: [zip(digest: NSNull()), image, sum(), imageSum])) == read(answer(assets: [zip(digest: NSNull()), sum()])))
+        // Neither the image nor its checksum is ever an offer by itself.
+        #expect(read(answer(assets: [image, imageSum])) == .noOffer)
+    }
+
     @Test(arguments: [(0, false), (1, true), (200_000_000, true), (200_000_001, false), (-1, false)])
     func theSizeMustBeBetweenOneAnd200MB(_ size: Int, _ offered: Bool) {
         if case .offer(let offer) = read(answer(assets: [zip(size: size)])) {
