@@ -190,7 +190,8 @@
 # window set over the screen before it; "without the request MacMosh is in front and not the active app" is a finding
 # (DIFFERS when app_state says active=true 3 s after the click, never FAIL); both are NOT-SHOWN when the window is not
 # open and showing after the start, when it is still first after the cover, or when Open MacMosh could not be clicked
-# (no place read for it, or still below the menu's visible bottom after two scrolls). Its picture: after-click. In "window-settings", look step 7's state line, clicked with Finder
+# (no place read for it, or still below the menu's visible bottom after two scrolls). Its picture: after-click. In
+# "window-settings", look step 7's state line, clicked with Finder
 # brought forward, adds the finding "with MacMosh behind another app, the M's line brings its window in front" (PASS when
 # windowtool's order names MacMosh first within 3 s of the click, DIFFERS otherwise; the detail has the order before the
 # click, since Finder may have no window there, and after it).
@@ -4923,7 +4924,8 @@ state_line_order() {
 # says active=false 3 s after the click, DIFFERS when it says active=true (macOS activated it anyway). Both are
 # NOT-SHOWN when the window is not open or MacMosh is hidden after the start, when MacMosh's window is still first after
 # the cover, or when Open MacMosh could not be clicked: the menu did not open, the line was not found, no place was read
-# for it, or it was still below the visible bottom after two scrolls (open_window would click there; this does not). A picture of the window's place on the
+# for it, or it was still below the visible bottom after two scrolls (open_window would click there; this does not).
+# A picture of the window's place on the
 # screen (snap, after-click) shows which window is in front there. Every Finder window is closed at the end, whatever
 # happened. On a GitHub runner only, as look step 7 brings Finder forward.
 window_behind_sample() {
