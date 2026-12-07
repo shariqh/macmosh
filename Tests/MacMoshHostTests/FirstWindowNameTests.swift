@@ -215,7 +215,7 @@ extension HostScriptTests {
         let h = try HostHarness(); defer { h.cleanUp() }
         _ = h.run(["start"])
         try h.stub("tmux", script: """
-            if [ "$3" = "rename-window" ]; then exit 1; fi
+            if [ "$4" = "rename-window" ]; then exit 1; fi
             exec /usr/bin/env PATH="${PATH#*:}" tmux "$@"
             """)
         let r = h.run(["desk-new", "website", h.home.path, "--window-name", "build logs", "--command", "echo ran >> ran.txt"])

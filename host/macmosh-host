@@ -4,7 +4,7 @@
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.0
+MACMOSH_HOST_VERSION=0.14.2
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -16,8 +16,18 @@ export MACMOSH_HOME MACMOSH_SOCKET PATH
 
 TAB=$'\t'
 
-# Every tmux call goes through this one function, so it always names the desk server's socket.
-mm_tmux() { command tmux -L "$MACMOSH_SOCKET" "$@"; }
+# Every tmux call but the two that attach a terminal (see cmd_attach) goes through this one function, so it always
+# names the desk server's socket.
+#
+# -u makes it a UTF-8 client whatever the locale (issue #243, 0.14.1). When issue #243 was measured, an app opened by
+# macOS had none of LANG, LC_ALL and LC_CTYPE in its environment, so the MacMosh app's ssh had none to pass on. tmux
+# 3.8 then leaves CLIENT_UTF8 off (tmux.c:510-521, in main; -u sets it, tmux.c:478), and server_client_print
+# (server-client.c:3245) runs utf8_sanitize (utf8.c:855) on what a command prints: a tab, any other control
+# character and every non-ASCII character become "_" ("@0_Den" for "@0<TAB>Den"), so every lookup here that
+# splits tmux's lines at a tab finds nothing.
+# man tmux (3.8), -u: "Write UTF-8 output to the terminal even if the first environment variable of LC_ALL,
+# LC_CTYPE, or LANG that is set does not contain "UTF-8" or "UTF8"."
+mm_tmux() { command tmux -u -L "$MACMOSH_SOCKET" "$@"; }
 
 # ---------------------------------------------------------------- log
 
@@ -71,6 +81,36 @@ mm_user_tmux_conf() {
     fi
 }
 
+# Copying with the mouse (issue #244, 0.14.2). The mouse is on, so dragging in a plain shell is tmux's copy
+# mode, which sends the text to the outer terminal (window_copy_copy_buffer in window-copy.c calls
+# screen_write_setselection with an empty selection; tty_set_selection in tty.c writes the capability Ms)
+# as the OSC 52 sequence ESC ] 52 ; ; <base64> BEL: Ms is \E]52;%p1%s;%p2%s\a. mosh 1.4.0
+# (Dispatcher::OSC_dispatch in terminalfunctions.cc) passes an OSC 52 sequence on only when the selection
+# parameter is "c", so through mosh the copy never arrives. This entry makes tmux send "c". The shorter
+# form with a plain "c;" and no %p1 does not work: tmux then reports the capability as missing. Measured
+# on tmux 3.8.
+MM_MS_OVERRIDE=',xterm*:Ms=\E]52;c%p1%.0s;%p2%s\007'
+
+# Adds MM_MS_OVERRIDE to a running server's terminal-overrides, unless some entry there already sets Ms:
+# this script's own earlier one, the person's (theirs wins, even one that still sends an empty selection,
+# which mosh drops), or tmux's own default before 3.2 (options-table.c in 3.1c has an Ms entry in its
+# default, so on such a server this skips and the entry reaches it only from the settings file, at a fresh
+# start). A running server reads tmux.conf only when it starts, so this is also run from mm_set_hook;
+# "set -as" appends every time, hence the check. tmux builds a client's terminal when the client attaches
+# (tty_open calls tty_term_create in tty-term.c, which applies the overrides) and options_push_changes in
+# options.c has no case for terminal-overrides, so a tab that is already open is not told of the change
+# and gets it when it is opened again; cmd_attach runs mm_set_hook before it attaches, so every tab
+# opened afterwards gets the entry.
+mm_set_copy_override() {
+    local current
+    current=$(mm_tmux show-options -gv terminal-overrides 2>/dev/null)
+    if printf '%s\n' "$current" | grep -Eq ':Ms([=@:]|$)'; then
+        return 0
+    fi
+    mm_tmux set-option -as terminal-overrides "$MM_MS_OVERRIDE" >/dev/null 2>&1
+    return 0
+}
+
 mm_write_tmux_conf() {
     mkdir -p "$MACMOSH_HOME" || return 1
     {
@@ -79,6 +119,8 @@ mm_write_tmux_conf() {
         echo '# and a desk stays open when its last terminal leaves.'
         echo 'set -g mouse on'
         echo 'set -g history-limit 50000'
+        echo '# Copying with the mouse reaches the clipboard of the Mac you sit at, also through mosh.'
+        printf '%s\n' "set -as terminal-overrides '$MM_MS_OVERRIDE'"
         echo "source-file -q \"$(mm_user_tmux_conf)\""
         echo 'set -s exit-empty off'
         echo 'set -g destroy-unattached off'
@@ -262,6 +304,8 @@ mm_set_hook() {
         set-option -g @macmosh-desk-closed "$prefix" \; \
         set-hook -g "$MM_HOOK" "run-shell -b -d $MM_HOOK_DELAY '#{@macmosh-desk-closed} #{q:hook_session_name} #{pid} #{q:hook_session} >/dev/null 2>&1 || true'" \
         >/dev/null 2>&1
+    # The copy override (see mm_set_copy_override) is applied here too, for a server that is already running.
+    mm_set_copy_override
     return 0
 }
 
@@ -1731,6 +1775,7 @@ cmd_attach() {
     # The terminal may itself be inside another tmux; the desk server is a separate one.
     unset TMUX
     if [ "$cc" = 1 ]; then
+        # No -u here, on purpose (see mm_tmux): an attached client draws on the person's own terminal.
         exec tmux -L "$MACMOSH_SOCKET" -CC attach-session -t "$sid"
     fi
     if [ -n "$vid" ]; then
@@ -1747,6 +1792,8 @@ cmd_attach() {
         mm_view_title "$sid"
         set -- attach-session -t "$sid"
     fi
+    # No -u here, on purpose (see mm_tmux): an attached client draws on the person's own terminal, and forcing
+    # UTF-8 there would be wrong for a terminal that is not UTF-8.
     exec tmux -L "$MACMOSH_SOCKET" "$@"
 }
 

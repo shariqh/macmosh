@@ -4,9 +4,6 @@
 
 MacMosh turns a spare Mac into a remote machine that stays on, stays reachable, and runs long jobs. You drive it from your daily Mac using a menu-bar icon instead of memorised commands.
 
-> [!NOTE]
-> MacMosh is a working preview that its author uses every day. The first signed release is being prepared. Until it is out, the only way to run it is to [build it from source](#build-it-from-source).
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/window-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/window-light.png">
@@ -99,6 +96,7 @@ macOS asks once per terminal app, the first time MacMosh opens a tab there, and 
 - **`check.sh` stops at a `shellcheck` line**: shellcheck isn't installed. Run `brew install shellcheck`.
 - **macOS asks for the permissions again**: `build-app.sh` warns that this happens after every rebuild. Choose Allow again.
 - **A desk won't open with mosh** and the checklist says the firewall is on: switch that Mac to Plain ssh in Settings, or allow mosh-server in the firewall's options at the remote Mac.
+- **Selecting text in a desk doesn't copy it**: in iTerm2, turn on "Applications in terminal may access clipboard" under Settings > General > Selection.
 
 ## How it is built
 
