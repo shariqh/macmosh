@@ -117,7 +117,10 @@
 # (regular-app design 7.2). Each check fails on a miss: "MacMosh is a regular app at launch" (app_state's policy=regular,
 # the log's activation policy: regular, and, once a click on the title bar has brought MacMosh to the front,
 # menu-ax.applescript's bars lists two menu bars, one with one item; NOT-SHOWN when it never comes to the front);
-# "the main menu is the design's" (the newest main menu: line, read by design_menu as ruling 1 says; Gate A3); "the app
+# "the main menu is the design's" (the newest main menu: line, read by design_menu as ruling 1 says; Gate A3; File's
+# cmd-w carries its action while File > Close is on and none while it is off, since commit 6f3a25e made the item a
+# button that is disabled when it closes nothing, so design_menu takes either, and the two File > Close checks cover
+# what it does); "the app
 # hid the View and Help menus" (main menu hid: lines since the start that between them name View and Help; Gate A3,
 # MainMenuTrim); "a click in MacMosh's menu bar logs no menu opened" (MacMosh, File, Edit and Window each clicked,
 # pictured and closed with Escape; it also fails when a title is not in the bar, and is DIFFERS when no menu tracking:
@@ -501,7 +504,30 @@ open_window() {
     fi
 }
 
-# click_id <identifier>: a posted click on the centre of the window's element with that identifier.
+# inside_window <what> <x> <y>: true when the point lies in the window's frame, read now (wax frame), edges included.
+# False when a frame is read and the point is outside it: x left of the left edge or right of the right one, y above the
+# top or below the bottom; it says "not clicked: <what> at x,y is outside the window (fx fy fw fh)". With no frame read,
+# or a point that is not two whole numbers, it says so and is true, so the click goes ahead as it did before the check.
+inside_window() {
+    local fx fy fw fh
+    read -r _ fx fy fw fh <<< "$(wax frame | grep '^frame' | tail -n 1)"
+    if ! [[ "${fx:-}" =~ ^-?[0-9]+$ && "${fy:-}" =~ ^-?[0-9]+$ && "${fw:-}" =~ ^[0-9]+$ && "${fh:-}" =~ ^[0-9]+$ ]]; then
+        say "no frame read for the window: $1 at $2,$3 is clicked without the check"
+        return 0
+    fi
+    if ! [[ "$2" =~ ^-?[0-9]+$ && "$3" =~ ^-?[0-9]+$ ]]; then
+        say "not a point: $1 at $2,$3 is clicked without the check"
+        return 0
+    fi
+    if [ "$2" -lt "$fx" ] || [ "$2" -gt $((fx + fw)) ] || [ "$3" -lt "$fy" ] || [ "$3" -gt $((fy + fh)) ]; then
+        say "not clicked: $1 at $2,$3 is outside the window ($fx $fy $fw $fh)"
+        return 1
+    fi
+}
+
+# click_id <identifier>: a posted click on the centre of the window's element with that identifier, only when that
+# centre lies in the window's frame (inside_window): outside it the click would land on whatever is behind the window,
+# so it is not posted and click_id is false. With no frame read the click is posted as before, and the log says so.
 click_id() {
     local found x y
     found=$(wax find "$1" | grep '^found' | tail -n 1)
@@ -510,6 +536,7 @@ click_id() {
         say "no element [$1] in the window"
         return 1
     fi
+    inside_window "[$1]" "$x" "$y" || return 1
     say "click on [$1] at $x,$y"
     tool click "$x" "$y" > /dev/null
 }
@@ -1317,29 +1344,61 @@ view_place() {
     else echo inside; fi
 }
 
-# into_view <identifier> (look step 4): when the element is not inside the window, one posted scroll at the page's
-# middle (right of the sidebar, as details_beside_and_under computes it), -100 lines when it is below or has no box and
-# 100 when it is above; if it is still not inside, the other sign once. No check and no result: it returns 1 and says
-# so in the log, so the check that follows fails on its own. Inside already, it costs two reads and no scroll.
+# into_view <identifier> (look step 4): scrolls the page until the element is inside the window (view_place), with
+# posted scrolls at the page's middle (right of the sidebar, as details_beside_and_under computes it). With no box, one
+# scroll of -100 lines and, if it still has none, one of 100; still none, it says so and is false. With a box below or
+# above the window it scrolls toward it in steps, reading the place again 0.4 s after each: the distance in points is
+# the element's bottom minus the window's bottom (below) or the window's top plus 28 minus the element's top (above),
+# plus 24, and a step is that divided by 12 lines, at least 1 and at most 40, negative for below and positive for
+# above. Once the place flips from below to above or back, every later step is 1 line toward it. It stops when the
+# element is inside, when its box did not move after a step (the page is at its end), or after 30 scrolls in all, and
+# says in one line where the element is, how many scrolls it took and the last one's lines. No check and no result: it
+# is false when the element is not inside, so the check that follows fails on its own. Inside already, it costs two
+# reads and no scroll.
 into_view() {
-    local fx fy fw fh px py place first
+    local fx fy fw fh px py place was b prev top h dist lines=0 n=0 turned=0 why=""
     read -r _ fx fy fw fh <<< "$(wax frame | grep '^frame' | tail -n 1)"
     if [ -z "${fh:-}" ]; then say "into_view [$1]: no frame for the window"; return 1; fi
     place=$(view_place "$1" "$fy" "$fh")
     [ "$place" = inside ] && return 0
     px=$((fx + 201 + (fw - 201) / 2)); py=$((fy + fh / 2))
-    first=-100
-    [ "$place" = above ] && first=100
-    [ "$place" = none ] && say "into_view: no box for $1"
-    tool scroll "$px" "$py" "$first" > /dev/null
-    sleep 0.5
-    place=$(view_place "$1" "$fy" "$fh")
-    if [ "$place" != inside ]; then
-        tool scroll "$px" "$py" "$((-first))" > /dev/null
-        sleep 0.5
-        place=$(view_place "$1" "$fy" "$fh")
+    if [ "$place" = none ]; then
+        say "into_view: no box for $1"
+        for lines in -100 100; do
+            tool scroll "$px" "$py" "$lines" > /dev/null
+            n=$((n + 1))
+            sleep 0.5
+            place=$(view_place "$1" "$fy" "$fh")
+            [ "$place" != none ] && break
+        done
+        if [ "$place" = none ]; then
+            say "into_view [$1]: still no box after scrolls of -100 and 100 lines at $px,$py (window $fy+$fh)"
+            return 1
+        fi
     fi
-    say "into_view [$1]: $place after a scroll of $first lines at $px,$py (box $(box "$1"), window $fy+$fh)"
+    b=$(box "$1")
+    while [ "$place" = below ] || [ "$place" = above ]; do
+        if [ "$n" -ge 30 ]; then why="; stopped after 30 scrolls"; break; fi
+        read -r _ top _ h <<< "$b"
+        if [ "$turned" -eq 1 ]; then
+            lines=1
+        else
+            if [ "$place" = below ]; then dist=$((top + h - (fy + fh) + 24)); else dist=$((fy + 28 - top + 24)); fi
+            lines=$((dist / 12))
+            [ "$lines" -lt 1 ] && lines=1
+            [ "$lines" -gt 40 ] && lines=40
+        fi
+        [ "$place" = below ] && lines=$((-lines))
+        tool scroll "$px" "$py" "$lines" > /dev/null
+        n=$((n + 1))
+        sleep 0.4
+        prev=$b; was=$place
+        b=$(box "$1")
+        place=$(view_place "$1" "$fy" "$fh")
+        if [ "$b" = "$prev" ]; then why="; the box did not move after that scroll: the page is at its end"; break; fi
+        if [ "$was:$place" = below:above ] || [ "$was:$place" = above:below ]; then turned=1; fi
+    done
+    say "into_view [$1]: $place after $n scroll(s), the last of $lines lines at $px,$py (box $b, window $fy+$fh)$why"
     [ "$place" = inside ]
 }
 
@@ -2791,7 +2850,8 @@ settings_step() {
     mv "$before" "$OUT/ax/.settings-before-$shotn.json" 2>/dev/null || true
 }
 
-# click_radio <group identifier> <title>: a posted click on that choice of a radio group.
+# click_radio <group identifier> <title>: a posted click on that choice of a radio group, only inside the window's
+# frame, as click_id.
 click_radio() {
     local found x y
     found=$(wax radio "$1" "$2" | grep '^found' | tail -n 1)
@@ -2800,6 +2860,7 @@ click_radio() {
         say "no radio [$2] in [$1]"
         return 1
     fi
+    inside_window "radio [$2] of [$1]" "$x" "$y" || return 1
     say "click on radio [$2] of [$1] at $x,$y"
     tool click "$x" "$y" > /dev/null
 }
@@ -3550,7 +3611,9 @@ one_process() {
 
 # design_menu <line>: true when a main-menu line ("main menu: MacMosh[cmd-,>…,cmd-h>hide:,…] File[cmd-w>…] …",
 # MenuLog.mainMenu, debug builds) is design 1.2's as ruling 1 reads it (regular-app design 7.2): the titles are exactly
-# MacMosh File Edit Window; File holds exactly one key, cmd-w followed by ">" and its action; Edit has cmd-z, shift-cmd-z,
+# MacMosh File Edit Window; File holds exactly one key, cmd-w, alone or followed by ">" and its action (File > Close is a
+# button that is disabled while it closes nothing, since commit 6f3a25e, and a disabled item has no action in the
+# menu; the two File > Close checks cover what it does); Edit has cmd-z, shift-cmd-z,
 # cmd-x, cmd-c, cmd-v and cmd-a, Window cmd-m, and MacMosh cmd-, cmd-h and opt-cmd-h, each followed by ">" and an
 # action; and no key is cmd-q. Other keys macOS adds are allowed (design 1.2). Otherwise it prints what it missed. A key
 # can be a comma (cmd-,) or a space, so a menu's keys are the text between its brackets, and a key is found by what
@@ -3565,8 +3628,8 @@ design_menu() {
         push @miss, "not read as menus from: $rest" if $rest !~ /^\s*$/;
         my $t = join(" ", @titles);
         push @miss, "the titles are [$t], not [MacMosh File Edit Window]" if $t ne "MacMosh File Edit Window";
-        push @miss, "File holds [" . ($keys{File} // "no File menu") . "], not cmd-w with its action alone"
-            if ($keys{File} // "") !~ /^cmd-w>[^,]+$/;
+        push @miss, "File holds [" . ($keys{File} // "no File menu") . "], not cmd-w alone, with or without its action"
+            if ($keys{File} // "") !~ /^cmd-w(?:>[^,]+)?$/;
         for my $w (["Edit", "cmd-z"], ["Edit", "shift-cmd-z"], ["Edit", "cmd-x"], ["Edit", "cmd-c"], ["Edit", "cmd-v"],
                    ["Edit", "cmd-a"], ["Window", "cmd-m"], ["MacMosh", "cmd-,"], ["MacMosh", "cmd-h"],
                    ["MacMosh", "opt-cmd-h"]) {
