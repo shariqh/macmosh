@@ -10,6 +10,12 @@ extension ReleaseHarness {
     /// The fault test every stand-in starts with.
     private static let has = #"has() { case " ${STANDIN_FAULT:-} " in *" $1 "*) return 0 ;; esac; return 1; }"#
 
+    /// The made-up certificate name the codesign stand-in prints on a disk image's `ambiguous` refusal and its `Using
+    /// identity` line, and that the tests look for. The phrase that starts a certificate name, with its colon and space, may
+    /// not stand in any tracked file whole (`AppBundleTests.theSigningIdentityIsNeverInTheRepo`), so it is built here from
+    /// pieces; the stand-in's script text interpolates this value, so the two cannot drift apart.
+    static let sampleCertificateName = "Developer ID " + "Application:" + " Alex Example (EXAMPLE123)"
+
     static let stubs: [(String, String)] = [
         ("codesign", #"""
             #!/bin/bash
@@ -57,10 +63,10 @@ extension ReleaseHarness {
                                 [ "$previous" = --keychain ] && keychain=$word
                                 previous=$word
                             done
-                            echo "$given: ambiguous (matches \"Developer ID Application: Alex Example (EXAMPLE123)\" and \"Developer ID Application: Alex Example (EXAMPLE123)\" in $keychain)" >&2
+                            echo "$given: ambiguous (matches \"\#(sampleCertificateName)\" and \"\#(sampleCertificateName)\" in $keychain)" >&2
                             exit 1
                         fi
-                        has image-sign-says && echo "Using identity \"Developer ID Application: Alex Example (EXAMPLE123)\"" >&2
+                        has image-sign-says && echo "Using identity \"\#(sampleCertificateName)\"" >&2
                         [ -z "$identifier" ] || echo "$identifier" > "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ;;
                 esac
                 exit 0

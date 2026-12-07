@@ -393,7 +393,7 @@ extension HostScriptTests {
                 let (h, keychain) = try signingHarness(); defer { h.cleanUp() }
                 let said = h.standIn("codesign", ["--force", "--timestamp", "--keychain", keychain, "--sign", hash, "-i", "io.example.macmosh.dmg", image],
                                      fault: "image-sign-says")
-                #expect(said.exitCode == 0 && said.stderr.contains("Using identity \"Developer ID Application: Alex Example (EXAMPLE123)\""), "\(said.stderr)")
+                #expect(said.exitCode == 0 && said.stderr.contains("Using identity \"\(ReleaseHarness.sampleCertificateName)\""), "\(said.stderr)")
                 let out = h.run(["--image", image, "--identity", hash, "--keychain", keychain], script: signScript, fault: "image-sign-says")
                 #expect(out.exitCode == 0, "\(out.stderr)")
                 #expect(out.stdout == "sign-disk-image.sh: signed MacMosh-0.1.0.dmg (Developer ID)\n" && out.stderr.isEmpty, "\(out.stdout)\(out.stderr)") }
