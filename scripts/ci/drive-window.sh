@@ -184,11 +184,13 @@
 # Open MacMosh with the window behind another app's (issue #265) adds the "window-behind" sample, run last, on the
 # "no-workhorses" sample menu with MACMOSH_SAMPLE_NO_ACTIVATE=1, so that Open MacMosh leaves out its request to become
 # the active app (window_behind_sample says how): "Open MacMosh puts the window in front of another app's window" fails
-# unless windowtool's order (every app's on-screen windows, front to back) names MacMosh first 1 s or 3 s after the
-# click, with a Finder window set over the screen before it; "without the request MacMosh is in front and not the active
-# app" is a finding (DIFFERS when app_state says active=true 3 s after the click, never FAIL); both are NOT-SHOWN when
-# the window is not open and showing after the start, when it is still first after the cover, or when Open MacMosh
-# could not be clicked. Its picture: after-click. In "window-settings", look step 7's state line, clicked with Finder
+# when the app's log has no show MacMosh: no activation request (sample) line within 10 s (the request was not left
+# out, so the run did not show the ordering; the second check is then NOT-SHOWN), and otherwise unless windowtool's
+# order (every app's on-screen windows, front to back) names MacMosh first 1 s or 3 s after the click, with a Finder
+# window set over the screen before it; "without the request MacMosh is in front and not the active app" is a finding
+# (DIFFERS when app_state says active=true 3 s after the click, never FAIL); both are NOT-SHOWN when the window is not
+# open and showing after the start, when it is still first after the cover, or when Open MacMosh could not be clicked
+# (no place read for it, or still below the menu's visible bottom after two scrolls). Its picture: after-click. In "window-settings", look step 7's state line, clicked with Finder
 # brought forward, adds the finding "with MacMosh behind another app, the M's line brings its window in front" (PASS when
 # windowtool's order names MacMosh first within 3 s of the click, DIFFERS otherwise; the detail has the order before the
 # click, since Finder may have no window there, and after it).
@@ -4913,12 +4915,15 @@ state_line_order() {
 # start, a Finder window is set over the screen's visible part (the probe's cover), and Open MacMosh is clicked in the
 # M's menu as open_window finds and clicks it; open_window itself is not called, because it waits for a window opened
 # line, which a window already open does not write, and then clicks the title bar, which makes MacMosh active.
-# "Open MacMosh puts the window in front of another app's window" fails unless windowtool's order names MacMosh first 1 s
-# or 3 s after the click; its detail holds the order before and after, app_state's line and whether the log has the
-# no-activation line. "without the request MacMosh is in front and not the active app" is a finding, never a failure:
-# PASS when app_state says active=false 3 s after the click, DIFFERS when it says active=true (macOS activated it
-# anyway). Both are NOT-SHOWN when the window is not open or MacMosh is hidden after the start, when MacMosh's window is
-# still first after the cover, or when Open MacMosh could not be clicked. A picture of the window's place on the
+# The app's log must have show MacMosh: no activation request (sample) within 10 s (wait_log): without it the request
+# was not left out, so "Open MacMosh puts the window in front of another app's window" fails whatever the order says
+# and the second check is NOT-SHOWN, both with that reason. With it, the first check fails unless windowtool's order
+# names MacMosh first 1 s or 3 s after the click; its detail holds the order before and after and app_state's line.
+# "without the request MacMosh is in front and not the active app" is a finding, never a failure: PASS when app_state
+# says active=false 3 s after the click, DIFFERS when it says active=true (macOS activated it anyway). Both are
+# NOT-SHOWN when the window is not open or MacMosh is hidden after the start, when MacMosh's window is still first after
+# the cover, or when Open MacMosh could not be clicked: the menu did not open, the line was not found, no place was read
+# for it, or it was still below the visible bottom after two scrolls (open_window would click there; this does not). A picture of the window's place on the
 # screen (snap, after-click) shows which window is in front there. Every Finder window is closed at the end, whatever
 # happened. On a GitHub runner only, as look step 7 brings Finder forward.
 window_behind_sample() {
@@ -4987,10 +4992,19 @@ window_behind_sample() {
                     read -r idx x y name <<< "$(max find top "Open MacMosh" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
                     [ -z "${y:-}" ] && y=$((visible_bottom + 1))
                 done
-                since=$(moment)
-                say "click on line $idx [$name] at $x,$y"
-                tool click "$x" "$y" > /dev/null
-                t0=$(now)
+                # Unlike open_window, no click below the menu's visible part or at a place not read.
+                if ! [[ "${x:-}" =~ ^[0-9]+$ && "${y:-}" =~ ^[0-9]+$ ]]; then
+                    why="no place read for Open MacMosh (x=${x:-none}, y=${y:-none})"
+                    close_menu
+                elif [ "$y" -gt $((visible_bottom - 12)) ]; then
+                    why="Open MacMosh is at $x,$y, below the visible bottom ($visible_bottom) after two scrolls"
+                    close_menu
+                else
+                    since=$(moment)
+                    say "click on line $idx [$name] at $x,$y"
+                    tool click "$x" "$y" > /dev/null
+                    t0=$(now)
+                fi
             fi
         fi
     fi
@@ -5004,18 +5018,26 @@ window_behind_sample() {
         s3=$(app_state)
         close_menu
         snap after-click
-        noact=$(applog "$since" | grep -cF "show MacMosh: no activation request (sample)")
-        detail="before the click: ${o0:-no order line}; 1 s after: ${o1:-no order line}; 3 s after: ${o3:-no order line}; ${s3:-no app line}; the no-activation line in the log: $([ "${noact:-0}" -gt 0 ] && echo yes || echo no)"
-        if [ "$(first_owner "$o1")" = MacMosh ] || [ "$(first_owner "$o3")" = MacMosh ]; then
-            result PASS "$c1" "$detail"
+        detail="before the click: ${o0:-no order line}; 1 s after: ${o1:-no order line}; 3 s after: ${o3:-no order line}; ${s3:-no app line}"
+        # Without the no-activation line the request was sent, so the runner may have granted it and the order says
+        # nothing about orderFrontRegardless(): c1 fails and c2 is not shown. The log can lag, so it is waited for.
+        if ! wait_log "$since" "show MacMosh: no activation request (sample)" 10; then
+            noact="the request was not left out: the log has no no-activation line, so this run did not show the ordering"
+            result FAIL "$c1" "$noact; $detail"
+            result NOT-SHOWN "$c2" "$noact; $detail"
         else
-            result FAIL "$c1" "$detail"
+            detail="$detail; the no-activation line in the log: yes"
+            if [ "$(first_owner "$o1")" = MacMosh ] || [ "$(first_owner "$o3")" = MacMosh ]; then
+                result PASS "$c1" "$detail"
+            else
+                result FAIL "$c1" "$detail"
+            fi
+            case "$s3" in
+                *" active=false"*) result PASS "$c2" "3 s after the click: $s3; ${o3:-no order line}" ;;
+                *" active=true"*) result DIFFERS "$c2" "macOS made MacMosh active anyway: 3 s after the click: $s3; ${o3:-no order line}" ;;
+                *) result NOT-SHOWN "$c2" "no app line 3 s after the click; ${o3:-no order line}" ;;
+            esac
         fi
-        case "$s3" in
-            *" active=false"*) result PASS "$c2" "3 s after the click: $s3; ${o3:-no order line}" ;;
-            *" active=true"*) result DIFFERS "$c2" "macOS made MacMosh active anyway: 3 s after the click: $s3; ${o3:-no order line}" ;;
-            *) result NOT-SHOWN "$c2" "no app line 3 s after the click; ${o3:-no order line}" ;;
-        esac
     else
         say "window-behind: $why"
         result NOT-SHOWN "$c1" "$why"
