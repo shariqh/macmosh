@@ -85,8 +85,12 @@ private final class Lines: @unchecked Sendable {
         #expect(MenuLog.appDidUnhide == "app state: shown")
         #expect(MenuLog.showing(hidden: true, active: false) == "show MacMosh: hidden=true active=false")
         #expect(MenuLog.showing(hidden: false, active: true) == "show MacMosh: hidden=false active=true")
+        // Issue #265: the window not found to order in front, and the debug sample that leaves out the request.
+        #expect(MenuLog.showNoWindow == "show MacMosh: no window to order front")
+        #expect(MenuLog.showNoActivate == "show MacMosh: no activation request (sample)")
         let all = [MenuLog.appBecameActive, MenuLog.appResignedActive, MenuLog.appDidHide, MenuLog.appDidUnhide,
-                   MenuLog.showing(hidden: true, active: false), MenuLog.showing(hidden: false, active: true)]
+                   MenuLog.showing(hidden: true, active: false), MenuLog.showing(hidden: false, active: true),
+                   MenuLog.showNoWindow, MenuLog.showNoActivate]
         for line in all {
             #expect(!line.contains("main menu: "))
             #expect(!line.contains("app hidden"))

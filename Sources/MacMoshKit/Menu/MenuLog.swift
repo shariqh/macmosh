@@ -50,6 +50,12 @@ public enum MenuLog {
     public static func showing(hidden: Bool, active: Bool) -> String {
         "show MacMosh: hidden=\(hidden) active=\(active)"
     }
+    /// `showMacMosh` found no MacMosh window to order in front at its last look, about a second after it opened the
+    /// window (issue #265, regular-app design [S62]). Fixed words only.
+    public static let showNoWindow = "show MacMosh: no window to order front"
+    /// `showMacMosh` left out its request to become the active app, because the debug app was started with
+    /// `MACMOSH_SAMPLE_NO_ACTIVATE=1`, CI's stand-in for a request macOS does not grant (issue #265); debug builds only.
+    public static let showNoActivate = "show MacMosh: no activation request (sample)"
     /// The open-application event said the app was started at login (regular-app design [S16]); the delegate then hides the app.
     public static let startedAtLogin = "started at login"
     /// `login item: on ok`, `login item: off ok`; `login item: failed` whenever `ok` is false (regular-app design rule 12).
