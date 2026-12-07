@@ -34,10 +34,12 @@ extension CheckResult {
         probes: ProbeSet = ProbeSet(),
         answeredAt: String? = nil,
         homeReachable: Bool? = nil,
-        checkedAt: Date = Date(timeIntervalSince1970: 1_800_000_000)
+        checkedAt: Date = Date(timeIntervalSince1970: 1_800_000_000),
+        reportedScriptVersion: String? = nil
     ) -> CheckResult {
         CheckResult(workhorse: workhorse, state: state, status: status, probes: probes,
-                    answeredAt: answeredAt, homeReachable: homeReachable, checkedAt: checkedAt)
+                    answeredAt: answeredAt, homeReachable: homeReachable, checkedAt: checkedAt,
+                    reportedScriptVersion: reportedScriptVersion)
     }
 }
 

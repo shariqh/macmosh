@@ -32,6 +32,15 @@ import Testing
         }
     }
 
+    @Test func aMacThatIsNotSetUpGetsFinishSettingUp() {
+        for problem in [SetupProblem.identityUnusable, .hostScriptMissing, .hostScriptOutdated, .unreadableReport, .deskServerDown] {
+            let r = CheckResult.sample(.notSetUp(problem), workhorse: .sample(), status: .sampleWithDesk)
+            #expect(ButtonRules.forState(r) == [ButtonRules.finish("mbp")], "\(problem)")
+        }
+        #expect(ButtonRules.finish("attic") == ActionButton(key: "finish", title: "Finish setting up…",
+                                                          action: .tab(["prepare", "attic", "--fix", "--pause"])))
+    }
+
     @Test func aReadyWorkhorseGetsNewDeskShareAndRestart() {
         var desktop = HostStatus.sampleWithDesk
         desktop.battery = .init(present: false, onAC: nil, percent: nil)

@@ -33,6 +33,25 @@ private func board(_ latest: [CheckResult], lastReady: [CheckResult] = [], check
 private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title) }
 
 @Suite struct BoardModelTests {
+    @Test func aMacWithScriptsSeenCarriesThem() throws {
+        let r = result(.ready(signIns: true), status: try boardReport())
+        func atticOnBoard(_ scripts: ScriptsSeen?) -> BoardWorkhorse? {
+            let latest = [r.workhorse.id: r]
+            let b = scripts.map {
+                BoardModel.build(latest: latest, lastReady: [:], checking: [], order: [attic],
+                                 waitingForDeskServer: [], scripts: $0, now: formatNow, timeZone: formatZone)
+            } ?? BoardModel.build(latest: latest, lastReady: [:], checking: [], order: [attic],
+                                  waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+            return b.workhorses.first
+        }
+        let seen = atticOnBoard(ScriptsSeen(versions: ["attic": "0.13.1"], failed: ["attic"]))
+        #expect(seen?.updateFailed == true)
+        #expect(seen?.lastScriptVersion == "0.13.1")
+        let none = atticOnBoard(nil)
+        #expect(none?.updateFailed == false)
+        #expect(none?.lastScriptVersion == nil)
+    }
+
     /// Look step 7 (issue 200), Review Focus 3, a guard on today's behaviour: a page asked before the board has read
     /// the saved list resolves to Add a Mac, and to that Mac's page once the board has it (MainWindow resolves its
     /// choice on each render).

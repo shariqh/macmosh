@@ -431,12 +431,12 @@ func helpLine(_ words: String, isProblem: Bool) -> some View {
 }
 
 /// Why the last try didn't work, in red words under the buttons; the sheet stays open with it.
-func failureLine(_ words: String) -> some View {
+func failureLine(_ words: String, identifier: String = FormMarks.failure) -> some View {
     Text(verbatim: words)
         .font(.system(size: LookSize.bodyFont))
         .foregroundStyle(LookColor.text(.cannot, on: .ground))
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityIdentifier(FormMarks.failure)
+        .accessibilityIdentifier(identifier)
 }
 
 extension View {

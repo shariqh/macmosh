@@ -98,7 +98,8 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
     /// What `BoardModel.build` makes of the refresher's values now.
     private func expected(_ r: MenuRefresher, order: [Workhorse], timeZone: TimeZone = formatZone) -> Board {
         BoardModel.build(latest: r.latest, lastReady: r.lastReady, checking: r.checking, order: order,
-                         waitingForDeskServer: r.waitingForDeskServer, tabs: r.tabsSeen, now: formatNow, timeZone: timeZone)
+                         waitingForDeskServer: r.waitingForDeskServer, tabs: r.tabsSeen, scripts: r.scripts,
+                         now: formatNow, timeZone: timeZone)
     }
 
     // MARK: Look step 7 (issue 200): the menu asks the window for a Mac's page
@@ -209,6 +210,71 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
         #expect(w?.state == .locked)
         // The last Ready check is the greyed list now.
         #expect(w?.lastReadyDesks?.isEmpty == false)
+    }
+
+    /// A copier that answers each call with the next outcome, the last again once they run out.
+    private final class Outcomes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var left: [ScriptCopyOutcome]
+        init(_ outcomes: [ScriptCopyOutcome]) { left = outcomes }
+        func next() -> ScriptCopyOutcome {
+            lock.withLock { left.count > 1 ? left.removeFirst() : (left.first ?? .ok) }
+        }
+    }
+
+    /// A Ready Attic, answered at 192.168.1.20, whose report's first line gave script 0.13.1.
+    private func older(at: Date = checkedAt) -> Gathered {
+        .checked(.sample(.ready(signIns: true), workhorse: attic, status: .sampleWithDesk, answeredAt: "192.168.1.20",
+                         homeReachable: true, checkedAt: at, reportedScriptVersion: "0.13.1"))
+    }
+
+    /// A refresher with a copy that always fails, over the scripted answers, and the board that follows it.
+    private func updating(_ steps: [[Gathered]]) -> (MenuRefresher, BoardOnScreen) {
+        let script = Script(steps), outcomes = Outcomes([.failed(exitCode: 1)])
+        let refresher = MenuRefresher(load: { [attic] }, gather: { _ in script.next() }, save: { _ in },
+                                      log: { _ in }, pause: { _ in },
+                                      copyScript: { _, _ in outcomes.next() }, appScriptVersion: "0.14.1")
+        let screen = BoardOnScreen(refresher: refresher, load: { [attic] }, log: { _ in },
+                                   now: { formatNow }, timeZone: formatZone)
+        return (refresher, screen)
+    }
+
+    @Test func theBoardFollowsTheScriptsTheChecksRead() async {
+        let (refresher, screen) = updating([[older()]])
+        await screen.reloadList()
+        await refresher.refresh()
+        await refresher.copiesEnded()
+        #expect(screen.board.workhorses.first?.updateFailed == false)
+        #expect(screen.board.workhorses.first?.lastScriptVersion == "0.13.1")
+        await refresher.refresh()
+        #expect(screen.board.workhorses.first?.updateFailed == true)
+        #expect(macLines(refresher.menu) == ["Attic · Needs an update"])
+        // One more round with no change in the scripts: the `$latest` sink carries them over.
+        await refresher.refresh()
+        #expect(screen.board.workhorses.first?.updateFailed == true)
+        #expect(screen.board.workhorses.first?.lastScriptVersion == "0.13.1")
+    }
+
+    /// Ruling 5: the round that changes `scripts` rebuilds the board through the `$scripts` sink; the following round
+    /// changes only `latest`, and the board still carries the update's facts, which is what fails if the `$latest`
+    /// sink drops `scripts`.
+    @Test func aRoundThatChangesScriptsLeavesTheBoardInStep() async {
+        let (refresher, screen) = updating([[older()], [older()], [older(at: checkedAt.addingTimeInterval(60))]])
+        await screen.reloadList()
+        await refresher.refresh()
+        await refresher.copiesEnded()
+        await refresher.refresh()
+        // This round changed `scripts`.
+        #expect(refresher.scripts.failed == ["attic"])
+        #expect(screen.board.workhorses.first?.updateFailed == true)
+        #expect(screen.board.workhorses.first?.lastScriptVersion == "0.13.1")
+        // A following round changes only `latest`: a later check time on the same result.
+        let scriptsBefore = refresher.scripts
+        await refresher.refresh()
+        #expect(refresher.scripts == scriptsBefore)
+        #expect(screen.board.workhorses.first?.checkedAt == checkedAt.addingTimeInterval(60))
+        #expect(screen.board.workhorses.first?.updateFailed == true)
+        #expect(screen.board.workhorses.first?.lastScriptVersion == "0.13.1")
     }
 
     @Test func beforeAnyCheckTheBoardHasTheSavedWorkhorsesStillChecking() async {
