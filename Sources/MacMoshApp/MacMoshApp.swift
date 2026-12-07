@@ -39,7 +39,10 @@ struct MacMoshApp: App {
             let refresher = sample.refresher
             // The sample's updater, made with its own start-up result; a sample never runs `UpdateStartup`.
             updates = sample.updates
-            let menuScreen = MenuOnScreen(refresher: refresher)
+            // Made before the runner, which is handed it: the box and the M start from the sample's own settings.
+            let sampleStore = WorkhorseStore(paths: sample.settingsPaths)
+            let sampleInMenuBar = AppSettings.inMenuBar(in: sampleStore)
+            let menuScreen = MenuOnScreen(refresher: refresher, inMenuBar: sampleInMenuBar)
             menuScreen.follow(updateOffers: sample.updates.$menuOffer)
             _screen = StateObject(wrappedValue: menuScreen)
             let sampleBoard = BoardOnScreen(refresher: refresher, load: sample.load)
@@ -49,8 +52,9 @@ struct MacMoshApp: App {
                                                  menuActions: sample.actions)
             forms = sampleForms
             // The sample's stand-in store, never the person's saved list or settings.
-            settings = Self.settingsRunner(WorkhorseStore(paths: sample.settingsPaths), board: sampleBoard,
-                                           loginItem: sample.loginItem)
+            settings = Self.settingsRunner(sampleStore, board: sampleBoard, loginItem: sample.loginItem,
+                                           showsInMenuBar: sampleInMenuBar,
+                                           setInMenuBar: { [menuScreen] on in menuScreen.setInMenuBar(on) })
             // A sample checks every second and its check takes most of one, so a background check asked for while
             // another runs would keep that one's loop going (`MenuRefresher.refresh` runs one more for every ask),
             // and a window action whose check owns the loop would wait for its result line behind them (look step 1,
@@ -100,8 +104,14 @@ struct MacMoshApp: App {
         let realForms = WindowActionRunner(refresher: refresher, commands: ProcessRunner(), paths: Paths.standard(),
                                            menuActions: actions)
         forms = realForms
-        settings = Self.settingsRunner(WorkhorseStore(paths: Paths.standard()), board: realBoard,
-                                       loginItem: SystemLoginItem())
+        // Before the runner, which is handed it (regular-app design 3.5): the saved setting, on when the file is
+        // absent or unreadable (rule 15).
+        let realStore = WorkhorseStore(paths: Paths.standard())
+        let realInMenuBar = AppSettings.inMenuBar(in: realStore)
+        let menuScreen = MenuOnScreen(refresher: refresher, inMenuBar: realInMenuBar)
+        settings = Self.settingsRunner(realStore, board: realBoard, loginItem: SystemLoginItem(),
+                                       showsInMenuBar: realInMenuBar,
+                                       setInMenuBar: { [menuScreen] on in menuScreen.setInMenuBar(on) })
         let realUpdates = UpdateController(
             parts: .standard(installedApp: Bundle.main.bundleURL, runningVersion: runningVersion, bundleID: bundleID,
                              paths: Paths.standard(),
@@ -111,11 +121,19 @@ struct MacMoshApp: App {
                              quit: { NSApplication.shared.terminate(nil) }),
             startup: startup)
         updates = realUpdates
-        let menuScreen = MenuOnScreen(refresher: refresher)
         menuScreen.follow(updateOffers: realUpdates.$menuOffer)
         _screen = StateObject(wrappedValue: menuScreen)
         AppStart.whenLaunched(Self.launchWork(refresher: refresher, updates: realUpdates, forms: realForms,
                                               pause: { try? await Task.sleep(for: $0) }))
+        #if DEBUG
+        // GitHub's runner only (regular-app design 7.2, risk 8): one real registration of the login item, to show what an
+        // ad hoc build gets from `SMAppService.mainApp`. It runs only when the variable is exactly `1`, only on the real
+        // path (a sample never reaches this line, rule 14), and never on a person's Mac: nobody sets the variable there,
+        // and a release build does not contain this code. After the launch work above, in the same launch order.
+        if ProcessInfo.processInfo.environment["MACMOSH_LOGIN_TRIAL"] == "1" {
+            AppStart.whenLaunched { Self.loginTrial(SystemLoginItem()) }
+        }
+        #endif
     }
 
     /// What the app starts once it has finished launching (regular-app design 3.3), in this order: the activation-policy
@@ -144,6 +162,22 @@ struct MacMoshApp: App {
         }
     }
 
+    #if DEBUG
+    /// The runner's one real registration (regular-app design 7.2, risk 8): `register()`, `status()`, `unregister()`,
+    /// `status()`, each answer written to the log in `MenuLog`'s fixed words, then the app quits, so the step that
+    /// started it reads the four lines. GitHub's runner only; see the call.
+    private static func loginTrial(_ item: LoginItemService) {
+        func worked(_ change: LoginItemChange) -> Bool {
+            change == .done || change == .alreadyRegistered || change == .jobNotFound
+        }
+        MenuLog.write(MenuLog.loginItem(on: true, ok: worked(item.register())))
+        MenuLog.write(MenuLog.loginItemStatus(item.status()))
+        MenuLog.write(MenuLog.loginItem(on: false, ok: worked(item.unregister())))
+        MenuLog.write(MenuLog.loginItemStatus(item.status()))
+        NSApp.terminate(nil)
+    }
+    #endif
+
     /// The Settings page's runner on that store: a key file is looked for on this Mac, Pick for me is `TabOpener`'s
     /// rule with no setting, and after each save the window's board reads the saved list again, so the sidebar and
     /// the page's heading show a new name at once. After a connection or terminal save it asks the refresher for one
@@ -151,7 +185,8 @@ struct MacMoshApp: App {
     /// desk's window lines follow the new connection.
     ///
     /// `loginItem` is macOS's login-item service on the real path and a sample's stand-in on the sample path (rule 14).
-    /// `showsInMenuBar` and `setInMenuBar` keep the runner's defaults until the app wires the M to the box.
+    /// `showsInMenuBar` is the saved setting the app started with and `setInMenuBar` puts the M in or takes it out of the
+    /// menu bar (`MenuOnScreen.setInMenuBar(_:)`), so the box and the M follow each other (regular-app design 3.5).
     private static func settingsRunner(_ store: WorkhorseStore, board: BoardOnScreen, loginItem: LoginItemService,
                                        showsInMenuBar: Bool = true,
                                        setInMenuBar: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) -> SettingsRunner {
@@ -173,17 +208,21 @@ struct MacMoshApp: App {
     /// Whether the M is in the menu bar (regular-app design 3.5, rule 9). Apple, MenuBarExtra
     /// `init(isInserted:content:label:)`: "If the user removes the item from the menu bar, the binding will be set to
     /// false." (regular-app design [S18]). The M is an extra now, beside the Dock icon and the window, so removing it
-    /// no longer quits the app: the setter only hands the value to `MenuOnScreen.bindingSet(_:)`, which publishes it
-    /// and logs `menu-bar icon removed`, and the getter reads it back. For now the value lasts for this run; the saved
-    /// setting of design 3.5 comes later.
+    /// no longer quits the app: the setter hands the value to `MenuOnScreen.bindingSet(_:)`, which publishes it at once
+    /// (so the M leaves the menu bar before anything is saved) and logs `menu-bar icon removed`, and the getter reads it
+    /// back. Only when that says the value was a person's change, not SwiftUI's echo of one the box made, the setter
+    /// then saves the setting through `SettingsRunner.setShowsInMenuBar(_:)` (rule 9, design 3.5 step 3), so the box
+    /// follows the M.
     ///
     /// Apple also says "An app that only shows in the menu bar will be automatically terminated if the user removes the
     /// extra from the menu bar." (regular-app design [S18]). With a Dock icon MacMosh is not such an app, but Apple
     /// does not say how SwiftUI judges that; CI's sample with the M removed and the window closed and step 8 of the
     /// sitting on a real Mac settle it (regular-app design risk 11).
     private var inserted: Binding<Bool> {
-        let screen = screen
-        return Binding(get: { screen.inMenuBar }, set: { screen.bindingSet($0) })
+        let screen = screen, settings = settings
+        return Binding(get: { screen.inMenuBar }, set: { value in
+            if screen.bindingSet(value) { Task { await settings.setShowsInMenuBar(value) } }
+        })
     }
 
     var body: some Scene {
@@ -386,6 +425,27 @@ struct MacMoshApp: App {
         MenuLog.write(MenuLog.appReopened)
         if NSApp.isHidden { NSApp.unhide(nil) }
         bringBackMinimizedWindow()
+        return true
+    }
+
+    /// A start at login (regular-app design 3.2 A): hides the app, and writes `started at login`, when the event being
+    /// handled says so. Apple's archived guide: "The open application (or launch) Apple event is received when the
+    /// application is launched."; "The application determines if a new, untitled document should be created by
+    /// invoking the application delegate’s applicationShouldOpenUntitledFile: method."; "an open application Apple event
+    /// may contain information about whether the application was launched as a login item" (regular-app design [S13]).
+    /// `hide(_:)`: "Hides all the receiver’s windows, and the next app in line is activated." (regular-app design [S12]).
+    /// MacMosh installs no handler of its own for the open-application event: the same guide says a handler installed
+    /// for an event AppKit handles "will replace the Application Kit version" ([S13]).
+    ///
+    /// It returns `true` whatever the event says, for Gate B2: Apple documents the answer only as whether "the application
+    /// should open a new, untitled file" (regular-app design [S39]). Apple does not document whether SwiftUI passes this
+    /// call to the delegate, or what each return value does to a `.presented` window (risk 3). The required check's
+    /// `window opened` settles the first, and Gate B2 the rest; the return value is the coordinator's to change.
+    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        if LoginStart.wasLoginStart(NSAppleEventManager.shared().currentAppleEvent) {
+            MenuLog.write(MenuLog.startedAtLogin)
+            NSApp.hide(nil)
+        }
         return true
     }
 
