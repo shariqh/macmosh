@@ -1,6 +1,6 @@
 /// Version and identifiers shared by the command, the app and the tests.
 public enum MacMoshInfo {
-    public static let version = "1.1.0"
+    public static let version = "1.1.1"
     public static let bundleID = "io.github.shariqh.macmosh"
     public static let agentLabel = "io.github.shariqh.macmosh.host"
 }
