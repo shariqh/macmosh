@@ -58,9 +58,10 @@ name: Menu pictures
 # state for the app; drive-window.sh saved-state checks a start through open in that state, in a step of its own in the
 # pictures job, with windows kept at quit by a setting the workflow turns on before it and off after it.
 # Script update (issue #253): drive-window.sh starts window-script-update (Attic with the app's script, Spare with 0.13.1,
-# whose copy fails in the stand-in) and checks Spare's menu line "Spare · Needs an update", its page's line with Run the
-# checklist… under it, the About lines with the triangle on Spare's only, and that the stand-in copied to Spare once and
+# whose copy fails in the stand-in) and checks Spare's menu line "Spare · Needs an update", its page's line with Finish
+# setting up… under it, the About lines with the triangle on Spare's only, and that the stand-in copied to Spare once and
 # to Attic never.
+# Show in menu bar and Open at login (issue #241): drive-window.sh pictures This Mac's two boxes through every row of the login rule with a stand-in (window-login), starts with the M off and brings it back and removes it with the window closed (window-no-m), and makes the runner's one real registration of the ad hoc debug app (login_trial).
 on:
   pull_request:
     paths:

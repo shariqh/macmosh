@@ -153,6 +153,17 @@
 # opened line since the first click). In "window-names", after Cancel closes the Name its window… sheet, "a form's
 # Cancel leaves MacMosh showing" (app_state says hidden=false and the app has one MacMosh window; reads only).
 # Script update (issue #253) adds the "window-script-update" sample, run last; script_update_sample says what fails.
+# This Mac's two boxes (issue #241) adds three functions, run after settings_sample, each failing on a miss unless it
+# says otherwise, none clicking in the M's menu: login_sample (the "window-login" sample) clicks Open at login through
+# every row of the login rule with a stand-in that answers from a script, never from macOS, and pictures each row
+# (login-off to login-not-found); no_m_sample (the "window-no-m" sample) starts with Show in menu bar cleared in the
+# sample's own settings.json, ticks the box and clears it again, closes the window, and checks that the app runs
+# on (Gate B1, risk 11), with the pictures no-m-launch, no-m-ticked and no-m-removed-closed; login_trial (no sample)
+# starts the app's executable with MACMOSH_LOGIN_TRIAL=1 and a temporary MACMOSH_SUPPORT_DIR, which makes one real
+# registration of the login item with the ad hoc debug app, reads the four log lines it writes, and notes
+# whether the runner was left with a login item. login_trial is the runner's one real registration, never run on a
+# person's Mac: it starts nothing unless GITHUB_ACTIONS is set. Each of login_sample and no_m_sample also fails when
+# its start is logged as a start at login, or when a click sets off the menu-open signal.
 set -uo pipefail
 
 # No argument: every sample. saved-state: only saved_state_sample. Anything else is refused before anything is started
@@ -187,6 +198,8 @@ app_pid=""
 # The support folder start_app passes as MACMOSH_SUPPORT_DIR to the app started last (issue #241).
 support_dir=""
 settings_since=""
+# The moment login_sample started, from which login_count and login_lines read the log (issue #241).
+login_since=""
 run_since=$(date '+%Y-%m-%d %H:%M:%S')
 
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
@@ -1412,6 +1425,10 @@ expect_row() {
 
 # checked <identifier>: "checked 1" when the checkbox is ticked, "checked 0" when clear, else what windowtool said.
 checked() { wax checked "$1" | grep -E '^(checked|notfound)' | tail -n 1; }
+
+# present <identifier>: true when the window has an element with that identifier now (issue #241). The answer goes to
+# grep -q through a here-string, not a pipe as in wait_id, which pipefail makes a race.
+present() { grep -q '^found' <<< "$(wax find "$1")"; }
 
 # The New desk form, Rename and Remove in the window (main window design, section 8, step 4): the sample
 # "window-forms" is Attic, Ready, with no projects folder saved, whose desks a stand-in ssh changes. It writes
@@ -3388,6 +3405,14 @@ two_bars() {
     [ -n "${n2:-}" ] && [ -z "${more:-}" ] && { [ "$n1" = 1 ] || [ "$n2" = 1 ]; }
 }
 
+# one_item_bar <line>: true when bars_now's line lists a menu bar with exactly one item (the M's); false for any other
+# line, an osascript answer included (issue #241).
+one_item_bar() {
+    case "$1" in "bars"*) ;; *) return 1 ;; esac
+    case " ${1#bars} " in *" 1 "*) return 0 ;; esac
+    return 1
+}
+
 # from_text <text>: of the lines on stdin, the last that holds the text, from the text on; nothing when none does.
 from_text() { awk -v t="$1" 'index($0, t) { l = substr($0, index($0, t)) } END { if (l != "") print l }'; }
 
@@ -4203,6 +4228,361 @@ script_update_sample() {
     stop_app
 }
 
+############################################################ This Mac's two boxes (issue #241)
+# login_read: what the page shows of Open at login now. lg_box is the checkbox's answer ("checked 1" or "checked 0"),
+# lg_allow the words of the button under it and lg_line the words of the sentence under it, each "no" when it is not
+# there (the page shows at most one of the two).
+login_read() {
+    lg_box=$(checked settings.thisMac.openAtLogin)
+    lg_allow=no
+    lg_line=no
+    if present settings.thisMac.openAtLogin.allow; then lg_allow=$(val settings.thisMac.openAtLogin.allow); fi
+    if present settings.thisMac.openAtLogin.line; then lg_line=$(val settings.thisMac.openAtLogin.line); fi
+}
+
+# login_wait <box 0|1> <button words|no> <line words|no>: reads the page until it shows exactly that of Open at login,
+# for 4 s at most (the box follows the app's model, which changes when the app's work for a click has come back); true
+# when it does. lg_box, lg_allow and lg_line hold the last read.
+login_wait() {
+    local deadline=$((SECONDS + 4))
+    while :; do
+        login_read
+        if [ "$lg_box" = "checked $1" ] && [ "$lg_allow" = "$2" ] && [ "$lg_line" = "$3" ]; then return 0; fi
+        [ "$SECONDS" -ge "$deadline" ] && return 1
+        sleep 0.5
+    done
+}
+
+# login_lines <since>: the log lines of a change of Open at login since then, one per line, as the page writes them
+# ("login item: on ok", "login item: off ok" or "login item: failed"). The stand-in's own line, "sample login item:
+# opened Login Items", and the trial's "login item status: …" are not among them.
+login_lines() { applog "$1" | grep -E ' login item: (on ok|off ok|failed)$' | sed 's/.* login item: /login item: /'; }
+
+# login_count: how many of those lines the run has so far, counted from $login_since.
+login_count() { login_lines "$login_since" | wc -l | tr -d ' '; }
+
+# login_open: the Settings page from the sidebar, with Open at login in view. False when the page does not open.
+login_open() {
+    click_id sidebar.settings > /dev/null || return 1
+    wait_id settings.heading 6 || return 1
+    sleep 1
+    into_view settings.thisMac.openAtLogin || :
+}
+
+# login_reopen (issue #241, "reopen the page"): a click on Add a Mac in the sidebar, then on Settings, then the box in
+# view. The page reads macOS's answer again and forgets how the last change ended (ruling 5).
+login_reopen() {
+    click_id sidebar.addMac > /dev/null || return 1
+    sleep 1.5
+    login_open
+}
+
+# login_click: a click on the Open at login box, in view first.
+login_click() {
+    into_view settings.thisMac.openAtLogin || :
+    click_id settings.thisMac.openAtLogin > /dev/null
+}
+
+# login_step <check> <log line|""> <box 0|1> <button words|no> <line words|no> <picture|""> <command...>: runs the command
+# (a click on the box, or the page opened again), then, for a log line, waits up to 10 s for the next line of a change of
+# Open at login, counted as settings_step counts, so a line of the step before is never taken for this one's. The box
+# reads from the app's model, which changes only when the app's work for the click has come back, so the page is read
+# after that line (and a second more), and a row whose box ends as it began (a refused tick) is judged on the line
+# first. PASS when the line is exactly the wanted one (for no line: no line came at all, as when the page is opened
+# again, which never registers or unregisters) and the page shows exactly the wanted box, button and sentence. False,
+# with a FAIL, when the command found nothing to click: the stand-in's script then is out of step with the drive.
+login_step() {
+    local check=$1 want=$2 box=$3 allow=$4 line=$5 pic=$6 n0 deadline got ok=1
+    shift 6
+    n0=$(login_count)
+    if ! "$@"; then
+        result FAIL "$check" "the page had nothing to click or open here: $*"
+        return 1
+    fi
+    if [ -n "$want" ]; then
+        deadline=$((SECONDS + 10))
+        while [ "$(login_count)" -le "$n0" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.5; done
+        sleep 0.7
+    fi
+    login_wait "$box" "$allow" "$line" || ok=0
+    got=$(login_lines "$login_since" | sed -n "$((n0 + 1))p")
+    [ "$got" = "$want" ] || ok=0
+    if [ -n "$pic" ]; then
+        into_view settings.thisMac.showInMenuBar || :
+        rest_on_title
+        snap "$pic"
+    fi
+    if [ "$ok" -eq 1 ]; then
+        result PASS "$check" "log: ${got:-no new login item line}; Open at login: $lg_box; button: $lg_allow; line: $lg_line"
+    else
+        result FAIL "$check" "log: ${got:-no new login item line}; Open at login: ${lg_box:-no answer}; button: $lg_allow; line: $lg_line (expected log: ${want:-no new login item line}; checked $box; button: $allow; line: $line)"
+    fi
+}
+
+# The "window-login" sample: Attic, Ready, whose stand-in for macOS's login-item service answers from a script
+# (SampleLoginItem.windowLogin, five registers and three unregisters, consumed in order), so one click too many or too few
+# shifts every later row. The page is opened from the sidebar, so no click goes to the M. It goes through every row of the
+# login rule (regular-app design rule 12, section 7.2), one picture each, and fails when a row's box, button, sentence or
+# log line is not the rule's, when the page opened again registers or unregisters anything, when the button does not ask for
+# Login Items, when a click sets off the menu-open signal, when the start is logged as a start at login, or when the
+# sample's settings.json holds anything about login (the box is macOS's record, never a saved setting).
+login_sample() {
+    local allow="Allow in Login Items…" failed="Couldn't change Open at login." n v file
+    login_since=$(moment)
+    start_app window-login keep || return
+    title_click || say "no window frame for a click on the title bar"
+    sleep 0.5
+    login_step "Open at login starts clear, with no line" "" 0 no no login-off login_open || { stop_app; return; }
+    v=$(checked settings.thisMac.showInMenuBar)
+    result "$([ "$v" = "checked 1" ] && echo PASS || echo FAIL)" "Show in menu bar starts ticked" "settings.thisMac.showInMenuBar: ${v:-no answer}"
+    login_step "ticking Open at login registers it and shows it ticked" "login item: on ok" 1 no no login-on login_click || { stop_app; return; }
+    login_step "the page opened again shows Open at login ticked, with no line" "" 1 no no login-enabled login_reopen || { stop_app; return; }
+    login_step "clearing Open at login unregisters it and shows it clear" "login item: off ok" 0 no no login-cleared login_click || { stop_app; return; }
+    login_step "ticking Open at login when it is already registered shows it ticked" "login item: on ok" 1 no no login-already login_click || { stop_app; return; }
+    login_step "clearing Open at login when it is already unregistered shows it clear" "login item: off ok" 0 no no login-job-not-found login_click || { stop_app; return; }
+    login_step "ticking Open at login when macOS wants approval shows it ticked, with the button Allow in Login Items…" "login item: failed" 1 "$allow" no login-approval login_click || { stop_app; return; }
+    # The button's action: in a sample, one fixed log line, and no window of System Settings.
+    into_view settings.thisMac.openAtLogin.allow || :
+    if ! click_id settings.thisMac.openAtLogin.allow > /dev/null; then
+        result FAIL "Allow in Login Items… asks for the Login Items of System Settings" "no settings.thisMac.openAtLogin.allow in the window"
+        stop_app
+        return
+    fi
+    wait_log "$login_since" "sample login item: opened Login Items" 10 > /dev/null
+    n=$(applog "$login_since" | grep -cF "sample login item: opened Login Items")
+    result "$([ "$n" -eq 1 ] && echo PASS || echo FAIL)" "Allow in Login Items… asks for the Login Items of System Settings" \
+        "$n 'sample login item: opened Login Items' line(s) (expected exactly 1)"
+    login_step "the page opened again still shows Open at login ticked, with the button" "" 1 "$allow" no login-approval-reopened login_reopen || { stop_app; return; }
+    login_step "clearing Open at login after the button shows it clear, with no line" "login item: off ok" 0 no no "" login_click || { stop_app; return; }
+    login_step "a refused tick leaves Open at login clear and says it couldn't change it" "login item: failed" 0 no "$failed" login-failed login_click || { stop_app; return; }
+    login_step "a second refused tick leaves Open at login clear, with the same line" "login item: failed" 0 no "$failed" "" login_click || { stop_app; return; }
+    login_step "the page opened again shows Open at login clear, with no line" "" 0 no no login-not-found login_reopen || { stop_app; return; }
+
+    n=$(applog "$login_since" | grep -cF "menu opened")
+    result "$([ "$n" -eq 0 ] && echo PASS || echo FAIL)" "the window's clicks set off no menu-open signal" "$n 'menu opened' line(s)"
+    n=$(applog "$login_since" | grep -cF "started at login")
+    result "$([ "$n" -eq 0 ] && echo PASS || echo FAIL)" "the sample's start is not a start at login" "$n 'started at login' line(s)"
+    if file=$(settings_file settings.json window-login); then
+        if [ -f "$file" ]; then
+            n=$(grep -ci login "$file")
+            result "$([ "$n" -eq 0 ] && echo PASS || echo FAIL)" "the sample's settings.json holds nothing about login" \
+                "$n line(s) with login in it: $(head -c 300 "$file" | tr '\n' ' ')"
+        else
+            result PASS "the sample's settings.json holds nothing about login" "no settings.json was written"
+        fi
+    else
+        result NOT-SHOWN "the sample's settings.json holds nothing about login" "no macmosh-sample-settings-$app_pid-window-login folder"
+    fi
+    stop_app
+}
+
+# wait_m_bar <yes|no> <seconds>: reads menu-ax.applescript's bars until a bar with one item (the M's) is there (yes) or
+# none is (no), for that many seconds at most, one read at least; prints the last bars_now line; true when it is as wanted.
+# MacMosh must be in front for the read, as for regular_app's. A line that is not a bars line is never "no bar".
+wait_m_bar() {
+    local deadline=$((SECONDS + $2)) b
+    while :; do
+        b=$(bars_now)
+        if one_item_bar "$b"; then
+            if [ "$1" = yes ]; then echo "$b"; return 0; fi
+        elif [ "$1" = no ]; then
+            case "$b" in "bars"*) echo "$b"; return 0 ;; esac
+        fi
+        [ "$SECONDS" -ge "$deadline" ] && break
+        sleep 0.5
+    done
+    echo "$b"
+    return 1
+}
+
+# two_refreshes <since> <seconds>: true when the app's log since then gets two more "menu refreshed" lines within that
+# time, counted from the call. refresh_said says how many came. The window-no-m sample changes its menu at each check,
+# so each check writes a line (ruling 11).
+two_refreshes() {
+    local n0 n deadline=$((SECONDS + $2))
+    n0=$(applog "$1" | grep -cF "menu refreshed")
+    while :; do
+        n=$(applog "$1" | grep -cF "menu refreshed")
+        [ "$n" -ge $((n0 + 2)) ] && break
+        [ "$SECONDS" -ge "$deadline" ] && break
+        sleep 0.5
+    done
+    refresh_said="$((n - n0)) new 'menu refreshed' line(s) within $2 s"
+    [ "$n" -ge $((n0 + 2)) ]
+}
+
+# The "window-no-m" sample: Attic, alternately Ready and Locked at each check, started with Show in menu bar cleared in the
+# sample's own settings.json. It fails when the app does not run with no M, the window does not open, a bar with one item
+# is there at the start, the checks stop logging, the box does not start clear, ticking it does not bring a bar with one
+# item within 5 s with showsInMenuBar true in the sample's settings.json and the page's log line, clearing it does not
+# take that bar away or logs the drag's line "menu-bar icon removed" (only a person's drag of the M writes it, never
+# the box), or, Gate B1 (risk 11), the app does not run on 5 s after the M was removed and the window closed with the
+# two checks that follow. Its clicks are in the window only.
+no_m_sample() {
+    local since c why="" front=0 front_state bars state v file cx cy n tick_since closed_since
+    since=$(moment)
+    start_app window-no-m keep || return
+    # The launch: the process runs, the window opened, no bar has one item (so no M), and the checks go on.
+    c="with Show in menu bar off the app runs and its window opens"
+    bars="menu bars not read: MacMosh did not come to the front"
+    if title_click && front_state=$(wait_state active=true 5); then
+        front=1
+        bars=$(bars_now)
+    fi
+    alive || why="the process is not running"
+    n=$(applog "$since" | grep -cF "window opened")
+    [ "$n" -ge 1 ] || why="${why:+$why; }no 'window opened' line in the log"
+    if one_item_bar "$bars"; then why="${why:+$why; }a menu bar has one item: $bars"; fi
+    two_refreshes "$since" 5 || why="${why:+$why; }$refresh_said"
+    if [ -n "$why" ]; then
+        result FAIL "$c" "$why; $bars; $refresh_said; $(app_state)"
+    elif [ "$front" -eq 0 ]; then
+        result NOT-SHOWN "$c" "$bars (${front_state:-no title bar found}); $refresh_said"
+    else
+        result PASS "$c" "alive, window opened; $bars; $refresh_said"
+    fi
+    snap_screen no-m-launch
+
+    # Settings from the sidebar: the box is clear; ticking it brings the M back within 5 s.
+    if ! click_id sidebar.settings > /dev/null || ! wait_id settings.heading 6; then
+        result FAIL "Settings in the sidebar opens the page" "no settings.heading"
+        snap no-settings
+        stop_app
+        return
+    fi
+    sleep 1
+    into_view settings.thisMac.showInMenuBar || :
+    v=$(checked settings.thisMac.showInMenuBar)
+    result "$([ "$v" = "checked 0" ] && echo PASS || echo FAIL)" "Show in menu bar starts clear when it is saved off" \
+        "settings.thisMac.showInMenuBar: ${v:-no answer}"
+    tick_since=$(moment)
+    click_id settings.thisMac.showInMenuBar > /dev/null
+    why=""
+    bars=$(wait_m_bar yes 5) || why="no bar with one item within 5 s: $bars"
+    wait_log "$tick_since" "window action: setting ok" 10 > /dev/null || why="${why:+$why; }no 'window action: setting ok' line"
+    v=""
+    if file=$(settings_file settings.json window-no-m); then
+        v=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("showsInMenuBar"))' "$file" 2>/dev/null)
+    fi
+    [ "$v" = True ] || why="${why:+$why; }showsInMenuBar: ${v:-nothing} in ${file:-no settings.json of the sample}"
+    if [ -z "$why" ]; then
+        result PASS "ticking Show in menu bar brings the M back" "$bars; showsInMenuBar: $v; log: window action: setting ok"
+    else
+        result FAIL "ticking Show in menu bar brings the M back" "$why"
+    fi
+    into_view settings.thisMac.showInMenuBar || :
+    rest_on_title
+    snap_screen no-m-ticked
+
+    # Cleared again: the bar goes, and the log has no line of a drag, because the box is not a drag.
+    click_id settings.thisMac.showInMenuBar > /dev/null
+    why=""
+    bars=$(wait_m_bar no 5) || why="a bar with one item is still there after 5 s: $bars"
+    sleep 1.5
+    n=$(applog "$since" | grep -cF "menu-bar icon removed")
+    [ "$n" -eq 0 ] || why="${why:+$why; }$n 'menu-bar icon removed' line(s) in the log"
+    if [ -z "$why" ]; then
+        result PASS "clearing Show in menu bar takes the M away and logs no menu-bar icon removed" \
+            "$bars; no 'menu-bar icon removed' line in the log"
+    else
+        result FAIL "clearing Show in menu bar takes the M away and logs no menu-bar icon removed" "$why"
+    fi
+
+    # Gate B1 (risk 11): with no M and no window, MacMosh runs on.
+    c="removing the M with the window closed keeps MacMosh running"
+    read -r _ cx cy <<< "$(wax close | grep '^close' | tail -n 1)"
+    if ! [[ "${cx:-}" =~ ^[0-9]+$ && "${cy:-}" =~ ^[0-9]+$ ]]; then
+        result NOT-SHOWN "$c" "no close button found; $(app_state)"
+        stop_app
+        return
+    fi
+    say "close the window: click on its close button at $cx,$cy"
+    tool click "$cx" "$cy" > /dev/null
+    n=$(wait_windows 0 5)
+    state=$(app_state)
+    if [ "$n" -ne 0 ] && ! has "$state" hidden=true; then
+        result NOT-SHOWN "$c" "the window did not close: windows=$n; ${state:-no app line}"
+        stop_app
+        return
+    fi
+    closed_since=$(moment)
+    sleep 5
+    if alive; then
+        if two_refreshes "$closed_since" 5; then
+            result PASS "$c" "the process still runs 5 s after the window closed; $refresh_said; $(app_state)"
+        else
+            result FAIL "$c" "the process still runs, but the checks stopped: $refresh_said; $(app_state)"
+        fi
+    else
+        result FAIL "$c" "MacMosh (pid ${app_pid:-none}) was no longer running 5 s after the window closed with no M (Gate B1); log: $(applog "$closed_since" | grep -oE 'app quitting|menu-bar icon removed|app hidden' | tr '\n' '|' | sed 's/|$//')"
+    fi
+    snap_screen no-m-removed-closed
+
+    n=$(applog "$since" | grep -cF "menu opened")
+    result "$([ "$n" -eq 0 ] && echo PASS || echo FAIL)" "the window's clicks set off no menu-open signal" "$n 'menu opened' line(s)"
+    n=$(applog "$since" | grep -cF "started at login")
+    result "$([ "$n" -eq 0 ] && echo PASS || echo FAIL)" "the sample's start is not a start at login" "$n 'started at login' line(s)"
+    stop_app
+}
+
+# login_trial: the runner's one real registration of the login item, with the ad hoc debug app (regular-app design 7.2,
+# risk 8). Never run on a person's Mac: it starts nothing unless GITHUB_ACTIONS is set. The app's executable is started with no
+# sample, MACMOSH_LOGIN_TRIAL=1 and a new temporary MACMOSH_SUPPORT_DIR; it registers, reads the status, unregisters and
+# reads the status again, writing each answer to the log, then quits. Within 30 s the process must have ended and the log
+# must hold two "login item: " lines and two "login item status: " lines. PASS with the four lines as the detail,
+# whatever they say (a refusal there is the truth for an ad hoc build); FAIL only when lines are missing or the process
+# did not end (it is then ended by its recorded id). A second row, which never fails, says whether the runner was left
+# with no login item: DIFFERS unless the second status line is "login item status: notRegistered".
+login_trial() {
+    local c="the runner's one real registration writes two login item lines and two status lines, and the app ends"
+    local since dir deadline st="" lines="" nl=0 ns=0 why="" second
+    sample=login-trial
+    shotn=0
+    if [ -z "${GITHUB_ACTIONS:-}" ]; then
+        result NOT-SHOWN "$c" "not on a GitHub runner, so no login item is registered and nothing was started"
+        return 0
+    fi
+    since=$(moment)
+    dir=$(mktemp -d)
+    say "== $sample: one real registration of the login item (MACMOSH_LOGIN_TRIAL=1, no sample, support folder $dir)"
+    env -u MACMOSH_SAMPLE_MENU MACMOSH_LOGIN_TRIAL=1 MACMOSH_SUPPORT_DIR="$dir" "$APP/Contents/MacOS/MacMosh" \
+        >> "$OUT/app-stderr.txt" 2>&1 &
+    app_pid=$!
+    deadline=$((SECONDS + 30))
+    while alive && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.5; done
+    if alive; then
+        why="the process (pid $app_pid) did not end within 30 s and was ended by its id"
+        stop_app
+    else
+        wait "$app_pid" 2>/dev/null
+        st=$?
+        app_pid=""
+    fi
+    # The log may lag the process's end by a moment.
+    deadline=$((SECONDS + 10))
+    while :; do
+        lines=$(applog "$since" | grep -E ' login item: (on ok|off ok|failed)$| login item status: [A-Za-z]+$' | sed 's/.* login item/login item/')
+        nl=$(grep -c '^login item: ' <<< "$lines")
+        ns=$(grep -c '^login item status: ' <<< "$lines")
+        if [ "$nl" -ge 2 ] && [ "$ns" -ge 2 ]; then break; fi
+        [ "$SECONDS" -ge "$deadline" ] && break
+        sleep 1
+    done
+    [ "$nl" -ge 2 ] || why="${why:+$why; }$nl 'login item: ' line(s), not 2"
+    [ "$ns" -ge 2 ] || why="${why:+$why; }$ns 'login item status: ' line(s), not 2"
+    if [ -z "$why" ]; then
+        result PASS "$c" "$(tr '\n' '|' <<< "$lines" | sed 's/|$//')${st:+ (exit status $st)}"
+    else
+        result FAIL "$c" "$why; log: $(tr '\n' '|' <<< "$lines" | sed 's/|$//')"
+    fi
+    second=$(grep '^login item status: ' <<< "$lines" | sed -n 2p)
+    if [ "$second" = "login item status: notRegistered" ]; then
+        result PASS "the runner is left with no login item" "$second"
+    else
+        result DIFFERS "the runner is left with no login item" "the second status line reads: ${second:-nothing}"
+    fi
+}
+
 ############################################################ the run
 say "driving the window of $APP on $os ($(sw_vers -productVersion))"
 # The bottom of the main screen's visible part, above the Dock, from menutool's "display main bounds=(0.0, 0.0, 1024.0,
@@ -4233,6 +4613,9 @@ else
     no_workhorses
     ended_sample
     settings_sample
+    login_sample
+    no_m_sample
+    login_trial
     updates_sample
     updates_current_sample
     updates_elsewhere_sample
