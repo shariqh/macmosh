@@ -94,6 +94,14 @@ private final class Lines: @unchecked Sendable {
         }
     }
 
+    /// Issue #241: the lines for Open at login and for a start at login. Fixed words only: no name, path or address.
+    @Test func theLoginLinesAreFixedWords() {
+        #expect(MenuLog.startedAtLogin == "started at login")
+        #expect([MenuLog.loginItem(on: true, ok: true), MenuLog.loginItem(on: false, ok: true), MenuLog.loginItem(on: true, ok: false),
+                 MenuLog.loginItem(on: false, ok: false)] == ["login item: on ok", "login item: off ok", "login item: failed", "login item: failed"])
+        #expect(MenuLog.loginItemStatus(.requiresApproval) == "login item status: requiresApproval")
+    }
+
     /// Issue #107: a change held back while the menu is open with a submenu, and when it was shown.
     @Test func theHeldChangeLinesAreFixedWords() {
         #expect(MenuLog.held(.open) == "menu held a change: open with a submenu")

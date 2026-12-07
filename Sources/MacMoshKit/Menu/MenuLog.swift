@@ -50,6 +50,16 @@ public enum MenuLog {
     public static func showing(hidden: Bool, active: Bool) -> String {
         "show MacMosh: hidden=\(hidden) active=\(active)"
     }
+    /// The open-application event said the app was started at login (regular-app design [S16]); the delegate then hides the app.
+    public static let startedAtLogin = "started at login"
+    /// `login item: on ok`, `login item: off ok`; `login item: failed` whenever `ok` is false (regular-app design rule 12).
+    public static func loginItem(on: Bool, ok: Bool) -> String {
+        ok ? "login item: \(on ? "on" : "off") ok" : "login item: failed"
+    }
+    /// `login item status: enabled`: what macOS answered after the runner's one real registration; debug builds only (issue #241, ruling 4).
+    public static func loginItemStatus(_ status: LoginItemStatus) -> String {
+        "login item status: \(status.rawValue)"
+    }
     /// `activation policy: regular`: the policy found at start, in the fixed words of `AppPolicy` (regular-app design [S38]).
     public static func activationPolicy(_ policy: AppPolicy) -> String {
         "activation policy: \(policy.rawValue)"
