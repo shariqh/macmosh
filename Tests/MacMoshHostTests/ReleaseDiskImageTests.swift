@@ -348,6 +348,21 @@ extension HostScriptTests {
             for line in script.split(separator: "\n").map(String.init) {
                 #expect(line.range(of: #"(^|\s)(\.|source)\s+\S*layout-settings"#, options: .regularExpression) == nil, "\(line)") }
             #expect(script.contains("layout-settings.txt") && script.contains("sed -n"))
+            // What the script does, pinned on its code lines (comments do not count): the tools and forms a run relies on.
+            let code = script.split(separator: "\n").map(String.init).filter {
+                let line = $0.trimmingCharacters(in: .whitespaces)
+                return !line.isEmpty && !line.hasPrefix("#") }
+            for pinned in ["tiffutil -cathidpicheck", "-readonly", "mktemp -d", "trap ", #"exists disk "MacMosh""#,
+                           "set arrangement to not arranged", #"set position of item "MacMosh.app" to"#,
+                           #"set position of item "Applications" to"#] {
+                #expect(code.contains { $0.contains(pinned) }, "\(pinned)") }
+            #expect(!script.contains(" of theWindow"))
+            // The script sources nothing at all: no `.` and no `source` stands as a command, at the start of a line or
+            // after `;`, `&&`, `||`, `then`, `do`, `else`, `{` or `(`.
+            for line in code {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                #expect(trimmed.range(of: #"(^|;|&&|\|\||\bthen\b|\bdo\b|\belse\b|\{|\()\s*(\.|source)(\s|$)"#, options: .regularExpression) == nil,
+                        "the script sources a file: \(line)") }
             let drawing = try String(contentsOf: root.appendingPathComponent("scripts/disk-image/draw-background.swift"), encoding: .utf8)
             for banned in ["URLSession", "Process("] { #expect(!drawing.contains(banned), "\(banned)") }
             let check = try String(contentsOf: root.appendingPathComponent("scripts/check.sh"), encoding: .utf8)
