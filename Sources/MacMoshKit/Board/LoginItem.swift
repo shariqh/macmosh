@@ -18,8 +18,14 @@ public enum LoginItemStatus: String, Sendable, Equatable, CaseIterable {
 /// already registered, this method returns kSMErrorAlreadyRegistered."; `launchDeniedByUser` is "If the service isn’t
 /// approved by the user, this method returns kSMErrorLaunchDeniedByUser."; `jobNotFound` is "If the service is already
 /// unregistered, this method returns kSMErrorJobNotFound."; `failed` is any other error.
-public enum LoginItemChange: Sendable, Equatable {
+public enum LoginItemChange: Sendable, Equatable, CaseIterable {
     case done, alreadyRegistered, launchDeniedByUser, jobNotFound, failed
+
+    /// Whether the change is what the person asked for: done, or rule 12's two "it is what he asked for" rows
+    /// (already registered, already unregistered).
+    public var isWhatWasAsked: Bool {
+        self == .done || self == .alreadyRegistered || self == .jobNotFound
+    }
 }
 
 /// MacMosh's login item as macOS keeps it, or a stand-in in tests and samples (regular-app design rule 14: no test
@@ -51,9 +57,11 @@ public enum LoginRule {
     }
 
     /// At most one line; the approval button wins over the refusal line (rule 12). `.allow` when the status is
-    /// `.requiresApproval` or the change is `.launchDeniedByUser`; else `.failed` when the change is `.failed`; else nil.
+    /// `.requiresApproval`, or when the change is `.launchDeniedByUser` and the status is not `.enabled`; else
+    /// `.failed` when the change is `.failed`; else nil. Rule 12's row for `.enabled` says "ticked, none": once the
+    /// person has allowed MacMosh in System Settings, a refusal for approval before it no longer shows the button.
     public static func line(status: LoginItemStatus, change: LoginItemChange?) -> LoginLine? {
-        if status == .requiresApproval || change == .launchDeniedByUser { return .allow }
+        if status == .requiresApproval || (change == .launchDeniedByUser && status != .enabled) { return .allow }
         if change == .failed { return .failed }
         return nil
     }
@@ -69,10 +77,11 @@ public enum LoginStart {
     /// keyAELaunchedAsLogInItem, 'lgit' (regular-app design [S16]).
     public static let launchedAsLogInItem: UInt32 = 0x6C67_6974
 
-    /// keyAEPropData, 'prdt': the parameter whose enum code may be 'lgit'.
+    /// 'prdt', the SDK header's `keyAEPropData`: one of the two places 'lgit' is looked for. Where macOS puts 'lgit' is
+    /// not settled; step 9 of the owner's sitting settles it.
     private static let propertyData: UInt32 = 0x7072_6474
 
-    /// Whether the open-application event being handled says it was a start at login [S13][S15][S16]: true when the
+    /// Whether the open-application event being handled says it was a start at login [S13][S16]: true when the
     /// event has a parameter with the keyword 'lgit', or when its keyAEPropData ('prdt') parameter's enum code is 'lgit'.
     /// It does not check the event's class or ID: the caller passes the open-application event it is handling.
     public static func wasLoginStart(_ event: NSAppleEventDescriptor?) -> Bool {

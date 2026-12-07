@@ -159,6 +159,23 @@ public final class SettingsRunner: ObservableObject {
     /// as in `BoardOnScreen.reloadList`.
     private var reads = 0
     private var shownRead = 0
+    /// The last piece of work asked through `inOrder`, which the next one waits for. The rule: the runner's detached
+    /// work runs one piece after another, in the order it was asked. Without it, two pieces asked close together end
+    /// in no fixed order, and four things go wrong: Show in menu bar cleared then ticked can leave `false` in the file
+    /// while the box and the M show on, so the M is gone at the next start; Open at login ticked then cleared can run
+    /// `unregister()` before `register()`, so macOS keeps the login item while the box is clear; a read asked before a
+    /// change of Open at login can show its older status after the change's newer one; and the saves of the terminal,
+    /// the updates box and the menu-bar box each read `settings.json`, change one key and write the whole file, so two
+    /// at once can lose one key's change.
+    ///
+    /// A workhorse field's save (`save(_:of:typed:shown:)`, another file, under the store's own lock) does not go
+    /// through it, and nor do the removals, which are not this runner's.
+    ///
+    /// Two caveats. The order between two clicks rests on the main-actor tasks that call the runner starting in the
+    /// order they were created: the place in the order is taken when the call reaches the runner. And a `status()`
+    /// that never returns now holds every later settings save behind it, where before it held only its own read; the M
+    /// dragged out still goes at once, because the M's own state changes before the save (`MenuOnScreen.bindingSet`).
+    private var tail: Task<Void, Never>?
 
     /// `store` is the saved list and settings (the real ones, or a sample's stand-in); `home` and `keyFileExists`
     /// check a key file's path; `pickForMe` is `TabOpener.terminal` with no setting; `log` takes `MenuLog`'s lines;
@@ -190,6 +207,19 @@ public final class SettingsRunner: ObservableObject {
                      showsInMenuBar: showsInMenuBar)
     }
 
+    /// Runs `work` off the main thread after every piece of work asked earlier through this function has ended, and
+    /// returns its value (`tail`). The place in the order is taken before the first suspension, so two calls made one
+    /// after the other on the main actor keep that order.
+    func inOrder<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        let earlier = tail
+        let mine = Task.detached { () -> T in
+            await earlier?.value
+            return work()
+        }
+        tail = Task.detached { _ = await mine.value }
+        return await mine.value
+    }
+
     /// What is stored for that field now, as the page shows it: a field goes back to it after a refusal.
     public func stored(_ field: SettingField, of id: String) -> String {
         list.first { $0.id == id }.map { SettingsRules.shown(field, $0) } ?? ""
@@ -205,7 +235,7 @@ public final class SettingsRunner: ObservableObject {
         reads &+= 1
         let mine = reads
         let store = writer.store, pick = self.pick, loginItem = self.loginItem
-        let read = await Task.detached { () -> (Result<[Workhorse], ReadProblem>, Result<AppSettings, ReadProblem>, TerminalApp, LoginItemStatus) in
+        let read = await inOrder { () -> (Result<[Workhorse], ReadProblem>, Result<AppSettings, ReadProblem>, TerminalApp, LoginItemStatus) in
             let list: Result<[Workhorse], ReadProblem>
             do { list = .success(try store.load()) } catch { list = .failure(ReadProblem(StatusFormat.storeMessage(error))) }
             let settings: Result<AppSettings, ReadProblem>
@@ -213,7 +243,7 @@ public final class SettingsRunner: ObservableObject {
                 settings = .failure(ReadProblem(StatusFormat.storeMessage(error)))
             }
             return (list, settings, pick(), loginItem.status())
-        }.value
+        }
         if let holdRead { await holdRead(mine) }
         guard mine > shownRead else { return }
         shownRead = mine
@@ -268,7 +298,7 @@ public final class SettingsRunner: ObservableObject {
         saving.insert(key)
         defer { saving.remove(key) }
         let writer = self.writer
-        let outcome = await Task.detached { writer.saveTerminal(value) }.value
+        let outcome = await inOrder { writer.saveTerminal(value) }
         await finish(outcome, section: SettingsPage.thisMacID, field: .terminal)
         return outcome
     }
@@ -280,7 +310,7 @@ public final class SettingsRunner: ObservableObject {
     /// asks for no check or list read: the page shows the box from the settings read here.
     public func setChecksForUpdates(_ on: Bool) async {
         let writer = self.writer
-        let ok = await Task.detached { writer.saveChecksForUpdates(on) }.value
+        let ok = await inOrder { writer.saveChecksForUpdates(on) }
         log(MenuLog.windowSetting(ok: ok))
         await reload()
     }
@@ -291,7 +321,7 @@ public final class SettingsRunner: ObservableObject {
     /// be written (step 5). It is logged like any setting but has no line under it.
     public func setShowsInMenuBar(_ on: Bool) async {
         let writer = self.writer
-        let ok = await Task.detached { writer.saveShowsInMenuBar(on) }.value
+        let ok = await inOrder { writer.saveShowsInMenuBar(on) }
         showsInMenuBar = on
         setInMenuBar(on)
         log(MenuLog.windowSetting(ok: ok))
@@ -301,17 +331,25 @@ public final class SettingsRunner: ObservableObject {
     /// Ticks or clears Open at login (regular-app design rule 12): `register()` or `unregister()`, then `status()`,
     /// off the main thread; the box and its line then come from that status and how the change ended, and one log
     /// line says `login item: on ok`, `off ok` or `failed`. "Already registered" and "already unregistered" are what
-    /// the person asked for, so they are `ok`; a refusal for approval is `failed`. It does not read the settings
-    /// file or the list, and writes nothing to `settings.json`: macOS's record is the only one.
+    /// the person asked for, so they are `ok` (`LoginItemChange.isWhatWasAsked`); a refusal for approval is `failed`.
+    /// It does not read the settings file or the list, and writes nothing to `settings.json`: macOS's record is the
+    /// only one.
+    ///
+    /// It always publishes once the answer is in (`objectWillChange.send()`), even when neither the box nor its line
+    /// changes, as after a second refused tick in a row: otherwise nothing is published, the view never reads the
+    /// box's binding again, and the checkbox the click ticked can stay ticked while the runner and macOS say off.
+    /// Apple's pages read for the regular-app design do not say what a SwiftUI checkbox shows after a click its
+    /// binding did not take; the picture run's refused-tick rows are the evidence.
     public func setOpenAtLogin(_ on: Bool) async {
         let loginItem = self.loginItem
-        let (change, status) = await Task.detached { () -> (LoginItemChange, LoginItemStatus) in
+        let (change, status) = await inOrder { () -> (LoginItemChange, LoginItemStatus) in
             let change = on ? loginItem.register() : loginItem.unregister()
             return (change, loginItem.status())
-        }.value
+        }
+        objectWillChange.send()
         lastLoginChange = change
         showLogin(status: status)
-        log(MenuLog.loginItem(on: on, ok: change == .done || change == .alreadyRegistered || change == .jobNotFound))
+        log(MenuLog.loginItem(on: on, ok: change.isWhatWasAsked))
     }
 
     /// The button's action: System Settings at Login Items.

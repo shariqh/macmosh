@@ -87,6 +87,17 @@ import Testing
             AppSettings.self, from: Data(#"{"terminal":"iterm2","showsInMenuBar":false,"later":true}"#.utf8))
         let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any]
         #expect(object?.keys.sorted() == ["showsInMenuBar", "terminal"])
+        let again = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(decoded))
+        #expect(decoded.showsInMenuBar == false)
+        #expect(again.showsInMenuBar == false)
+    }
+
+    /// The M follows the file: a readable file holding false takes it away; a missing file shows it.
+    @Test func theMenuBarSettingIsReadFromTheStore() throws {
+        let store = WorkhorseStore(paths: try temporaryPaths())
+        #expect(AppSettings.inMenuBar(in: store))
+        try store.saveSettings(AppSettings(showsInMenuBar: false))
+        #expect(!AppSettings.inMenuBar(in: store))
     }
 
     @Test func pathsAreBuiltFromTheTwoFolders() {

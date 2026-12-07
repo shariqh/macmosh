@@ -53,7 +53,7 @@ public final class SampleLoginItem: LoginItemService, @unchecked Sendable {
         MenuLog.write(Self.openedLine)
     }
 
-    /// The `window-login` sample's script, so that Task 17's clicks reach every row of rule 12: starts not registered;
+    /// The `window-login` sample's script, so that the drive's clicks reach every row of rule 12: starts not registered;
     /// the registers end enabled, already registered, refused for approval, failed and left not registered, and failed
     /// and not found; the unregisters end not registered, already gone and not registered.
     static func windowLogin() -> SampleLoginItem {

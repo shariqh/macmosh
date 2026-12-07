@@ -237,7 +237,11 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             }
             // The box is cleared in the sample's own folder (`settingsPaths`, a temporary folder), never the person's.
             if window == .noMenuBarIcon {
-                try? WorkhorseStore(paths: settingsPaths).saveSettings(AppSettings(showsInMenuBar: false))
+                do {
+                    try WorkhorseStore(paths: settingsPaths).saveSettings(AppSettings(showsInMenuBar: false))
+                } catch {
+                    MenuLog.write("sample: the no-M sample's setting was not saved")
+                }
             }
             let stand = SampleUpdates.stand(window)
             return SampleRun(startedLine: "sample menu: \(window.rawValue)", workhorses: window.workhorses,

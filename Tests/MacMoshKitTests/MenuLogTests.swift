@@ -100,6 +100,13 @@ private final class Lines: @unchecked Sendable {
         #expect([MenuLog.loginItem(on: true, ok: true), MenuLog.loginItem(on: false, ok: true), MenuLog.loginItem(on: true, ok: false),
                  MenuLog.loginItem(on: false, ok: false)] == ["login item: on ok", "login item: off ok", "login item: failed", "login item: failed"])
         #expect(MenuLog.loginItemStatus(.requiresApproval) == "login item status: requiresApproval")
+        let all = [MenuLog.startedAtLogin, MenuLog.loginItem(on: true, ok: true), MenuLog.loginItem(on: false, ok: true),
+                   MenuLog.loginItem(on: true, ok: false)] + LoginItemStatus.allCases.map(MenuLog.loginItemStatus)
+        for line in all {
+            #expect(!line.contains("main menu: "))
+            #expect(!line.contains("app hidden"))
+            #expect(!line.contains("window opened"))
+        }
     }
 
     /// Issue #107: a change held back while the menu is open with a submenu, and when it was shown.

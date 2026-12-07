@@ -76,10 +76,10 @@ struct MenuContent: View {
 /// request app activation; calling this method doesn’t guarantee app activation." (regular-app design [S26]).
 /// Whether MacMosh comes in front of the terminal on a real Mac is for the owner's sitting (regular-app design 7.3).
 ///
-/// It first writes `MenuLog.showing(hidden:active:)`, what it found, because the picture run of 7 December 2026 once
-/// found the app not active about 3 seconds after this ran, and the log could not say why (regular-app design, notes
-/// from building). Apple, `isActive`: "A Boolean value indicating whether this is the active app."; `isHidden`: "A
-/// Boolean value indicating whether the app is hidden." (regular-app design [S54][S55]).
+/// It first writes `MenuLog.showing(hidden:active:)`, what it found, because the picture run of 7 December 2026 in two
+/// of about 63 tries found the app not active about 3 seconds after this ran, and the log could not say why
+/// (regular-app design, notes from building). Apple, `isActive`: "A Boolean value indicating whether this is the
+/// active app."; `isHidden`: "A Boolean value indicating whether the app is hidden." (regular-app design [S54][S55]).
 @MainActor func showMacMosh(_ openWindow: OpenWindowAction) {
     MenuLog.write(MenuLog.showing(hidden: NSApp.isHidden, active: NSApp.isActive))
     if NSApp.isHidden { NSApp.unhide(nil) }

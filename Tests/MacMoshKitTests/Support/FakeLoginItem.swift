@@ -5,6 +5,11 @@ import Foundation
 /// It records every call, in order, and answers from what it was given; a register sets the status to `registered`
 /// and an unregister to `unregistered`, whatever change they give. The runner calls it from detached work, so a lock
 /// guards the calls and the status.
+///
+/// `holdFirstRegister` and `holdFirstStatus` make the first call of that kind wait until the test lets it go
+/// (`letRegisterGo()`, `letStatusGo()`): the call records itself and takes its answer when it begins, so a held
+/// `status()` returns the status as it was then, and a held `register()` has already changed it. The test waits, with
+/// a limit, until that call has begun (`registerBegan()`, `statusBegan()`).
 final class FakeLoginItem: LoginItemService, @unchecked Sendable {
     private let lock = NSLock()
     private var current: LoginItemStatus
@@ -13,32 +18,61 @@ final class FakeLoginItem: LoginItemService, @unchecked Sendable {
     private let registered: LoginItemStatus
     private let unregisterChange: LoginItemChange
     private let unregistered: LoginItemStatus
+    /// Whether the next `register()` or `status()` is still to be held; each holds once at most.
+    private var holdsRegister: Bool
+    private var holdsStatus: Bool
+    private let registerBegun = DispatchSemaphore(value: 0)
+    private let registerGo = DispatchSemaphore(value: 0)
+    private let statusBegun = DispatchSemaphore(value: 0)
+    private let statusGo = DispatchSemaphore(value: 0)
 
     init(status: LoginItemStatus, register: LoginItemChange = .done, registered: LoginItemStatus = .enabled,
-         unregister: LoginItemChange = .done, unregistered: LoginItemStatus = .notRegistered) {
+         unregister: LoginItemChange = .done, unregistered: LoginItemStatus = .notRegistered,
+         holdFirstRegister: Bool = false, holdFirstStatus: Bool = false) {
         current = status
         registerChange = register
         self.registered = registered
         unregisterChange = unregister
         self.unregistered = unregistered
+        holdsRegister = holdFirstRegister
+        holdsStatus = holdFirstStatus
     }
 
     /// `"status"`, `"register"`, `"unregister"` and `"open"`, one per call.
     var calls: [String] { lock.withLock { recorded } }
 
+    /// macOS's record changed by something other than the runner (System Settings, say).
+    func setStatus(_ status: LoginItemStatus) {
+        lock.withLock { current = status }
+    }
+
     func status() -> LoginItemStatus {
-        lock.withLock {
+        let (answer, held) = lock.withLock { () -> (LoginItemStatus, Bool) in
             recorded.append("status")
-            return current
+            let held = holdsStatus
+            holdsStatus = false
+            return (current, held)
         }
+        if held {
+            statusBegun.signal()
+            _ = statusGo.wait(timeout: .now() + 10)
+        }
+        return answer
     }
 
     func register() -> LoginItemChange {
-        lock.withLock {
+        let held = lock.withLock { () -> Bool in
             recorded.append("register")
             current = registered
-            return registerChange
+            let held = holdsRegister
+            holdsRegister = false
+            return held
         }
+        if held {
+            registerBegun.signal()
+            _ = registerGo.wait(timeout: .now() + 10)
+        }
+        return registerChange
     }
 
     func unregister() -> LoginItemChange {
@@ -51,5 +85,24 @@ final class FakeLoginItem: LoginItemService, @unchecked Sendable {
 
     func openSystemSettingsLoginItems() {
         lock.withLock { recorded.append("open") }
+    }
+
+    /// Whether the held `register()` has begun within five seconds. The wait runs off the main actor, so the runner's
+    /// main-actor work goes on meanwhile.
+    func registerBegan() async -> Bool { await Self.began(registerBegun) }
+
+    /// Whether the held `status()` has begun within five seconds.
+    func statusBegan() async -> Bool { await Self.began(statusBegun) }
+
+    func letRegisterGo() { registerGo.signal() }
+    func letStatusGo() { statusGo.signal() }
+
+    private static func began(_ semaphore: DispatchSemaphore) async -> Bool {
+        await Task.detached { signalled(semaphore) }.value
+    }
+
+    /// A blocking wait of at most five seconds, for detached work only.
+    private static func signalled(_ semaphore: DispatchSemaphore) -> Bool {
+        semaphore.wait(timeout: .now() + 5) == .success
     }
 }

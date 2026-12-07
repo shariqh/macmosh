@@ -265,7 +265,6 @@ import Testing
         #expect(AppSettings.inMenuBar(in: WorkhorseStore(paths: settings.settingsPaths)) == true)
         let temporary = FileManager.default.temporaryDirectory.standardizedFileURL.path
         #expect(noM.settingsPaths.supportDir.standardizedFileURL.path.hasPrefix(temporary))
-        #expect(SampleWindow.noMenuBarIcon.gathered(check: 0) != SampleWindow.noMenuBarIcon.gathered(check: 1))
         // A check carries its time, so compare what the menu shows: the state.
         func state(_ check: Int) -> WorkhorseState? {
             if case .checked(let r)? = SampleWindow.noMenuBarIcon.gathered(check: check).first { return r.state }

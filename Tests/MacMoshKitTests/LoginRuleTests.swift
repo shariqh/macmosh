@@ -9,15 +9,30 @@ import Testing
         #expect(LoginItemStatus.allCases.map(LoginRule.isOn) == [true, true, false, false])
     }
 
+    /// Every status with every change (none, and the five cases): 24 lines, written out.
     @Test func eachAnswerOfRule12GivesItsLine() {
-        let rows: [(LoginItemStatus, LoginItemChange?, LoginLine?)] = [
-            (.enabled, nil, nil), (.requiresApproval, nil, .allow), (.notRegistered, nil, nil), (.notFound, nil, nil),
-            (.enabled, .done, nil), (.enabled, .alreadyRegistered, nil), (.requiresApproval, .launchDeniedByUser, .allow),
-            (.notRegistered, .done, nil), (.notRegistered, .jobNotFound, nil), (.notRegistered, .failed, .failed),
-            (.enabled, .failed, .failed), (.requiresApproval, .failed, .allow), (.notRegistered, .launchDeniedByUser, .allow)]
-        for (status, change, line) in rows {
-            #expect(LoginRule.line(status: status, change: change) == line, "\(status) \(String(describing: change))")
+        let changes: [LoginItemChange?] = [nil, .done, .alreadyRegistered, .launchDeniedByUser, .jobNotFound, .failed]
+        let expected: [LoginItemStatus: [LoginLine?]] = [
+            //                 nil     done    already launchDenied jobNotFound failed
+            .enabled:          [nil,    nil,    nil,    nil,         nil,        .failed],
+            .requiresApproval: [.allow, .allow, .allow, .allow,      .allow,     .allow],
+            .notRegistered:    [nil,    nil,    nil,    .allow,      nil,        .failed],
+            .notFound:         [nil,    nil,    nil,    .allow,      nil,        .failed],
+        ]
+        var compared = 0
+        for status in LoginItemStatus.allCases {
+            for (change, line) in zip(changes, expected[status] ?? []) {
+                #expect(LoginRule.line(status: status, change: change) == line, "\(status) \(String(describing: change))")
+                compared += 1
+            }
         }
+        #expect(compared == 24)
+    }
+
+    /// Rule 12's two "it is what he asked for" rows, and done, are what the person asked for; the rest are not.
+    @Test func whatWasAskedIsDoneOrAlreadySo() {
+        #expect(LoginItemChange.allCases.map(\.isWhatWasAsked) == [true, true, false, true, false])
+        #expect(LoginItemChange.allCases == [.done, .alreadyRegistered, .launchDeniedByUser, .jobNotFound, .failed])
     }
 
     @Test func theWordsAreTheDesigns() {
@@ -49,6 +64,14 @@ import Testing
         let other = openApplication()
         other.setParam(NSAppleEventDescriptor(enumCode: 0x7365_7276), forKeyword: 0x7072_6474)
         #expect(!LoginStart.wasLoginStart(other))
+
+        // keyAEPropData set to a value that is not an enum code.
+        let notEnum = openApplication()
+        notEnum.setParam(NSAppleEventDescriptor(string: "login"), forKeyword: 0x7072_6474)
+        #expect(!LoginStart.wasLoginStart(notEnum))
+
+        // A descriptor that is not an Apple event.
+        #expect(!LoginStart.wasLoginStart(NSAppleEventDescriptor(string: "lgit")))
 
         // Neither, and no event at all.
         #expect(!LoginStart.wasLoginStart(openApplication()))

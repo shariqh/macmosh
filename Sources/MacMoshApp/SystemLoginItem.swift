@@ -8,10 +8,19 @@ import ServiceManagement
 /// A failed `register()` or `unregister()` throws. The SDK's header names the errors by constants: for `register`,
 /// "If the service is already registered, this API will return error kSMErrorAlreadyRegistered" and "If the service is
 /// not approved by the user, this API will return error kSMErrorLaunchDeniedByUser"; for `unregister`, "If the service
-/// is already unregistered, this API will return error kSMErrorJobNotFound" (`SMAppService.h`, as [S19] has them).
+/// is already unregistered, this API will return error kSMErrorJobNotFound" (`SMAppService.h`; [S19] says the same).
+/// A code counts only for the call the header names it for, as rule 12 reads ("any other error from either" is the
+/// refusal line): `register()`'s catch gives `.alreadyRegistered` for kSMErrorAlreadyRegistered and
+/// `.launchDeniedByUser` for kSMErrorLaunchDeniedByUser; `unregister()`'s gives `.jobNotFound` for kSMErrorJobNotFound;
+/// any other error, and any other code, from either is `.failed`. One of those is named in the same header for
+/// `register`: "If the app bundle is not properly code signed, this API will return error kSMErrorInvalidSignature",
+/// which is what an ad hoc build may get on GitHub's runner (regular-app design risk 8).
+///
 /// The header lists those constants as plain integers of `SMErrors.h`'s enum, so the thrown error's `code` is compared
-/// with them; the header does not say which error domain carries them, so the domain is not checked. Any other error,
-/// and any other code, is `.failed`.
+/// with them. The error's domain is not checked. In Xcode 27.2's macOS SDK, `SMAppService.h` declares
+/// `NSString * const SMAppServiceErrorDomain;` and `SMErrors.h` declares three more domains (`kSMErrorDomainIPC`,
+/// `kSMErrorDomainFramework`, `kSMErrorDomainLaunchd`); no sentence of either header ties the `kSMError…` codes to one
+/// of them (read on 7 December 2026).
 struct SystemLoginItem: LoginItemService {
     func status() -> LoginItemStatus {
         switch SMAppService.mainApp.status {
@@ -28,7 +37,11 @@ struct SystemLoginItem: LoginItemService {
             try SMAppService.mainApp.register()
             return .done
         } catch {
-            return Self.change(for: error)
+            switch (error as NSError).code {
+            case kSMErrorAlreadyRegistered: return .alreadyRegistered
+            case kSMErrorLaunchDeniedByUser: return .launchDeniedByUser
+            default: return .failed
+            }
         }
     }
 
@@ -37,7 +50,10 @@ struct SystemLoginItem: LoginItemService {
             try SMAppService.mainApp.unregister()
             return .done
         } catch {
-            return Self.change(for: error)
+            switch (error as NSError).code {
+            case kSMErrorJobNotFound: return .jobNotFound
+            default: return .failed
+            }
         }
     }
 
@@ -45,14 +61,5 @@ struct SystemLoginItem: LoginItemService {
     /// control panel.").
     func openSystemSettingsLoginItems() {
         SMAppService.openSystemSettingsLoginItems()
-    }
-
-    private static func change(for error: Error) -> LoginItemChange {
-        switch (error as NSError).code {
-        case kSMErrorAlreadyRegistered: return .alreadyRegistered
-        case kSMErrorLaunchDeniedByUser: return .launchDeniedByUser
-        case kSMErrorJobNotFound: return .jobNotFound
-        default: return .failed
-        }
     }
 }

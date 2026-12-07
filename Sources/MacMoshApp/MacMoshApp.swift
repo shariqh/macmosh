@@ -167,12 +167,9 @@ struct MacMoshApp: App {
     /// `status()`, each answer written to the log in `MenuLog`'s fixed words, then the app quits, so the step that
     /// started it reads the four lines. GitHub's runner only; see the call.
     private static func loginTrial(_ item: LoginItemService) {
-        func worked(_ change: LoginItemChange) -> Bool {
-            change == .done || change == .alreadyRegistered || change == .jobNotFound
-        }
-        MenuLog.write(MenuLog.loginItem(on: true, ok: worked(item.register())))
+        MenuLog.write(MenuLog.loginItem(on: true, ok: item.register().isWhatWasAsked))
         MenuLog.write(MenuLog.loginItemStatus(item.status()))
-        MenuLog.write(MenuLog.loginItem(on: false, ok: worked(item.unregister())))
+        MenuLog.write(MenuLog.loginItem(on: false, ok: item.unregister().isWhatWasAsked))
         MenuLog.write(MenuLog.loginItemStatus(item.status()))
         NSApp.terminate(nil)
     }
@@ -441,6 +438,10 @@ struct MacMoshApp: App {
     /// should open a new, untitled file" (regular-app design [S39]). Apple does not document whether SwiftUI passes this
     /// call to the delegate, or what each return value does to a `.presented` window (risk 3). The required check's
     /// `window opened` settles the first, and Gate B2 the rest; the return value is the coordinator's to change.
+    ///
+    /// Apple does not document that `currentAppleEvent` is the open-application event during this call ([S15] covers
+    /// handlers registered with `setEventHandler`), nor that a start through `SMAppService.mainApp` carries 'lgit'
+    /// (risk 3); step 9 of the sitting settles both.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
         if LoginStart.wasLoginStart(NSAppleEventManager.shared().currentAppleEvent) {
             MenuLog.write(MenuLog.startedAtLogin)
