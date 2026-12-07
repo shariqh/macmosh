@@ -89,7 +89,7 @@ struct MenuContent: View {
 /// `orderFrontRegardless()`: "Moves the window to the front of its level, even if its application isn’t active,
 /// without changing either the key window or the main window." (regular-app design [S62]). So when macOS does not
 /// grant the request, the window is in front but not key; a click in it makes MacMosh active, as the picture runs show
-/// at every start (the driver's click on the title bar, then app_state's active=true). The window is
+/// (the driver's click on the title bar, then app_state's active=true). The window is
 /// found as `bringBackMinimizedWindow()` finds it (`orderMacMoshWindowFront(look:)`); the request is sent at once and
 /// does not wait for it.
 ///
