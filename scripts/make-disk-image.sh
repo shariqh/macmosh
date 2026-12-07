@@ -53,9 +53,10 @@ name="MacMosh-$version.dmg"
 for file in layout.DS_Store background.tiff; do
     [ -f "scripts/disk-image/$file" ] || fail "scripts/disk-image/$file is missing."
 done
-# Never overwrite, and never leave two images for a later stage to choose from, whatever the case of the ending: on a disk
-# that ignores case, hdiutil create would fail on MacMosh-X.Y.Z.DMG, and the branch below that moves a partial image to
-# the Trash would move a file this run did not write.
+# Never overwrite, and never leave two images for a later stage to choose from, whatever the case of the ending. On a
+# disk that ignores case MacMosh-X.Y.Z.DMG is the file hdiutil create is asked to write, and "The default is not to
+# overwrite existing files." [P1]; the branch below that moves a partial image to the Trash would then move a file this
+# run did not write.
 shopt -s nocaseglob
 for other in "$out"/*.dmg; do
     if [ -e "$other" ] || [ -L "$other" ]; then
