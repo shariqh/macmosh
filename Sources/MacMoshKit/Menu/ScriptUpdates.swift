@@ -44,6 +44,8 @@ struct ScriptUpdates: Sendable, Equatable {
         var phase: Phase = .none
         /// Whether this update's one immediate re-send of a different older version is used (Ruling 7).
         var resendUsed = false
+        /// Set only by the read that ends an update, so an older script that comes back more than `retryAfter`
+        /// later is copied again without a failure, and one that comes back sooner is a failure (Ruling 7).
         var lastDone: Date?
         /// Kept apart from the phase, so the failure stays shown through its retry (Ruling 8).
         var showFailure = false

@@ -147,6 +147,40 @@ private func r(_ id: String, _ v: String?, at: String? = "192.168.1.20",
         #expect(u.seen.failed == ["a"])
     }
 
+    /// Only the read that ends an update sets the done time; a later read of the app's version does not move it.
+    @Test func anOlderScriptBackLongAfterADoneIsCopiedAgain() {
+        var u = ScriptUpdates()
+        let first = u.take([r("a", "0.13.1")], round: 1, onList: ["a"], appVersion: app, copies: true, now: t0)
+        #expect(first.orders.count == 1)
+        _ = u.copyEnded(id: "a", serial: first.orders[0].serial, outcome: .ok, nextRound: 2, now: t0)
+        _ = u.take([r("a", "0.14.1")], round: 2, onList: ["a"], appVersion: app, copies: true,
+                   now: t0.addingTimeInterval(30))
+        #expect(u.seen.failed.isEmpty)
+        let again = u.take([r("a", "0.14.1")], round: 3, onList: ["a"], appVersion: app, copies: true,
+                           now: t0.addingTimeInterval(620))
+        #expect(again.orders.isEmpty)
+        #expect(u.seen.failed.isEmpty)
+        let back = u.take([r("a", "0.13.1")], round: 4, onList: ["a"], appVersion: app, copies: true,
+                          now: t0.addingTimeInterval(631))
+        #expect(back.orders.count == 1)
+        #expect(back.orders.map(\.address) == ["192.168.1.20"] && back.orders.map(\.from) == ["0.13.1"])
+        #expect(u.seen.failed.isEmpty)
+    }
+
+    @Test func anOlderScriptBackWithinTenMinutesOfADoneIsAFailure() {
+        var u = ScriptUpdates()
+        let first = u.take([r("a", "0.13.1")], round: 1, onList: ["a"], appVersion: app, copies: true, now: t0)
+        #expect(first.orders.count == 1)
+        _ = u.copyEnded(id: "a", serial: first.orders[0].serial, outcome: .ok, nextRound: 2, now: t0)
+        _ = u.take([r("a", "0.14.1")], round: 2, onList: ["a"], appVersion: app, copies: true,
+                   now: t0.addingTimeInterval(30))
+        #expect(u.seen.failed.isEmpty)
+        let back = u.take([r("a", "0.13.1")], round: 3, onList: ["a"], appVersion: app, copies: true,
+                          now: t0.addingTimeInterval(630))
+        #expect(back.orders.isEmpty)
+        #expect(u.seen.failed == ["a"])
+    }
+
     /// Something on the remote Mac puts "0.13.1" back after every read of the app's version.
     @Test func somethingThatKeepsPuttingAnOlderScriptBackIsBounded() {
         var u = ScriptUpdates()
