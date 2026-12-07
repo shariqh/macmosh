@@ -8,6 +8,8 @@ import Testing
 enum ReleaseWorkflows {
     static let producerPath = ".github/workflows/macos-release.yml"
     static let protectedPath = ".github/workflows/macos-release-protected.yml"
+    /// Stage 3 (issue #246): the layout and picture workflow, which is no release workflow and holds no secret.
+    static let picturesPath = ".github/workflows/disk-image-pictures.yml"
 
     /// The three actions and the commits they are pinned to (plan Global Constraints, read again 2026-11-29 with
     /// `gh api repos/<action>/commits/<tag> --jq .sha`; each tag is its action's latest release).
@@ -37,6 +39,12 @@ enum ReleaseWorkflows {
     /// The step of a job with that name.
     static func step(_ file: WorkflowFile, job: String, named name: String) -> Step? {
         file.jobs.first { $0.id == job }?.steps.first { $0.name == name }
+    }
+
+    /// The lines of a script that name `codesign --display` without sending its output to a file: its output names the
+    /// owner of a certificate, and only one line of it may ever be read (plan Global Constraints; pre-flight ruling P-5).
+    static func wholeDisplayOutputs(_ lines: [String]) -> [String] {
+        lines.filter { $0.contains("codesign --display") && !$0.contains("> \"") && !$0.contains("> $") }
     }
 
     static func matches(_ text: String, _ pattern: String) -> Bool {
@@ -300,8 +308,60 @@ extension HostScriptTests {
             #expect(shapes.jobs[1].permissions == ["contents": "read"] && shapes.jobs[1].environment == "macos-release")
             #expect(shapes.jobs[2].permissions.isEmpty && shapes.jobs[2].environment == nil) }
 
+        /// Stage 3 (issue #246, Task 5): the keys the pictures workflow is written with. If the reader refused one, the
+        /// workflow would be written without it; it does not, so the workflow uses them.
+        @Test func theReaderReadsThePicturesWorkflowsKeys() throws {
+            let file = try WorkflowFile(text: """
+                name: Sample pictures
+                on:
+                  pull_request:
+                    paths:
+                      - scripts/disk-image/**
+                      - .github/workflows/sample.yml
+                permissions:
+                  contents: read
+                concurrency:
+                  group: sample-${{ github.ref }}
+                  cancel-in-progress: true
+                jobs:
+                  layout:
+                    runs-on: macos-15
+                    outputs:
+                      made: ${{ steps.decide.outputs.made }}
+                    steps:
+                      - name: Decide
+                        id: decide
+                        run: echo "made=true" >> "$GITHUB_OUTPUT"
+                      - name: Upload
+                        if: ${{ !cancelled() && steps.decide.outputs.made == 'true' }}
+                        uses: actions/upload-artifact@abc # v1.2.3
+                  pictures:
+                    needs: layout
+                    runs-on: ${{ matrix.os }}
+                    strategy:
+                      fail-fast: false
+                      matrix:
+                        os:
+                          - macos-15
+                          - macos-26
+                    steps:
+                      - name: Show
+                        if: ${{ !cancelled() }}
+                        run: echo shown
+
+                """)
+            #expect(file.scalar("concurrency.group") == "sample-${{ github.ref }}")
+            #expect(file.scalar("concurrency.cancel-in-progress") == "true")
+            #expect(file.list("on.pull_request.paths") == ["scripts/disk-image/**", ".github/workflows/sample.yml"])
+            #expect(file.jobs[0].outputs == ["made": "${{ steps.decide.outputs.made }}"])
+            #expect(file.jobs[0].steps[1].condition == "${{ !cancelled() && steps.decide.outputs.made == 'true' }}")
+            #expect(file.jobs[1].steps[0].condition == "${{ !cancelled() }}")
+            #expect(file.jobs[1].needs == ["layout"] && file.jobs[1].runsOn == "${{ matrix.os }}")
+            #expect(file.list("jobs.pictures.strategy.matrix.os") == ["macos-15", "macos-26"])
+            #expect(file.scalar("jobs.pictures.strategy.fail-fast") == "false") }
+
         @Test func bothWorkflowsAreInTheSubset() throws {
-            for path in [ReleaseWorkflows.producerPath, ReleaseWorkflows.protectedPath] {
+            for path in [ReleaseWorkflows.producerPath, ReleaseWorkflows.protectedPath, ReleaseWorkflows.picturesPath] {
                 #expect(throws: Never.self, "\(path)") { _ = try ReleaseWorkflows.load(path) } } }
 
         @Test func everyActionIsPinnedToAFullCommit() throws {
@@ -383,6 +443,70 @@ extension HostScriptTests {
             #expect(file.keys("permissions") == ["contents"] && file.scalar("permissions.contents") == "read")
             #expect(ReleaseWorkflows.jobsWithPermissions(file) == [] && ReleaseWorkflows.jobsWithAnEnvironment(file) == [])
             for banned in ["secrets.", "vars.", "github.token", "environment:"] { #expect(!file.text.contains(banned), "\(banned)") } }
+
+        // MARK: Stage 3 (issue #246, Task 5): the pictures workflow
+
+        @Test func thePicturesWorkflowHasNoSecretsAndReadsOnly() throws {
+            let file = try ReleaseWorkflows.load(ReleaseWorkflows.picturesPath)
+            #expect(file.scalar("name") == "Disk image pictures")
+            #expect(file.keys("permissions") == ["contents"] && file.scalar("permissions.contents") == "read")
+            #expect(ReleaseWorkflows.jobsWithPermissions(file) == [] && ReleaseWorkflows.jobsWithAnEnvironment(file) == [])
+            for banned in ["secrets.", "vars.", "github.token", "environment:", "workflow_dispatch", "schedule", "continue-on-error"] {
+                #expect(!file.text.contains(banned), "\(banned)") }
+            #expect(file.keys("on") == ["pull_request"] && file.keys("on.pull_request") == ["paths"])
+            #expect(file.list("on.pull_request.paths") == [
+                "scripts/disk-image/**", "scripts/make-disk-image.sh", "scripts/release-checks.sh", "scripts/build-app.sh",
+                "scripts/sign-app.sh", "scripts/ci/disk-image-*.sh", ".github/workflows/disk-image-pictures.yml",
+                ".github/workflows/macos-release.yml", ".github/workflows/macos-release-protected.yml",
+                "Sources/MacMoshKit/MacMoshKit.swift"])
+            #expect(file.scalar("concurrency.group") == "disk-image-pictures-${{ github.ref }}")
+            #expect(file.scalar("concurrency.cancel-in-progress") == "true")
+            for job in file.jobs {
+                for step in job.steps {
+                    guard let uses = step.uses else { continue }
+                    let action = String(uses.split(separator: "@")[0])
+                    let pin = ReleaseWorkflows.pins[action]
+                    #expect(pin != nil && uses == "\(action)@\(pin!.sha)" && step.usesComment == pin!.tag, "\(job.id): \(uses)")
+                    if action == "actions/checkout" { #expect(step.with["persist-credentials"] == "false", "\(job.id)") } } }
+            // No run line prints a whole `codesign --display` output.
+            for job in file.jobs { for step in job.steps {
+                #expect(ReleaseWorkflows.wholeDisplayOutputs((step.run ?? "").components(separatedBy: "\n")) == [], "\(job.id)/\(ReleaseWorkflows.label(step))") } }
+            // The rule itself: it catches a line that would print the output, and lets a redirection to a file through.
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display --verbose=4 \"$copy\""]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display --verbose=4 \"$copy\" 2>&1 | head -n 3"]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["lim 30 codesign --display --verbose=4 \"$copy\" > \"$file\" 2>&1"]) == [])
+
+            // The jobs, as the brief gives them.
+            #expect(file.jobs.map(\.id) == ["layout", "pictures"])
+            let layout = try #require(file.jobs.first { $0.id == "layout" })
+            #expect(layout.runsOn == "macos-15" && file.scalar("jobs.layout.timeout-minutes") == "30")
+            #expect(layout.outputs == ["made": "${{ steps.decide.outputs.made }}"])
+            #expect(layout.steps.map(ReleaseWorkflows.label) == ["uses:actions/checkout", "Decide", "Make the layout", "Upload the layout"])
+            #expect(layout.steps[1].id == "decide" && layout.steps[1].condition == nil)
+            #expect(layout.steps[2].condition == "steps.decide.outputs.made == 'true'")
+            #expect(layout.steps[2].run == "scripts/ci/disk-image-layout.sh \"$RUNNER_TEMP/disk-image-layout\"\n")
+            #expect(layout.steps[3].condition == "${{ !cancelled() && steps.decide.outputs.made == 'true' }}")
+            #expect(layout.steps[3].with == ["name": "disk-image-layout", "path": "${{ runner.temp }}/disk-image-layout",
+                                             "if-no-files-found": "error", "retention-days": "7"])
+            #expect((layout.steps[1].run ?? "").contains("scripts/disk-image/layout.DS_Store"))
+            let pictures = try #require(file.jobs.first { $0.id == "pictures" })
+            #expect(pictures.needs == ["layout"] && pictures.runsOn == "${{ matrix.os }}" && file.scalar("jobs.pictures.timeout-minutes") == "40")
+            #expect(file.list("jobs.pictures.strategy.matrix.os") == ["macos-15", "macos-26"])
+            #expect(file.scalar("jobs.pictures.strategy.fail-fast") == "false")
+            let names = pictures.steps.map(ReleaseWorkflows.label)
+            #expect(names.first == "uses:actions/checkout" && pictures.steps.last?.uses?.hasPrefix("actions/upload-artifact@") == true)
+            let download = try #require(pictures.steps.first { $0.uses?.hasPrefix("actions/download-artifact@") == true })
+            #expect(download.condition == "needs.layout.outputs.made == 'true'")
+            #expect(download.with == ["name": "disk-image-layout", "path": "scripts/disk-image"])
+            #expect(pictures.steps.contains { $0.run?.contains("scripts/build-app.sh --adhoc --into dist/pictures\n") == true })
+            let script = try #require(pictures.steps.first { $0.run == "scripts/ci/disk-image-pictures.sh\n" })
+            #expect(script.env == ["PICTURES_OUT": "${{ runner.temp }}/disk-image-pictures", "PICTURES_OS": "${{ matrix.os }}"])
+            let upload = try #require(pictures.steps.last)
+            #expect(upload.condition == "${{ !cancelled() }}")
+            #expect(upload.with["name"] == "disk-image-pictures-${{ matrix.os }}"
+                    && upload.with["path"] == "${{ runner.temp }}/disk-image-pictures")
+            // The only steps with a condition are the four above.
+            #expect(file.jobs.flatMap(\.steps).filter { $0.condition != nil }.count == 4) }
 
         @Test func theProducerRunsOneRefAtATime() throws {
             let file = try ReleaseWorkflows.producer()

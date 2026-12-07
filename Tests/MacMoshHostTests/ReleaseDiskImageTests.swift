@@ -367,6 +367,32 @@ extension HostScriptTests {
             for banned in ["URLSession", "Process("] { #expect(!drawing.contains(banned), "\(banned)") }
             let check = try String(contentsOf: root.appendingPathComponent("scripts/check.sh"), encoding: .utf8)
             #expect(check.contains("\nswiftc -typecheck scripts/disk-image/draw-background.swift\n"))
-            #expect(check.contains("\nshellcheck scripts/ci/disk-image-layout.sh\n")) }
+            #expect(check.contains("\nshellcheck scripts/ci/disk-image-layout.sh\n"))
+
+            // The picture script (Task 5) keeps the same limits. It carries on after a failed part and says so at the end,
+            // so its first code line is `set -uo pipefail`, as scripts/ci/icon-pictures.sh has it, not `set -e`.
+            let picturesURL = root.appendingPathComponent("scripts/ci/disk-image-pictures.sh")
+            let pictures = try String(contentsOf: picturesURL, encoding: .utf8)
+            #expect(FileManager.default.isExecutableFile(atPath: picturesURL.path))
+            let picturesWithoutPipefail = pictures.replacingOccurrences(of: "pipefail", with: "")
+            for banned in ["secrets.", "vars.", "curl", "pip", "brew", "npm", "dmgbuild", "defaults write", "/usr/bin/", "set -x"] {
+                #expect(!picturesWithoutPipefail.contains(banned), "pictures: \(banned)") }
+            #expect(pictures.hasPrefix("#!/bin/bash\n"))
+            let picturesCode = pictures.split(separator: "\n").map(String.init).filter {
+                let line = $0.trimmingCharacters(in: .whitespaces)
+                return !line.isEmpty && !line.hasPrefix("#") }
+            #expect(picturesCode.first == "set -uo pipefail")
+            #expect(pictures.range(of: #"(^|[\s;|&(])rm\s"#, options: .regularExpression) == nil)
+            for line in picturesCode {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                #expect(trimmed.range(of: #"(^|;|&&|\|\||\bthen\b|\bdo\b|\belse\b|\{|\()\s*(\.|source)(\s|$)"#, options: .regularExpression) == nil,
+                        "the picture script sources a file: \(line)") }
+            // No code line prints a whole `codesign --display` output (pre-flight ruling P-5): each goes to a file.
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(picturesCode) == [])
+            #expect(picturesCode.contains { $0.contains("codesign --display") }, "the script reads the two signature lines")
+            for pinned in ["trap ", "mktemp -d", "hdiutil info", "screencapture -x", "codesign --verify --strict", "release-checks.sh image-built",
+                           #"exists disk "MacMosh""#, "make-disk-image.sh --app", "-readonly -nobrowse -noautoopen -mountpoint"] {
+                #expect(picturesCode.contains { $0.contains(pinned) }, "pictures: \(pinned)") }
+            #expect(check.contains("\nshellcheck scripts/ci/disk-image-pictures.sh\n")) }
     }
 }

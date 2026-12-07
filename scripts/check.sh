@@ -66,6 +66,7 @@ shellcheck scripts/ci/drive-menu.sh scripts/ci/drive-window.sh scripts/ci/try-se
 shellcheck scripts/ci/icon-pictures.sh
 shellcheck scripts/ci/drive-menu-bar.sh
 shellcheck scripts/ci/disk-image-layout.sh
+shellcheck scripts/ci/disk-image-pictures.sh
 
 echo "check.sh: shellcheck scripts/sitting-2"
 shellcheck scripts/sitting-2/record.sh scripts/sitting-2/start.sh scripts/sitting-2/restart.sh
