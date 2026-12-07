@@ -7,6 +7,7 @@ private let usage = """
            scripts/release-checks.sh signed --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--team] [--identity-sha1-file <file>] [--check <name>]
            scripts/release-checks.sh notarized --app <MacMosh.app> --out <folder>
            scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>
+           scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>
 
     """
 private let checks = "release-checks.sh"
@@ -58,6 +59,91 @@ private func runSigned(_ h: ReleaseHarness, fault: String? = nil, check: String?
     for (name, value) in environment { env[name] = value }
     return h.run(["signed", "--app", app, "--version", "0.1.0", "--out", "dist/c/checks", "--team", "--identity-sha1-file", file.path]
                  + (check.map { ["--check", $0] } ?? []), script: checks, fault: fault, environment: env)
+}
+
+// MARK: image-built helpers
+
+private let imageApp = "dist/app/MacMosh.app"
+private let imageFile = "dist/out/MacMosh-0.1.0.dmg"
+private let imageName = "MacMosh-0.1.0.dmg"
+private let imageMountPrefix = "macmosh-image-mount."
+
+/// A harness with both scripts and the made-up layout files, a stand-in app in dist/app (holding a link,
+/// Contents/Resources/current -> one, when asked), and the image Task 2's script makes from it in dist/out.
+private func imageHarness(link: Bool = false) throws -> ReleaseHarness {
+    let h = try ReleaseHarness(scripts: ["make-disk-image.sh", checks], standInBuild: false, diskImageLayout: true)
+    let files = FileManager.default
+    let contents = h.repo.appendingPathComponent("\(imageApp)/Contents")
+    try files.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+    try "stand-in app\n".write(to: contents.appendingPathComponent("MacOS/MacMosh"), atomically: true, encoding: .utf8)
+    try "stand-in plist\n".write(to: contents.appendingPathComponent("Info.plist"), atomically: true, encoding: .utf8)
+    if link {
+        try files.createDirectory(at: contents.appendingPathComponent("Resources"), withIntermediateDirectories: true)
+        try "one\n".write(to: contents.appendingPathComponent("Resources/one"), atomically: true, encoding: .utf8)
+        try files.createSymbolicLink(atPath: contents.appendingPathComponent("Resources/current").path, withDestinationPath: "one")
+    }
+    let made = h.run(["--app", imageApp, "--version", "0.1.0", "--out", "dist/out"], script: "make-disk-image.sh")
+    #expect(made.exitCode == 0, "\(made.stderr)")
+    return h
+}
+
+/// An image the test makes itself, through the stand-in's `create`, from a folder shaped like a good image's: the
+/// stand-in app, the committed layout and picture, and `Applications` a link to `applications` (a folder when nil);
+/// `background: false` leaves `.background` out, `extra` adds one more entry at the top level, and `appLinkTo` makes
+/// `MacMosh.app` a link.
+private func makeCustomImage(_ h: ReleaseHarness, applications: String? = "/Applications", background: Bool = true,
+                             extra: String? = nil, appLinkTo: String? = nil) throws -> String {
+    let files = FileManager.default
+    let folder = h.repo.appendingPathComponent("dist/custom-src")
+    let layout = h.repo.appendingPathComponent("scripts/disk-image")
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    if let appLinkTo {
+        try files.createSymbolicLink(atPath: folder.appendingPathComponent("MacMosh.app").path, withDestinationPath: appLinkTo)
+    } else {
+        try files.copyItem(at: h.repo.appendingPathComponent(imageApp), to: folder.appendingPathComponent("MacMosh.app"))
+    }
+    try files.copyItem(at: layout.appendingPathComponent("layout.DS_Store"), to: folder.appendingPathComponent(".DS_Store"))
+    if background {
+        try files.createDirectory(at: folder.appendingPathComponent(".background"), withIntermediateDirectories: true)
+        try files.copyItem(at: layout.appendingPathComponent("background.tiff"), to: folder.appendingPathComponent(".background/background.tiff"))
+    }
+    if let applications {
+        try files.createSymbolicLink(atPath: folder.appendingPathComponent("Applications").path, withDestinationPath: applications)
+    } else {
+        try files.createDirectory(at: folder.appendingPathComponent("Applications"), withIntermediateDirectories: true)
+    }
+    if let extra { try files.createDirectory(at: folder.appendingPathComponent(extra), withIntermediateDirectories: true) }
+    let made = h.standIn("hdiutil", ["create", "-srcfolder", "dist/custom-src", "dist/custom.dmg"])
+    #expect(made.exitCode == 0, "\(made.stderr)")
+    return "dist/custom.dmg"
+}
+
+/// `image-built` on `image` and the stand-in app, version 0.1.0, into dist/checks.
+private func runImageBuilt(_ h: ReleaseHarness, image: String = imageFile, fault: String? = nil) -> (exitCode: Int32, stdout: String, stderr: String) {
+    h.run(["image-built", "--image", image, "--app", imageApp, "--version", "0.1.0", "--out", "dist/checks"], script: checks, fault: fault)
+}
+
+/// The `hdiutil` calls from call number `since` on.
+private func hdiutilCalls(_ h: ReleaseHarness, since: Int) -> [String] {
+    h.calls.dropFirst(since).filter { $0.hasPrefix("hdiutil ") }
+}
+
+/// The names in the runner's temporary folder that are mount folders.
+private func mountFolders(_ h: ReleaseHarness) throws -> [String] {
+    try FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).filter { $0.hasPrefix(imageMountPrefix) }
+}
+
+private func trashed(_ h: ReleaseHarness) -> [String] {
+    (try? FileManager.default.contentsOfDirectory(atPath: h.home.appendingPathComponent(".Trash").path)) ?? []
+}
+
+/// The names `image_allowed_extras` lists, read from the script's text.
+private func allowedExtras() throws -> [String] {
+    let text = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("scripts/release-checks.sh"), encoding: .utf8)
+    let line = try #require(text.split(separator: "\n").first { $0.hasPrefix("image_allowed_extras=") }, "no image_allowed_extras line")
+    let value = line.dropFirst("image_allowed_extras=".count).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+    return value.split(separator: " ").map(String.init)
 }
 
 extension HostScriptTests {
@@ -278,6 +364,129 @@ extension HostScriptTests {
             #expect(out.exitCode == 1)
             #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: could not make MacMosh-0.1.0.zip from \(app).", "\(out.stderr)") }
 
+        // MARK: image-built
+
+        @Test func imageBuiltPassesAGoodImage() throws {
+            let h = try imageHarness(link: true); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageBuilt(h)
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout == "release-checks.sh: image-built: \(imageName) passed\n", "\(out.stdout)")
+            #expect(out.stderr.isEmpty, "\(out.stderr)")
+            let calls = hdiutilCalls(h, since: before)
+            let mount = "\(h.runnerTemp.path)/\(imageMountPrefix)"
+            try #require(calls.count == 3, "\(calls)")
+            #expect(calls[0] == "hdiutil verify \(imageFile)", "\(calls)")
+            #expect(calls[1].hasPrefix("hdiutil attach \(imageFile) -readonly -nobrowse -noautoopen -mountpoint \(mount)"), "\(calls)")
+            #expect(calls[2].hasPrefix("hdiutil detach \(mount)"), "\(calls)")
+            #expect(calls[1].replacingOccurrences(of: "hdiutil attach \(imageFile) -readonly -nobrowse -noautoopen -mountpoint ", with: "")
+                    == calls[2].replacingOccurrences(of: "hdiutil detach ", with: ""), "\(calls)")
+            #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("codesign ") }, "the stage calls no codesign")
+            let checked = h.repo.appendingPathComponent("dist/checks")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: checked.path).sorted() == ["app-links.txt", "image-app-links.txt", "image-listing.txt"])
+            let listing = try String(contentsOf: checked.appendingPathComponent("image-listing.txt"), encoding: .utf8)
+            #expect(Set(listing.split(separator: "\n").map(String.init)) == [".DS_Store", ".background", "Applications", "MacMosh.app"], "\(listing)")
+            let inImage = try String(contentsOf: checked.appendingPathComponent("image-app-links.txt"), encoding: .utf8)
+            let inApp = try String(contentsOf: checked.appendingPathComponent("app-links.txt"), encoding: .utf8)
+            #expect(inImage == "./Contents/Resources/current -> one\n" && inApp == inImage, "\(inImage) \(inApp)")
+            #expect(try mountFolders(h).isEmpty)
+            #expect(trashed(h).contains { $0.hasPrefix(imageMountPrefix) }) }
+
+        @Test(arguments: [
+            ("hdiutil-verify-fails", "the disk image \(imageName) did not verify (hdiutil verify)."),
+            ("attach-fails", "could not attach \(imageName) read-only."),
+            ("image-extra-entry", "\(imageName) holds stand-in-extra at its top level, which is not allowed."),
+            ("image-other-layout", ".DS_Store in \(imageName) is not scripts/disk-image/layout.DS_Store."),
+            ("image-other-app", "the app in \(imageName) is not \(imageApp) file for file.")])
+        func imageBuiltStopsOnEachCheck(_ fault: String, _ sentence: String) throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageBuilt(h, fault: fault)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: " + sentence, "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            let calls = hdiutilCalls(h, since: before)
+            #expect(calls.contains("hdiutil verify \(imageFile)") == true)
+            // A failed verify attaches nothing; a failed attach has nothing to detach; every other stop detaches.
+            #expect(calls.contains { $0.hasPrefix("hdiutil attach ") } == (fault != "hdiutil-verify-fails"), "\(calls)")
+            #expect(calls.contains { $0.hasPrefix("hdiutil detach ") } == !["hdiutil-verify-fails", "attach-fails"].contains(fault), "\(calls)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// Images the test makes itself: a link to somewhere else, a folder for the link, and no `.background`.
+        @Test(arguments: [
+            ("/tmp" as String?, true, "Applications in custom.dmg is not a link to /Applications."),
+            (nil, true, "Applications in custom.dmg is not a link to /Applications."),
+            ("/Applications", false, "custom.dmg lacks .background at its top level.")] as [(String?, Bool, String)])
+        func imageBuiltStopsOnAnImageTheTestMade(_ applications: String?, _ background: Bool, _ sentence: String) throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let image = try makeCustomImage(h, applications: applications, background: background)
+            let out = runImageBuilt(h, image: image)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: " + sentence, "\(out.stderr)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// Pre-flight ruling P-4: only an app that holds a link shows the fault.
+        @Test func imageBuiltComparesLinksAsLinks() throws {
+            let h = try imageHarness(link: true); defer { h.cleanUp() }
+            let plain = runImageBuilt(h)
+            #expect(plain.exitCode == 0, "\(plain.stderr)")
+            let other = runImageBuilt(h, fault: "image-other-link")
+            #expect(other.exitCode == 1)
+            #expect(lastLine(other.stderr) == "release-checks.sh: FAILED: the app in \(imageName) is not \(imageApp) file for file.", "\(other.stderr)") }
+
+        /// An app that is a link in the image, whatever it points to, is not the signed app.
+        @Test func imageBuiltRefusesAnAppThatIsALink() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let image = try makeCustomImage(h, appLinkTo: "../app/MacMosh.app")
+            let out = runImageBuilt(h, image: image)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in custom.dmg is not \(imageApp) file for file.", "\(out.stderr)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// Rule 4.1.5: the top level is the four entries and only the entries `image_allowed_extras` lists.
+        @Test func imageBuiltAllowsOnlyTheListedExtras() throws {
+            let listed = try allowedExtras()
+            for name in Set(listed + [".Trashes", "stand-in-unlisted"]).sorted() {
+                let h = try imageHarness(); defer { h.cleanUp() }
+                let image = try makeCustomImage(h, extra: name)
+                let out = runImageBuilt(h, image: image)
+                if listed.contains(name) {
+                    #expect(out.exitCode == 0, "\(name): \(out.stderr)")
+                } else {
+                    #expect(out.exitCode == 1, "\(name)")
+                    #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: custom.dmg holds \(name) at its top level, which is not allowed.", "\(name): \(out.stderr)")
+                }
+            } }
+
+        /// Ruling 10: a failed check never leaves the image attached.
+        @Test func imageBuiltDetachesAfterAFailure() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageBuilt(h, fault: "image-other-layout")
+            #expect(out.exitCode == 1)
+            let calls = hdiutilCalls(h, since: before)
+            let attach = try #require(calls.firstIndex { $0.hasPrefix("hdiutil attach ") }, "\(calls)")
+            #expect(calls.dropFirst(attach + 1).filter { $0.hasPrefix("hdiutil detach ") }.count == 1, "\(calls)")
+            #expect(try mountFolders(h).isEmpty)
+            #expect(trashed(h).contains { $0.hasPrefix(imageMountPrefix) }) }
+
+        /// Ruling 10 and P-8: after a detach that failed the folder stays, the sentence says where, the detach is not
+        /// tried twice, and no `passed` line is printed.
+        @Test func imageBuiltLeavesAFolderItCouldNotDetach() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let before = h.calls.count
+            let out = runImageBuilt(h, fault: "detach-fails")
+            #expect(out.exitCode == 1)
+            let folders = try mountFolders(h)
+            #expect(folders.count == 1, "\(folders)")
+            let mount = "\(h.runnerTemp.path)/\(folders.first ?? "")"
+            #expect(out.stderr.hasSuffix("release-checks.sh: FAILED: could not detach \(imageName); it is still attached at \(mount).\n"), "\(out.stderr)")
+            #expect(out.stderr.components(separatedBy: "could not detach").count == 2, "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            #expect(hdiutilCalls(h, since: before).filter { $0.hasPrefix("hdiutil detach ") }.count == 1)
+            #expect(try !FileManager.default.contentsOfDirectory(atPath: mount).isEmpty)
+            #expect(!trashed(h).contains { $0.hasPrefix(imageMountPrefix) }) }
+
         /// An Info.plist plutil cannot read gives no version, even where plutil writes its error on stdout (the
         /// macos-15 runner, seen in CI on pull request #206): the error text is never taken for the version.
         @Test func anUnreadableInfoPlistHasNoVersion() throws {
@@ -305,9 +514,24 @@ extension HostScriptTests {
                               ["built", "--app", app, "--version", "0.1.0", "--sdk", "v26"],
                               ["signed", "--app", app, "--version", "0.1.0", "--out", "dist/c/checks", "--check", "identity"],
                               ["signed", "--app", app, "--version", "0.1.0", "--out", "dist/c/checks", "--check", "team"],
-                              ["notarized", "--app", app], ["download", "--app", app, "--out", "x"]] {
+                              ["notarized", "--app", app], ["download", "--app", app, "--out", "x"],
+                              ["image-built", "--app", app, "--version", "0.1.0", "--out", "x"],
+                              ["image-built", "--image", "x.dmg", "--version", "0.1.0", "--out", "x"],
+                              ["image-built", "--image", "x.dmg", "--app", app, "--out", "x"],
+                              ["image-built", "--image", "x.dmg", "--app", app, "--version", "0.1.0"],
+                              ["image-built", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--check", "team"],
+                              ["image-built", "--image", "x.dmg", "--app", app, "--version", "0.1.0", "--out", "x", "--team"]] {
                 let out = h.run(arguments, script: checks)
                 #expect(out.exitCode == 2 && out.stderr == usage, "\(arguments): \(out.stderr)") }
+            #expect(steps(h).isEmpty)
+            // Not usage errors: the shape is right and the thing named is not there (pre-flight ruling P-7).
+            try "not a folder\n".write(to: h.repo.appendingPathComponent("dist/c/afile"), atomically: true, encoding: .utf8)
+            let file = h.run(["image-built", "--image", "dist/c/afile", "--app", "dist/c/afile", "--version", "0.1.0", "--out", "x"], script: checks)
+            #expect(file.exitCode == 1 && file.stderr == "release-checks.sh: FAILED: dist/c/afile does not exist.\n", "\(file.stderr)")
+            let none = h.run(["image-built", "--image", "dist/none/MacMosh-0.1.0.dmg", "--app", app, "--version", "0.1.0", "--out", "x"], script: checks)
+            #expect(none.exitCode == 1 && none.stderr == "release-checks.sh: FAILED: dist/none/MacMosh-0.1.0.dmg does not exist.\n", "\(none.stderr)")
+            let folder = h.run(["image-built", "--image", "dist/c", "--app", app, "--version", "0.1.0", "--out", "x"], script: checks)
+            #expect(folder.exitCode == 1 && folder.stderr == "release-checks.sh: FAILED: dist/c does not exist.\n", "\(folder.stderr)")
             #expect(steps(h).isEmpty) }
     }
 }
