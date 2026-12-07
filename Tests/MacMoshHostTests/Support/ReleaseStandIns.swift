@@ -144,6 +144,22 @@ extension ReleaseHarness {
             echo "hdiutil $*" >> "$STANDIN_LOG"
             \#(has)
             export COPYFILE_DISABLE=1
+            # A mount point must lie inside the harness folder, the folder of $STANDIN_LOG (the harness sets it for every
+            # run): no path outside it, relative, empty or with a .. component is touched, and with no log named the
+            # stand-in guesses no folder. A wrong variable in a script under test can then never reach a real folder.
+            inside() {
+                local root
+                [ -n "${STANDIN_LOG:-}" ] || return 1
+                root=$(dirname "$STANDIN_LOG")
+                case "$root" in /) return 1 ;; /*) ;; *) return 1 ;; esac
+                case "$1" in "$root"/?*) ;; *) return 1 ;; esac
+                case "/$1/" in *"/../"*) return 1 ;; esac
+                return 0
+            }
+            refuse() {
+                echo "hdiutil: the stand-in refuses a path outside the harness: ${1:-(none)}" >&2
+                exit 97
+            }
             verb=${1:-}
             [ "$#" -eq 0 ] || shift
             case "$verb" in
@@ -193,8 +209,8 @@ extension ReleaseHarness {
                         fi
                         previous=$word
                     done
-                    case "$mount" in /*) ;; *) exit 97 ;; esac
                     [ -n "$image" ] || exit 97
+                    inside "$mount" || refuse "$mount"
                     if has attach-fails; then
                         echo "hdiutil: attach failed: stand-in" >&2
                         exit 1
@@ -228,7 +244,7 @@ extension ReleaseHarness {
                     for word in "$@"; do
                         case "$word" in -*) ;; *) mount=$word ;; esac
                     done
-                    [ -n "$mount" ] || exit 97
+                    inside "$mount" || refuse "$mount"
                     if has detach-fails; then
                         echo "hdiutil: couldn't unmount \"$mount\" - Resource busy" >&2
                         exit 16

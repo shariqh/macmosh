@@ -124,6 +124,41 @@ extension HostScriptTests {
             #expect(try trash(h).contains("hdiutil-detached-1"))
         }
 
+        /// A wrong or empty variable in a script under test must never reach a real folder: `attach` and `detach` act only
+        /// inside the harness folder.
+        @Test func theStandInTouchesNothingOutsideTheHarness() throws {
+            let h = try ReleaseHarness(scripts: [], standInBuild: false, diskImageLayout: true); defer { h.cleanUp() }
+            let files = FileManager.default
+            let outside = files.temporaryDirectory.appendingPathComponent("macmosh-outside-test-" + UUID().uuidString)
+            try files.createDirectory(at: outside, withIntermediateDirectories: true)
+            defer { try? files.removeItem(at: outside) }
+            try "known\n".write(to: outside.appendingPathComponent("keep.txt"), atomically: true, encoding: .utf8)
+            _ = try makeSource(h)
+            #expect(h.standIn("hdiutil", ["create", "-srcfolder", "dist/src", "dist/i.dmg"]).exitCode == 0)
+
+            func untouched(_ what: Comment) throws {
+                #expect(try files.contentsOfDirectory(atPath: outside.path) == ["keep.txt"], what)
+                #expect(try String(contentsOf: outside.appendingPathComponent("keep.txt"), encoding: .utf8) == "known\n", what)
+            }
+            let attach = h.standIn("hdiutil", ["attach", "dist/i.dmg", "-mountpoint", outside.path])
+            #expect(attach.exitCode == 97, "\(attach.stderr)")
+            try untouched("attach")
+            let detach = h.standIn("hdiutil", ["detach", outside.path])
+            #expect(detach.exitCode == 97, "\(detach.stderr)")
+            try untouched("detach")
+            let inside = try makeMount(h, "inside")
+            let dotted = h.standIn("hdiutil", ["detach", inside.path + "/../../" + outside.lastPathComponent])
+            #expect(dotted.exitCode == 97, "\(dotted.stderr)")
+            try untouched("detach with ..")
+            let relative = h.standIn("hdiutil", ["detach", "dist"])
+            #expect(relative.exitCode == 97, "\(relative.stderr)")
+            #expect(files.fileExists(atPath: h.repo.appendingPathComponent("dist/src/a.txt").path))
+            let empty = h.standIn("hdiutil", ["detach", ""])
+            #expect(empty.exitCode == 97, "\(empty.stderr)")
+            #expect(try trash(h).isEmpty)
+            #expect(relative.stderr.contains("outside the harness"), "\(relative.stderr)")
+        }
+
         @Test func everyDiskImageToolHasAStandIn() {
             let names = ReleaseHarness.stubs.map(\.0)
             for tool in ["hdiutil", "codesign", "xcrun", "spctl", "ditto", "plutil"] { #expect(names.contains(tool), "\(tool)") } }
