@@ -14,8 +14,10 @@ name: Disk image pictures
 # and runs scripts/ci/disk-image-pictures.sh: the real make-disk-image.sh, release-checks.sh image-built, the image's
 # top-level listing, two signature lines, and pictures of the window in light and in dark. The script carries on after a
 # failed part and fails at the end, so one failure does not hide the other parts' files. The uploaded folder holds
-# only pictures, listings, the signature lines and what image-built wrote, never a disk image: the repository is public
-# and artifacts can be downloaded by anyone signed in to GitHub. The pictures job is never a required check.
+# only pictures, listings, the signature lines and what image-built wrote, never a disk image: a run's artifacts can be
+# downloaded by anyone with read access to the repository ("Read access to the repository is required to perform these
+# steps." GitHub, "Downloading workflow artifacts"), this repository is public, and a file named like a release is
+# therefore kept out of them. The pictures job is never a required check.
 on:
   pull_request:
     paths:

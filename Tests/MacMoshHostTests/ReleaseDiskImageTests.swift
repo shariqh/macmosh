@@ -387,8 +387,45 @@ extension HostScriptTests {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 #expect(trimmed.range(of: #"(^|;|&&|\|\||\bthen\b|\bdo\b|\belse\b|\{|\()\s*(\.|source)(\s|$)"#, options: .regularExpression) == nil,
                         "the picture script sources a file: \(line)") }
-            // No code line prints a whole `codesign --display` output (pre-flight ruling P-5): each goes to a file.
+            // No code line prints a whole `codesign --display` output (pre-flight ruling P-5): each goes to a file, no other
+            // line prints a file, and the helper that describes a missing line reads its file only to count and to answer.
             #expect(ReleaseWorkflows.wholeDisplayOutputs(picturesCode) == [])
+            #expect(ReleaseWorkflows.displayFileProblems(picturesCode) == [])
+            // The code lines of a function: after its first line up to the first line that is a lone `}`.
+            func body(_ name: String) -> [String] {
+                guard let first = picturesCode.firstIndex(of: "\(name)() {"),
+                      let last = picturesCode[first...].firstIndex(of: "}") else { return [] }
+                return Array(picturesCode[(first + 1)..<last]) }
+            // `ordered` names the first of the prefixes that does not follow the one before it, in the lines.
+            func ordered(_ lines: [String], _ prefixes: [String]) -> String? {
+                var position = 0
+                for prefix in prefixes {
+                    guard let found = lines[position...].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix(prefix) }) else { return prefix }
+                    position = found + 1 }
+                return nil }
+            let describing = body("describe_display")
+            #expect(!describing.isEmpty && ReleaseWorkflows.describeDisplayProblems(describing) == [])
+            // The parts, as the script calls them, in order: removing or moving one changes the list. The guard comes last,
+            // before the summary of failed parts.
+            let calls = picturesCode.filter { $0.hasPrefix("part_") && !$0.contains("(") }
+            #expect(calls == ["part_prepare", "part_make", "part_listing", "part_built", "part_signatures", "part_verify",
+                              "part_pictures", "part_guard"], "\(calls)")
+            #expect(ordered(picturesCode, ["part_guard", #"if [ "$failed_count" -eq 0 ]; then"#]) == nil)
+            #expect(picturesCode.last == #"[ "$failed_count" -eq 0 ]"#)
+            // Finder is brought to the front after the window opens, in show_window, and each picture follows show_window.
+            #expect(ordered(body("show_window"), ["if ! finder_disk open; then", #"bring_to_front "$1""#]) == nil)
+            // The pictures part: the free-name check before the visible attach, the picture in light, the switch to dark and
+            // its read-back, the failed part when it stayed light, the close and the reopen before the dark picture.
+            #expect(picturesCode.contains(#"volume="/Volumes/MacMosh""#))
+            #expect(ordered(body("part_pictures"), [
+                #"if [ -e "$volume" ]; then"#, "if ! text=$(lim 120 hdiutil attach -readonly -noautoopen",
+                #"show_window "the light picture" && take_picture "$light_picture" "the light picture""#,
+                "lim 30 osascript -e 'tell application \"System Events\" to tell appearance preferences to set dark mode to true'",
+                #"style=$(lim 10 defaults read -g AppleInterfaceStyle"#, #"if [ "$style" = Dark ]; then"#,
+                "finder_disk close", #"show_window "the dark picture" && take_picture "$dark_picture" "the dark picture""#,
+                "else", #"part_failed "the dark picture: The runner did not switch to dark; no dark pictures were taken.""#]) == nil)
+            // image-built's check, and hdiutil info after it, whether or not there was an image.
+            #expect(ordered(body("part_built"), ["if need_image", "if ! lim 300 scripts/release-checks.sh image-built", "fi", "step \"what is attached now", "if ! lim 60 hdiutil info"]) == nil)
             #expect(picturesCode.contains { $0.contains("codesign --display") }, "the script reads the two signature lines")
             for pinned in ["trap ", "mktemp -d", "hdiutil info", "screencapture -x", "codesign --verify --strict", "release-checks.sh image-built",
                            #"exists disk "MacMosh""#, "make-disk-image.sh --app", "-readonly -nobrowse -noautoopen -mountpoint"] {

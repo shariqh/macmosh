@@ -8,9 +8,10 @@
 #
 #   PICTURES_OUT=<folder> PICTURES_OS=<macos-15|macos-26> scripts/ci/disk-image-pictures.sh
 #
-# What it leaves in PICTURES_OUT (the workflow uploads the folder). No disk image is ever in it: the repository is public and
-# a run's artifacts can be downloaded by anyone signed in to GitHub, so an image named like a release, ad hoc signed and
-# not notarized, is not offered there. The image and the signed copy live in the script's scratch folder, which the exit
+# What it leaves in PICTURES_OUT (the workflow uploads the folder). No disk image is ever in it: a run's artifacts can be
+# downloaded by anyone with read access to the repository ("Read access to the repository is required to perform these
+# steps." GitHub, "Downloading workflow artifacts"), this repository is public, and a file named like a release, ad hoc
+# signed and not notarized, is therefore kept out of them. The image and the signed copy live in the script's scratch folder, which the exit
 # trap moves to the Trash; the last part moves any *.dmg it finds under PICTURES_OUT out and records a failed part.
 #   image-built/                               what release-checks.sh image-built wrote (its listing and its link lists)
 #   disk-image-$PICTURES_OS-listing.txt        ls -A of the attached image's top level (the allowlist is read from it)
@@ -158,6 +159,9 @@ work=$(mktemp -d "${base%/}/macmosh-disk-image-pictures.XXXXXX") || {
     exit 1
 }
 
+# The two files codesign --display writes: never printed, never read but for the one named line and a count (part 5).
+image_display="$work/image-display.txt"
+app_display="$work/app-display.txt"
 listing="$out/disk-image-$os-listing.txt"
 signature_lines="$out/disk-image-$os-signature-lines.txt"
 light_picture="$out/disk-image-$os-light.png"
@@ -299,11 +303,13 @@ part_listing() {
 # releases the whole image). "info display information about DiskImages.framework, the disk image driver, and any images
 # that are currently attached." [man hdiutil]
 part_built() {
-    need_image "image-built" || return 1
-    step "checking the image with release-checks.sh image-built (limit 300 seconds)"
-    if ! lim 300 scripts/release-checks.sh image-built --image "$image" --app "$app" --version "$version" --out "$out/image-built"; then
-        part_failed "image-built: release-checks.sh did not pass ${image##*/}, or ran past its 300 seconds; its output is above."
+    if need_image "image-built"; then
+        step "checking the image with release-checks.sh image-built (limit 300 seconds)"
+        if ! lim 300 scripts/release-checks.sh image-built --image "$image" --app "$app" --version "$version" --out "$out/image-built"; then
+            part_failed "image-built: release-checks.sh did not pass ${image##*/}, or ran past its 300 seconds; its output is above."
+        fi
     fi
+    # Printed whether or not there was an image to check, so that the run shows what is attached either way.
     step "what is attached now: hdiutil info (limit 60 seconds)"
     if ! lim 60 hdiutil info; then
         echo "disk-image-pictures: hdiutil info did not answer" >&2
@@ -316,8 +322,20 @@ part_built() {
 # string that is embedded in code signatures."; "If identity is the single letter "-" (dash), ad-hoc signing is
 # performed." [man codesign]. The copy is made with cp -X ("Do not copy Extended Attributes (EAs) or resource forks."
 # [man cp]), so that nothing an earlier attach stored on the image comes along, and is signed in place.
+# describe_display <file> <codesign's exit status>: what to write in place of a line that is missing, without printing any
+# of the file: the status, the number of lines and four yes or no answers (wc -l and grep -q only). Nothing in the output
+# is a line of the file. So that one run settles why a line is absent (Gate G4).
+describe_display() {
+    local starts_identifier=no has_identifier=no starts_cdhash=no starts_candidate=no
+    grep -q '^Identifier=' "$1" && starts_identifier=yes
+    grep -q 'Identifier' "$1" && has_identifier=yes
+    grep -q '^CDHash=' "$1" && starts_cdhash=yes
+    grep -q '^CandidateCDHashFull' "$1" && starts_candidate=yes
+    echo "none (codesign --display exited $2; $(wc -l < "$1" | tr -d ' ') lines; a line starting \"Identifier=\": $starts_identifier; a line containing \"Identifier\": $has_identifier; a line starting \"CDHash=\": $starts_cdhash; a line starting \"CandidateCDHashFull\": $starts_candidate)"
+}
+
 part_signatures() {
-    local image_line="none: the image was not signed" app_line="none: the app's signature was not read"
+    local status image_line="none: the image was not signed" app_line="none: the app's signature was not read"
     if need_image "the signature lines"; then
         if [ -z "$app_id" ]; then
             part_failed "the signature lines: without the bundle identifier the image cannot be signed with its name."
@@ -334,11 +352,14 @@ part_signatures() {
                     copy="$work/signed/${image##*/}"
                     copy_signed=1
                     step "reading the copy's signature into a file that is never printed (limit 60 seconds)"
-                    if ! lim 60 codesign --display --verbose=4 "$copy" > "$work/image-display.txt" 2>&1; then
+                    lim 60 codesign --display --verbose=4 "$copy" > "$image_display" 2>&1
+                    status=$?
+                    if [ "$status" -ne 0 ]; then
                         part_failed "the signature lines: codesign could not read the copy's signature."
-                    else
-                        image_line=$(grep -m 1 '^Identifier=' "$work/image-display.txt" || true)
-                        [ -n "$image_line" ] || image_line="none: codesign printed no Identifier= line for the image"
+                    fi
+                    image_line=$(grep -m 1 '^Identifier=' "$image_display" || true)
+                    if [ "$status" -ne 0 ] || [ -z "$image_line" ]; then
+                        image_line=$(describe_display "$image_display" "$status")
                     fi
                 fi
             fi
@@ -346,11 +367,14 @@ part_signatures() {
     fi
     if [ -d "$app" ]; then
         step "reading the app's signature into a file that is never printed (limit 60 seconds)"
-        if ! lim 60 codesign --display -vvv "$app" > "$work/app-display.txt" 2>&1; then
+        lim 60 codesign --display -vvv "$app" > "$app_display" 2>&1
+        status=$?
+        if [ "$status" -ne 0 ]; then
             part_failed "the signature lines: codesign could not read the app's signature."
-        else
-            app_line=$(grep -m 1 '^CandidateCDHashFull sha256=' "$work/app-display.txt" || true)
-            [ -n "$app_line" ] || app_line="none: codesign printed no CandidateCDHashFull sha256= line for the app"
+        fi
+        app_line=$(grep -m 1 '^CandidateCDHashFull sha256=' "$app_display" || true)
+        if [ "$status" -ne 0 ] || [ -z "$app_line" ]; then
+            app_line=$(describe_display "$app_display" "$status")
         fi
     else
         part_failed "the signature lines: $app is not there, so its signature cannot be read."
@@ -364,7 +388,10 @@ part_signatures() {
 # Part 6. Whether one attach disturbs a signed image (pre-flight ruling P-17). "If hdiutil can write to an image it has
 # verified, attach will store an attribute with the image so that it will not be verified again unless its timestamp
 # changes." [man hdiutil, -[no]verify] Nothing says whether that breaks `codesign --verify --strict` on a signed image,
-# so the copy is verified, attached once as image-built attaches, detached and verified again; the extended attributes
+# so the copy is verified, attached once as image-built attaches, detached and verified again. image-built runs `hdiutil
+# verify` before it attaches and the copy is only attached, without that: the manual says "By default, hdiutil attach
+# attempts to intelligently verify images that contain checksums before attaching them.", so the attach itself is what may
+# store the attribute, and that is the thing this step looks for; the extended attributes
 # of the copy and of the original image are written down. "--strict ... apply additional restrictions beyond the
 # defaults" [man codesign]. A failed verify is a finding that is recorded, not a failed part.
 part_verify() {
@@ -508,7 +535,8 @@ part_pictures() {
     style=$(lim 10 defaults read -g AppleInterfaceStyle 2> /dev/null || true)
     step "AppleInterfaceStyle reads: ${style:-nothing}"
     if [ "$style" = Dark ]; then
-        # The window was drawn in light. Closing it and opening it again makes the dark picture one of a window drawn in dark.
+        # The window was drawn in light. Closing it and opening it again is the assumption this script makes for the dark
+        # picture to show a window drawn in dark; no source says that Finder then redraws it. The dark picture shows whether it holds.
         step "closing the window of the disk MacMosh (limit 30 seconds)"
         finder_disk close || echo "disk-image-pictures: Finder did not close the window before the dark picture" >&2
         sleep 3

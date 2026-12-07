@@ -41,10 +41,54 @@ enum ReleaseWorkflows {
         file.jobs.first { $0.id == job }?.steps.first { $0.name == name }
     }
 
-    /// The lines of a script that name `codesign --display` without sending its output to a file: its output names the
-    /// owner of a certificate, and only one line of it may ever be read (plan Global Constraints; pre-flight ruling P-5).
+    /// A line with what stands between double quotes taken out, so that a sentence that names `codesign --display` is not
+    /// read as a command.
+    static func outsideQuotes(_ line: String) -> String {
+        line.replacingOccurrences(of: #""[^"]*""#, with: "\"\"", options: .regularExpression)
+    }
+
+    /// The targets of a line's redirections (`> file`, `2> file`, `>> file`, `&> file`), quotes removed; `2>&1` has none.
+    static func redirectTargets(_ line: String) -> [String] {
+        guard let expression = try? NSRegularExpression(pattern: #"(?:\d*|&)>>?\s*"?([^"\s&|;]+)"#) else { return [] }
+        let range = NSRange(line.startIndex..., in: line)
+        return expression.matches(in: line, range: range).compactMap { match in
+            Range(match.range(at: 1), in: line).map { String(line[$0]) } }
+    }
+
+    /// The lines that run `codesign` with `-d` or `--display` among its options, in any order, and do not send its output to a
+    /// file: no redirection at all, one to a `/dev/` file other than `/dev/null` (`/dev/stdout`, `/dev/stderr`, `/dev/tty`,
+    /// `/dev/fd/..`), or a pipe. Its output names the owner of a certificate, and only one line of it may ever be read (plan
+    /// Global Constraints; pre-flight ruling P-5). A sentence in double quotes that names the command is not a command.
     static func wholeDisplayOutputs(_ lines: [String]) -> [String] {
-        lines.filter { $0.contains("codesign --display") && !$0.contains("> \"") && !$0.contains("> $") }
+        lines.filter { line in
+            let bare = outsideQuotes(line)
+            guard matches(bare, #"codesign\s+(?:.*\s)?(-d[A-Za-z]*|--display)\b"#) else { return false }
+            let targets = redirectTargets(line).filter { $0 != "/dev/null" }
+            if targets.isEmpty || targets.contains(where: { $0.hasPrefix("/dev/") }) { return true }
+            return bare.replacingOccurrences(of: "||", with: "").contains("|")
+        }
+    }
+
+    /// The code lines of the pictures script that name one of the two files `codesign --display` writes (or the variables
+    /// that hold their names) in a way that could print them. Allowed: the assignment that names the file, the call that
+    /// redirects `codesign` into it, the `grep -m 1` that reads the one named line, and `describe_display`, whose own body
+    /// is checked by `describeDisplayProblems`. So `cat`, `head`, `tail`, `sed`, `awk`, `tee`, `$(<file)` and `echo` of
+    /// the file are caught, with the line shown.
+    static func displayFileProblems(_ lines: [String]) -> [String] {
+        let names = ["image-display.txt", "app-display.txt", "image_display", "app_display"]
+        let allowed = [#"^\s*(image|app)_display="\$work/(image|app)-display\.txt"$"#,
+                       #"codesign\s.*>\s*"\$(image|app)_display"\s+2>&1\s*$"#,
+                       #"grep -m 1 '\^(Identifier=|CandidateCDHashFull sha256=)' "\$(image|app)_display" \|\| true\)$"#,
+                       #"describe_display "\$(image|app)_display" "\$status"\)$"#]
+        return lines.filter { line in names.contains { line.contains($0) } && !allowed.contains { matches(line, $0) } }
+    }
+
+    /// The lines of `describe_display`'s body that use its file argument other than as the input of `grep -q` or `wc -l`
+    /// (the only things that print a yes, a no or a number and nothing of the file).
+    static func describeDisplayProblems(_ body: [String]) -> [String] {
+        let allowed = [#"^\s*grep -q '[^']*' "\$1" && \w+=yes$"#,
+                       #"^\s*echo ".*\$\(wc -l < "\$1" \| tr -d ' '\) lines;"#]
+        return body.filter { line in line.contains("$1") && !allowed.contains { pattern in matches(line, pattern) } }
     }
 
     static func matches(_ text: String, _ pattern: String) -> Bool {
@@ -475,6 +519,19 @@ extension HostScriptTests {
             #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display --verbose=4 \"$copy\""]).count == 1)
             #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display --verbose=4 \"$copy\" 2>&1 | head -n 3"]).count == 1)
             #expect(ReleaseWorkflows.wholeDisplayOutputs(["lim 30 codesign --display --verbose=4 \"$copy\" > \"$file\" 2>&1"]) == [])
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign -d --verbose=4 \"$x\" 2>&1 | head -n 3"]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --verbose=4 --display \"$x\""]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign -dvvv \"$x\" > \"/dev/stdout\" 2>&1"]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display \"$x\" 2> /dev/stderr"]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display \"$x\" > \"$f\" 2>&1 | tee log"]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --verbose=4 --display \"$x\" > \"$f\" 2>&1"]) == [])
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --force --deep --sign - \"$x\"", "echo \"codesign --display exited $2\""]) == [])
+            #expect(ReleaseWorkflows.displayFileProblems(["cat \"$work/image-display.txt\""]).count == 1)
+            #expect(ReleaseWorkflows.displayFileProblems(["step \"$(head -n 3 \"$app_display\")\""]).count == 1)
+            #expect(ReleaseWorkflows.displayFileProblems(["    grep -m 1 '^CDHash=' \"$app_display\""]).count == 1)
+            #expect(ReleaseWorkflows.displayFileProblems(["    app_line=$(grep -m 1 '^CandidateCDHashFull sha256=' \"$app_display\" || true)"]) == [])
+            #expect(ReleaseWorkflows.describeDisplayProblems(["    cat \"$1\""]).count == 1)
+            #expect(ReleaseWorkflows.describeDisplayProblems(["    grep -q 'x' \"$1\" && a=yes"]) == [])
 
             // The jobs, as the brief gives them.
             #expect(file.jobs.map(\.id) == ["layout", "pictures"])
