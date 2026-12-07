@@ -15,6 +15,17 @@ import Testing
         })
     }
 
+    /// The README says the two-parts sentence once, after `## First use` and before that section's step 1.
+    @Test func theReadmeHasTheTwoPartsSentenceOnce() throws {
+        let readme = try String(contentsOf: repoRoot().appendingPathComponent("README.md"), encoding: .utf8)
+        #expect(readme.components(separatedBy: ScriptUpdateWords.readme).count - 1 == 1)
+        let heading = try #require(readme.range(of: "## First use\n"))
+        let sentence = try #require(readme.range(of: ScriptUpdateWords.readme))
+        let firstStep = try #require(readme.range(of: "\n1. ", range: heading.upperBound..<readme.endIndex))
+        #expect(heading.upperBound <= sentence.lowerBound)
+        #expect(sentence.upperBound <= firstStep.lowerBound)
+    }
+
     @Test func aboutHasOneLinePerMacWithAKnownVersion() {
         let order: [Workhorse] = [.sample(id: "attic", name: "Attic"), .sample(id: "spare", name: "Spare"),
                                   .sample(id: "den", name: "Den")]

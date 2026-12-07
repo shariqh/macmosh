@@ -1,6 +1,6 @@
 # The remote Mac's script updates by itself: design
 
-Approved by the owner on 6 December 2026, as sketched. Issue #253.
+Approved by the owner on 6 December 2026, as sketched. Issue #253. Built in pull request #256.
 
 ## 1. Why
 
