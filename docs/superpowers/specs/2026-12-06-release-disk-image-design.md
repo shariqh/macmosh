@@ -461,6 +461,23 @@ Planning (`docs/superpowers/plans/2026-12-06-release-disk-image.md`) found six p
 5. **Lines 321 and 323 against lines 385 to 387.** Section 6 marks only pull requests 4 and 5 as guarded, though `make-disk-image.sh` and `release-checks.sh` with its allowlist, which pull requests 2 and 3 change, are guarded files. A pull request that touches a guarded file merges only on the owner's word, so pull requests 2 and 3 do too. Carried by Ruling 17 and Gates G0 and G2.
 6. **Line 404.** The layout job runs "or [when] a pull request changes the layout job's script or settings", which needs the pull request's base commit, and no source cited here says where a job reads it. The job runs only when `layout.DS_Store` is absent, and a pull request that remakes the layout moves the committed layout and picture out of the tree. Carried by Ruling 1 and Tasks 4 and 5.
 
+## Notes from building pull request 2 (6 December 2026)
+
+Building `make-disk-image.sh` and `image-built` added the points below to sections 4.1 and 4.2. Each makes a script stricter or its failure clearer; none changes a decision above.
+
+1. **`image-built` refuses an image that is not named for its version.** Section 4.2 has the stage print `image-built: MacMosh-X.Y.Z.dmg passed`, and that line is read later as evidence for a version. An image whose file name is not `MacMosh-<version>.dmg` is refused before any tool runs.
+2. **`image-built` also checks below the top level.** Rule 4.1.5 lists `.background/background.tiff` and `.DS_Store`. The stage refuses a `.background` that is a link, is not a folder or holds anything but `background.tiff`, and a `.DS_Store` or picture that is a link. `make-disk-image.sh` makes none of these.
+3. **A failed comparison names files and prints none of their contents.** The app is compared with `diff -rq --no-dereference`, and the lists of the two trees' links are compared as well, because the manual does not say how `diff` compares two links.
+4. **`make-disk-image.sh` refuses an existing image whatever the case of its ending** (`Other.DMG` too), so it never moves an image it did not write.
+5. **Sentences beyond those listed in the plan**, each printed after `make-disk-image.sh: FAILED: ` or `release-checks.sh: FAILED: `:
+   - `could not make the folder <out>.`
+   - `could not prepare the contents of MacMosh-X.Y.Z.dmg; the failing command's output is above.`
+   - `<app> is not a folder.`
+   - `the disk image <name> is not named MacMosh-<version>.dmg.`
+   - `<image> is not a file.`
+   - `.background in <name> is not a folder that holds only background.tiff.`
+   - `could not make a folder to attach <name> at.`
+
 ## 9. Sources
 
 Read on 6 December 2026. Apple's documentation pages were read from their published text; the manual pages and Finder's scripting dictionary are this Mac's (macOS 27.3).
