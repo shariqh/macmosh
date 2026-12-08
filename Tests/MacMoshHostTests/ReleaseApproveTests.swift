@@ -373,6 +373,21 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "publish: the log shows no staple", stage: .publish, change: { h, _ in
         try noArtifacts(h); try replace(h, "logs/5004.txt", "notarize.sh: stapled and validated ", "notarize.sh: tried ") },
              sentence: { _ in "Notarize shows no validated staple." }),
+    Mismatch(name: "publish: the log shows only the disk image's staple", stage: .publish, change: { h, _ in
+        try noArtifacts(h)
+        try replace(h, "logs/5004.txt", "notarize.sh: stapled and validated dist/app/MacMosh.app",
+                    "notarize.sh: disk image: stapled and validated dist/signed/MacMosh-0.1.0.dmg") },
+             sentence: { _ in "Notarize shows no validated staple." }),
+    Mismatch(name: "publish: the app's staple line with more after it", stage: .publish, change: { h, _ in
+        try noArtifacts(h)
+        try replace(h, "logs/5004.txt", "notarize.sh: stapled and validated dist/app/MacMosh.app",
+                    "notarize.sh: stapled and validated dist/app/MacMosh.app.extra") },
+             sentence: { _ in "Notarize shows no validated staple." }),
+    Mismatch(name: "publish: the app's staple line naming another path", stage: .publish, change: { h, _ in
+        try noArtifacts(h)
+        try replace(h, "logs/5004.txt", "notarize.sh: stapled and validated dist/app/MacMosh.app",
+                    "notarize.sh: stapled and validated dist/signed/MacMosh-0.1.0.dmg") },
+             sentence: { _ in "Notarize shows no validated staple." }),
     Mismatch(name: "publish: the log shows no Accepted answer", stage: .publish, change: { h, _ in
         try noArtifacts(h); try replace(h, "logs/5004.txt", "notarize.sh: Apple accepted submission ", "notarize.sh: Apple answered submission ") },
              sentence: { _ in "Notarize shows no Accepted answer with a submission ID." }),
@@ -518,6 +533,132 @@ extension HostScriptTests {
             #expect(out.exitCode == 1, "\(mismatch.name)")
             #expect(out.stderr == "release-approve.sh: refused: " + sentence + "\n", "\(mismatch.name)")
             #expect(out.stdout.isEmpty, "\(mismatch.name)") }
+
+        /// Ruling 15 of the disk-image plan (#246): no refusal test is dropped or renamed. The three sets are written out
+        /// by hand, not computed from the code, which would always agree with itself: copied from the files as they stood at
+        /// 06175fd, plus the names the disk image's stage 4 added since (Task 11's two and this fix wave's one, in the
+        /// first set). A later task may add a case; a renamed or dropped one fails here.
+        @Test func noRefusalTestIsDropped() {
+            let approveMismatches: Set<String> = [
+                "1 path",
+                "2 event",
+                "3 title",
+                "4 two environments",
+                "4 nothing waits",
+                "4 not a list",
+                "4 another environment",
+                "4 a reply cut short",
+                "4 cannot approve",
+                "5 another stage waits",
+                "5 more jobs than a page",
+                "5 a job count that is not a number",
+                "6 producer path",
+                "6 producer repository",
+                "6 producer failed",
+                "6 producer attempt",
+                "7 producer event",
+                "7 hand-started on main at sign",
+                "7 hand-started on main at notarize",
+                "7 hand-started on main at publish",
+                "7 hand-started on the tag",
+                "7 pushed to main",
+                "7 pushed to a v branch that is no version",
+                "8 no context",
+                "8 context shape",
+                "8 context kind",
+                "8 context commit",
+                "8 context tag",
+                "9 more artifacts than a page",
+                "9 one artifact more than listed",
+                "9 no record",
+                "9 another workflow commit",
+                "9 record kind",
+                "9 record shape",
+                "9 record commit",
+                "9 record names no commit",
+                "9 checkout behind",
+                "9 checkout changed",
+                "10 lightweight",
+                "10 tag moved",
+                "10 tag on another commit",
+                "10 message",
+                "11 not merged",
+                "11 merged as another",
+                "11 version unchanged",
+                "11 macos-26 failed",
+                "11 the newest macos-15 failed",
+                "11 macos-26 only from another app",
+                "11 a check run of no app",
+                "11 more check runs than a page",
+                "11 commit not here",
+                "12 tagged commit not on main",
+                "12 no origin",
+                "12 workflow commit not pushed",
+                "12 workflow commit before the commit",
+                "13 no pull request",
+                "13 not merged",
+                "13 another merge commit",
+                "13 checks failed",
+                "13 one check run more than listed",
+                "14 job failed",
+                "14 check step failed",
+                "sign: another zip",
+                "sign: another zip in the log",
+                "sign: another version",
+                "sign: another version in the log",
+                "sign: another commit in the log",
+                "sign: another tag in the log",
+                "sign: a trial's line in a release's log",
+                "sign: no context in the log",
+                "sign: a later line in the log names another version",
+                "notarize: a step missing",
+                "notarize: keychain kept",
+                "publish: not accepted",
+                "publish: not stapled",
+                "publish: no submission ID",
+                "publish: no Gatekeeper",
+                "publish: the copy failed",
+                "publish: another commit",
+                "publish: no SHA-256",
+                "publish: the log shows no staple",
+                "publish: the log shows only the disk image's staple",
+                "publish: the app's staple line with more after it",
+                "publish: the app's staple line naming another path",
+                "publish: the log shows no Accepted answer",
+                "publish: the log shows no Gatekeeper acceptance",
+                "publish: the log shows no passed copy",
+                "publish: the log shows another checksum",
+                "publish: the log shows no verification",
+                "publish: latest cannot be read",
+                "publish: another checksum",
+                "publish: a draft",
+                "publish: a release",
+                "publish: a higher one",
+            ]
+            let publishCases: Set<String> = [
+                "draftOtherBody",
+                "publicOtherMarker",
+                "publicOtherFiles",
+                "publicOtherBytes",
+                "latestHigher",
+                "latestFails",
+                "lightweight",
+                "otherTagObject",
+                "fifthFile",
+                "zipDiffers",
+                "contextOther",
+            ]
+            let verifyPublicationCases: Set<String> = [
+                "an extra file",
+                "another context",
+                "a zip that is not its checksum's",
+            ]
+            #expect(Set(mismatches.map(\.name)).isSuperset(of: approveMismatches),
+                    "\(approveMismatches.subtracting(mismatches.map(\.name)).sorted())")
+            #expect(Set(HostScriptTests.ReleasePublishStepTests.Case.allCases.map(\.rawValue)).isSuperset(of: publishCases),
+                    "\(publishCases.subtracting(HostScriptTests.ReleasePublishStepTests.Case.allCases.map(\.rawValue)).sorted())")
+            #expect(Set(ReleaseWorkflowTests.verifyPublicationRefusals.map(\.name)).isSuperset(of: verifyPublicationCases),
+                    "\(verifyPublicationCases.subtracting(ReleaseWorkflowTests.verifyPublicationRefusals.map(\.name)).sorted())") }
 
         @Test func checksTheCommitsBetweenTheTagAndTheWorkflowCommit() throws {
             for stage in ApprovalStage.allCases {

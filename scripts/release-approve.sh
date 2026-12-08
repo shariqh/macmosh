@@ -459,7 +459,7 @@ if [ "$stage" = publish ]; then
         log_text Notarize | grep -E '^(notarize|release-checks)\.sh: ' > "$work/notarize-log.txt" || true
         grep -Eqx "notarize\.sh: Apple accepted submission $uuid" "$work/notarize-log.txt" ||
             refuse "Notarize shows no Accepted answer with a submission ID."
-        grep -q '^notarize\.sh: stapled and validated ' "$work/notarize-log.txt" || refuse "Notarize shows no validated staple."
+        grep -qx 'notarize\.sh: stapled and validated dist/app/MacMosh\.app' "$work/notarize-log.txt" || refuse "Notarize shows no validated staple."
         grep -q '^release-checks\.sh: notarized: Gatekeeper accepted ' "$work/notarize-log.txt" ||
             refuse "Notarize shows no Gatekeeper acceptance."
         final_sha=$(sed -nE "s/^release-checks\\.sh: download: the unpacked copy passed; MacMosh-$escaped_version\\.zip SHA-256 ([0-9a-f]{64})\$/\\1/p" \

@@ -8,6 +8,8 @@ import Testing
 enum ReleaseWorkflows {
     static let producerPath = ".github/workflows/macos-release.yml"
     static let protectedPath = ".github/workflows/macos-release-protected.yml"
+    /// Stage 3 (issue #246): the layout and picture workflow, which is no release workflow and holds no secret.
+    static let picturesPath = ".github/workflows/disk-image-pictures.yml"
 
     /// The three actions and the commits they are pinned to (plan Global Constraints, read again 2026-11-29 with
     /// `gh api repos/<action>/commits/<tag> --jq .sha`; each tag is its action's latest release).
@@ -37,6 +39,59 @@ enum ReleaseWorkflows {
     /// The step of a job with that name.
     static func step(_ file: WorkflowFile, job: String, named name: String) -> Step? {
         file.jobs.first { $0.id == job }?.steps.first { $0.name == name }
+    }
+
+    /// A line with what stands between double quotes taken out, so that a sentence that names `codesign --display` is not
+    /// read as a command.
+    static func outsideQuotes(_ line: String) -> String {
+        line.replacingOccurrences(of: #""[^"]*""#, with: "\"\"", options: .regularExpression)
+    }
+
+    /// The targets of a line's redirections (`> file`, `2> file`, `>> file`, `&> file`), quotes removed; `2>&1` has none.
+    static func redirectTargets(_ line: String) -> [String] {
+        guard let expression = try? NSRegularExpression(pattern: #"(?:\d*|&)>>?\s*"?([^"\s&|;]+)"#) else { return [] }
+        let range = NSRange(line.startIndex..., in: line)
+        return expression.matches(in: line, range: range).compactMap { match in
+            Range(match.range(at: 1), in: line).map { String(line[$0]) } }
+    }
+
+    /// The lines that run `codesign` with `-d` or `--display` among its options, in any order, and do not send its output to a
+    /// file: no redirection at all, one to a `/dev/` file other than `/dev/null` (`/dev/stdout`, `/dev/stderr`, `/dev/tty`,
+    /// `/dev/fd/..`), or a pipe. Its output names the owner of a certificate, and only one line of it may ever be read (plan
+    /// Global Constraints; pre-flight ruling P-5). A sentence in double quotes that names the command is not a command.
+    static func wholeDisplayOutputs(_ lines: [String]) -> [String] {
+        lines.filter { line in
+            let bare = outsideQuotes(line)
+            guard matches(bare, #"codesign\s+(?:.*\s)?(-d[A-Za-z]*|--display)\b"#) else { return false }
+            let targets = redirectTargets(line).filter { $0 != "/dev/null" }
+            if targets.isEmpty || targets.contains(where: { $0.hasPrefix("/dev/") }) { return true }
+            return bare.replacingOccurrences(of: "||", with: "").contains("|")
+        }
+    }
+
+    /// The code lines of the pictures script that name one of the two files `codesign --display` writes (or the variables
+    /// that hold their names) in a way that could print them. Allowed: the assignment that names the file, the call that
+    /// redirects `codesign` into it, the `grep -m 1` that reads the one named line, and `describe_display`, whose own body
+    /// is checked by `describeDisplayProblems`. So `cat`, `head`, `tail`, `sed`, `awk`, `tee`, `$(<file)` and `echo` of
+    /// the file are caught, with the line shown.
+    static func displayFileProblems(_ lines: [String]) -> [String] {
+        let names = ["image-display.txt", "app-display.txt", "image_display", "app_display"]
+        let allowed = [#"^\s*(image|app)_display="\$work/(image|app)-display\.txt"\s*$"#,
+                       #"^\s*lim \d+ codesign\s[^;|&]*>\s*"\$(image|app)_display"\s+2>&1\s*$"#,
+                       #"^\s*(image|app)_line=\$\(grep -m 1 '\^(Identifier=|CandidateCDHashFull sha256=)' "\$(image|app)_display" \|\| true\)\s*$"#,
+                       #"^\s*(image|app)_line=\$\(describe_display "\$(image|app)_display" "\$status"\)\s*$"#]
+        return lines.filter { line in names.contains { line.contains($0) } && !allowed.contains { matches(line, $0) } }
+    }
+
+    /// The lines of `describe_display`'s body that use its file argument other than as the input of `grep -q` or `wc -l`
+    /// (the only things that print a yes, a no or a number and nothing of the file).
+    static func describeDisplayProblems(_ body: [String]) -> [String] {
+        // The echo line is literal text, `$2`, the four yes or no variables and one `wc -l` of the file, from its first
+        // character to its last: nothing else may stand in it, and so `"$1"` stands once.
+        let text = #"(?:[^$"\\`]|\\.|\$2|\$(?:starts|has)_\w+)*"#
+        let allowed = [#"^\s*grep -q '[^']*' "\$1" && \w+=yes$"#,
+                       #"^\s*echo ""# + text + #"\$\(wc -l < "\$1" \| tr -d ' '\)"# + text + #""\s*$"#]
+        return body.filter { line in line.contains("$1") && !allowed.contains { pattern in matches(line, pattern) } }
     }
 
     static func matches(_ text: String, _ pattern: String) -> Bool {
@@ -300,8 +355,60 @@ extension HostScriptTests {
             #expect(shapes.jobs[1].permissions == ["contents": "read"] && shapes.jobs[1].environment == "macos-release")
             #expect(shapes.jobs[2].permissions.isEmpty && shapes.jobs[2].environment == nil) }
 
+        /// Stage 3 (issue #246, Task 5): the keys the pictures workflow is written with. If the reader refused one, the
+        /// workflow would be written without it; it does not, so the workflow uses them.
+        @Test func theReaderReadsThePicturesWorkflowsKeys() throws {
+            let file = try WorkflowFile(text: """
+                name: Sample pictures
+                on:
+                  pull_request:
+                    paths:
+                      - scripts/disk-image/**
+                      - .github/workflows/sample.yml
+                permissions:
+                  contents: read
+                concurrency:
+                  group: sample-${{ github.ref }}
+                  cancel-in-progress: true
+                jobs:
+                  layout:
+                    runs-on: macos-15
+                    outputs:
+                      made: ${{ steps.decide.outputs.made }}
+                    steps:
+                      - name: Decide
+                        id: decide
+                        run: echo "made=true" >> "$GITHUB_OUTPUT"
+                      - name: Upload
+                        if: ${{ !cancelled() && steps.decide.outputs.made == 'true' }}
+                        uses: actions/upload-artifact@abc # v1.2.3
+                  pictures:
+                    needs: layout
+                    runs-on: ${{ matrix.os }}
+                    strategy:
+                      fail-fast: false
+                      matrix:
+                        os:
+                          - macos-15
+                          - macos-26
+                    steps:
+                      - name: Show
+                        if: ${{ !cancelled() }}
+                        run: echo shown
+
+                """)
+            #expect(file.scalar("concurrency.group") == "sample-${{ github.ref }}")
+            #expect(file.scalar("concurrency.cancel-in-progress") == "true")
+            #expect(file.list("on.pull_request.paths") == ["scripts/disk-image/**", ".github/workflows/sample.yml"])
+            #expect(file.jobs[0].outputs == ["made": "${{ steps.decide.outputs.made }}"])
+            #expect(file.jobs[0].steps[1].condition == "${{ !cancelled() && steps.decide.outputs.made == 'true' }}")
+            #expect(file.jobs[1].steps[0].condition == "${{ !cancelled() }}")
+            #expect(file.jobs[1].needs == ["layout"] && file.jobs[1].runsOn == "${{ matrix.os }}")
+            #expect(file.list("jobs.pictures.strategy.matrix.os") == ["macos-15", "macos-26"])
+            #expect(file.scalar("jobs.pictures.strategy.fail-fast") == "false") }
+
         @Test func bothWorkflowsAreInTheSubset() throws {
-            for path in [ReleaseWorkflows.producerPath, ReleaseWorkflows.protectedPath] {
+            for path in [ReleaseWorkflows.producerPath, ReleaseWorkflows.protectedPath, ReleaseWorkflows.picturesPath] {
                 #expect(throws: Never.self, "\(path)") { _ = try ReleaseWorkflows.load(path) } } }
 
         @Test func everyActionIsPinnedToAFullCommit() throws {
@@ -383,6 +490,100 @@ extension HostScriptTests {
             #expect(file.keys("permissions") == ["contents"] && file.scalar("permissions.contents") == "read")
             #expect(ReleaseWorkflows.jobsWithPermissions(file) == [] && ReleaseWorkflows.jobsWithAnEnvironment(file) == [])
             for banned in ["secrets.", "vars.", "github.token", "environment:"] { #expect(!file.text.contains(banned), "\(banned)") } }
+
+        // MARK: Stage 3 (issue #246, Task 5): the pictures workflow
+
+        @Test func thePicturesWorkflowHasNoSecretsAndReadsOnly() throws {
+            let file = try ReleaseWorkflows.load(ReleaseWorkflows.picturesPath)
+            #expect(file.scalar("name") == "Disk image pictures")
+            #expect(file.keys("permissions") == ["contents"] && file.scalar("permissions.contents") == "read")
+            #expect(ReleaseWorkflows.jobsWithPermissions(file) == [] && ReleaseWorkflows.jobsWithAnEnvironment(file) == [])
+            for banned in ["secrets.", "vars.", "github.token", "environment:", "workflow_dispatch", "schedule", "continue-on-error"] {
+                #expect(!file.text.contains(banned), "\(banned)") }
+            #expect(file.keys("on") == ["pull_request"] && file.keys("on.pull_request") == ["paths"])
+            #expect(file.list("on.pull_request.paths") == [
+                "scripts/disk-image/**", "scripts/make-disk-image.sh", "scripts/release-checks.sh", "scripts/build-app.sh",
+                "scripts/sign-app.sh", "scripts/ci/disk-image-*.sh", ".github/workflows/disk-image-pictures.yml",
+                ".github/workflows/macos-release.yml", ".github/workflows/macos-release-protected.yml",
+                "Sources/MacMoshKit/MacMoshKit.swift"])
+            #expect(file.scalar("concurrency.group") == "disk-image-pictures-${{ github.ref }}")
+            #expect(file.scalar("concurrency.cancel-in-progress") == "true")
+            for job in file.jobs {
+                for step in job.steps {
+                    guard let uses = step.uses else { continue }
+                    let action = String(uses.split(separator: "@")[0])
+                    let pin = ReleaseWorkflows.pins[action]
+                    #expect(pin != nil && uses == "\(action)@\(pin!.sha)" && step.usesComment == pin!.tag, "\(job.id): \(uses)")
+                    if action == "actions/checkout" { #expect(step.with["persist-credentials"] == "false", "\(job.id)") } } }
+            // No run line prints a whole `codesign --display` output.
+            for job in file.jobs { for step in job.steps {
+                #expect(ReleaseWorkflows.wholeDisplayOutputs((step.run ?? "").components(separatedBy: "\n")) == [], "\(job.id)/\(ReleaseWorkflows.label(step))") } }
+            // No expression in a run: this workflow runs on pull requests in a public repository, and an expression in a run
+            // line is how a pull request's text reaches a shell.
+            for job in file.jobs { for step in job.steps {
+                #expect(!(step.run ?? "").contains("${{"), "\(job.id)/\(ReleaseWorkflows.label(step))") } }
+            // The rule itself: it catches a line that would print the output, and lets a redirection to a file through.
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display --verbose=4 \"$copy\""]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display --verbose=4 \"$copy\" 2>&1 | head -n 3"]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["lim 30 codesign --display --verbose=4 \"$copy\" > \"$file\" 2>&1"]) == [])
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign -d --verbose=4 \"$x\" 2>&1 | head -n 3"]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --verbose=4 --display \"$x\""]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign -dvvv \"$x\" > \"/dev/stdout\" 2>&1"]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display \"$x\" 2> /dev/stderr"]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --display \"$x\" > \"$f\" 2>&1 | tee log"]).count == 1)
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --verbose=4 --display \"$x\" > \"$f\" 2>&1"]) == [])
+            #expect(ReleaseWorkflows.wholeDisplayOutputs(["codesign --force --deep --sign - \"$x\"", "echo \"codesign --display exited $2\""]) == [])
+            #expect(ReleaseWorkflows.displayFileProblems(["cat \"$work/image-display.txt\""]).count == 1)
+            #expect(ReleaseWorkflows.displayFileProblems(["step \"$(head -n 3 \"$app_display\")\""]).count == 1)
+            #expect(ReleaseWorkflows.displayFileProblems(["    grep -m 1 '^CDHash=' \"$app_display\""]).count == 1)
+            #expect(ReleaseWorkflows.displayFileProblems(["    app_line=$(grep -m 1 '^CandidateCDHashFull sha256=' \"$app_display\" || true)"]) == [])
+            #expect(ReleaseWorkflows.describeDisplayProblems(["    cat \"$1\""]).count == 1)
+            #expect(ReleaseWorkflows.describeDisplayProblems(["    grep -q 'x' \"$1\" && a=yes"]) == [])
+            // A guard holds a whole line: a line that prints the file first and then holds an allowed form is refused.
+            #expect(ReleaseWorkflows.displayFileProblems(["cat \"$app_display\"; app_line=$(grep -m 1 '^CandidateCDHashFull sha256=' \"$app_display\" || true)"]).count == 1)
+            #expect(ReleaseWorkflows.displayFileProblems(["cat \"$app_display\"; lim 60 codesign --display -vvv \"$app\" > \"$app_display\" 2>&1"]).count == 1)
+            #expect(ReleaseWorkflows.displayFileProblems(["        lim 60 codesign --display --verbose=4 \"$copy\" > \"$image_display\" 2>&1"]) == [])
+            #expect(ReleaseWorkflows.displayFileProblems(["            image_line=$(describe_display \"$image_display\" \"$status\")"]) == [])
+            #expect(ReleaseWorkflows.displayFileProblems(["    app_display=\"$work/app-display.txt\"; cat \"$app_display\""]).count == 1)
+            let describeEcho = "    echo \"none (codesign --display exited $2; $(wc -l < \"$1\" | tr -d ' ') lines; a line starting \\\"Identifier=\\\": $starts_identifier)\""
+            #expect(ReleaseWorkflows.describeDisplayProblems([describeEcho]) == [])
+            #expect(ReleaseWorkflows.describeDisplayProblems([String(describeEcho.dropLast()) + "; $(cat \"$1\")\""]).count == 1)
+            #expect(ReleaseWorkflows.describeDisplayProblems([describeEcho + "; cat \"$1\""]).count == 1)
+            #expect(ReleaseWorkflows.describeDisplayProblems(["    echo \"`cat \\$1` $(wc -l < \"$1\" | tr -d ' ') lines\""]).count == 1)
+            #expect(ReleaseWorkflows.describeDisplayProblems(["    grep -q 'x' \"$1\" && a=yes; cat \"$1\""]).count == 1)
+
+            // The jobs, as the brief gives them.
+            #expect(file.jobs.map(\.id) == ["layout", "pictures"])
+            let layout = try #require(file.jobs.first { $0.id == "layout" })
+            #expect(layout.runsOn == "macos-15" && file.scalar("jobs.layout.timeout-minutes") == "30")
+            #expect(layout.outputs == ["made": "${{ steps.decide.outputs.made }}"])
+            #expect(layout.steps.map(ReleaseWorkflows.label) == ["uses:actions/checkout", "Decide", "Make the layout", "Upload the layout"])
+            #expect(layout.steps[1].id == "decide" && layout.steps[1].condition == nil)
+            #expect(layout.steps[2].condition == "steps.decide.outputs.made == 'true'")
+            #expect(layout.steps[2].run == "scripts/ci/disk-image-layout.sh \"$RUNNER_TEMP/disk-image-layout\"\n")
+            #expect(layout.steps[3].condition == "${{ !cancelled() && steps.decide.outputs.made == 'true' }}")
+            #expect(layout.steps[3].with == ["name": "disk-image-layout", "path": "${{ runner.temp }}/disk-image-layout",
+                                             "if-no-files-found": "error", "retention-days": "7"])
+            #expect((layout.steps[1].run ?? "").contains("scripts/disk-image/layout.DS_Store"))
+            #expect((layout.steps[1].run ?? "").contains("take effect only after layout.DS_Store and background.tiff are moved out."))
+            let pictures = try #require(file.jobs.first { $0.id == "pictures" })
+            #expect(pictures.needs == ["layout"] && pictures.runsOn == "${{ matrix.os }}" && file.scalar("jobs.pictures.timeout-minutes") == "40")
+            #expect(file.list("jobs.pictures.strategy.matrix.os") == ["macos-15", "macos-26"])
+            #expect(file.scalar("jobs.pictures.strategy.fail-fast") == "false")
+            let names = pictures.steps.map(ReleaseWorkflows.label)
+            #expect(names.first == "uses:actions/checkout" && pictures.steps.last?.uses?.hasPrefix("actions/upload-artifact@") == true)
+            let download = try #require(pictures.steps.first { $0.uses?.hasPrefix("actions/download-artifact@") == true })
+            #expect(download.condition == "needs.layout.outputs.made == 'true'")
+            #expect(download.with == ["name": "disk-image-layout", "path": "scripts/disk-image"])
+            #expect(pictures.steps.contains { $0.run?.contains("scripts/build-app.sh --adhoc --into dist/pictures\n") == true })
+            let script = try #require(pictures.steps.first { $0.run == "scripts/ci/disk-image-pictures.sh\n" })
+            #expect(script.env == ["PICTURES_OUT": "${{ runner.temp }}/disk-image-pictures", "PICTURES_OS": "${{ matrix.os }}"])
+            let upload = try #require(pictures.steps.last)
+            #expect(upload.condition == "${{ !cancelled() }}")
+            #expect(upload.with["name"] == "disk-image-pictures-${{ matrix.os }}"
+                    && upload.with["path"] == "${{ runner.temp }}/disk-image-pictures")
+            // The only steps with a condition are the four above.
+            #expect(file.jobs.flatMap(\.steps).filter { $0.condition != nil }.count == 4) }
 
         @Test func theProducerRunsOneRefAtATime() throws {
             let file = try ReleaseWorkflows.producer()
@@ -804,17 +1005,41 @@ extension HostScriptTests {
             #expect(Set(verified) == ["MacMosh-0.1.0.zip", "MacMosh-0.1.0.zip.sha256", "RELEASE_NOTES.md", "release-context.json"])
 
             // A fifth file beside them, a changed context or a zip that is not its checksum's stops the step.
-            try "x\n".write(to: final.appendingPathComponent("extra.txt"), atomically: true, encoding: .utf8)
-            var bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
-            #expect(bad.exitCode == 1 && bad.stderr.hasPrefix("verify-publication: FAILED: "), "\(bad.stderr)")
-            try FileManager.default.removeItem(at: final.appendingPathComponent("extra.txt"))
-            try "{\n  \"other\": 1\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8)
-            bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
-            #expect(bad.exitCode == 1 && bad.stderr == "verify-publication: FAILED: the context is not the one verify-handoff checked.\n", "\(bad.stderr)")
-            try "{\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8)
-            try Data("another zip".utf8).write(to: final.appendingPathComponent("MacMosh-0.1.0.zip"))
-            bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
-            #expect(bad.exitCode == 1 && bad.stderr.hasSuffix("verify-publication: FAILED: MacMosh-0.1.0.zip is not the file its checksum names.\n"), "\(bad.stderr)") }
+            for refusal in Self.verifyPublicationRefusals {
+                try refusal.change(final, handoff)
+                let bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
+                #expect(bad.exitCode == 1 && refusal.stderrIsExpected(bad.stderr), "\(refusal.name): \(bad.stderr)")
+                try refusal.restore(final, handoff) } }
+
+        /// A refusal of verify-publication's step: the change that causes it, what undoes it, and the stderr it must print.
+        struct VerifyPublicationRefusal: Sendable {
+            let name: String
+            let change: @Sendable (_ final: URL, _ handoff: URL) throws -> Void
+            let restore: @Sendable (_ final: URL, _ handoff: URL) throws -> Void
+            let stderrIsExpected: @Sendable (String) -> Bool
+        }
+
+        /// The cases of everyLogLineTheApprovalReadsIsPrinted that stop the step. Each is named, and noRefusalTestIsDropped
+        /// (ReleaseApproveTests) pins the names.
+        static let verifyPublicationRefusals: [VerifyPublicationRefusal] = [
+            VerifyPublicationRefusal(
+                name: "an extra file",
+                change: { final, _ in try "x\n".write(to: final.appendingPathComponent("extra.txt"), atomically: true, encoding: .utf8) },
+                restore: { final, _ in try FileManager.default.removeItem(at: final.appendingPathComponent("extra.txt")) },
+                stderrIsExpected: { $0.hasPrefix("verify-publication: FAILED: ") }),
+            VerifyPublicationRefusal(
+                name: "another context",
+                change: { _, handoff in
+                    try "{\n  \"other\": 1\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8) },
+                restore: { _, handoff in
+                    try "{\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8) },
+                stderrIsExpected: { $0 == "verify-publication: FAILED: the context is not the one verify-handoff checked.\n" }),
+            VerifyPublicationRefusal(
+                name: "a zip that is not its checksum's",
+                change: { final, _ in try Data("another zip".utf8).write(to: final.appendingPathComponent("MacMosh-0.1.0.zip")) },
+                restore: { final, _ in try Data("stand-in zip".utf8).write(to: final.appendingPathComponent("MacMosh-0.1.0.zip")) },
+                stderrIsExpected: { $0.hasSuffix("verify-publication: FAILED: MacMosh-0.1.0.zip is not the file its checksum names.\n") }),
+        ]
     }
 }
 

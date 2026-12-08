@@ -10,6 +10,12 @@ extension ReleaseHarness {
     /// The fault test every stand-in starts with.
     private static let has = #"has() { case " ${STANDIN_FAULT:-} " in *" $1 "*) return 0 ;; esac; return 1; }"#
 
+    /// The made-up certificate name the codesign stand-in prints on a disk image's `ambiguous` refusal and its `Using
+    /// identity` line, and that the tests look for. The phrase that starts a certificate name, with its colon and space, may
+    /// not stand in any tracked file whole (`AppBundleTests.theSigningIdentityIsNeverInTheRepo`), so it is built here from
+    /// pieces; the stand-in's script text interpolates this value, so the two cannot drift apart.
+    static let sampleCertificateName = "Developer ID " + "Application:" + " Alex Example (EXAMPLE123)"
+
     static let stubs: [(String, String)] = [
         ("codesign", #"""
             #!/bin/bash
@@ -23,18 +29,64 @@ extension ReleaseHarness {
                 case "${args[$i]}" in
                     --sign|-s)
                         case "${args[$((i + 1))]:-}" in
-                            -|"Stand-in Signer (TEAM000000)"|ABCDEF0123456789ABCDEF0123456789ABCDEF01) signing=1 ;;
-                            *) exit 97 ;;
+                            -|"Stand-in Signer (TEAM000000)"|ABCDEF0123456789ABCDEF0123456789ABCDEF01|abcdef0123456789abcdef0123456789abcdef01) signing=1; given=${args[$((i + 1))]} ;;
+                            *)
+                                # For a disk image only, a refused identity is named in the refusal (issue #246), so a test
+                                # can tell whether a script prints it; the app's signing refuses in silence, as before.
+                                for path in "$@"; do :; done
+                                case "$path" in *.dmg) echo "${args[$((i + 1))]:-}: no identity found" >&2 ;; esac
+                                exit 97
+                                ;;
                         esac
                         ;;
                     --sign=*) exit 97 ;;
                 esac
                 i=$((i + 1))
             done
-            [ "$signing" -eq 1 ] && exit 0
+            if [ "$signing" -eq 1 ]; then
+                # A disk image signed with -i <identifier> keeps it, for the --display of a later check (issue #246).
+                previous=""
+                identifier=""
+                for path in "$@"; do
+                    [ "$previous" = -i ] && identifier=$path
+                    previous=$path
+                done
+                # For a disk image only, signing can be made to say something (issue #246): image-sign-ambiguous is a refusal
+                # that names two certificates, as the tool's own strings show ("%s: ambiguous (matches "%s" and "%s" in %s)",
+                # read with strings on macOS 27.3); image-sign-says is a success that writes a line. The names are made up.
+                case "$path" in
+                    *.dmg)
+                        if has image-sign-ambiguous; then
+                            previous=""
+                            keychain=""
+                            for word in "$@"; do
+                                [ "$previous" = --keychain ] && keychain=$word
+                                previous=$word
+                            done
+                            echo "$given: ambiguous (matches \"\#(sampleCertificateName)\" and \"\#(sampleCertificateName)\" in $keychain)" >&2
+                            exit 1
+                        fi
+                        has image-sign-says && echo "Using identity \"\#(sampleCertificateName)\"" >&2
+                        [ -z "$identifier" ] || echo "$identifier" > "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ;;
+                esac
+                exit 0
+            fi
             for path in "$@"; do :; done
             case "${1:-}" in
                 --verify)
+                    # A disk image nobody signed does not verify; nor does one with the image-verify-fails fault (issue #246).
+                    case "$path" in
+                        *.dmg)
+                            if [ ! -f "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ]; then
+                                echo "$path: code object is not signed at all" >&2
+                                exit 1
+                            fi
+                            if has image-verify-fails; then
+                                echo "$path: invalid signature (code or signature have been modified)" >&2
+                                exit 1
+                            fi
+                            ;;
+                    esac
                     if has verify-fails; then
                         echo "$path: a sealed resource is missing or invalid" >&2
                         exit 1
@@ -90,6 +142,29 @@ extension ReleaseHarness {
                     echo "stand-in root" > "${prefix}2"
                     exit 0
                     ;;
+                *" -vvv "*)
+                    # An app's full hash (issue #246): the SHA-256 of its program, or another value with image-other-cdhash for
+                    # a path outside dist/ (the copy attached from a disk image). An app with no program shows no
+                    # CandidateCDHashFull line. A short CandidateCDHash line is there too: no source shows it ([S22] and [P7] name only
+                    # CandidateCDHashFull and CDHash), so it is the stand-in's choice, to catch a script that reads the wrong line.
+                    team=TEAM000000
+                    has other-team && team=TEAM999999
+                    {
+                        echo "Executable=$path/Contents/MacOS/MacMosh"
+                        echo "Authority=$MACMOSH_SIGN_IDENTITY"
+                        echo "TeamIdentifier=$team"
+                        if [ -f "$path/Contents/MacOS/MacMosh" ]; then
+                            hash=$(shasum -a 256 "$path/Contents/MacOS/MacMosh" | awk '{ print $1 }')
+                            case "$path" in
+                                dist/*) ;;
+                                *) has image-other-cdhash && hash=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef ;;
+                            esac
+                            echo "CandidateCDHash sha256=${hash:0:40}"
+                            echo "CandidateCDHashFull sha256=$hash"
+                        fi
+                    } >&2
+                    exit 0
+                    ;;
                 *" --verbose=2 "* | *" --verbose=4 "*)
                     flags="0x10000(runtime)"
                     has no-runtime && flags="0x0(none)"
@@ -101,7 +176,30 @@ extension ReleaseHarness {
                     esac
                     team=TEAM000000
                     has other-team && team=TEAM999999
+                    # A disk image shows the identifier it was signed with; image-other-identifier shows another one and image-longer-identifier
+                    # the right one with ".evil" after it.
+                    shown=""
+                    case "$path" in
+                        *.dmg)
+                            case " $* " in
+                                *" --verbose=4 "*)
+                                    if has image-other-identifier; then
+                                        shown=io.example.other.dmg
+                                    elif has image-longer-identifier; then
+                                        shown=$(cat "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")").evil
+                                    elif [ -f "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ]; then
+                                        shown=$(cat "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")")
+                                    fi
+                                    ;;
+                            esac
+                            ;;
+                    esac
                     {
+                        # image-team-identifier-first: the TeamIdentifier= line comes before the Identifier= line.
+                        if has image-team-identifier-first; then
+                            case " $* " in *" --verbose=4 "*) echo "TeamIdentifier=$team" ;; esac
+                        fi
+                        [ -z "$shown" ] || echo "Identifier=$shown"
                         echo "Executable=$path"
                         echo "Authority=$MACMOSH_SIGN_IDENTITY"
                         echo "CodeDirectory v=20500 size=100 flags=$flags hashes=1+7 location=embedded"
@@ -384,7 +482,11 @@ extension ReleaseHarness {
                         echo "Error: NSURLErrorDomain stand-in"
                         exit 65
                     fi
-                    touch "$last/Contents/stand-in-ticket"
+                    case "$last" in
+                        # A disk image gets its ticket as a last line after the stand-in archive, which attach never reads.
+                        *.dmg) printf '\nstand-in ticket' >> "$last" ;;
+                        *) touch "$last/Contents/stand-in-ticket" ;;
+                    esac
                     echo "The staple and validate action worked!"
                     exit 0
                     ;;
@@ -393,7 +495,10 @@ extension ReleaseHarness {
                         echo "stand-in: the ticket did not validate"
                         exit 65
                     fi
-                    [ -f "$last/Contents/stand-in-ticket" ] || exit 65
+                    case "$last" in
+                        *.dmg) tail -n 1 "$last" | grep -qxFa "stand-in ticket" || exit 65 ;;
+                        *) [ -f "$last/Contents/stand-in-ticket" ] || exit 65 ;;
+                    esac
                     echo "The validate action worked!"
                     exit 0
                     ;;
@@ -412,6 +517,25 @@ extension ReleaseHarness {
                 fi
                 exit 0
             fi
+            # A disk image, as Gatekeeper opens it (issue #246): [S5] gives this command. No source shows the lines of its
+            # answer, so the source= and origin= lines (the signer's name, here the harness's placeholder) are the stand-in's
+            # choice, made so that a script printing the whole answer is caught.
+            if [ "${1:-}" = -a ]; then
+                [ "$#" -eq 7 ] && [ "$2" = -t ] && [ "$3" = open ] && [ "$4" = -vvv ] && [ "$5" = --context ] &&
+                    [ "$6" = context:primary-signature ] || exit 97
+                path=$7
+                case "$path" in *.dmg) ;; *) exit 97 ;; esac
+                if has image-gatekeeper-rejects; then
+                    echo "$path: rejected" >&2
+                    echo "source=Unnotarized Developer ID" >&2
+                    echo "origin=$MACMOSH_SIGN_IDENTITY" >&2
+                    exit 3
+                fi
+                echo "$path: accepted" >&2
+                echo "source=Notarized Developer ID" >&2
+                echo "origin=$MACMOSH_SIGN_IDENTITY" >&2
+                exit 0
+            fi
             [ "${1:-}" = --assess ] || exit 97
             for path in "$@"; do :; done
             reject=0
@@ -419,13 +543,16 @@ extension ReleaseHarness {
             if has copy-gatekeeper-rejects; then
                 case "$path" in dist/*) ;; *) reject=1 ;; esac
             fi
+            # Like the answer for an image, a stand-in's choice (no source shows it): the signer's name on an origin= line.
             if [ "$reject" -eq 1 ]; then
                 echo "$path: rejected" >&2
                 echo "source=Unnotarized Developer ID" >&2
+                echo "origin=$MACMOSH_SIGN_IDENTITY" >&2
                 exit 3
             fi
             echo "$path: accepted" >&2
             echo "source=Notarized Developer ID" >&2
+            echo "origin=$MACMOSH_SIGN_IDENTITY" >&2
             exit 0
             """#),
         ("git", #"""
