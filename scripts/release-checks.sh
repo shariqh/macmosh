@@ -19,8 +19,10 @@
 #       Applications (a link to /Applications), .background and .DS_Store and only what image_allowed_extras lists,
 #       .DS_Store and .background/background.tiff are the committed scripts/disk-image/ files byte for byte, .background
 #       holds only background.tiff, none of the three is a link, and the app in it is --app, file for file and link for
-#       link; run from the checkout's root, it detaches the image again.
-#       It calls no codesign and writes only image-listing.txt, image-app-links.txt and app-links.txt to --out
+#       link, and with the same owner-executable regular files (at least one); run from the checkout's root, it detaches the
+#       image again.
+#       It calls no codesign and writes only image-listing.txt, image-app-links.txt, app-links.txt,
+#       image-app-executables.txt and app-executables.txt to --out
 #   scripts/release-checks.sh image-signed --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>
 #                                          [--identity-sha1-file <file>] [--team]
 #       after scripts/sign-disk-image.sh: everything image-built checks, then the signature (codesign --verify --strict),
@@ -507,6 +509,19 @@ link_list() {
     )
 }
 
+# The regular files under <tree> whose owner-executable bit is set, one ./path line each, sorted. man find says of -perm:
+# "If the mode is preceded by a dash (“-”), this primary evaluates to true if at least all of the bits in the mode are set
+# in the file's mode bits." [S26] The form was run inside the app on a mounted read-only image and inside the app the
+# image was made from, on GitHub's macOS 15 and 26 runners (run 47925950414, 7 December 2026): both printed
+# ./Contents/Helpers/macmosh and ./Contents/MacOS/MacMosh.
+executable_list() {
+    local tree=$1
+    (
+        cd "$tree" &&
+            find . -type f -perm -u+x | LC_ALL=C sort
+    )
+}
+
 # Everything after the image verified and is attached at $mount.
 check_image_contents() {
     local entry listing="$out/image-listing.txt" allowed_entry known
@@ -552,6 +567,15 @@ check_image_contents() {
         ! cmp -s "$out/image-app-links.txt" "$out/app-links.txt"; then
         fail "the app in $image_name is not $app file for file."
     fi
+    # The owner-executable files of the two apps are compared too (design 4.2), and there must be at least one: two empty
+    # lists would be equal without having compared anything. Extended attributes are never compared.
+    if ! executable_list "$mount/MacMosh.app" > "$out/image-app-executables.txt" ||
+        ! executable_list "$app" > "$out/app-executables.txt"; then
+        fail "the app in $image_name does not have the executable files of $app."
+    fi
+    [ -s "$out/app-executables.txt" ] || fail "$app holds no executable file."
+    cmp -s "$out/image-app-executables.txt" "$out/app-executables.txt" ||
+        fail "the app in $image_name does not have the executable files of $app."
 }
 
 # Everything image-built checks: the image verifies, and what it holds is right. It is detached again afterwards.

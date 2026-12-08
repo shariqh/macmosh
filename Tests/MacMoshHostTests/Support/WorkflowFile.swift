@@ -120,6 +120,7 @@ struct Step {
     let run: String?
     let shell: String?
     let condition: String?
+    let timeoutMinutes: String?
     let env: [String: String]
     let with: [String: String]
     /// The line (1-based) of the step's `- ` in the file.
@@ -138,6 +139,7 @@ struct Step {
         }
         shell = node.scalar("shell")
         condition = node.scalar("if")
+        timeoutMinutes = node.scalar("timeout-minutes")
         env = node.child("env")?.scalarMap ?? [:]
         with = node.child("with")?.scalarMap ?? [:]
         firstLine = node.line
