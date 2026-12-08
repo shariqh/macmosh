@@ -332,6 +332,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
         timeout-minutes: 10
         run: |
+          set -euo pipefail
           scripts/release-checks.sh image-notarized --image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/image-checks
           cp "dist/signed/MacMosh-$RELEASE_VERSION.dmg" "dist/image-checks/MacMosh-$RELEASE_VERSION.dmg.sha256" dist/final/
       - name: Write the notes and the cask

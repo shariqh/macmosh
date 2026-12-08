@@ -194,6 +194,26 @@ enum ReleaseWorkflows {
         "check-download/Download as a user would": "needs.authorize.outputs.kind == 'release'",
         "check-download/Write the table": "always()"]
 
+    /// The steps of several lines that go on after a failure on purpose, each as `<job id>/<step name>`, with the first line
+    /// that is not a comment, which `stopProblems` holds them to instead of `set -euo pipefail`.
+    static let stepsThatGoOnAfterAFailure: [String: String] = [
+        "check-download/Record whether the quarantine flag came along": "if xattr -p com.apple.quarantine dist/download/unpacked/MacMosh.app > /dev/null 2>&1; then",
+        "check-download/Write the table": "set -uo pipefail"]
+
+    /// A step whose `run` has more than one line must stop at its first failure: the first line that is not a comment is
+    /// `set -euo pipefail`, or, for a step in `stepsThatGoOnAfterAFailure`, the line that table gives. A one-line `run` is exempt.
+    static func stopProblems(_ file: WorkflowFile) -> [String] {
+        var problems: [String] = []
+        for job in file.jobs {
+            for step in job.steps {
+                let lines = (step.run ?? "").components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                guard lines.count > 1 else { continue }
+                let place = "\(job.id)/\(label(step))"
+                let found = lines.first { !$0.hasPrefix("#") } ?? ""
+                if found != (stepsThatGoOnAfterAFailure[place] ?? "set -euo pipefail") { problems.append("\(place): first line is \(found)") } } }
+        return problems
+    }
+
     static func conditionProblems(_ file: WorkflowFile) -> [String] {
         var problems = file.text.contains("continue-on-error") ? ["continue-on-error"] : []
         for job in file.jobs {
@@ -680,6 +700,22 @@ extension HostScriptTests {
             let extra = try WorkflowFile(text: producer.text + "      - name: Sneak\n        run: hdiutil attach x.dmg\n")
             #expect(ReleaseWorkflows.hdiutilProblems(producer: extra, protected: protected).count == 1) }
 
+        /// Every step of several commands stops at its first failure; the two that go on are named, and held to their line.
+        @Test func everyRunOfSeveralLinesStopsAtTheFirstFailure() throws {
+            for (path, file) in try ReleaseWorkflows.both() { #expect(ReleaseWorkflows.stopProblems(file) == [], "\(path)") }
+            let protectedText = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent(ReleaseWorkflows.protectedPath), encoding: .utf8)
+            func changed(_ from: String, _ to: String) throws -> WorkflowFile {
+                #expect(protectedText.contains(from), "\(from)")
+                return try WorkflowFile(text: protectedText.replacingOccurrences(of: from, with: to)) }
+            let first = "          scripts/release-checks.sh image-notarized "
+            let missing = try changed("        run: |\n          set -euo pipefail\n" + first, "        run: |\n" + first)
+            let problems = ReleaseWorkflows.stopProblems(missing)
+            #expect(problems.count == 1 && problems[0].hasPrefix("notarize/Check the stapled disk image: "), "\(problems)")
+            // An exception cannot drift: the table's line is the line the step must have.
+            let table = try changed("          set -uo pipefail\n          row() {", "          set -euo pipefail\n          row() {")
+            #expect(ReleaseWorkflows.stopProblems(table).count == 1, "the table's step")
+            #expect(ReleaseWorkflows.stepsThatGoOnAfterAFailure.count == 2) }
+
         /// The trial of 30 November 2026 failed here: `--filter Release` also selected two desk tests whose own names
         /// hold "Released" and "Releases", and those need tmux, which the Build job does not install. The filter now
         /// names a whole suite segment, `Release…Tests/`, so a test's own name can never select it.
@@ -928,7 +964,8 @@ extension HostScriptTests {
             #expect(stapleImage.env == notarize.steps[6].env.merging(["RELEASE_VERSION": version]) { _, new in new })
             #expect(stapleImage.timeoutMinutes == nil && stapleImage.condition == nil)
             let checkImage = notarize.steps[10]
-            #expect(checkImage.run == "scripts/release-checks.sh image-notarized --image \"\(image)\" --app dist/app/MacMosh.app --version \"$RELEASE_VERSION\" --out dist/image-checks\n"
+            #expect(checkImage.run == "set -euo pipefail\n"
+                    + "scripts/release-checks.sh image-notarized --image \"\(image)\" --app dist/app/MacMosh.app --version \"$RELEASE_VERSION\" --out dist/image-checks\n"
                     + "cp \"\(image)\" \"dist/image-checks/MacMosh-$RELEASE_VERSION.dmg.sha256\" dist/final/\n")
             #expect(checkImage.env == ["RELEASE_VERSION": version])
             #expect(checkImage.timeoutMinutes == "10" && checkImage.condition == nil)
