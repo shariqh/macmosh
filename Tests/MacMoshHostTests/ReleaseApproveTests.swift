@@ -440,6 +440,10 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "publish: the disk image's app has no cdhash", stage: .publish, change: { h, c in
         try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"app_cdhash\": \"\(c.appCDHash)\"", "\"app_cdhash\": \"none\"") },
              sentence: { _ in "Notarize shows a disk image whose app is not the notarized app." }),
+    // Both values wrong in the same way: only the form check, not the equality test, refuses two values that agree.
+    Mismatch(name: "publish: neither cdhash is 64 hex", stage: .publish, change: { h, c in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"\(c.appCDHash)\"", "\"none\"") },
+             sentence: { _ in "Notarize shows a disk image whose app is not the notarized app." }),
     Mismatch(name: "publish: another disk image checksum", stage: .publish, change: { h, c in
         try replace(h, "artifacts/1001/verified-publish-handoff/MacMosh-0.1.0.dmg.sha256", c.imageSHA256, other64) },
              sentence: { _ in "verify-publication's disk image checksum is not Notarize's." }),
@@ -728,6 +732,7 @@ extension HostScriptTests {
                 "publish: no SHA-256 of the disk image",
                 "publish: the disk image's app is another",
                 "publish: the disk image's app has no cdhash",
+                "publish: neither cdhash is 64 hex",
                 "publish: another disk image checksum",
                 "publish: Notarize failed at the disk image",
                 "publish: the log shows only the app's staple",
