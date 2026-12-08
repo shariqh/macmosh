@@ -354,6 +354,12 @@ private let mismatches: [Mismatch] = [
     Mismatch(name: "notarize: Sign's step Make the disk image is missing", stage: .notarize, change: { h, _ in
         try setJob(h, "Sign", dropStep: "Make the disk image") },
              sentence: { _ in "Sign's step \"Make the disk image\" is missing." }),
+    Mismatch(name: "notarize: Sign's step Sign the disk image is missing", stage: .notarize, change: { h, _ in
+        try setJob(h, "Sign", dropStep: "Sign the disk image") },
+             sentence: { _ in "Sign's step \"Sign the disk image\" is missing." }),
+    Mismatch(name: "notarize: Sign's step Check the disk image is missing", stage: .notarize, change: { h, _ in
+        try setJob(h, "Sign", dropStep: "Check the disk image") },
+             sentence: { _ in "Sign's step \"Check the disk image\" is missing." }),
     Mismatch(name: "notarize: Sign failed at the disk image", stage: .notarize, change: { h, _ in
         try setJob(h, "Sign", conclusion: "failure", step: "Make the disk image", stepConclusion: "failure") },
              sentence: { _ in "Sign ended failure." }),
@@ -446,6 +452,10 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "Notarize shows a disk image whose app is not the notarized app." }),
     Mismatch(name: "publish: another disk image checksum", stage: .publish, change: { h, c in
         try replace(h, "artifacts/1001/verified-publish-handoff/MacMosh-0.1.0.dmg.sha256", c.imageSHA256, other64) },
+             sentence: { _ in "verify-publication's disk image checksum is not Notarize's." }),
+    // A hand-off without the image's checksum file reads as an empty value, which is refused, not skipped.
+    Mismatch(name: "publish: the hand-off has no disk image checksum", stage: .publish, change: { h, _ in
+        try FileManager.default.removeItem(at: reply(h, "artifacts/1001/verified-publish-handoff/MacMosh-0.1.0.dmg.sha256")) },
              sentence: { _ in "verify-publication's disk image checksum is not Notarize's." }),
     // Review Focus 2: Notarize's own step, which no evidence key and no "Check ..." step shows, ended failure.
     Mismatch(name: "publish: Notarize failed at the disk image", stage: .publish, change: { h, _ in
@@ -721,6 +731,8 @@ extension HostScriptTests {
                 "publish: a release",
                 "publish: a higher one",
                 "notarize: Sign's step Make the disk image is missing",
+                "notarize: Sign's step Sign the disk image is missing",
+                "notarize: Sign's step Check the disk image is missing",
                 "notarize: Sign failed at the disk image",
                 "notarize: the disk image was not signed",
                 "notarize: the disk image check failed",
@@ -734,6 +746,7 @@ extension HostScriptTests {
                 "publish: the disk image's app has no cdhash",
                 "publish: neither cdhash is 64 hex",
                 "publish: another disk image checksum",
+                "publish: the hand-off has no disk image checksum",
                 "publish: Notarize failed at the disk image",
                 "publish: the log shows only the app's staple",
                 "publish: the log shows only the app's Accepted answer",

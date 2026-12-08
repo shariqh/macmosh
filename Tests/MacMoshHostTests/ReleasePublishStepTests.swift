@@ -275,7 +275,7 @@ extension HostScriptTests {
         @Test(arguments: ["draftLacksTheImage", "draftHasAFifthAsset"])
         func deletesItsDraftWhenTheAssetsAreNotTheFour(change: String) throws {
             let p = try PublishReplies.make(); defer { p.h.cleanUp() }
-            let listed = change == "draftLacksTheImage" ? Array(p.assets().prefix(3)) : p.assets() + [["name": "extra.txt", "size": 2]]
+            let listed = change == "draftLacksTheImage" ? p.assets().filter { $0["name"] as? String != "MacMosh-0.1.0.dmg" } : p.assets() + [["name": "extra.txt", "size": 2]]
             try p.reply("GET_releases_42.json", ["id": 42, "tag_name": "v0.1.0", "name": "MacMosh 0.1.0 staging 2001.1", "body": p.staging,
                                                  "draft": true, "prerelease": false, "assets": listed])
             let out = p.run()

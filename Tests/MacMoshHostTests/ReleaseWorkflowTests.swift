@@ -374,6 +374,14 @@ enum ReleaseWorkflows {
                && sameLines.filter({ $0.contains("echo") }).allSatisfy { !$0.contains("$") }, "same app: only the hash line is read, and no echo names a value")
         expect(same.contains("[ -n \"$copy_hash\" ] && [ \"$copy_hash\" = \"$zip_hash\" ]")
                && same.contains("echo \"check-download: FAILED: the disk image's app is not the zip's app.\" >&2\n"), "same app: present and equal")
+        // Which two apps are compared: the image's copy into copy.txt, the zip's app into zip.txt, each hash read from its own file.
+        let trimmedSame = sameLines.map { $0.trimmingCharacters(in: .whitespaces) }
+        expect(trimmedSame.filter { $0 == "codesign --display -vvv dist/download/from-image/MacMosh.app > \"$work/copy.txt\" 2>&1 ||" }.count == 1
+               && trimmedSame.filter { $0 == "codesign --display -vvv dist/download/unpacked/MacMosh.app > \"$work/zip.txt\" 2>&1 ||" }.count == 1
+               && trimmedSame.filter { $0 == "copy_hash=$(sed -n 's/^CandidateCDHashFull sha256=//p' \"$work/copy.txt\")" }.count == 1
+               && trimmedSame.filter { $0 == "zip_hash=$(sed -n 's/^CandidateCDHashFull sha256=//p' \"$work/zip.txt\")" }.count == 1
+               && trimmedSame.filter { $0 == "if ! { [ -n \"$copy_hash\" ] && [ \"$copy_hash\" = \"$zip_hash\" ]; }; then" }.count == 1,
+               "same app: the image's copy and the zip's app, each read from its own file")
         let version = named("Run macmosh --version from the disk image's copy")
         expect(version.env == ["RELEASE_VERSION": "${{ needs.authorize.outputs.version }}"]
                && (version.run ?? "").contains("printed=$(dist/download/from-image/MacMosh.app/Contents/Helpers/macmosh --version)\n")
@@ -783,6 +791,7 @@ extension HostScriptTests {
                 "uses:actions/checkout", "Require a release tag", "Use only the versions in Package.resolved",
                 "Run the release scripts' tests", "Build the app ad hoc", "Check the built app",
                 "Make and check an ad hoc disk image", "Zip the app and bind it to the context", "uses:actions/upload-artifact", "uses:actions/upload-artifact"])
+            guard build.steps.count == 10 else { Issue.record("the build job has \(build.steps.count) steps, not 10"); return }
             for job in [validate, build] {
                 #expect(job.steps[0].with == ["fetch-depth": "0", "persist-credentials": "false", "ref": "${{ github.ref }}"], "\(job.id)") }
             #expect(build.steps[1].run == gate)
@@ -995,7 +1004,14 @@ extension HostScriptTests {
             #expect(ReleaseWorkflows.conditionProblems(file) != [], "no always() on Close the disk image")
             let imageDownload = "      - name: Download the disk image as a user would\n        id: image-download\n"
             file = try changed(protectedText, imageDownload, imageDownload + "        if: needs.authorize.outputs.kind == 'release'\n")
-            #expect(ReleaseWorkflows.conditionProblems(file) != [], "a condition on Download the disk image as a user would") }
+            #expect(ReleaseWorkflows.conditionProblems(file) != [], "a condition on Download the disk image as a user would")
+            // The same-app check comparing the image's copy with itself: the second display line, or the second hash read.
+            file = try changed(protectedText, "codesign --display -vvv dist/download/unpacked/MacMosh.app > \"$work/zip.txt\"",
+                               "codesign --display -vvv dist/download/from-image/MacMosh.app > \"$work/zip.txt\"")
+            #expect(ReleaseWorkflows.checkDownloadProblems(file) != [], "the second display line reads the image's copy")
+            file = try changed(protectedText, "zip_hash=$(sed -n 's/^CandidateCDHashFull sha256=//p' \"$work/zip.txt\")",
+                               "zip_hash=$(sed -n 's/^CandidateCDHashFull sha256=//p' \"$work/copy.txt\")")
+            #expect(ReleaseWorkflows.checkDownloadProblems(file) != [], "the second hash read reads copy.txt") }
 
         @Test func signsInTheDesignsOrder() throws {
             let file = try ReleaseWorkflows.protected()
@@ -1393,6 +1409,14 @@ extension HostScriptTests {
                 sentence: "MacMosh-0.1.0.dmg.sha256 does not name MacMosh-0.1.0.dmg with one SHA-256.",
                 change: { final, _ in
                     try "\(SHA256Hex.of(standInDiskImage))  MacMosh-0.1.0 copy.dmg\n"
+                        .write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg.sha256"), atomically: true, encoding: .utf8) },
+                restore: { final, _ in
+                    try diskImageChecksum.write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg.sha256"), atomically: true, encoding: .utf8) }),
+            VerifyPublicationRefusal(
+                name: "a disk image checksum of two lines",
+                sentence: "MacMosh-0.1.0.dmg.sha256 does not name MacMosh-0.1.0.dmg with one SHA-256.",
+                change: { final, _ in
+                    try (diskImageChecksum + "\(SHA256Hex.of(standInDiskImage))  MacMosh-0.1.0.dmg\n")
                         .write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg.sha256"), atomically: true, encoding: .utf8) },
                 restore: { final, _ in
                     try diskImageChecksum.write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg.sha256"), atomically: true, encoding: .utf8) }),
