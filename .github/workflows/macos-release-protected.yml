@@ -167,6 +167,15 @@ jobs:
         run: scripts/import-signing.sh import
       - name: Sign the helper, then the app
         run: scripts/sign-app.sh --app dist/app/MacMosh.app --entitlements App/MacMosh.entitlements --identity "$(cat "$RUNNER_TEMP/macmosh-identity.sha1")" --keychain "$RUNNER_TEMP/macmosh-signing/signing.keychain-db"
+      - name: Make the disk image
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        timeout-minutes: 10
+        run: scripts/make-disk-image.sh --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/signed
+      - name: Sign the disk image
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/sign-disk-image.sh --image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --identity "$(cat "$RUNNER_TEMP/macmosh-identity.sha1")" --keychain "$RUNNER_TEMP/macmosh-signing/signing.keychain-db"
       - name: Remove the signing keychain
         if: always()
         run: scripts/import-signing.sh cleanup
@@ -211,6 +220,12 @@ jobs:
           RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check team --team
+      - name: Check the disk image
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        timeout-minutes: 10
+        run: scripts/release-checks.sh image-signed --image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --identity-sha1-file "$RUNNER_TEMP/macmosh-identity.sha1" --team
       - name: Zip the signed app
         run: |
           set -euo pipefail

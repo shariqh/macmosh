@@ -103,7 +103,7 @@ enum ReleaseWorkflows {
 
     /// The steps that run `hdiutil` (design section 4.4), each as `<job id>/<step name>`, in the design's order. A task
     /// that adds such a step appends its entry here; the entry fails the limit rule below until the step exists.
-    static let hdiutilSteps = ["build/Make and check an ad hoc disk image"]
+    static let hdiutilSteps = ["build/Make and check an ad hoc disk image", "sign/Make the disk image", "sign/Check the disk image"]
 
     /// The jobs of the protected workflow; every other job id of an entry names a job of the producer.
     static let protectedJobs: Set<String> = ["authorize", "verify-handoff", "sign", "notarize", "verify-publication",
@@ -137,7 +137,7 @@ enum ReleaseWorkflows {
         return ["APPLE_DEVELOPER_ID_P12_BASE64": ("secrets", [importStep]),
                 "APPLE_DEVELOPER_ID_P12_PASSWORD": ("secrets", [importStep]),
                 "APPLE_DEVELOPER_IDENTITY": ("vars", [importStep]),
-                "APPLE_TEAM_ID": ("vars", [importStep, "sign/Check team", "notarize/Check the signed app again"]),
+                "APPLE_TEAM_ID": ("vars", [importStep, "sign/Check team", "sign/Check the disk image", "notarize/Check the signed app again"]),
                 "APPLE_NOTARY_PRIVATE_KEY_BASE64": ("secrets", [notarizeStep]),
                 "APPLE_NOTARY_KEY_ID": ("vars", [notarizeStep]),
                 "APPLE_NOTARY_ISSUER_ID": ("vars", [notarizeStep])]
@@ -823,7 +823,14 @@ extension HostScriptTests {
             file = try changed(protectedText, "      - name: Check the ticket\n        id: ticket\n        run: xcrun stapler validate dist/download/unpacked/MacMosh.app\n", "")
             #expect(ReleaseWorkflows.checkDownloadProblems(file) != [], "no ticket check")
             file = try changed(protectedText, "      - name: Write the table\n        if: always()\n", "      - name: Write the table\n")
-            #expect(ReleaseWorkflows.checkDownloadProblems(file) != [] && ReleaseWorkflows.conditionProblems(file) != [], "no always()") }
+            #expect(ReleaseWorkflows.checkDownloadProblems(file) != [] && ReleaseWorkflows.conditionProblems(file) != [], "no always()")
+            // Sign's disk image step with a condition (only the keychain's removal and the table have one), and with the team
+            // ID, which only the import, the team check and the disk image check may name.
+            let makeStep = "      - name: Make the disk image\n"
+            file = try changed(protectedText, makeStep, makeStep + "        if: always()\n")
+            #expect(ReleaseWorkflows.conditionProblems(file) != [], "a condition on Make the disk image")
+            file = try changed(protectedText, makeStep + "        env:\n", makeStep + "        env:\n          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}\n")
+            #expect(ReleaseWorkflows.valueProblems(file, allowed: design) != [], "the team ID on Make the disk image") }
 
         @Test func signsInTheDesignsOrder() throws {
             let file = try ReleaseWorkflows.protected()
@@ -832,9 +839,9 @@ extension HostScriptTests {
             let names = ["Check signature", "Check entitlements", "Check hardened runtime", "Check timestamp", "Check arm64 only",
                          "Check no build paths", "Check no sample menu", "Check version", "Check identity", "Check team"]
             #expect(sign.steps.map(ReleaseWorkflows.label) == ["uses:actions/checkout", "uses:actions/download-artifact", "Check the handoff",
-                "Import the signing certificate", "Sign the helper, then the app", "Remove the signing keychain"] + names
-                + ["Zip the signed app", "Write the evidence", "uses:actions/upload-artifact", "uses:actions/upload-artifact"])
-            guard sign.steps.count == 20 else { return }
+                "Import the signing certificate", "Sign the helper, then the app", "Make the disk image", "Sign the disk image", "Remove the signing keychain"] + names
+                + ["Check the disk image", "Zip the signed app", "Write the evidence", "uses:actions/upload-artifact", "uses:actions/upload-artifact"])
+            guard sign.steps.count == 23 else { return }
             #expect(sign.steps[1].with == ["name": "protected-handoff", "path": "dist/handoff"])
             let handoff = sign.steps[2].run ?? ""
             for part in ["--zip dist/handoff/MacMosh-unsigned.zip --output \"$RUNNER_TEMP/context.json\"",
@@ -842,17 +849,27 @@ extension HostScriptTests {
                          "ditto -x -k dist/handoff/MacMosh-unsigned.zip dist/app"] { #expect(handoff.contains(part), "\(part)") }
             #expect(sign.steps[3].run == "scripts/import-signing.sh import\n")
             #expect(sign.steps[4].run == "scripts/sign-app.sh --app dist/app/MacMosh.app --entitlements App/MacMosh.entitlements --identity \"$(cat \"$RUNNER_TEMP/macmosh-identity.sha1\")\" --keychain \"$RUNNER_TEMP/macmosh-signing/signing.keychain-db\"\n")
-            #expect(sign.steps[5].run == "scripts/import-signing.sh cleanup\n" && sign.steps[5].condition == "always()")
+            let image = "dist/signed/MacMosh-$RELEASE_VERSION.dmg"
+            #expect(sign.steps[5].run == "scripts/make-disk-image.sh --app dist/app/MacMosh.app --version \"$RELEASE_VERSION\" --out dist/signed\n")
+            #expect(sign.steps[5].timeoutMinutes == "10" && sign.steps[5].condition == nil)
+            #expect(sign.steps[6].run == "scripts/sign-disk-image.sh --image \"\(image)\" --identity \"$(cat \"$RUNNER_TEMP/macmosh-identity.sha1\")\" --keychain \"$RUNNER_TEMP/macmosh-signing/signing.keychain-db\"\n")
+            #expect(sign.steps[6].timeoutMinutes == nil && sign.steps[6].condition == nil)
+            #expect(sign.steps[7].run == "scripts/import-signing.sh cleanup\n" && sign.steps[7].condition == "always()")
+            for n in [5, 6] { #expect(sign.steps[n].env == ["RELEASE_VERSION": "${{ needs.authorize.outputs.version }}"], "\(sign.steps[n].name ?? "")") }
             for (n, check) in checks.enumerated() {
-                let step = sign.steps[6 + n]
+                let step = sign.steps[8 + n]
                 var expected = "scripts/release-checks.sh signed --app dist/app/MacMosh.app --version \"$RELEASE_VERSION\" --out dist/checks --check \(check)"
                 if check == "identity" { expected += " --identity-sha1-file \"$RUNNER_TEMP/macmosh-identity.sha1\"" }
                 if check == "team" { expected += " --team" }
                 #expect(step.run == expected + "\n", "\(check)")
                 #expect(step.env["RELEASE_VERSION"] == "${{ needs.authorize.outputs.version }}", "\(check)") }
-            #expect(sign.steps[16].run?.contains("cp dist/handoff/release-context.json dist/signed/") == true)
-            #expect(sign.steps[18].with["name"] == "developer-id-app" && sign.steps[18].with["path"] == "dist/signed")
-            #expect(sign.steps[19].with["name"] == "evidence-sign" && sign.steps[19].with["path"] == "dist/evidence/evidence-sign.json") }
+            let imageCheck = sign.steps[18]
+            #expect(imageCheck.run == "scripts/release-checks.sh image-signed --image \"\(image)\" --app dist/app/MacMosh.app --version \"$RELEASE_VERSION\" --out dist/checks --identity-sha1-file \"$RUNNER_TEMP/macmosh-identity.sha1\" --team\n")
+            #expect(imageCheck.env == ["RELEASE_VERSION": "${{ needs.authorize.outputs.version }}", "APPLE_TEAM_ID": "${{ vars.APPLE_TEAM_ID }}"])
+            #expect(imageCheck.timeoutMinutes == "10" && imageCheck.condition == nil)
+            #expect(sign.steps[19].run?.contains("cp dist/handoff/release-context.json dist/signed/") == true)
+            #expect(sign.steps[21].with["name"] == "developer-id-app" && sign.steps[21].with["path"] == "dist/signed")
+            #expect(sign.steps[22].with["name"] == "evidence-sign" && sign.steps[22].with["path"] == "dist/evidence/evidence-sign.json") }
 
         /// No program of the built app runs before check-download: a command word that is one of the two programs.
         @Test func noBuiltProgramRunsBeforeTheDownloadCheck() throws {
