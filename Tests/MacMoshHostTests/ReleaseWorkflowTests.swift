@@ -391,7 +391,7 @@ enum ReleaseWorkflows {
                                                                             + "  hdiutil detach \"$GITHUB_WORKSPACE/dist/download/volume\"\n"
                                                                             + "  echo closed > dist/download/image-close.txt\nelse\n"
                                                                             + "  echo \"check-download: the disk image was not opened; nothing to close\"\n"
-                                                                            + "  echo \"not opened\" > dist/download/image-close.txt\nfi\n"), "close the image")
+                                                                            + "  echo \"not opened\" > dist/download/image-close.txt || true\nfi\n"), "close the image")
 
         // The table: always written, found by name, with exactly these variables and the image's rows after today's.
         guard let table = s.last, table.name == "Write the table" else { return problems + ["the table is not last"] }

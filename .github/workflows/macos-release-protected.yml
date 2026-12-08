@@ -985,7 +985,7 @@ jobs:
             echo closed > dist/download/image-close.txt
           else
             echo "check-download: the disk image was not opened; nothing to close"
-            echo "not opened" > dist/download/image-close.txt
+            echo "not opened" > dist/download/image-close.txt || true
           fi
       - name: Write the table
         if: always()
