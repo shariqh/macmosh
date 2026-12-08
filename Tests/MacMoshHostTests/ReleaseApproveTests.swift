@@ -351,6 +351,19 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "Sign's step \"Check team\" is missing." }),
     Mismatch(name: "notarize: keychain kept", stage: .notarize, change: { h, _ in try setJob(h, "Sign", step: "Remove the signing keychain", stepConclusion: "failure") },
              sentence: { _ in "Sign's step \"Remove the signing keychain\" ended failure." }),
+    Mismatch(name: "notarize: Sign's step Make the disk image is missing", stage: .notarize, change: { h, _ in
+        try setJob(h, "Sign", dropStep: "Make the disk image") },
+             sentence: { _ in "Sign's step \"Make the disk image\" is missing." }),
+    Mismatch(name: "notarize: Sign failed at the disk image", stage: .notarize, change: { h, _ in
+        try setJob(h, "Sign", conclusion: "failure", step: "Make the disk image", stepConclusion: "failure") },
+             sentence: { _ in "Sign ended failure." }),
+    Mismatch(name: "notarize: the disk image was not signed", stage: .notarize, change: { h, _ in
+        try setJob(h, "Sign", step: "Sign the disk image", stepConclusion: "failure") },
+             sentence: { _ in "Sign's step \"Sign the disk image\" ended failure." }),
+    // Check 14 reads a "Check ..." step of an earlier job before the stage's own list does.
+    Mismatch(name: "notarize: the disk image check failed", stage: .notarize, change: { h, _ in
+        try setJob(h, "Sign", step: "Check the disk image", stepConclusion: "failure") },
+             sentence: { _ in "Sign step \"Check the disk image\" ended failure." }),
     Mismatch(name: "publish: not accepted", stage: .publish, change: { h, _ in try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"Accepted\"", "\"Invalid\"") },
              sentence: { _ in "Notarize shows no Accepted answer with a submission ID." }),
     Mismatch(name: "publish: not stapled", stage: .publish, change: { h, _ in try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"stapled\": true", "\"stapled\": false") },
@@ -401,7 +414,76 @@ private let mismatches: [Mismatch] = [
         try noArtifacts(h); try replace(h, "logs/5005.txt", c.finalSHA256, other64) },
              sentence: { _ in "verify-publication's checksum is not Notarize's." }),
     Mismatch(name: "publish: the log shows no verification", stage: .publish, change: { h, _ in
-        try noArtifacts(h); try replace(h, "logs/5005.txt", "two assets, SHA-256", "one asset, SHA-256") },
+        try noArtifacts(h); try replace(h, "logs/5005.txt", "four assets, zip SHA-256", "one asset, zip SHA-256") },
+             sentence: { _ in "verify-publication's checksum is not Notarize's." }),
+    Mismatch(name: "publish: the disk image not accepted", stage: .publish, change: { h, _ in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"disk_image_status\": \"Accepted\"", "\"disk_image_status\": \"Invalid\"") },
+             sentence: { _ in "Notarize shows no Accepted answer for the disk image with a submission ID." }),
+    Mismatch(name: "publish: no submission ID for the disk image", stage: .publish, change: { h, _ in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "2efe2717-0000-4000-8000-000000000037", "none") },
+             sentence: { _ in "Notarize shows no Accepted answer for the disk image with a submission ID." }),
+    Mismatch(name: "publish: the disk image not stapled", stage: .publish, change: { h, _ in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"disk_image_stapled\": true", "\"disk_image_stapled\": false") },
+             sentence: { _ in "Notarize shows no validated staple of the disk image." }),
+    Mismatch(name: "publish: no Gatekeeper for the disk image", stage: .publish, change: { h, _ in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"disk_image_gatekeeper\": \"accepted\"", "\"disk_image_gatekeeper\": \"rejected\"") },
+             sentence: { _ in "Notarize shows no Gatekeeper acceptance of the disk image." }),
+    Mismatch(name: "publish: the mounted copy failed", stage: .publish, change: { h, _ in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"disk_image_check\": \"passed\"", "\"disk_image_check\": \"failed\"") },
+             sentence: { _ in "Notarize shows no passed check of the mounted disk image." }),
+    Mismatch(name: "publish: no SHA-256 of the disk image", stage: .publish, change: { h, c in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", c.imageSHA256, "none") },
+             sentence: { _ in "Notarize shows no SHA-256 of the disk image." }),
+    Mismatch(name: "publish: the disk image's app is another", stage: .publish, change: { h, c in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"disk_image_app_cdhash\": \"\(c.appCDHash)\"", "\"disk_image_app_cdhash\": \"\(other64)\"") },
+             sentence: { _ in "Notarize shows a disk image whose app is not the notarized app." }),
+    Mismatch(name: "publish: the disk image's app has no cdhash", stage: .publish, change: { h, c in
+        try replace(h, "artifacts/1001/evidence-notarize/evidence-notarize.json", "\"app_cdhash\": \"\(c.appCDHash)\"", "\"app_cdhash\": \"none\"") },
+             sentence: { _ in "Notarize shows a disk image whose app is not the notarized app." }),
+    Mismatch(name: "publish: another disk image checksum", stage: .publish, change: { h, c in
+        try replace(h, "artifacts/1001/verified-publish-handoff/MacMosh-0.1.0.dmg.sha256", c.imageSHA256, other64) },
+             sentence: { _ in "verify-publication's disk image checksum is not Notarize's." }),
+    // Review Focus 2: Notarize's own step, which no evidence key and no "Check ..." step shows, ended failure.
+    Mismatch(name: "publish: Notarize failed at the disk image", stage: .publish, change: { h, _ in
+        try setJob(h, "Notarize", conclusion: "failure", step: "Notarize and staple the disk image", stepConclusion: "failure") },
+             sentence: { _ in "Notarize ended failure." }),
+    Mismatch(name: "publish: the log shows only the app's staple", stage: .publish, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5004.txt", "notarize.sh: disk image: stapled and validated ", "notarize.sh: disk image: tried ") },
+             sentence: { _ in "Notarize shows no validated staple of the disk image." }),
+    Mismatch(name: "publish: the log shows only the app's Accepted answer", stage: .publish, change: { h, _ in
+        try noArtifacts(h)
+        try replace(h, "logs/5004.txt", "notarize.sh: disk image: Apple accepted submission ", "notarize.sh: disk image: Apple answered submission ") },
+             sentence: { _ in "Notarize shows no Accepted answer for the disk image with a submission ID." }),
+    Mismatch(name: "publish: the log shows no Gatekeeper acceptance of the disk image", stage: .publish, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5004.txt", "image-notarized: Gatekeeper accepted ", "image-notarized: Gatekeeper rejected ") },
+             sentence: { _ in "Notarize shows no Gatekeeper acceptance of the disk image." }),
+    Mismatch(name: "publish: the log shows no passed check of the mounted disk image", stage: .publish, change: { h, _ in
+        try noArtifacts(h); try replace(h, "logs/5004.txt", "the mounted copy passed", "the mounted copy failed") },
+             sentence: { _ in "Notarize shows no passed check of the mounted disk image." }),
+    // The one pattern then matches nothing, so `verified` is empty and the zip's check, which comes first, refuses.
+    Mismatch(name: "publish: the log shows no disk image checksum", stage: .publish, change: { h, c in
+        try noArtifacts(h); try replace(h, "logs/5005.txt", ", disk image SHA-256 \(c.imageSHA256)", "") },
+             sentence: { _ in "verify-publication's checksum is not Notarize's." }),
+    Mismatch(name: "publish: the log shows another disk image checksum", stage: .publish, change: { h, c in
+        try noArtifacts(h); try replace(h, "logs/5005.txt", c.imageSHA256, other64) },
+             sentence: { _ in "verify-publication's disk image checksum is not Notarize's." }),
+    Mismatch(name: "publish: the log shows the two-asset line", stage: .publish, change: { h, c in
+        try noArtifacts(h)
+        try replace(h, "logs/5005.txt", "four assets, zip SHA-256 \(c.finalSHA256), disk image SHA-256 \(c.imageSHA256)", "two assets, SHA-256 \(c.finalSHA256)") },
+             sentence: { _ in "verify-publication's checksum is not Notarize's." }),
+    // Review Focus 4: each log line is matched whole, so more after it is no match.
+    Mismatch(name: "publish: the disk image's staple line with more after it", stage: .publish, change: { h, _ in
+        try noArtifacts(h)
+        try replace(h, "logs/5004.txt", "notarize.sh: disk image: stapled and validated dist/signed/MacMosh-0.1.0.dmg",
+                    "notarize.sh: disk image: stapled and validated dist/signed/MacMosh-0.1.0.dmg.part") },
+             sentence: { _ in "Notarize shows no validated staple of the disk image." }),
+    Mismatch(name: "publish: the disk image's Accepted line with more after it", stage: .publish, change: { h, _ in
+        try noArtifacts(h)
+        try replace(h, "logs/5004.txt", "Apple accepted submission 2efe2717-0000-4000-8000-000000000037",
+                    "Apple accepted submission 2efe2717-0000-4000-8000-000000000037 x") },
+             sentence: { _ in "Notarize shows no Accepted answer for the disk image with a submission ID." }),
+    Mismatch(name: "publish: verify-publication's line with more after it", stage: .publish, change: { h, c in
+        try noArtifacts(h); try replace(h, "logs/5005.txt", "disk image SHA-256 \(c.imageSHA256)", "disk image SHA-256 \(c.imageSHA256) x") },
              sentence: { _ in "verify-publication's checksum is not Notarize's." }),
     Mismatch(name: "publish: latest cannot be read", stage: .publish, change: { h, _ in
         try "500\n".write(to: reply(h, "GET_releases_latest.json.status"), atomically: true, encoding: .utf8) },
@@ -536,8 +618,8 @@ extension HostScriptTests {
 
         /// Ruling 15 of the disk-image plan (#246): no refusal test is dropped or renamed. The three sets are written out
         /// by hand, not computed from the code, which would always agree with itself: copied from the files as they stood at
-        /// 06175fd, plus the names the disk image's stage 4 added since (Task 11's two and this fix wave's one, in the
-        /// first set). A later task may add a case; a renamed or dropped one fails here.
+        /// 06175fd, plus the names the disk image's stage 4 added since (Task 11's two, this fix wave's one and Task 17's disk
+        /// image cases, in the first set). A later task may add a case; a renamed or dropped one fails here.
         @Test func noRefusalTestIsDropped() {
             let approveMismatches: Set<String> = [
                 "1 path",
@@ -634,6 +716,30 @@ extension HostScriptTests {
                 "publish: a draft",
                 "publish: a release",
                 "publish: a higher one",
+                "notarize: Sign's step Make the disk image is missing",
+                "notarize: Sign failed at the disk image",
+                "notarize: the disk image was not signed",
+                "notarize: the disk image check failed",
+                "publish: the disk image not accepted",
+                "publish: no submission ID for the disk image",
+                "publish: the disk image not stapled",
+                "publish: no Gatekeeper for the disk image",
+                "publish: the mounted copy failed",
+                "publish: no SHA-256 of the disk image",
+                "publish: the disk image's app is another",
+                "publish: the disk image's app has no cdhash",
+                "publish: another disk image checksum",
+                "publish: Notarize failed at the disk image",
+                "publish: the log shows only the app's staple",
+                "publish: the log shows only the app's Accepted answer",
+                "publish: the log shows no Gatekeeper acceptance of the disk image",
+                "publish: the log shows no passed check of the mounted disk image",
+                "publish: the log shows no disk image checksum",
+                "publish: the log shows another disk image checksum",
+                "publish: the log shows the two-asset line",
+                "publish: the disk image's staple line with more after it",
+                "publish: the disk image's Accepted line with more after it",
+                "publish: verify-publication's line with more after it",
             ]
             let publishCases: Set<String> = [
                 "draftOtherBody",

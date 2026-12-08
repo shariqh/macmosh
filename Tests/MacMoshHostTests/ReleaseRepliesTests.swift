@@ -13,11 +13,13 @@ enum ApprovalStage: String, CaseIterable {
     }
 }
 
-/// The commits of the throwaway repository the recorded replies name, and two made-up checksums.
+/// The commits of the throwaway repository the recorded replies name, three made-up checksums and a made-up cdhash.
 struct ApprovalCommits {
     let commit: String, tagObject: String, between: String, workflowSHA: String
     let zipSHA256 = String(repeating: "a1", count: 32)
     let finalSHA256 = String(repeating: "f2", count: 32)
+    let imageSHA256 = String(repeating: "d3", count: 32)
+    let appCDHash = String(repeating: "c4", count: 32)
 }
 
 /// The recorded GitHub replies of Tests/MacMoshHostTests/Fixtures/release-approve, reduced to the fields
@@ -74,6 +76,7 @@ enum ApprovalReplies {
         text.replacingOccurrences(of: "{{COMMIT}}", with: c.commit).replacingOccurrences(of: "{{TAG_OBJECT}}", with: c.tagObject)
             .replacingOccurrences(of: "{{BETWEEN}}", with: c.between).replacingOccurrences(of: "{{WORKFLOW_SHA}}", with: c.workflowSHA)
             .replacingOccurrences(of: "{{ZIP_SHA256}}", with: c.zipSHA256).replacingOccurrences(of: "{{FINAL_SHA256}}", with: c.finalSHA256)
+            .replacingOccurrences(of: "{{IMAGE_SHA256}}", with: c.imageSHA256).replacingOccurrences(of: "{{APP_CDHASH}}", with: c.appCDHash)
     }
 
     /// Writes every fixture into `h.replies`, filled, as GitHub would answer while run 1001 waits at `stage`: the jobs

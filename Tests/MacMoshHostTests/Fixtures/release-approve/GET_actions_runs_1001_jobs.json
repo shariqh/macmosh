@@ -122,6 +122,16 @@
           "conclusion": "success"
         },
         {
+          "name": "Make the disk image",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Sign the disk image",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
           "name": "Remove the signing keychain",
           "status": "completed",
           "conclusion": "success"
@@ -173,6 +183,11 @@
         },
         {
           "name": "Check team",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check the disk image",
           "status": "completed",
           "conclusion": "success"
         },
@@ -231,6 +246,11 @@
           "conclusion": "success"
         },
         {
+          "name": "Check the disk image again",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
           "name": "Zip the app for Apple",
           "status": "completed",
           "conclusion": "success"
@@ -247,6 +267,16 @@
         },
         {
           "name": "Make and check the download zip",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Notarize and staple the disk image",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Check the stapled disk image",
           "status": "completed",
           "conclusion": "success"
         },

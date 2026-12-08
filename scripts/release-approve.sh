@@ -18,8 +18,10 @@
 # version and passed both CI checks; the commit and the workflow commit are on main's first-parent history, in that order, and every
 # commit between them that touches .github/ or scripts/ came from a merged pull request
 # whose two checks passed (this assumes squash merges); every earlier job and every "Check ..." step succeeded. Then by stage: sign, the zip
-# verify-handoff checked is the producer's, and its context is this run's tag, commit and version; notarize, Sign's named check steps and the keychain's removal succeeded;
-# publish, Notarize's evidence (Accepted, stapled, Gatekeeper, the download) and verify-publication's checksum agree,
+# verify-handoff checked is the producer's, and its context is this run's tag, commit and version; notarize, Sign's named check steps, the keychain's removal
+# and the steps that made, signed and checked the disk image succeeded;
+# publish, Notarize's evidence for the app and the disk image (Accepted, stapled, Gatekeeper, the copies, the disk image's
+# app is the notarized app) and verify-publication's two checksums agree,
 # no release or draft has the tag, and no higher version is published. The evidence comes from the run's artifact when
 # GitHub lists it, otherwise from fixed lines of the job's log; on success stderr says which was used.
 #
@@ -430,7 +432,8 @@ fi
 
 if [ "$stage" = notarize ]; then
     for step in "Check signature" "Check entitlements" "Check hardened runtime" "Check timestamp" "Check arm64 only" \
-        "Check no build paths" "Check no sample menu" "Check version" "Check identity" "Check team" "Remove the signing keychain"; do
+        "Check no build paths" "Check no sample menu" "Check version" "Check identity" "Check team" "Remove the signing keychain" \
+        "Make the disk image" "Sign the disk image" "Check the disk image"; do
         if ! awk -F'\t' -v name="$step" '$1 == "step" && $2 == "Sign" && $3 == name { found = 1 } END { exit found ? 0 : 1 }' "$work/jobs.txt"; then
             refuse "Sign's step \"$step\" is missing."
         fi
@@ -453,6 +456,19 @@ if [ "$stage" = publish ]; then
         [ "$(read_key commit "$evidence")" = "$commit" ] && [ "$(read_key version "$evidence")" = "$version" ] ||
             refuse "Notarize shows another commit or version."
         final_sha=$(read_key zip_sha256 "$evidence")
+        image_submission=$(read_key disk_image_submission_id "$evidence")
+        if [ "$(read_key disk_image_status "$evidence")" != Accepted ] || ! grep -Eqx "$uuid" <<< "$image_submission"; then
+            refuse "Notarize shows no Accepted answer for the disk image with a submission ID."
+        fi
+        [ "$(read_key disk_image_stapled "$evidence")" = true ] || refuse "Notarize shows no validated staple of the disk image."
+        [ "$(read_key disk_image_gatekeeper "$evidence")" = accepted ] || refuse "Notarize shows no Gatekeeper acceptance of the disk image."
+        [ "$(read_key disk_image_check "$evidence")" = passed ] || refuse "Notarize shows no passed check of the mounted disk image."
+        image_sha=$(read_key disk_image_sha256 "$evidence")
+        app_cdhash=$(read_key app_cdhash "$evidence")
+        image_app_cdhash=$(read_key disk_image_app_cdhash "$evidence")
+        if ! is_hex "$app_cdhash" 64 || ! is_hex "$image_app_cdhash" 64 || [ "$app_cdhash" != "$image_app_cdhash" ]; then
+            refuse "Notarize shows a disk image whose app is not the notarized app."
+        fi
         note "read evidence-notarize from the artifact"
     else
         # Only the two scripts' own lines are kept: the step headers show the team and the key's IDs.
@@ -465,20 +481,37 @@ if [ "$stage" = publish ]; then
         final_sha=$(sed -nE "s/^release-checks\\.sh: download: the unpacked copy passed; MacMosh-$escaped_version\\.zip SHA-256 ([0-9a-f]{64})\$/\\1/p" \
             "$work/notarize-log.txt" 2> /dev/null | sed -n '$p' || true)
         [ -n "$final_sha" ] || refuse "Notarize shows no passed check of the unpacked copy."
+        grep -Eqx "notarize\.sh: disk image: Apple accepted submission $uuid" "$work/notarize-log.txt" ||
+            refuse "Notarize shows no Accepted answer for the disk image with a submission ID."
+        grep -qx "notarize\.sh: disk image: stapled and validated dist/signed/MacMosh-$escaped_version\.dmg" "$work/notarize-log.txt" ||
+            refuse "Notarize shows no validated staple of the disk image."
+        grep -q '^release-checks\.sh: image-notarized: Gatekeeper accepted the disk image ' "$work/notarize-log.txt" ||
+            refuse "Notarize shows no Gatekeeper acceptance of the disk image."
+        image_sha=$(sed -nE "s/^release-checks\\.sh: image-notarized: the mounted copy passed; MacMosh-$escaped_version\\.dmg SHA-256 ([0-9a-f]{64})\$/\\1/p" \
+            "$work/notarize-log.txt" 2> /dev/null | sed -n '$p' || true)
+        [ -n "$image_sha" ] || refuse "Notarize shows no passed check of the mounted disk image."
         note "read evidence-notarize from the job log"
     fi
     is_hex "$final_sha" 64 || refuse "Notarize shows no SHA-256 of the zip."
+    is_hex "$image_sha" 64 || refuse "Notarize shows no SHA-256 of the disk image."
 
     verified=""
+    image_verified=""
     if listed verified-publish-handoff && download "$run_id" verified-publish-handoff; then
         verified=$(sed -nE "s/^([0-9a-f]{64})  MacMosh-$escaped_version\\.zip\$/\\1/p" \
             "$work/verified-publish-handoff/MacMosh-$version.zip.sha256" 2> /dev/null || true)
+        image_verified=$(sed -nE "s/^([0-9a-f]{64})  MacMosh-$escaped_version\\.dmg\$/\\1/p" \
+            "$work/verified-publish-handoff/MacMosh-$version.dmg.sha256" 2> /dev/null || true)
         note "read verified-publish-handoff from the artifact"
     else
-        verified=$(log_text "Verify publication" | sed -nE 's/^verify-publication: two assets, SHA-256 ([0-9a-f]{64})$/\1/p' | sed -n '$p')
+        verified_line=$(log_text "Verify publication" |
+            sed -nE 's/^verify-publication: four assets, zip SHA-256 ([0-9a-f]{64}), disk image SHA-256 ([0-9a-f]{64})$/\1 \2/p' | sed -n '$p')
+        verified=${verified_line%% *}
+        image_verified=${verified_line#* }
         note "read verified-publish-handoff from the job log"
     fi
     [ "$verified" = "$final_sha" ] || refuse "verify-publication's checksum is not Notarize's."
+    [ "$image_verified" = "$image_sha" ] || refuse "verify-publication's disk image checksum is not Notarize's."
 
     # Every release and draft (drafts are listed to an account with push access); releases/tags/<tag> would show
     # only a published one.
