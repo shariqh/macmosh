@@ -1083,7 +1083,9 @@ extension HostScriptTests {
             let file = try ReleaseWorkflows.protected()
             let publish = try #require(ReleaseWorkflows.step(file, job: "publish", named: "Publish through a draft this run owns")).run ?? ""
             for text in ["[ \"$RELEASE_TAG\" != \"v$RELEASE_VERSION\" ]", "zip_name=\"MacMosh-$RELEASE_VERSION.zip\"",
-                         "\"$handoff/$zip_name\" \"$handoff/$zip_name.sha256\"", "make_latest=true"] {
+                         "image_name=\"MacMosh-$RELEASE_VERSION.dmg\"",
+                         "gh release upload \"$RELEASE_TAG\" \"$handoff/$zip_name\" \"$handoff/$zip_name.sha256\" \"$handoff/$image_name\" \"$handoff/$image_name.sha256\" --repo \"$GH_REPO\"",
+                         "make_latest=true"] {
                 #expect(publish.contains(text), "the publish step lost \(text)") }
             let cask = try #require(ReleaseWorkflows.step(file, job: "notarize", named: "Write the notes and the cask")).run ?? ""
             #expect(cask.contains("https://github.com/$GH_REPO/releases/download/v#{version}/MacMosh-#{version}.zip"))
@@ -1169,34 +1171,59 @@ extension HostScriptTests {
             let final = h.repo.appendingPathComponent("dist/final"), handoff = h.repo.appendingPathComponent("dist/handoff")
             try FileManager.default.createDirectory(at: final, withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: handoff, withIntermediateDirectories: true)
-            let zip = Data("stand-in zip".utf8)
+            let zip = Self.standInZip, image = Self.standInDiskImage
             try zip.write(to: final.appendingPathComponent("MacMosh-0.1.0.zip"))
-            let hex = SHA256Hex.of(zip)
-            try "\(hex)  MacMosh-0.1.0.zip\n".write(to: final.appendingPathComponent("MacMosh-0.1.0.zip.sha256"), atomically: true, encoding: .utf8)
-            for (name, text) in [("RELEASE_NOTES.md", "MacMosh 0.1.0\n"), ("macmosh.rb", "cask \"macmosh\" do\nend\n"), ("release-context.json", "{\n}\n")] {
+            let hex = SHA256Hex.of(zip), imageHex = SHA256Hex.of(image)
+            try Self.zipChecksum.write(to: final.appendingPathComponent("MacMosh-0.1.0.zip.sha256"), atomically: true, encoding: .utf8)
+            try image.write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg"))
+            try Self.diskImageChecksum.write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg.sha256"), atomically: true, encoding: .utf8)
+            for (name, text) in [("RELEASE_NOTES.md", Self.standInNotes), ("macmosh.rb", Self.standInCask), ("release-context.json", Self.standInContext)] {
                 try text.write(to: final.appendingPathComponent(name), atomically: true, encoding: .utf8) }
-            try "{\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8)
+            try Self.standInContext.write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8)
             let script = h.runnerTemp.appendingPathComponent("verify-publication.sh")
             try (step.run ?? "").write(to: script, atomically: true, encoding: .utf8)
             let out = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
             #expect(out.exitCode == 0, "\(out.stderr)")
-            #expect(out.stdout.hasSuffix("verify-publication: two assets, SHA-256 \(hex)\n"), "\(out.stdout)")
+            #expect(out.stdout.hasSuffix("verify-publication: four assets, zip SHA-256 \(hex), disk image SHA-256 \(imageHex)\n"), "\(out.stdout)")
             let verified = try FileManager.default.contentsOfDirectory(atPath: h.repo.appendingPathComponent("dist/verified-publish-handoff").path)
-            #expect(Set(verified) == ["MacMosh-0.1.0.zip", "MacMosh-0.1.0.zip.sha256", "RELEASE_NOTES.md", "release-context.json"])
+            #expect(Set(verified) == ["MacMosh-0.1.0.zip", "MacMosh-0.1.0.zip.sha256", "MacMosh-0.1.0.dmg", "MacMosh-0.1.0.dmg.sha256",
+                                      "RELEASE_NOTES.md", "release-context.json"])
+            #expect(verified.count == 6)
 
-            // A fifth file beside them, a changed context or a zip that is not its checksum's stops the step.
+            // Each refusal's change makes the step print its whole line and exit 1; its restore puts the setup's values back.
             for refusal in Self.verifyPublicationRefusals {
                 try refusal.change(final, handoff)
                 let bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
-                #expect(bad.exitCode == 1 && refusal.stderrIsExpected(bad.stderr), "\(refusal.name): \(bad.stderr)")
-                try refusal.restore(final, handoff) } }
+                #expect(bad.exitCode == 1 && bad.stderr == "verify-publication: FAILED: \(refusal.sentence)\n", "\(refusal.name): \(bad.stderr)")
+                try refusal.restore(final, handoff)
+                let again = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
+                #expect(again.exitCode == 0, "\(refusal.name) was not restored: \(again.stderr)") } }
 
-        /// A refusal of verify-publication's step: the change that causes it, what undoes it, and the stderr it must print.
+        /// The made-up contents the step's setup writes; the refusal cases restore from these, not from literals of their own.
+        static let standInZip = Data("stand-in zip".utf8)
+        static let standInDiskImage = Data("stand-in disk image".utf8)
+        static let standInNotes = "MacMosh 0.1.0\n"
+        static let standInCask = "cask \"macmosh\" do\nend\n"
+        static let standInContext = "{\n}\n"
+        static let zipChecksum = "\(SHA256Hex.of(standInZip))  MacMosh-0.1.0.zip\n"
+        static let diskImageChecksum = "\(SHA256Hex.of(standInDiskImage))  MacMosh-0.1.0.dmg\n"
+
+        /// What the step prints for a dist/final that holds `names`: the sorted list, and the sorted seven it expects (the
+        /// order of `LC_ALL=C sort`: by byte).
+        static func listing(_ names: [String]) -> String {
+            func joined(_ list: [String]) -> String { list.sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) }.map { $0 + " " }.joined() }
+            return "dist/final holds \(joined(names)), not exactly \(joined(sevenNames))."
+        }
+        static let sevenNames = ["MacMosh-0.1.0.zip", "MacMosh-0.1.0.zip.sha256", "MacMosh-0.1.0.dmg", "MacMosh-0.1.0.dmg.sha256",
+                                 "RELEASE_NOTES.md", "macmosh.rb", "release-context.json"]
+
+        /// A refusal of verify-publication's step: the change that causes it, what undoes it, and the whole sentence the
+        /// step prints after "verify-publication: FAILED: ".
         struct VerifyPublicationRefusal: Sendable {
             let name: String
+            let sentence: String
             let change: @Sendable (_ final: URL, _ handoff: URL) throws -> Void
             let restore: @Sendable (_ final: URL, _ handoff: URL) throws -> Void
-            let stderrIsExpected: @Sendable (String) -> Bool
         }
 
         /// The cases of everyLogLineTheApprovalReadsIsPrinted that stop the step. Each is named, and noRefusalTestIsDropped
@@ -1204,21 +1231,47 @@ extension HostScriptTests {
         static let verifyPublicationRefusals: [VerifyPublicationRefusal] = [
             VerifyPublicationRefusal(
                 name: "an extra file",
+                sentence: listing(sevenNames + ["extra.txt"]),
                 change: { final, _ in try "x\n".write(to: final.appendingPathComponent("extra.txt"), atomically: true, encoding: .utf8) },
-                restore: { final, _ in try FileManager.default.removeItem(at: final.appendingPathComponent("extra.txt")) },
-                stderrIsExpected: { $0.hasPrefix("verify-publication: FAILED: ") }),
+                restore: { final, _ in try FileManager.default.removeItem(at: final.appendingPathComponent("extra.txt")) }),
             VerifyPublicationRefusal(
                 name: "another context",
+                sentence: "the context is not the one verify-handoff checked.",
                 change: { _, handoff in
                     try "{\n  \"other\": 1\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8) },
                 restore: { _, handoff in
-                    try "{\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8) },
-                stderrIsExpected: { $0 == "verify-publication: FAILED: the context is not the one verify-handoff checked.\n" }),
+                    try standInContext.write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8) }),
             VerifyPublicationRefusal(
                 name: "a zip that is not its checksum's",
+                sentence: "MacMosh-0.1.0.zip is not the file its checksum names.",
                 change: { final, _ in try Data("another zip".utf8).write(to: final.appendingPathComponent("MacMosh-0.1.0.zip")) },
-                restore: { final, _ in try Data("stand-in zip".utf8).write(to: final.appendingPathComponent("MacMosh-0.1.0.zip")) },
-                stderrIsExpected: { $0.hasSuffix("verify-publication: FAILED: MacMosh-0.1.0.zip is not the file its checksum names.\n") }),
+                restore: { final, _ in try standInZip.write(to: final.appendingPathComponent("MacMosh-0.1.0.zip")) }),
+            VerifyPublicationRefusal(
+                name: "a second disk image",
+                sentence: listing(sevenNames + ["MacMosh-0.1.0 copy.dmg"]),
+                change: { final, _ in try standInDiskImage.write(to: final.appendingPathComponent("MacMosh-0.1.0 copy.dmg")) },
+                restore: { final, _ in try FileManager.default.removeItem(at: final.appendingPathComponent("MacMosh-0.1.0 copy.dmg")) }),
+            VerifyPublicationRefusal(
+                name: "a disk image that is not its checksum's",
+                sentence: "MacMosh-0.1.0.dmg is not the file its checksum names.",
+                change: { final, _ in try Data("another disk image".utf8).write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg")) },
+                restore: { final, _ in try standInDiskImage.write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg")) }),
+            VerifyPublicationRefusal(
+                name: "today's five files, without the disk image",
+                sentence: listing(sevenNames.filter { !$0.hasSuffix(".dmg") && !$0.hasSuffix(".dmg.sha256") }),
+                change: { final, _ in
+                    for name in ["MacMosh-0.1.0.dmg", "MacMosh-0.1.0.dmg.sha256"] { try FileManager.default.removeItem(at: final.appendingPathComponent(name)) } },
+                restore: { final, _ in
+                    try standInDiskImage.write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg"))
+                    try diskImageChecksum.write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg.sha256"), atomically: true, encoding: .utf8) }),
+            VerifyPublicationRefusal(
+                name: "a disk image checksum that names another file",
+                sentence: "MacMosh-0.1.0.dmg.sha256 does not name MacMosh-0.1.0.dmg with one SHA-256.",
+                change: { final, _ in
+                    try "\(SHA256Hex.of(standInDiskImage))  MacMosh-0.1.0 copy.dmg\n"
+                        .write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg.sha256"), atomically: true, encoding: .utf8) },
+                restore: { final, _ in
+                    try diskImageChecksum.write(to: final.appendingPathComponent("MacMosh-0.1.0.dmg.sha256"), atomically: true, encoding: .utf8) }),
         ]
     }
 }

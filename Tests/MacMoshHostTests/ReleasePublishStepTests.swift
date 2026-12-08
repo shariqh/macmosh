@@ -10,6 +10,8 @@ private struct PublishReplies {
     let zipHex: String
     let zipSize: Int
     let sumSize: Int
+    let imageSize: Int
+    let imageSumSize: Int
     let script: URL
 
     var staging: String { "macmosh-release-staging run=2001.1 commit=\(commit) sha256=\(zipHex)" }
@@ -40,6 +42,10 @@ private struct PublishReplies {
         let hex = SHA256Hex.of(zip)
         let sum = "\(hex)  MacMosh-0.1.0.zip\n"
         try sum.write(to: handoff.appendingPathComponent("MacMosh-0.1.0.zip.sha256"), atomically: true, encoding: .utf8)
+        let image = Data("stand-in disk image\n".utf8)
+        try image.write(to: handoff.appendingPathComponent("MacMosh-0.1.0.dmg"))
+        let imageSum = "\(SHA256Hex.of(image))  MacMosh-0.1.0.dmg\n"
+        try imageSum.write(to: handoff.appendingPathComponent("MacMosh-0.1.0.dmg.sha256"), atomically: true, encoding: .utf8)
         try "MacMosh 0.1.0 for Macs with Apple silicon and macOS 15 or later.\n"
             .write(to: handoff.appendingPathComponent("RELEASE_NOTES.md"), atomically: true, encoding: .utf8)
         try context(commit: commit, tagObject: tagObject).write(to: handoff.appendingPathComponent("release-context.json"),
@@ -50,7 +56,8 @@ private struct PublishReplies {
         try (step.run ?? "").write(to: script, atomically: true, encoding: .utf8)
 
         let replies = PublishReplies(h: h, commit: commit, tagObject: tagObject, zipHex: hex, zipSize: zip.count,
-                                     sumSize: Data(sum.utf8).count, script: script)
+                                     sumSize: Data(sum.utf8).count, imageSize: image.count, imageSumSize: Data(imageSum.utf8).count,
+                                     script: script)
         try replies.writeGoodPath()
         return replies
     }
@@ -71,8 +78,10 @@ private struct PublishReplies {
         }
     }
 
+    /// The draft's or the release's four assets: the zip, the disk image and their checksums.
     func assets(zipSize: Int? = nil) -> [[String: Any]] {
-        [["name": "MacMosh-0.1.0.zip", "size": zipSize ?? self.zipSize], ["name": "MacMosh-0.1.0.zip.sha256", "size": sumSize]]
+        [["name": "MacMosh-0.1.0.zip", "size": zipSize ?? self.zipSize], ["name": "MacMosh-0.1.0.zip.sha256", "size": sumSize],
+         ["name": "MacMosh-0.1.0.dmg", "size": imageSize], ["name": "MacMosh-0.1.0.dmg.sha256", "size": imageSumSize]]
     }
 
     func writeGoodPath() throws {
@@ -101,7 +110,7 @@ private struct PublishReplies {
                                            "draft": false, "prerelease": false, "assets": assets()])
         let published = h.replies.appendingPathComponent("published")
         try FileManager.default.createDirectory(at: published, withIntermediateDirectories: true)
-        for name in ["MacMosh-0.1.0.zip", "MacMosh-0.1.0.zip.sha256"] {
+        for name in ["MacMosh-0.1.0.zip", "MacMosh-0.1.0.zip.sha256", "MacMosh-0.1.0.dmg", "MacMosh-0.1.0.dmg.sha256"] {
             try FileManager.default.copyItem(at: handoff.appendingPathComponent(name), to: published.appendingPathComponent(name)) }
     }
 
@@ -141,6 +150,15 @@ extension HostScriptTests {
             #expect(out.exitCode == 0, "\(out.stderr)")
             #expect(lastLine(out.stdout) == "publish: published v0.1.0 as latest")
             #expect(p.changes == ["POST releases/generate-notes", "POST releases", "release upload", "PATCH releases/42"])
+            // One upload call names the four files, each in the step's copy of the hand-off, then the repository.
+            let uploads = p.h.calls.filter { $0.hasPrefix("gh release upload ") }
+            #expect(uploads.count == 1, "\(uploads)")
+            let words = (uploads.first ?? "").split(separator: " ").map(String.init)
+            #expect(words.prefix(4) == ["gh", "release", "upload", "v0.1.0"] && words.suffix(2) == ["--repo", "sample/macmosh"], "\(words)")
+            let files = words.dropFirst(4).dropLast(2)
+            #expect(files.map { URL(fileURLWithPath: $0).lastPathComponent }
+                    == ["MacMosh-0.1.0.zip", "MacMosh-0.1.0.zip.sha256", "MacMosh-0.1.0.dmg", "MacMosh-0.1.0.dmg.sha256"], "\(files)")
+            #expect(Set(files.map { URL(fileURLWithPath: $0).deletingLastPathComponent().path }).count == 1, "\(files)")
             let draft = try p.request("-POST-releases.txt")
             #expect(draft.contains("tag_name=v0.1.0\n") && draft.contains("draft=true\n") && draft.contains("prerelease=false\n"))
             #expect(draft.contains("name=MacMosh 0.1.0 staging 2001.1\n") && draft.contains("body=\(p.staging)\n"))
@@ -172,12 +190,13 @@ extension HostScriptTests {
             #expect(p.changes.isEmpty) }
 
         enum Case: String, CaseIterable { case draftOtherBody, publicOtherMarker, publicOtherFiles, publicOtherBytes, latestHigher, latestFails,
-                                               lightweight, otherTagObject, fifthFile, zipDiffers, contextOther }
+                                               lightweight, otherTagObject, fifthFile, secondDiskImage, zipDiffers, imageDiffers, contextOther, publicOnlyTheZip }
 
         @Test(arguments: Case.allCases) func refusesWithoutChange(_ which: Case) throws {
             let p = try PublishReplies.make(); defer { p.h.cleanUp() }
             let exists = "a release or draft for v0.1.0 already exists and is not this run's; nothing was changed."
             let tag = "the tag v0.1.0 is not the annotated tag on \(p.commit.prefix(8)) that was authorized."
+            let handoffSentence = "the hand-off is not exactly the zip, the disk image, their checksums, the notes and the context."
             let sentence: String
             var fault: String?
             switch which {
@@ -213,11 +232,24 @@ extension HostScriptTests {
                 sentence = tag
             case .fifthFile:
                 try "x\n".write(to: p.handoff.appendingPathComponent("extra.txt"), atomically: true, encoding: .utf8)
-                sentence = "the hand-off is not exactly the zip, its checksum, the notes and the context."
+                sentence = handoffSentence
+            case .secondDiskImage:
+                try Data("stand-in disk image\n".utf8).write(to: p.handoff.appendingPathComponent("MacMosh-0.1.0 copy.dmg"))
+                sentence = handoffSentence
             case .zipDiffers:
                 try "\(String(repeating: "0", count: 64))  MacMosh-0.1.0.zip\n".write(
                     to: p.handoff.appendingPathComponent("MacMosh-0.1.0.zip.sha256"), atomically: true, encoding: .utf8)
                 sentence = "the zip is not the one its checksum names."
+            case .imageDiffers:
+                try "\(String(repeating: "0", count: 64))  MacMosh-0.1.0.dmg\n".write(
+                    to: p.handoff.appendingPathComponent("MacMosh-0.1.0.dmg.sha256"), atomically: true, encoding: .utf8)
+                sentence = "the disk image is not the one its checksum names."
+            case .publicOnlyTheZip:
+                // A release of this run that lists only the zip's two assets is not the release this step publishes.
+                try p.writePublished()
+                try p.reply("GET_releases_42.json", ["id": 42, "tag_name": "v0.1.0", "name": "MacMosh 0.1.0", "body": p.notes + "\n" + p.marker,
+                                                     "draft": false, "assets": Array(p.assets().prefix(2))])
+                sentence = exists
             case .contextOther:
                 try PublishReplies.context(commit: String(repeating: "f", count: 40), tagObject: p.tagObject)
                     .write(to: p.handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8)
@@ -228,7 +260,7 @@ extension HostScriptTests {
             #expect(lastLine(out.stderr) == "publish: FAILED: " + sentence, "\(which): \(out.stderr)")
             #expect(p.changes.isEmpty, "\(which): \(p.changes)") }
 
-        @Test(arguments: ["upload-fails", "download-differs"])
+        @Test(arguments: ["upload-fails", "download-differs", "image-download-differs"])
         func deletesOnlyItsOwnDraftBeforeTheBoundary(fault: String) throws {
             let p = try PublishReplies.make(); defer { p.h.cleanUp() }
             let out = p.run(fault: fault)
@@ -238,6 +270,20 @@ extension HostScriptTests {
             #expect(lines.contains(fault == "upload-fails" ? "publish: FAILED: the upload to the draft failed."
                                                            : "publish: FAILED: the draft's files are not the hand-off's."), "\(out.stderr)")
             #expect(lastLine(out.stderr) == "publish: deleted this run's draft") }
+
+        /// Plan Review Focus 3: a draft with one asset too few or too many is deleted, and nothing is published.
+        @Test(arguments: ["draftLacksTheImage", "draftHasAFifthAsset"])
+        func deletesItsDraftWhenTheAssetsAreNotTheFour(change: String) throws {
+            let p = try PublishReplies.make(); defer { p.h.cleanUp() }
+            let listed = change == "draftLacksTheImage" ? Array(p.assets().prefix(3)) : p.assets() + [["name": "extra.txt", "size": 2]]
+            try p.reply("GET_releases_42.json", ["id": 42, "tag_name": "v0.1.0", "name": "MacMosh 0.1.0 staging 2001.1", "body": p.staging,
+                                                 "draft": true, "prerelease": false, "assets": listed])
+            let out = p.run()
+            #expect(out.exitCode == 1, "\(change)")
+            #expect(p.changes.filter { $0 == "DELETE releases/42" }.count == 1 && !p.changes.contains("PATCH releases/42"), "\(change): \(p.changes)")
+            let lines = out.stderr.split(separator: "\n").map(String.init)
+            #expect(lines.contains("publish: FAILED: the draft's files are not the hand-off's."), "\(change): \(out.stderr)")
+            #expect(lastLine(out.stderr) == "publish: deleted this run's draft", "\(change): \(out.stderr)") }
 
         @Test func keepsTheDraftWhenTheTagMovedBeforeCleanup() throws {
             let p = try PublishReplies.make(); defer { p.h.cleanUp() }

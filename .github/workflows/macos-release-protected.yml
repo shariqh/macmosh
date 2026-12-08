@@ -457,7 +457,9 @@ jobs:
             exit 1
           }
           zip="MacMosh-$RELEASE_VERSION.zip"
-          expected=$(printf '%s\n' "$zip" "$zip.sha256" RELEASE_NOTES.md macmosh.rb release-context.json | LC_ALL=C sort | tr '\n' ' ')
+          image="MacMosh-$RELEASE_VERSION.dmg"
+          expected=$(printf '%s\n' "$zip" "$zip.sha256" "$image" "$image.sha256" RELEASE_NOTES.md macmosh.rb release-context.json |
+            LC_ALL=C sort | tr '\n' ' ')
           listed=$(ls -A dist/final | LC_ALL=C sort | tr '\n' ' ')
           [ "$listed" = "$expected" ] || fail "dist/final holds $listed, not exactly $expected."
           sha=$(sed -n "s/^\([0-9a-f]\{64\}\)  MacMosh-$RELEASE_VERSION\.zip\$/\1/p" "dist/final/$zip.sha256")
@@ -467,12 +469,20 @@ jobs:
           else
             (cd dist/final && shasum -a 256 -c "$zip.sha256") > /dev/null 2>&1 || fail "$zip is not the file its checksum names."
           fi
+          image_sha=$(sed -n "s/^\([0-9a-f]\{64\}\)  MacMosh-$RELEASE_VERSION\.dmg\$/\1/p" "dist/final/$image.sha256")
+          [ -n "$image_sha" ] && [ "$(grep -c '' "dist/final/$image.sha256")" = 1 ] || fail "$image.sha256 does not name $image with one SHA-256."
+          if command -v sha256sum > /dev/null 2>&1; then
+            (cd dist/final && sha256sum -c "$image.sha256") > /dev/null 2>&1 || fail "$image is not the file its checksum names."
+          else
+            (cd dist/final && shasum -a 256 -c "$image.sha256") > /dev/null 2>&1 || fail "$image is not the file its checksum names."
+          fi
           cmp -s dist/final/release-context.json dist/handoff/release-context.json || fail "the context is not the one verify-handoff checked."
           [ -s dist/final/RELEASE_NOTES.md ] || fail "RELEASE_NOTES.md is empty."
           mkdir -p dist/verified-publish-handoff
-          cp "dist/final/$zip" "dist/final/$zip.sha256" dist/final/RELEASE_NOTES.md dist/final/release-context.json dist/verified-publish-handoff/
-          [ "$(ls -A dist/verified-publish-handoff | grep -c '')" = 4 ] || fail "the publish hand-off does not hold exactly four files."
-          echo "verify-publication: two assets, SHA-256 $sha"
+          cp "dist/final/$zip" "dist/final/$zip.sha256" "dist/final/$image" "dist/final/$image.sha256" dist/final/RELEASE_NOTES.md \
+            dist/final/release-context.json dist/verified-publish-handoff/
+          [ "$(ls -A dist/verified-publish-handoff | grep -c '')" = 6 ] || fail "the publish hand-off does not hold exactly six files."
+          echo "verify-publication: four assets, zip SHA-256 $sha, disk image SHA-256 $image_sha"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-publish-handoff
@@ -532,6 +542,7 @@ jobs:
           }
           tab=$(printf '\t')
           zip_name="MacMosh-$RELEASE_VERSION.zip"
+          image_name="MacMosh-$RELEASE_VERSION.dmg"
           run_mark="$PRODUCER_RUN_ID.$PRODUCER_RUN_ATTEMPT"
           staging_title="MacMosh $RELEASE_VERSION staging $run_mark"
           final_title="MacMosh $RELEASE_VERSION"
@@ -599,16 +610,18 @@ jobs:
           }
           trap finish EXIT
 
-          # 1. The hand-off verify-publication checked: exactly four files, this release's context, the zip its checksum names.
+          # 1. The hand-off verify-publication checked: exactly six files, this release's context, the zip and the disk image
+          # their checksums name.
           handoff="$work/handoff"
           gh run download "$GITHUB_RUN_ID" -n verified-publish-handoff -D "$handoff" > /dev/null 2>&1 ||
             fail "could not download verified-publish-handoff from run $GITHUB_RUN_ID."
           listed=$(ls -A "$handoff" | LC_ALL=C sort | tr '\n' ' ')
-          expected=$(printf '%s\n' "$zip_name" "$zip_name.sha256" RELEASE_NOTES.md release-context.json | LC_ALL=C sort | tr '\n' ' ')
-          [ "$listed" = "$expected" ] || fail "the hand-off is not exactly the zip, its checksum, the notes and the context."
-          for name in "$zip_name" "$zip_name.sha256" RELEASE_NOTES.md release-context.json; do
+          expected=$(printf '%s\n' "$zip_name" "$zip_name.sha256" "$image_name" "$image_name.sha256" RELEASE_NOTES.md release-context.json |
+            LC_ALL=C sort | tr '\n' ' ')
+          [ "$listed" = "$expected" ] || fail "the hand-off is not exactly the zip, the disk image, their checksums, the notes and the context."
+          for name in "$zip_name" "$zip_name.sha256" "$image_name" "$image_name.sha256" RELEASE_NOTES.md release-context.json; do
             [ -f "$handoff/$name" ] && [ ! -L "$handoff/$name" ] ||
-              fail "the hand-off is not exactly the zip, its checksum, the notes and the context."
+              fail "the hand-off is not exactly the zip, the disk image, their checksums, the notes and the context."
           done
           context="$handoff/release-context.json"
           tag_object=$(read_key tag_object "$context")
@@ -619,7 +632,10 @@ jobs:
           fi
           zip_sha=$(sha256_of "$handoff/$zip_name")
           [ "$(cat "$handoff/$zip_name.sha256")" = "$zip_sha  $zip_name" ] || fail "the zip is not the one its checksum names."
-          expected_assets=$(printf '%s\n' "$zip_name=$(size_of "$handoff/$zip_name")" "$zip_name.sha256=$(size_of "$handoff/$zip_name.sha256")" |
+          image_sha=$(sha256_of "$handoff/$image_name")
+          [ "$(cat "$handoff/$image_name.sha256")" = "$image_sha  $image_name" ] || fail "the disk image is not the one its checksum names."
+          expected_assets=$(printf '%s\n' "$zip_name=$(size_of "$handoff/$zip_name")" "$zip_name.sha256=$(size_of "$handoff/$zip_name.sha256")" \
+            "$image_name=$(size_of "$handoff/$image_name")" "$image_name.sha256=$(size_of "$handoff/$image_name.sha256")" |
             LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 
           # 2. The markers: the draft's private body, and the public one, the notes' last line, which renders as nothing.
@@ -627,11 +643,14 @@ jobs:
           staging_json="\"$staging_body\""
           marker="<!-- macmosh-release run=$run_mark commit=$RELEASE_COMMIT sha256=$zip_sha -->"
 
-          # same_files: the release's two files, downloaded, are byte for byte the hand-off's.
+          # same_files: the release's four files, downloaded, are byte for byte the hand-off's.
           same_files() {
-            gh release download "$RELEASE_TAG" -p "$zip_name" -p "$zip_name.sha256" -D "$work/remote" --repo "$GH_REPO" > /dev/null 2>&1 &&
+            gh release download "$RELEASE_TAG" -p "$zip_name" -p "$zip_name.sha256" -p "$image_name" -p "$image_name.sha256" \
+              -D "$work/remote" --repo "$GH_REPO" > /dev/null 2>&1 &&
               cmp -s "$work/remote/$zip_name" "$handoff/$zip_name" &&
-              cmp -s "$work/remote/$zip_name.sha256" "$handoff/$zip_name.sha256"
+              cmp -s "$work/remote/$zip_name.sha256" "$handoff/$zip_name.sha256" &&
+              cmp -s "$work/remote/$image_name" "$handoff/$image_name" &&
+              cmp -s "$work/remote/$image_name.sha256" "$handoff/$image_name.sha256"
           }
 
           # 3. Any release or draft for the tag: this run's own published release is a no-op; anything else stops.
@@ -719,7 +738,7 @@ jobs:
             fail "GitHub's reply to the draft is not the draft this run asked for."
 
           # 8. Upload, then read the draft back and download its files.
-          gh release upload "$RELEASE_TAG" "$handoff/$zip_name" "$handoff/$zip_name.sha256" --repo "$GH_REPO" > /dev/null 2>&1 ||
+          gh release upload "$RELEASE_TAG" "$handoff/$zip_name" "$handoff/$zip_name.sha256" "$handoff/$image_name" "$handoff/$image_name.sha256" --repo "$GH_REPO" > /dev/null 2>&1 ||
             fail "the upload to the draft failed."
           if ! release_info "$release_id" || [ "$r_draft" != true ] || [ "$r_tag" != "$RELEASE_TAG" ] ||
             [ "$r_name" != "$staging_title" ] || [ "$r_body" != "$staging_json" ] || [ "$r_assets" != "$expected_assets" ] ||
