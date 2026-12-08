@@ -38,7 +38,7 @@ extension HostScriptTests {
                 let out = h.run(["MacMoshKitTests"], script: "test-target.sh", environment: ["STANDIN_SWIFT": answer])
                 #expect(out.exitCode == 0, "\(answer): \(out.stderr)")
                 // One call each time, for that target's tests only, and the run's own lines are passed on.
-                #expect(h.calls == Array(repeating: "swift test --filter ^MacMoshKitTests[./]", count: index + 1), "\(answer)")
+                #expect(h.calls == Array(repeating: #"swift test --filter ^MacMoshKitTests\."#, count: index + 1), "\(answer)")
                 #expect(out.stdout.contains("Test run with "), "\(answer)")
                 #expect(!out.stderr.contains("FAILED"), "\(answer)") } }
 
@@ -47,7 +47,7 @@ extension HostScriptTests {
             for (index, answer) in ["none", "zero"].enumerated() {
                 let out = h.run(["MacMoshHostTests"], script: "test-target.sh", environment: ["STANDIN_SWIFT": answer])
                 #expect(out.exitCode == 1, "\(answer)")
-                #expect(h.calls == Array(repeating: "swift test --filter ^MacMoshHostTests[./]", count: index + 1), "\(answer)")
+                #expect(h.calls == Array(repeating: #"swift test --filter ^MacMoshHostTests\."#, count: index + 1), "\(answer)")
                 #expect(out.stderr.contains("test-target.sh: FAILED: no test of MacMoshHostTests ran."), "\(answer)") } }
 
         /// A failed run fails with the run's own exit code, and is not called a run without tests.
@@ -73,7 +73,8 @@ extension HostScriptTests {
             let package = try String(contentsOf: root.appendingPathComponent("Package.swift"), encoding: .utf8)
             let targets = package.components(separatedBy: ".testTarget(name: \"").dropFirst()
                 .compactMap { $0.split(separator: "\"").first.map(String.init) }
-            #expect(targets.count >= 2)
+            // Every test target is read: a line written another way would be left out of the list, not of the count.
+            #expect(targets.count == package.components(separatedBy: ".testTarget(").count - 1 && targets.count >= 2)
             let check = try String(contentsOf: root.appendingPathComponent("scripts/check.sh"), encoding: .utf8)
             let code = check.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.hasPrefix("#") && !$0.hasPrefix("echo ") }

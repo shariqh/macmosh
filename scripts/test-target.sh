@@ -4,8 +4,9 @@
 # Usage: scripts/test-target.sh <test target>
 #
 # Why a process for each target: a test of MacMoshHostTests waits for a script, and keeps a thread of Swift's shared
-# pool for as long as it waits. A CI runner's pool has three threads. In one process with MacMoshKitTests, two held
-# calls of those tests and one host test left none, and no timed test went on until the host test ended.
+# pool for as long as it waits. A CI runner has three CPUs (GitHub's table of runners), and a sampled test process had
+# as many pool threads as its Mac had CPUs (issue #278). In one process with MacMoshKitTests, two held calls of those
+# tests and one host test left no thread, and no timed test went on until the host test ended.
 #
 # Why the count: for a pattern that matches no test, `swift test --filter` printed only "warning: No matching test
 # cases were run" after its build lines and exited 0 (Swift 6.4.2, 8 December 2026). A wrong name would pass untested.
@@ -23,9 +24,8 @@ mkdir -p .build
 log=".build/test-target-$target.log"
 
 echo "test-target.sh: $target"
-# A test's full name starts with its target's name and a dot (`swift test list`, Swift 6.4.2). A slash is taken too,
-# as in the release workflow's filter.
-swift test --filter "^${target}[./]" 2>&1 | tee "$log"
+# A test's full name starts with its target's name and a dot (`swift test list`, Swift 6.4.2).
+swift test --filter "^${target}\\." 2>&1 | tee "$log"
 
 # The run's summary line: "Test run with 1765 tests in 104 suites passed after 3.376 seconds." (Swift 6.4.2), and
 # "Test run with 2159 tests passed after 2609.160 seconds." (check (macos-15), 7 December 2026).
