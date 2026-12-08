@@ -57,6 +57,8 @@ echo "check.sh: shellcheck scripts/release-approve.sh"
 shellcheck scripts/release-approve.sh
 echo "check.sh: shellcheck scripts/make-disk-image.sh"
 shellcheck scripts/make-disk-image.sh
+echo "check.sh: shellcheck scripts/sign-disk-image.sh"
+shellcheck scripts/sign-disk-image.sh
 
 echo "check.sh: shellcheck scripts/make-icon.sh"
 shellcheck scripts/make-icon.sh

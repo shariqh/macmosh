@@ -1005,17 +1005,41 @@ extension HostScriptTests {
             #expect(Set(verified) == ["MacMosh-0.1.0.zip", "MacMosh-0.1.0.zip.sha256", "RELEASE_NOTES.md", "release-context.json"])
 
             // A fifth file beside them, a changed context or a zip that is not its checksum's stops the step.
-            try "x\n".write(to: final.appendingPathComponent("extra.txt"), atomically: true, encoding: .utf8)
-            var bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
-            #expect(bad.exitCode == 1 && bad.stderr.hasPrefix("verify-publication: FAILED: "), "\(bad.stderr)")
-            try FileManager.default.removeItem(at: final.appendingPathComponent("extra.txt"))
-            try "{\n  \"other\": 1\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8)
-            bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
-            #expect(bad.exitCode == 1 && bad.stderr == "verify-publication: FAILED: the context is not the one verify-handoff checked.\n", "\(bad.stderr)")
-            try "{\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8)
-            try Data("another zip".utf8).write(to: final.appendingPathComponent("MacMosh-0.1.0.zip"))
-            bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
-            #expect(bad.exitCode == 1 && bad.stderr.hasSuffix("verify-publication: FAILED: MacMosh-0.1.0.zip is not the file its checksum names.\n"), "\(bad.stderr)") }
+            for refusal in Self.verifyPublicationRefusals {
+                try refusal.change(final, handoff)
+                let bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0"])
+                #expect(bad.exitCode == 1 && refusal.stderrIsExpected(bad.stderr), "\(refusal.name): \(bad.stderr)")
+                try refusal.restore(final, handoff) } }
+
+        /// A refusal of verify-publication's step: the change that causes it, what undoes it, and the stderr it must print.
+        struct VerifyPublicationRefusal: Sendable {
+            let name: String
+            let change: @Sendable (_ final: URL, _ handoff: URL) throws -> Void
+            let restore: @Sendable (_ final: URL, _ handoff: URL) throws -> Void
+            let stderrIsExpected: @Sendable (String) -> Bool
+        }
+
+        /// The cases of everyLogLineTheApprovalReadsIsPrinted that stop the step. Each is named, and noRefusalTestIsDropped
+        /// (ReleaseApproveTests) pins the names.
+        static let verifyPublicationRefusals: [VerifyPublicationRefusal] = [
+            VerifyPublicationRefusal(
+                name: "an extra file",
+                change: { final, _ in try "x\n".write(to: final.appendingPathComponent("extra.txt"), atomically: true, encoding: .utf8) },
+                restore: { final, _ in try FileManager.default.removeItem(at: final.appendingPathComponent("extra.txt")) },
+                stderrIsExpected: { $0.hasPrefix("verify-publication: FAILED: ") }),
+            VerifyPublicationRefusal(
+                name: "another context",
+                change: { _, handoff in
+                    try "{\n  \"other\": 1\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8) },
+                restore: { _, handoff in
+                    try "{\n}\n".write(to: handoff.appendingPathComponent("release-context.json"), atomically: true, encoding: .utf8) },
+                stderrIsExpected: { $0 == "verify-publication: FAILED: the context is not the one verify-handoff checked.\n" }),
+            VerifyPublicationRefusal(
+                name: "a zip that is not its checksum's",
+                change: { final, _ in try Data("another zip".utf8).write(to: final.appendingPathComponent("MacMosh-0.1.0.zip")) },
+                restore: { final, _ in try Data("stand-in zip".utf8).write(to: final.appendingPathComponent("MacMosh-0.1.0.zip")) },
+                stderrIsExpected: { $0.hasSuffix("verify-publication: FAILED: MacMosh-0.1.0.zip is not the file its checksum names.\n") }),
+        ]
     }
 }
 

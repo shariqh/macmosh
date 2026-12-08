@@ -21,6 +21,18 @@
 #       holds only background.tiff, none of the three is a link, and the app in it is --app, file for file and link for
 #       link; run from the checkout's root, it detaches the image again.
 #       It calls no codesign and writes only image-listing.txt, image-app-links.txt and app-links.txt to --out
+#   scripts/release-checks.sh image-signed --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>
+#                                          [--identity-sha1-file <file>] [--team]
+#       after scripts/sign-disk-image.sh: everything image-built checks, then the signature (codesign --verify --strict),
+#       and from codesign --display --verbose=4, which goes to signature-disk-image.txt in --out and is never printed, the
+#       identifier (CFBundleIdentifier of App/Info.plist followed by .dmg), the secure timestamp, with
+#       --identity-sha1-file the certificate scripts/import-signing.sh imported and with --team the team in APPLE_TEAM_ID
+#   scripts/release-checks.sh image-notarized --image <dmg> --app <the notarized MacMosh.app> --version <X.Y.Z> --out <folder>
+#       after Apple notarized the image and it was stapled: Gatekeeper is on, the image has a valid ticket and Gatekeeper
+#       accepts it (gatekeeper-disk-image.txt); then, attached read-only and not opened, the app in it verifies, has the
+#       CandidateCDHashFull sha256 of --app (cdhash.txt, written only when the two are equal), Gatekeeper accepts it
+#       (gatekeeper-disk-image-app.txt) and it says --version; the image is detached again and <image>.sha256 is written.
+#       codesign --display -vvv goes to files in a temporary folder and is never printed; only the one hash line is read
 #
 # Without --check a stage runs every check it has, in the order above, each over Contents/MacOS/MacMosh (or, for the
 # signature checks, MacMosh.app) and then Contents/Helpers/macmosh before the next starts. Check names: built has
@@ -44,7 +56,9 @@ usage() {
         "       scripts/release-checks.sh signed --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--team] [--identity-sha1-file <file>] [--check <name>]" \
         "       scripts/release-checks.sh notarized --app <MacMosh.app> --out <folder>" \
         "       scripts/release-checks.sh download --app <MacMosh.app> --version <X.Y.Z> --out <folder>" \
-        "       scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>" >&2
+        "       scripts/release-checks.sh image-built --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>" \
+        "       scripts/release-checks.sh image-signed --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--identity-sha1-file <file>] [--team]" \
+        "       scripts/release-checks.sh image-notarized --image <dmg> --app <MacMosh.app> --version <X.Y.Z> --out <folder>" >&2
     exit 2
 }
 
@@ -62,6 +76,8 @@ case "$stage" in
     notarized) allowed=" --app --out " ;;
     download) allowed=" --app --version --out " ;;
     image-built) allowed=" --image --app --version --out " ;;
+    image-signed) allowed=" --image --app --version --out --team --identity-sha1-file " ;;
+    image-notarized) allowed=" --image --app --version --out " ;;
     *) usage ;;
 esac
 
@@ -113,7 +129,7 @@ case "$stage" in
         ;;
     notarized) [ -n "$out" ] || usage ;;
     download) [ -n "$version" ] && [ -n "$out" ] || usage ;;
-    image-built) [ -n "$image" ] && [ -n "$version" ] && [ -n "$out" ] || usage ;;
+    image-built | image-signed | image-notarized) [ -n "$image" ] && [ -n "$version" ] && [ -n "$out" ] || usage ;;
 esac
 if [ -n "$only" ]; then
     case " ${names:-} " in *" $only "*) ;; *) usage ;; esac
@@ -122,7 +138,7 @@ fi
 
 [ -d "$app" ] || fail "$app does not exist."
 case "$stage" in
-    image-built)
+    image-built | image-signed | image-notarized)
         [ -e "$image" ] || fail "$image does not exist."
         [ -f "$image" ] || fail "$image is not a file."
         # The passed line is evidence for the version it names.
@@ -205,21 +221,21 @@ run_built() {
     fi
 }
 
-# The two signed items: the app (the bundle), then the command inside it.
+# The signed items: the app (the bundle), then the command inside it; the disk image (image-signed) is a third.
 item_path() {
-    if [ "$1" = app ]; then
-        echo "$app"
-    else
-        echo "$app/Contents/Helpers/macmosh"
-    fi
+    case "$1" in
+        app) echo "$app" ;;
+        disk-image) echo "$image" ;;
+        *) echo "$app/Contents/Helpers/macmosh" ;;
+    esac
 }
 
 item_name() {
-    if [ "$1" = app ]; then
-        echo MacMosh.app
-    else
-        echo Contents/Helpers/macmosh
-    fi
+    case "$1" in
+        app) echo MacMosh.app ;;
+        disk-image) echo "${image##*/}" ;;
+        *) echo Contents/Helpers/macmosh ;;
+    esac
 }
 
 check_signature() {
@@ -260,25 +276,37 @@ check_runtime() {
     done
 }
 
+# timestamp_of <item>: reads <out>/signature-<item>.txt, which display made.
+timestamp_of() {
+    if ! grep -q '^Timestamp=' "$out/signature-$1.txt"; then
+        fail "$(item_name "$1") has no secure timestamp."
+    fi
+}
+
 check_timestamp() {
     local item
     for item in app command; do
         display "$item"
-        if ! grep -q '^Timestamp=' "$out/signature-$item.txt"; then
-            fail "$(item_name "$item") has no secure timestamp."
-        fi
+        timestamp_of "$item"
     done
 }
 
+# team_of <item>: reads <out>/signature-<item>.txt, which display made.
+team_of() {
+    local line
+    [ -n "${APPLE_TEAM_ID:-}" ] || fail "APPLE_TEAM_ID is empty, so the team cannot be checked."
+    line=$(grep -m 1 '^TeamIdentifier=' "$out/signature-$1.txt" || true)
+    if [ "$line" != "TeamIdentifier=$APPLE_TEAM_ID" ]; then
+        fail "the signature on $(item_name "$1") is not from the team in APPLE_TEAM_ID."
+    fi
+}
+
 check_team() {
-    local item line
+    local item
     [ -n "${APPLE_TEAM_ID:-}" ] || fail "APPLE_TEAM_ID is empty, so the team cannot be checked."
     for item in app command; do
         display "$item"
-        line=$(grep -m 1 '^TeamIdentifier=' "$out/signature-$item.txt" || true)
-        if [ "$line" != "TeamIdentifier=$APPLE_TEAM_ID" ]; then
-            fail "the signature on $(item_name "$item") is not from the team in APPLE_TEAM_ID."
-        fi
+        team_of "$item"
     done
 }
 
@@ -291,24 +319,31 @@ fingerprint() {
     tr 'a-f' 'A-F' <<< "$text"
 }
 
-check_identity() {
-    local expected item path name found
+# identity_of <item>: the certificate that signed the item is the one --identity-sha1-file holds. What codesign says
+# goes to <out>/certificates-<item>.txt.
+identity_of() {
+    local expected item=$1 path name found
     if [ "$(grep -c '' "$identity_file" 2> /dev/null || true)" != 1 ] ||
         ! grep -Eqx '[0-9A-Fa-f]{40}' "$identity_file"; then
         fail "$identity_file does not hold a certificate's SHA-1 (40 hexadecimal digits)."
     fi
     expected=$(tr 'a-f' 'A-F' < "$identity_file")
+    path=$(item_path "$item")
+    name=$(item_name "$item")
+    found=""
+    # The prefix only after "=": the real codesign takes a prefix after a space for a second path (trial 2).
+    if codesign --display --extract-certificates="$out/certificate-$item-" "$path" > "$out/certificates-$item.txt" 2>&1; then
+        found=$(openssl x509 -inform DER -in "$out/certificate-$item-0" -noout -fingerprint -sha1 2> /dev/null || true)
+        found=$(fingerprint "$found")
+    fi
+    grep -Eqx '[0-9A-F]{40}' <<< "$found" || fail "could not read the certificate that signed $name."
+    [ "$found" = "$expected" ] || fail "the certificate that signed $name is not the one import-signing.sh imported."
+}
+
+check_identity() {
+    local item
     for item in app command; do
-        path=$(item_path "$item")
-        name=$(item_name "$item")
-        found=""
-        # The prefix only after "=": the real codesign takes a prefix after a space for a second path (trial 2).
-        if codesign --display --extract-certificates="$out/certificate-$item-" "$path" > "$out/certificates-$item.txt" 2>&1; then
-            found=$(openssl x509 -inform DER -in "$out/certificate-$item-0" -noout -fingerprint -sha1 2> /dev/null || true)
-            found=$(fingerprint "$found")
-        fi
-        grep -Eqx '[0-9A-F]{40}' <<< "$found" || fail "could not read the certificate that signed $name."
-        [ "$found" = "$expected" ] || fail "the certificate that signed $name is not the one import-signing.sh imported."
+        identity_of "$item"
     done
 }
 
@@ -339,15 +374,21 @@ run_signed() {
     echo "release-checks.sh: signed: $passed"
 }
 
-# Gatekeeper, the check a Mac makes when a downloaded app first opens. Its answer names the certificate's owner, so
-# it goes to a file; only its source= line is printed. On a Mac where assessments are off its answer proves nothing.
-run_notarized() {
-    local status source
-    mkdir -p "$out"
+# On a Mac where assessments are off, Gatekeeper's answer proves nothing.
+require_gatekeeper_on() {
+    local status
     status=$(spctl --status 2>&1 || true)
     if ! grep -qx 'assessments enabled' <<< "$status"; then
         fail "Gatekeeper is off on this Mac (spctl --status: $(tr '\n' ' ' <<< "$status" | sed 's/ *$//')), so its answer would prove nothing."
     fi
+}
+
+# Gatekeeper, the check a Mac makes when a downloaded app first opens. Its answer names the certificate's owner, so
+# it goes to a file; only its source= line is printed.
+run_notarized() {
+    local source
+    mkdir -p "$out"
+    require_gatekeeper_on
     if ! spctl --assess --type execute -vv "$app" > "$out/gatekeeper.txt" 2>&1; then
         source=$(grep -m 1 '^source=' "$out/gatekeeper.txt" || true)
         fail "Gatekeeper did not accept $app ($source); its whole answer is in $out/gatekeeper.txt."
@@ -400,6 +441,8 @@ run_download() {
 image_name=${image##*/}
 mount=""
 attached=0
+# A folder of the stage's own (image-notarized: codesign's answers), moved to the Trash at exit like the mount folder.
+scratch=""
 
 # Moves the mount folder to the Trash; only for a folder nothing is attached at.
 tidy_mount() {
@@ -425,9 +468,19 @@ detach_image() {
     [ "${1:-fail}" = trap ] || exit 1
 }
 
+# Moves the scratch folder to the Trash.
+tidy_scratch() {
+    if [ -n "$scratch" ] && [ -d "$scratch" ]; then
+        mkdir -p "$HOME/.Trash" || true
+        mv "$scratch" "$HOME/.Trash/" || true
+    fi
+    scratch=""
+}
+
 image_net() {
     detach_image trap
     tidy_mount
+    tidy_scratch
 }
 
 # hdiutil's own output goes nowhere on success: the stage prints its own sentences, and a tool's failure output.
@@ -501,13 +554,102 @@ check_image_contents() {
     fi
 }
 
-run_image_built() {
+# Everything image-built checks: the image verifies, and what it holds is right. It is detached again afterwards.
+check_image_built() {
     mkdir -p "$out"
     hdiutil verify "$image" > /dev/null || fail "the disk image $image_name did not verify (hdiutil verify)."
     attach_image
     check_image_contents
     detach_image
+}
+
+run_image_built() {
+    check_image_built
     echo "release-checks.sh: image-built: $image_name passed"
+}
+
+# The image after scripts/sign-disk-image.sh. What codesign --display says names the certificate's owner: it goes to
+# <out>/signature-disk-image.txt and is never printed, and a failure names the image and, for the identifier, the one
+# expected, never what was found. Only single lines are read from the file.
+check_image_identifier() {
+    local bundle expected line
+    bundle=$(plutil -extract CFBundleIdentifier raw -o - App/Info.plist 2> /dev/null) || bundle=""
+    [ -n "$bundle" ] || fail "could not read CFBundleIdentifier from App/Info.plist."
+    expected="$bundle.dmg"
+    # Read from the start of the line, because another line of the same output, TeamIdentifier=, also contains "Identifier=".
+    line=$(grep -m 1 '^Identifier=' "$out/signature-disk-image.txt" || true)
+    [ "$line" = "Identifier=$expected" ] || fail "$image_name is not signed with the identifier $expected."
+}
+
+run_image_signed() {
+    check_image_built
+    codesign --verify --strict --verbose=2 "$image" || fail "the signature of $image_name did not verify (codesign --verify --strict)."
+    display disk-image
+    check_image_identifier
+    timestamp_of disk-image
+    [ -z "$identity_file" ] || identity_of disk-image
+    [ "$team" -eq 0 ] || team_of disk-image
+    echo "release-checks.sh: image-signed: $image_name passed"
+}
+
+# The image after Apple notarized it and it was stapled (design 4.2). What codesign --display and spctl say names the
+# certificate's owner: codesign's answers go to files in a folder of their own, moved to the Trash at exit, Gatekeeper's to
+# files in --out, and none of it is printed but the source= text. It never runs the app: its version is read from its
+# Info.plist.
+
+# cdhash_of <app path> <what to call it in a sentence> <file>: the CandidateCDHashFull sha256 that codesign --display -vvv
+# shows for the app, into $cdhash. The line is read from its start and by its whole key, CandidateCDHashFull sha256=,
+# the line [P7] names.
+cdhash=""
+cdhash_of() {
+    local line
+    codesign --display -vvv "$1" > "$3" 2>&1 || true
+    line=$(grep -m 1 '^CandidateCDHashFull sha256=' "$3" || true)
+    cdhash=${line#CandidateCDHashFull sha256=}
+    grep -Eqx '[0-9A-Fa-f]{64}' <<< "$cdhash" || fail "could not read the CandidateCDHashFull sha256 of $2."
+}
+
+run_image_notarized() {
+    local source base mounted_hex app_hex found sum
+    mkdir -p "$out"
+    require_gatekeeper_on
+    # stapler's own words go to stderr, so that the stage's stdout holds only its own two lines.
+    xcrun stapler validate "$image" >&2 || fail "$image_name has no valid ticket (xcrun stapler validate)."
+    if ! spctl -a -t open -vvv --context context:primary-signature "$image" > "$out/gatekeeper-disk-image.txt" 2>&1; then
+        source=$(grep -m 1 '^source=' "$out/gatekeeper-disk-image.txt" || true)
+        fail "Gatekeeper did not accept the disk image ($source); its whole answer is in $out/gatekeeper-disk-image.txt."
+    fi
+    source=$(grep -m 1 '^source=' "$out/gatekeeper-disk-image.txt" || true)
+    echo "release-checks.sh: image-notarized: Gatekeeper accepted the disk image ($source)"
+
+    base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
+    scratch=$(mktemp -d "${base%/}/macmosh-image-notarized.XXXXXX") || fail "could not make a folder for codesign's answers."
+    trap image_net EXIT
+    attach_image
+    # A link named MacMosh.app is no app in the image, whatever it points at.
+    if [ -L "$mount/MacMosh.app" ] || [ ! -d "$mount/MacMosh.app" ] ||
+        ! codesign --verify --deep --strict --verbose=2 "$mount/MacMosh.app"; then
+        fail "the app in $image_name did not verify (codesign --verify --deep --strict)."
+    fi
+    cdhash_of "$mount/MacMosh.app" "MacMosh.app in $image_name" "$scratch/disk-image-app.txt"
+    mounted_hex=$cdhash
+    cdhash_of "$app" "$app" "$scratch/app.txt"
+    app_hex=$cdhash
+    [ "$mounted_hex" = "$app_hex" ] ||
+        fail "the app in $image_name is not the notarized app (its CandidateCDHashFull sha256 differs)."
+    printf 'app %s\ndisk-image-app %s\n' "$app_hex" "$mounted_hex" > "$out/cdhash.txt"
+    if ! spctl --assess --type execute -vv "$mount/MacMosh.app" > "$out/gatekeeper-disk-image-app.txt" 2>&1; then
+        source=$(grep -m 1 '^source=' "$out/gatekeeper-disk-image-app.txt" || true)
+        fail "Gatekeeper did not accept the app in $image_name ($source)."
+    fi
+    # Only plutil's exit status tells whether it read a version, as in check_version.
+    found=$(plutil -extract CFBundleShortVersionString raw -o - "$mount/MacMosh.app/Contents/Info.plist" 2> /dev/null) || found=""
+    [ "$found" = "$version" ] || fail "the app in $image_name says version $found, not $version."
+    detach_image
+    # The checksum, in shasum's own format, of the image as it stands.
+    sum=$(cd "$(dirname "$image")" && shasum -a 256 "$image_name") || fail "could not compute the SHA-256 of $image_name."
+    printf '%s\n' "$sum" > "$out/$image_name.sha256"
+    echo "release-checks.sh: image-notarized: the mounted copy passed; $image_name SHA-256 ${sum%% *}"
 }
 
 case "$stage" in
@@ -516,4 +658,6 @@ case "$stage" in
     notarized) run_notarized ;;
     download) run_download ;;
     image-built) run_image_built ;;
+    image-signed) run_image_signed ;;
+    image-notarized) run_image_notarized ;;
 esac
