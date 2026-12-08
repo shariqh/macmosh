@@ -103,7 +103,8 @@ enum ReleaseWorkflows {
 
     /// The steps that run `hdiutil` (design section 4.4), each as `<job id>/<step name>`, in the design's order. A task
     /// that adds such a step appends its entry here; the entry fails the limit rule below until the step exists.
-    static let hdiutilSteps = ["build/Make and check an ad hoc disk image", "sign/Make the disk image", "sign/Check the disk image"]
+    static let hdiutilSteps = ["build/Make and check an ad hoc disk image", "sign/Make the disk image", "sign/Check the disk image",
+                               "notarize/Check the disk image again", "notarize/Check the stapled disk image"]
 
     /// The jobs of the protected workflow; every other job id of an entry names a job of the producer.
     static let protectedJobs: Set<String> = ["authorize", "verify-handoff", "sign", "notarize", "verify-publication",
@@ -133,14 +134,16 @@ enum ReleaseWorkflows {
 
     /// Design section 5's map: each secret and variable, its kind, and the only steps whose `env:` may name it.
     static let designValues: [String: (kind: String, steps: Set<String>)] = {
-        let importStep = "sign/Import the signing certificate", notarizeStep = "notarize/Notarize and staple"
+        let importStep = "sign/Import the signing certificate"
+        let notarizeSteps: Set<String> = ["notarize/Notarize and staple", "notarize/Notarize and staple the disk image"]
         return ["APPLE_DEVELOPER_ID_P12_BASE64": ("secrets", [importStep]),
                 "APPLE_DEVELOPER_ID_P12_PASSWORD": ("secrets", [importStep]),
                 "APPLE_DEVELOPER_IDENTITY": ("vars", [importStep]),
-                "APPLE_TEAM_ID": ("vars", [importStep, "sign/Check team", "sign/Check the disk image", "notarize/Check the signed app again"]),
-                "APPLE_NOTARY_PRIVATE_KEY_BASE64": ("secrets", [notarizeStep]),
-                "APPLE_NOTARY_KEY_ID": ("vars", [notarizeStep]),
-                "APPLE_NOTARY_ISSUER_ID": ("vars", [notarizeStep])]
+                "APPLE_TEAM_ID": ("vars", [importStep, "sign/Check team", "sign/Check the disk image", "notarize/Check the signed app again",
+                                           "notarize/Check the disk image again"]),
+                "APPLE_NOTARY_PRIVATE_KEY_BASE64": ("secrets", notarizeSteps),
+                "APPLE_NOTARY_KEY_ID": ("vars", notarizeSteps),
+                "APPLE_NOTARY_ISSUER_ID": ("vars", notarizeSteps)]
     }()
 
     /// A secret or a variable, however it is spelt: `secrets.X`, `secrets . X`, `secrets['X']`, `vars.X`.
@@ -824,13 +827,17 @@ extension HostScriptTests {
             #expect(ReleaseWorkflows.checkDownloadProblems(file) != [], "no ticket check")
             file = try changed(protectedText, "      - name: Write the table\n        if: always()\n", "      - name: Write the table\n")
             #expect(ReleaseWorkflows.checkDownloadProblems(file) != [] && ReleaseWorkflows.conditionProblems(file) != [], "no always()")
-            // Sign's disk image step with a condition (only the keychain's removal and the table have one), and with the team
+            // Sign's disk image step with a condition (only the steps in `stepConditions` have one), and with the team
             // ID, which only the import, the team check and the disk image check may name.
             let makeStep = "      - name: Make the disk image\n"
             file = try changed(protectedText, makeStep, makeStep + "        if: always()\n")
             #expect(ReleaseWorkflows.conditionProblems(file) != [], "a condition on Make the disk image")
             file = try changed(protectedText, makeStep + "        env:\n", makeStep + "        env:\n          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}\n")
-            #expect(ReleaseWorkflows.valueProblems(file, allowed: design) != [], "the team ID on Make the disk image") }
+            #expect(ReleaseWorkflows.valueProblems(file, allowed: design) != [], "the team ID on Make the disk image")
+            // Notarize's disk image step that continues on error.
+            let stapleImage = "      - name: Notarize and staple the disk image\n"
+            file = try changed(protectedText, stapleImage, stapleImage + "        continue-on-error: true\n")
+            #expect(ReleaseWorkflows.conditionProblems(file) != [], "continue-on-error on Notarize and staple the disk image") }
 
         @Test func signsInTheDesignsOrder() throws {
             let file = try ReleaseWorkflows.protected()
@@ -894,24 +901,40 @@ extension HostScriptTests {
             let file = try ReleaseWorkflows.protected()
             let notarize = try #require(file.jobs.first { $0.id == "notarize" })
             #expect(notarize.steps.map(ReleaseWorkflows.label) == ["uses:actions/checkout", "uses:actions/download-artifact",
-                "Unpack the signed app", "Check the signed app again", "Zip the app for Apple", "Notarize and staple", "Check Gatekeeper",
-                "Make and check the download zip", "Write the notes and the cask", "Write the evidence",
+                "Unpack the signed app", "Check the signed app again", "Check the disk image again", "Zip the app for Apple",
+                "Notarize and staple", "Check Gatekeeper", "Make and check the download zip", "Notarize and staple the disk image",
+                "Check the stapled disk image", "Write the notes and the cask", "Write the evidence",
                 "uses:actions/upload-artifact", "uses:actions/upload-artifact"])
-            guard notarize.steps.count == 12 else { return }
+            guard notarize.steps.count == 15 else { return }
+            let image = "dist/signed/MacMosh-$RELEASE_VERSION.dmg"
+            let version = "${{ needs.authorize.outputs.version }}"
             #expect(notarize.steps[1].with == ["name": "developer-id-app", "path": "dist/signed"])
             #expect(notarize.steps[2].run?.contains("ditto -x -k dist/signed/MacMosh-signed.zip dist/app") == true)
             #expect(notarize.steps[3].run == "scripts/release-checks.sh signed --app dist/app/MacMosh.app --version \"$RELEASE_VERSION\" --out dist/checks --team\n")
-            #expect(notarize.steps[4].run?.contains("ditto -c -k --keepParent dist/app/MacMosh.app dist/for-notary.zip") == true)
-            #expect(notarize.steps[5].run == "scripts/notarize.sh --zip dist/for-notary.zip --app dist/app/MacMosh.app --out dist/notary\n")
-            #expect(notarize.steps[6].run == "scripts/release-checks.sh notarized --app dist/app/MacMosh.app --out dist/checks\n")
+            #expect(notarize.steps[4].run == "scripts/release-checks.sh image-signed --image \"\(image)\" --app dist/app/MacMosh.app --version \"$RELEASE_VERSION\" --out dist/checks --team\n")
+            #expect(notarize.steps[4].env == ["RELEASE_VERSION": version, "APPLE_TEAM_ID": "${{ vars.APPLE_TEAM_ID }}"])
+            #expect(notarize.steps[4].timeoutMinutes == "10" && notarize.steps[4].condition == nil)
+            #expect(notarize.steps[5].run?.contains("ditto -c -k --keepParent dist/app/MacMosh.app dist/for-notary.zip") == true)
+            #expect(notarize.steps[6].run == "scripts/notarize.sh --zip dist/for-notary.zip --app dist/app/MacMosh.app --out dist/notary\n")
+            #expect(notarize.steps[7].run == "scripts/release-checks.sh notarized --app dist/app/MacMosh.app --out dist/checks\n")
             // release-checks.sh download writes Gatekeeper's answer, which names the certificate's owner, into its --out
             // folder, so only the zip and its checksum go on to dist/final, the folder that is uploaded.
-            let download = notarize.steps[7].run ?? ""
+            let download = notarize.steps[8].run ?? ""
             #expect(download.contains("scripts/release-checks.sh download --app dist/app/MacMosh.app --version \"$RELEASE_VERSION\" --out dist/download"))
             #expect(download.contains("cp \"dist/download/MacMosh-$RELEASE_VERSION.zip\" \"dist/download/MacMosh-$RELEASE_VERSION.zip.sha256\" dist/final/"))
-            #expect(notarize.steps[10].with["name"] == "final-notarized-release" && notarize.steps[10].with["path"] == "dist/final")
-            #expect(notarize.steps[11].with["name"] == "evidence-notarize" && notarize.steps[11].with["path"] == "dist/evidence/evidence-notarize.json")
-            for name in ["dist/notary", "dist/checks", "dist/download"] {
+            // The disk image has the same ticket asked for and then checked, and only the image and its checksum go on.
+            let stapleImage = notarize.steps[9]
+            #expect(stapleImage.run == "scripts/notarize.sh --disk-image \"\(image)\" --out dist/notary-disk-image\n")
+            #expect(stapleImage.env == notarize.steps[6].env.merging(["RELEASE_VERSION": version]) { _, new in new })
+            #expect(stapleImage.timeoutMinutes == nil && stapleImage.condition == nil)
+            let checkImage = notarize.steps[10]
+            #expect(checkImage.run == "scripts/release-checks.sh image-notarized --image \"\(image)\" --app dist/app/MacMosh.app --version \"$RELEASE_VERSION\" --out dist/image-checks\n"
+                    + "cp \"\(image)\" \"dist/image-checks/MacMosh-$RELEASE_VERSION.dmg.sha256\" dist/final/\n")
+            #expect(checkImage.env == ["RELEASE_VERSION": version])
+            #expect(checkImage.timeoutMinutes == "10" && checkImage.condition == nil)
+            #expect(notarize.steps[13].with["name"] == "final-notarized-release" && notarize.steps[13].with["path"] == "dist/final")
+            #expect(notarize.steps[14].with["name"] == "evidence-notarize" && notarize.steps[14].with["path"] == "dist/evidence/evidence-notarize.json")
+            for name in ["dist/notary", "dist/checks", "dist/download", "dist/notary-disk-image", "dist/image-checks"] {
                 #expect(!notarize.steps.contains { $0.with["path"]?.hasPrefix(name) == true }, "\(name) is uploaded") } }
 
         /// The notes' fixed opening and the cask, written by running the step as the job would (open point 5's words).
@@ -951,7 +974,7 @@ extension HostScriptTests {
             let notes = """
                 MacMosh 0.1.0 for Macs with Apple silicon and macOS 15 or later.
 
-                Download MacMosh-0.1.0.zip, open it, and move MacMosh.app to Applications. To check the download first, put MacMosh-0.1.0.zip.sha256 beside it and run: shasum -a 256 -c MacMosh-0.1.0.zip.sha256
+                Download MacMosh-0.1.0.dmg, open it and drag MacMosh to Applications. To check the download first, put MacMosh-0.1.0.dmg.sha256 beside it and run: shasum -a 256 -c MacMosh-0.1.0.dmg.sha256
 
                 """
             #expect(try String(contentsOf: h.repo.appendingPathComponent("dist/final/RELEASE_NOTES.md"), encoding: .utf8) == notes)
@@ -961,6 +984,61 @@ extension HostScriptTests {
             try "not a checksum\n".write(to: h.repo.appendingPathComponent("dist/final/MacMosh-0.1.0.zip.sha256"), atomically: true, encoding: .utf8)
             let bad = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0", "GH_REPO": "sample/macmosh"])
             #expect(bad.exitCode == 1 && bad.stderr.hasPrefix("notarize: FAILED: "), "\(bad.stderr)") }
+
+        /// The evidence the Notarize job keeps (design section 1): today's keys, then the disk image's eight, in this order,
+        /// written by running the step as the job would.
+        @Test func theNotarizeEvidenceNamesTheDiskImage() throws {
+            let file = try ReleaseWorkflows.protected()
+            let step = try #require(ReleaseWorkflows.step(file, job: "notarize", named: "Write the evidence"))
+            #expect(Set(step.env.keys) == ["RELEASE_VERSION", "RELEASE_COMMIT"])
+            let h = try ReleaseHarness(scripts: [], standInBuild: false); defer { h.cleanUp() }
+            let zipHex = String(repeating: "ab", count: 32), imageHex = String(repeating: "cd", count: 32)
+            let appHash = String(repeating: "12", count: 20), mountedHash = String(repeating: "34", count: 20)
+            let zipId = "11111111-2222-3333-4444-555555555555", imageId = "66666666-7777-8888-9999-000000000000"
+            let files = FileManager.default
+            func write(_ text: String, _ path: String) throws {
+                let url = h.repo.appendingPathComponent(path)
+                try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try text.write(to: url, atomically: true, encoding: .utf8) }
+            func receipt(_ id: String, _ sentKey: String, _ sent: String) -> String {
+                "{\n  \"schema\": 1,\n  \"submission_id\": \"\(id)\",\n  \"status\": \"Accepted\",\n  \"\(sentKey)\": \"\(sent)\",\n  \"stapled\": true\n}\n" }
+            try write(receipt(zipId, "zip_sha256", zipHex), "dist/notary/notary-receipt.json")
+            try write(receipt(imageId, "sent_sha256", imageHex), "dist/notary-disk-image/notary-receipt.json")
+            try write("\(zipHex)  MacMosh-0.1.0.zip\n", "dist/final/MacMosh-0.1.0.zip.sha256")
+            try write("\(imageHex)  MacMosh-0.1.0.dmg\n", "dist/final/MacMosh-0.1.0.dmg.sha256")
+            try write("app \(appHash)\ndisk-image-app \(mountedHash)\n", "dist/image-checks/cdhash.txt")
+            let script = h.runnerTemp.appendingPathComponent("evidence.sh")
+            try (step.run ?? "").write(to: script, atomically: true, encoding: .utf8)
+            let out = h.runFile(script, environment: ["RELEASE_VERSION": "0.1.0", "RELEASE_COMMIT": "0123456789abcdef0123456789abcdef01234567"])
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            let expected = """
+                {
+                  "schema": 1,
+                  "stage": "notarize",
+                  "version": "0.1.0",
+                  "commit": "0123456789abcdef0123456789abcdef01234567",
+                  "submission_id": "\(zipId)",
+                  "status": "Accepted",
+                  "stapled": true,
+                  "gatekeeper": "accepted",
+                  "download": "passed",
+                  "zip_sha256": "\(zipHex)",
+                  "disk_image_submission_id": "\(imageId)",
+                  "disk_image_status": "Accepted",
+                  "disk_image_stapled": true,
+                  "disk_image_gatekeeper": "accepted",
+                  "disk_image_check": "passed",
+                  "disk_image_sha256": "\(imageHex)",
+                  "app_cdhash": "\(appHash)",
+                  "disk_image_app_cdhash": "\(mountedHash)"
+                }
+
+                """
+            let written = try String(contentsOf: h.repo.appendingPathComponent("dist/evidence/evidence-notarize.json"), encoding: .utf8)
+            #expect(written == expected, "\(written)")
+            #expect(out.stdout == expected, "\(out.stdout)")
+            let parsed = try #require(JSONSerialization.jsonObject(with: Data(written.utf8)) as? [String: Any])
+            #expect(parsed.count == 18 && parsed["disk_image_stapled"] as? Bool == true) }
 
         /// The names the in-app updater relies on (design section 8), on both sides: what the publish step uploads and
         /// marks latest, the cask's download address, and what `ReleaseFeed` builds from a version.
@@ -1041,6 +1119,8 @@ extension HostScriptTests {
                 ("verify-handoff", "Check the handoff", "scripts/release-tag-gate.sh context "),
                 ("verify-handoff", "Check the handoff", "--zip dist/upstream/MacMosh-unsigned.zip"),
                 ("notarize", "Notarize and staple", "scripts/notarize.sh "),
+                ("notarize", "Notarize and staple the disk image", "scripts/notarize.sh --disk-image "),
+                ("notarize", "Check the stapled disk image", "scripts/release-checks.sh image-notarized "),
                 ("notarize", "Check Gatekeeper", "scripts/release-checks.sh notarized "),
                 ("notarize", "Make and check the download zip", "scripts/release-checks.sh download ")]
             for (job, step, text) in runs {

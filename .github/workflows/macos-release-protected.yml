@@ -294,6 +294,12 @@ jobs:
           RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --team
+      - name: Check the disk image again
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        timeout-minutes: 10
+        run: scripts/release-checks.sh image-signed --image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --team
       - name: Zip the app for Apple
         run: ditto -c -k --keepParent dist/app/MacMosh.app dist/for-notary.zip
       - name: Notarize and staple
@@ -314,6 +320,20 @@ jobs:
           # checksum go on to dist/final, the folder that is uploaded.
           mkdir -p dist/final
           cp "dist/download/MacMosh-$RELEASE_VERSION.zip" "dist/download/MacMosh-$RELEASE_VERSION.zip.sha256" dist/final/
+      - name: Notarize and staple the disk image
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          APPLE_NOTARY_PRIVATE_KEY_BASE64: ${{ secrets.APPLE_NOTARY_PRIVATE_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+        run: scripts/notarize.sh --disk-image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --out dist/notary-disk-image
+      - name: Check the stapled disk image
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        timeout-minutes: 10
+        run: |
+          scripts/release-checks.sh image-notarized --image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/image-checks
+          cp "dist/signed/MacMosh-$RELEASE_VERSION.dmg" "dist/image-checks/MacMosh-$RELEASE_VERSION.dmg.sha256" dist/final/
       - name: Write the notes and the cask
         env:
           RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
@@ -321,6 +341,7 @@ jobs:
         run: |
           set -euo pipefail
           zip="MacMosh-$RELEASE_VERSION.zip"
+          image="MacMosh-$RELEASE_VERSION.dmg"
           sha=$(sed -n '1s/ .*//p' "dist/final/$zip.sha256")
           if ! printf '%s\n' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
             echo "notarize: FAILED: dist/final/$zip.sha256 holds no SHA-256, so no cask was written." >&2
@@ -330,7 +351,7 @@ jobs:
           printf '%s\n' \
             "MacMosh $RELEASE_VERSION for Macs with Apple silicon and macOS 15 or later." \
             "" \
-            "Download $zip, open it, and move MacMosh.app to Applications. To check the download first, put $zip.sha256 beside it and run: shasum -a 256 -c $zip.sha256" \
+            "Download $image, open it and drag MacMosh to Applications. To check the download first, put $image.sha256 beside it and run: shasum -a 256 -c $image.sha256" \
             > dist/final/RELEASE_NOTES.md
           # The cask for the tap (issue 37), the text scripts/release.sh printed, with this repository's address.
           printf '%s\n' \
@@ -360,6 +381,12 @@ jobs:
           submission=$(sed -n 's/^  "submission_id": "\([^"]*\)",$/\1/p' "$receipt")
           status=$(sed -n 's/^  "status": "\([^"]*\)",$/\1/p' "$receipt")
           sha=$(sed -n '1s/ .*//p' "dist/final/MacMosh-$RELEASE_VERSION.zip.sha256")
+          image_receipt=dist/notary-disk-image/notary-receipt.json
+          image_submission=$(sed -n 's/^  "submission_id": "\([^"]*\)",$/\1/p' "$image_receipt")
+          image_status=$(sed -n 's/^  "status": "\([^"]*\)",$/\1/p' "$image_receipt")
+          image_sha=$(sed -n '1s/ .*//p' "dist/final/MacMosh-$RELEASE_VERSION.dmg.sha256")
+          app_cdhash=$(sed -n 's/^app //p' dist/image-checks/cdhash.txt)
+          image_app_cdhash=$(sed -n 's/^disk-image-app //p' dist/image-checks/cdhash.txt)
           mkdir -p dist/evidence
           {
             printf '{\n'
@@ -372,7 +399,15 @@ jobs:
             printf '  "stapled": true,\n'
             printf '  "gatekeeper": "accepted",\n'
             printf '  "download": "passed",\n'
-            printf '  "zip_sha256": "%s"\n' "$sha"
+            printf '  "zip_sha256": "%s",\n' "$sha"
+            printf '  "disk_image_submission_id": "%s",\n' "$image_submission"
+            printf '  "disk_image_status": "%s",\n' "$image_status"
+            printf '  "disk_image_stapled": true,\n'
+            printf '  "disk_image_gatekeeper": "accepted",\n'
+            printf '  "disk_image_check": "passed",\n'
+            printf '  "disk_image_sha256": "%s",\n' "$image_sha"
+            printf '  "app_cdhash": "%s",\n' "$app_cdhash"
+            printf '  "disk_image_app_cdhash": "%s"\n' "$image_app_cdhash"
             printf '}\n'
           } > dist/evidence/evidence-notarize.json
           cat dist/evidence/evidence-notarize.json
