@@ -104,7 +104,8 @@ enum ReleaseWorkflows {
     /// The steps that run `hdiutil` (design section 4.4), each as `<job id>/<step name>`, in the design's order. A task
     /// that adds such a step appends its entry here; the entry fails the limit rule below until the step exists.
     static let hdiutilSteps = ["build/Make and check an ad hoc disk image", "sign/Make the disk image", "sign/Check the disk image",
-                               "notarize/Check the disk image again", "notarize/Check the stapled disk image"]
+                               "notarize/Check the disk image again", "notarize/Check the stapled disk image",
+                               "check-download/Open the disk image", "check-download/Close the disk image"]
 
     /// The jobs of the protected workflow; every other job id of an entry names a job of the producer.
     static let protectedJobs: Set<String> = ["authorize", "verify-handoff", "sign", "notarize", "verify-publication",
@@ -192,12 +193,15 @@ enum ReleaseWorkflows {
     static let stepConditions: [String: String] = [
         "sign/Remove the signing keychain": "always()",
         "check-download/Download as a user would": "needs.authorize.outputs.kind == 'release'",
+        "check-download/Close the disk image": "always()",
         "check-download/Write the table": "always()"]
 
     /// The steps of several lines that go on after a failure on purpose, each as `<job id>/<step name>`, with the first line
     /// that is not a comment, which `stopProblems` holds them to instead of `set -euo pipefail`.
     static let stepsThatGoOnAfterAFailure: [String: String] = [
         "check-download/Record whether the quarantine flag came along": "if xattr -p com.apple.quarantine dist/download/unpacked/MacMosh.app > /dev/null 2>&1; then",
+        "check-download/Record whether the quarantine flag came along from the disk image":
+            "if xattr -p com.apple.quarantine dist/download/from-image/MacMosh.app > /dev/null 2>&1; then",
         "check-download/Write the table": "set -uo pipefail"]
 
     /// A step whose `run` has more than one line must stop at its first failure: the first line that is not a comment is
@@ -255,18 +259,56 @@ enum ReleaseWorkflows {
         return problems
     }
 
+    /// The thirteen steps that check the public disk image, after the zip's steps and before the table: name, id and the
+    /// table variable that holds the step's outcome (the quarantine record has none: its row is a value).
+    static let imageSteps: [(name: String, id: String, variable: String?)] = [
+        ("Download the disk image as a user would", "image-download", "IMAGE_DOWNLOAD"),
+        ("Check the disk image's checksum", "image-checksum", "IMAGE_CHECKSUM"),
+        ("Mark the disk image as downloaded", "image-mark", "IMAGE_MARK"),
+        ("Check the disk image's signature", "image-signature", "IMAGE_SIGNATURE"),
+        ("Check the disk image's ticket", "image-ticket", "IMAGE_TICKET"),
+        ("Check Gatekeeper on the disk image", "image-gatekeeper", "IMAGE_GATEKEEPER"),
+        ("Open the disk image", "image-open", "IMAGE_OPEN"),
+        ("Copy the app out", "image-copy", "IMAGE_COPY"),
+        ("Record whether the quarantine flag came along from the disk image", "image-quarantine", nil),
+        ("Check the copied app", "image-app", "IMAGE_APP"),
+        ("Check that the disk image's app is the zip's app", "image-same-app", "IMAGE_SAME_APP"),
+        ("Run macmosh --version from the disk image's copy", "image-version", "IMAGE_VERSION"),
+        ("Close the disk image", "image-close", "IMAGE_CLOSE")]
+
+    /// The rows the table writes for the image after today's rows, in order, as the lines of the table's `run`.
+    static let imageTableLines = [
+        "row \"Disk image download\" \"$IMAGE_DOWNLOAD\"",
+        "row \"Disk image checksum\" \"$IMAGE_CHECKSUM\"",
+        "row \"Disk image marked as downloaded\" \"$IMAGE_MARK\"",
+        "row \"Disk image signature\" \"$IMAGE_SIGNATURE\"",
+        "row \"Disk image ticket\" \"$IMAGE_TICKET\"",
+        "row \"Gatekeeper on the disk image\" \"$IMAGE_GATEKEEPER\"",
+        "row \"Disk image opened\" \"$IMAGE_OPEN\"",
+        "row \"App copied out\" \"$IMAGE_COPY\"",
+        "echo \"| Quarantine flag on the app from the disk image | $image_quarantine |\"",
+        "row \"Copied app's signature and Gatekeeper\" \"$IMAGE_APP\"",
+        "row \"Same app as the zip\" \"$IMAGE_SAME_APP\"",
+        "row \"macmosh --version from the disk image\" \"$IMAGE_VERSION\"",
+        "if [ \"$IMAGE_CLOSE\" = success ]; then",
+        "echo \"| Disk image closed | $image_close |\"",
+        "else",
+        "echo \"| Disk image closed | FAIL (${IMAGE_CLOSE:-not run}) |\"",
+        "fi"]
+
     /// check-download, the only job that runs the built app: its steps in the design's order, the public download of a
-    /// release, the placeholder quarantine flags, the three checks, and a table that is always written from each
-    /// outcome. Issue #231: no download of a run's artifact and no other kind.
+    /// release, the placeholder quarantine flags, the three checks, the thirteen steps of the disk image, and a table that
+    /// is always written from each outcome. Issue #231: no download of a run's artifact and no other kind.
     static func checkDownloadProblems(_ file: WorkflowFile) -> [String] {
         guard let job = file.jobs.first(where: { $0.id == "check-download" }) else { return ["no check-download"] }
         let labels = ["Describe the runner", "Download as a user would", "Check the checksum",
                       "Mark the zip as downloaded", "Unpack it", "Record whether the quarantine flag came along", "Check the signature",
-                      "Check the ticket", "Check Gatekeeper", "Run macmosh --version", "Write the table"]
+                      "Check the ticket", "Check Gatekeeper", "Run macmosh --version"] + imageSteps.map(\.name) + ["Write the table"]
         guard job.steps.map(label) == labels else { return ["steps \(job.steps.map(label))"] }
         var problems: [String] = []
         let s = job.steps
         func expect(_ ok: Bool, _ what: String) { if !ok { problems.append(what) } }
+        func named(_ name: String) -> Step { s.first { $0.name == name }! }
         expect(s[1].condition == stepConditions["check-download/Download as a user would"]
                && (s[1].run ?? "").contains("curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \\\n"
                                             + "    --output \"dist/download/$name\" \"$base/$name\""), "release download")
@@ -280,14 +322,87 @@ enum ReleaseWorkflows {
         expect(s[7].run == "xcrun stapler validate dist/download/unpacked/MacMosh.app\n", "ticket")
         expect((s[8].run ?? "").contains("spctl --assess --type execute -vv dist/download/unpacked/MacMosh.app > dist/download/gatekeeper.txt 2>&1 || status=$?\n"
                                          + "grep -m 1 '^source=' dist/download/gatekeeper.txt || true\nexit \"$status\"\n"), "gatekeeper")
-        expect(s[10].condition == "always()", "the table is always written")
+
+        // The disk image: ids, limits, conditions and the command each step runs.
+        let image = "\"dist/download/MacMosh-$RELEASE_VERSION.dmg\""
+        for entry in imageSteps {
+            let step = named(entry.name)
+            expect(step.id == entry.id, "\(entry.name): id \(step.id ?? "none")")
+            let limited = entry.id == "image-open" || entry.id == "image-close"
+            expect(step.timeoutMinutes == (limited ? "10" : nil), "\(entry.name): timeout-minutes \(step.timeoutMinutes ?? "none")")
+            expect(step.condition == stepConditions["check-download/\(entry.name)"], "\(entry.name): if \(step.condition ?? "none")") }
+        let download = named("Download the disk image as a user would")
+        expect(download.condition == nil && download.env == ["GH_REPO": "${{ github.repository }}", "RELEASE_TAG": "${{ needs.authorize.outputs.tag }}",
+                                                              "RELEASE_VERSION": "${{ needs.authorize.outputs.version }}"], "image download env")
+        expect((download.run ?? "").contains("for name in \"MacMosh-$RELEASE_VERSION.dmg\" \"MacMosh-$RELEASE_VERSION.dmg.sha256\"; do\n"
+                                             + "  curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \\\n"
+                                             + "    --output \"dist/download/$name\" \"$base/$name\"\n"), "image download")
+        expect((named("Check the disk image's checksum").run ?? "").hasSuffix("cd dist/download\nshasum -a 256 -c \"MacMosh-$RELEASE_VERSION.dmg.sha256\"\n"),
+               "image checksum")
+        let mark = named("Mark the disk image as downloaded")
+        expect(mark.env["QUARANTINE_FLAGS"] == "0081"
+               && file.text.components(separatedBy: "# Placeholder until the coordinator gives the flags of a browser download (plan open point 6).\n          QUARANTINE_FLAGS: \"0081\"").count == 3
+               && (mark.run ?? "").contains("xattr -w com.apple.quarantine \"$QUARANTINE_FLAGS;$(printf '%x' \"$(date +%s)\");MacMosh check-download;\" \(image)\n"),
+               "image quarantine mark")
+        expect(named("Check the disk image's signature").run == "codesign --verify --strict --verbose=2 \(image)\n", "image signature")
+        expect(named("Check the disk image's ticket").run == "xcrun stapler validate \(image)\n", "image ticket")
+        let imageGatekeeper = named("Check Gatekeeper on the disk image").run ?? ""
+        expect(imageGatekeeper.contains("spctl -a -t open -vvv --context context:primary-signature \(image) > dist/download/gatekeeper-disk-image.txt 2>&1 || status=$?\n"
+                                        + "grep -m 1 '^source=' dist/download/gatekeeper-disk-image.txt || true\nexit \"$status\"\n"), "image gatekeeper")
+        let open = named("Open the disk image").run ?? ""
+        expect(open.contains("mkdir -p dist/download/volume\n")
+               && open.contains("hdiutil attach -readonly -nobrowse -noautoopen -mountpoint \"$GITHUB_WORKSPACE/dist/download/volume\" \(image)\n")
+               && open.hasSuffix(": > dist/download/volume.attached\n"), "open the image")
+        expect(named("Copy the app out").run == "ditto dist/download/volume/MacMosh.app dist/download/from-image/MacMosh.app\n", "copy the app out")
+        let record = named("Record whether the quarantine flag came along from the disk image").run ?? ""
+        expect(record.hasSuffix("exit 0\n") && record.contains("xattr -p com.apple.quarantine dist/download/from-image/MacMosh.app > /dev/null 2>&1")
+               && record.contains("echo \"$found\" > dist/download/quarantine-disk-image.txt || true\n"), "the image's quarantine record never stops the job")
+        let copied = named("Check the copied app").run ?? ""
+        expect(copied.contains("codesign --verify --deep --strict --verbose=2 dist/download/from-image/MacMosh.app\n")
+               && copied.contains("spctl --assess --type execute -vv dist/download/from-image/MacMosh.app > dist/download/gatekeeper-copied-app.txt 2>&1 || status=$?\n"
+                                  + "grep -m 1 '^source=' dist/download/gatekeeper-copied-app.txt || true\nexit \"$status\"\n")
+               && !copied.contains("stapler"), "check the copied app")
+        let same = named("Check that the disk image's app is the zip's app").run ?? ""
+        let sameLines = same.components(separatedBy: "\n")
+        expect(sameLines.filter { $0.contains("codesign --display") }.count == 2
+               && wholeDisplayOutputs(sameLines) == []
+               && sameLines.filter({ $0.contains("codesign --display") }).allSatisfy { $0.contains("> \"$work/") && $0.hasSuffix("2>&1 ||") }
+               && same.contains("work=\"$RUNNER_TEMP/image-same-app\"\n")
+               && same.components(separatedBy: "CandidateCDHashFull sha256=").count == 3
+               && !matches(same, #"\bcat\b"#) && !matches(same, #"\b(head|tail|awk|tee)\b"#), "same app: display output stays in files")
+        expect(sameLines.filter { matches($0, #"\bsed\b"#) }.allSatisfy { $0.contains("sed -n 's/^CandidateCDHashFull sha256=//p' \"$work/") }
+               && sameLines.filter({ $0.contains("echo") }).allSatisfy { !$0.contains("$") }, "same app: only the hash line is read, and no echo names a value")
+        expect(same.contains("[ -n \"$copy_hash\" ] && [ \"$copy_hash\" = \"$zip_hash\" ]")
+               && same.contains("echo \"check-download: FAILED: the disk image's app is not the zip's app.\" >&2\n"), "same app: present and equal")
+        let version = named("Run macmosh --version from the disk image's copy")
+        expect(version.env == ["RELEASE_VERSION": "${{ needs.authorize.outputs.version }}"]
+               && (version.run ?? "").contains("printed=$(dist/download/from-image/MacMosh.app/Contents/Helpers/macmosh --version)\n")
+               && (version.run ?? "").contains("if [ \"$printed\" != \"$RELEASE_VERSION\" ]; then\n"), "image version")
+        let close = named("Close the disk image")
+        expect(close.condition == "always()" && (close.run ?? "").contains("if [ -e dist/download/volume.attached ]; then\n"
+                                                                            + "  hdiutil detach \"$GITHUB_WORKSPACE/dist/download/volume\"\n"
+                                                                            + "  echo closed > dist/download/image-close.txt\nelse\n"
+                                                                            + "  echo \"check-download: the disk image was not opened; nothing to close\"\n"
+                                                                            + "  echo \"not opened\" > dist/download/image-close.txt\nfi\n"), "close the image")
+
+        // The table: always written, found by name, with exactly these variables and the image's rows after today's.
+        guard let table = s.last, table.name == "Write the table" else { return problems + ["the table is not last"] }
+        expect(table.condition == "always()", "the table is always written")
         let outcomes = ["DOWNLOAD_RELEASE": "download-release", "CHECKSUM": "checksum", "MARK": "mark",
                         "UNPACK": "unpack", "SIGNATURE": "signature", "TICKET": "ticket", "GATEKEEPER": "gatekeeper", "VERSION": "version"]
+            .merging(imageSteps.compactMap { entry in entry.variable.map { ($0, entry.id) } }, uniquingKeysWith: { first, _ in first })
         for (name, id) in outcomes {
-            expect(s[10].env[name] == "${{ steps.\(id).outcome }}" && s.contains { $0.id == id }, "table \(name)") }
-        expect(Set(s[10].env.keys) == Set(outcomes.keys).union(["KIND"]), "table env \(s[10].env.keys.sorted())")
-        expect((s[10].run ?? "").contains("download=$DOWNLOAD_RELEASE\n") && !(s[10].run ?? "").contains("DOWNLOAD_TRIAL"), "table download")
-        expect((s[10].run ?? "").contains("} | tee -a \"$GITHUB_STEP_SUMMARY\"\n"), "table summary")
+            expect(table.env[name] == "${{ steps.\(id).outcome }}" && s.contains { $0.id == id }, "table \(name)") }
+        expect(Set(table.env.keys) == Set(outcomes.keys).union(["KIND"]) && outcomes.count == 20, "table env \(table.env.keys.sorted())")
+        let run = table.run ?? ""
+        expect(run.contains("download=$DOWNLOAD_RELEASE\n") && !run.contains("DOWNLOAD_TRIAL"), "table download")
+        expect(run.contains("image_quarantine=$(cat dist/download/quarantine-disk-image.txt 2> /dev/null || echo \"not recorded\")\n"), "table reads the image's quarantine record")
+        expect(run.contains("image_close=$(cat dist/download/image-close.txt 2> /dev/null || echo \"not recorded\")\n"), "table reads the close word from its file")
+        let lines = run.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        if let last = lines.firstIndex(where: { $0.hasPrefix("echo \"| spctl --status |") }) {
+            expect(Array(lines[(last + 1)...].prefix(imageTableLines.count)) == imageTableLines, "table rows of the image") }
+        else { problems.append("table: no spctl --status row") }
+        expect(run.contains("} | tee -a \"$GITHUB_STEP_SUMMARY\"\n"), "table summary")
         return problems
     }
 
@@ -700,7 +815,7 @@ extension HostScriptTests {
             let extra = try WorkflowFile(text: producer.text + "      - name: Sneak\n        run: hdiutil attach x.dmg\n")
             #expect(ReleaseWorkflows.hdiutilProblems(producer: extra, protected: protected).count == 1) }
 
-        /// Every step of several commands stops at its first failure; the two that go on are named, and held to their line.
+        /// Every step of several commands stops at its first failure; the three that go on are named, and held to their line.
         @Test func everyRunOfSeveralLinesStopsAtTheFirstFailure() throws {
             for (path, file) in try ReleaseWorkflows.both() { #expect(ReleaseWorkflows.stopProblems(file) == [], "\(path)") }
             let protectedText = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent(ReleaseWorkflows.protectedPath), encoding: .utf8)
@@ -714,7 +829,7 @@ extension HostScriptTests {
             // An exception cannot drift: the table's line is the line the step must have.
             let table = try changed("          set -uo pipefail\n          row() {", "          set -euo pipefail\n          row() {")
             #expect(ReleaseWorkflows.stopProblems(table).count == 1, "the table's step")
-            #expect(ReleaseWorkflows.stepsThatGoOnAfterAFailure.count == 2) }
+            #expect(ReleaseWorkflows.stepsThatGoOnAfterAFailure.count == 3) }
 
         /// The trial of 30 November 2026 failed here: `--filter Release` also selected two desk tests whose own names
         /// hold "Released" and "Releases", and those need tmux, which the Build job does not install. The filter now
@@ -802,8 +917,8 @@ extension HostScriptTests {
             #expect(ReleaseWorkflows.checkDownloadProblems(try ReleaseWorkflows.protected()) == []) }
 
         /// A step that continues on error would read as a success to release-approve.sh, which reads each step's
-        /// conclusion; so no step continues on error, and only three steps have a condition.
-        @Test func onlyThreeStepsHaveAConditionAndNoneContinuesOnError() throws {
+        /// conclusion; so no step continues on error, and only four steps have a condition.
+        @Test func onlyFourStepsHaveAConditionAndNoneContinuesOnError() throws {
             for (path, file) in try ReleaseWorkflows.both() {
                 #expect(ReleaseWorkflows.conditionProblems(file) == [], "\(path)") } }
 
@@ -873,7 +988,14 @@ extension HostScriptTests {
             // Notarize's disk image step that continues on error.
             let stapleImage = "      - name: Notarize and staple the disk image\n"
             file = try changed(protectedText, stapleImage, stapleImage + "        continue-on-error: true\n")
-            #expect(ReleaseWorkflows.conditionProblems(file) != [], "continue-on-error on Notarize and staple the disk image") }
+            #expect(ReleaseWorkflows.conditionProblems(file) != [], "continue-on-error on Notarize and staple the disk image")
+            // Check the download's disk image: the close step without its always(), and a copied if: on the download.
+            file = try changed(protectedText, "      - name: Close the disk image\n        id: image-close\n        if: always()\n",
+                               "      - name: Close the disk image\n        id: image-close\n")
+            #expect(ReleaseWorkflows.conditionProblems(file) != [], "no always() on Close the disk image")
+            let imageDownload = "      - name: Download the disk image as a user would\n        id: image-download\n"
+            file = try changed(protectedText, imageDownload, imageDownload + "        if: needs.authorize.outputs.kind == 'release'\n")
+            #expect(ReleaseWorkflows.conditionProblems(file) != [], "a condition on Download the disk image as a user would") }
 
         @Test func signsInTheDesignsOrder() throws {
             let file = try ReleaseWorkflows.protected()
@@ -931,7 +1053,9 @@ extension HostScriptTests {
             for job in file.jobs where job.id != "check-download" {
                 for step in job.steps { #expect(!runsAProgram(step.run ?? ""), "\(job.id): \(ReleaseWorkflows.label(step))") } }
             let version = ReleaseWorkflows.step(file, job: "check-download", named: "Run macmosh --version")?.run ?? ""
-            #expect(runsAProgram(version) && version.contains("dist/download/unpacked/MacMosh.app/Contents/Helpers/macmosh --version")) }
+            #expect(runsAProgram(version) && version.contains("dist/download/unpacked/MacMosh.app/Contents/Helpers/macmosh --version"))
+            let imageVersion = ReleaseWorkflows.step(file, job: "check-download", named: "Run macmosh --version from the disk image's copy")?.run ?? ""
+            #expect(runsAProgram(imageVersion) && imageVersion.contains("dist/download/from-image/MacMosh.app/Contents/Helpers/macmosh --version")) }
 
         @Test func notarizeRunsInTheDesignsOrder() throws {
             let file = try ReleaseWorkflows.protected()

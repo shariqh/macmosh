@@ -859,6 +859,134 @@ jobs:
             echo "check-download: FAILED: macmosh --version printed $printed, not $RELEASE_VERSION." >&2
             exit 1
           fi
+      - name: Download the disk image as a user would
+        id: image-download
+        env:
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG"
+          for name in "MacMosh-$RELEASE_VERSION.dmg" "MacMosh-$RELEASE_VERSION.dmg.sha256"; do
+            curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+              --output "dist/download/$name" "$base/$name"
+          done
+      - name: Check the disk image's checksum
+        id: image-checksum
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist/download
+          shasum -a 256 -c "MacMosh-$RELEASE_VERSION.dmg.sha256"
+      - name: Mark the disk image as downloaded
+        id: image-mark
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          # Placeholder until the coordinator gives the flags of a browser download (plan open point 6).
+          QUARANTINE_FLAGS: "0081"
+        run: |
+          set -euo pipefail
+          xattr -w com.apple.quarantine "$QUARANTINE_FLAGS;$(printf '%x' "$(date +%s)");MacMosh check-download;" "dist/download/MacMosh-$RELEASE_VERSION.dmg"
+      - name: Check the disk image's signature
+        id: image-signature
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: codesign --verify --strict --verbose=2 "dist/download/MacMosh-$RELEASE_VERSION.dmg"
+      - name: Check the disk image's ticket
+        id: image-ticket
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: xcrun stapler validate "dist/download/MacMosh-$RELEASE_VERSION.dmg"
+      - name: Check Gatekeeper on the disk image
+        id: image-gatekeeper
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Gatekeeper's whole answer names the certificate's owner, so only its source= line is printed.
+          status=0
+          spctl -a -t open -vvv --context context:primary-signature "dist/download/MacMosh-$RELEASE_VERSION.dmg" > dist/download/gatekeeper-disk-image.txt 2>&1 || status=$?
+          grep -m 1 '^source=' dist/download/gatekeeper-disk-image.txt || true
+          exit "$status"
+      - name: Open the disk image
+        id: image-open
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          mkdir -p dist/download/volume
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$GITHUB_WORKSPACE/dist/download/volume" "dist/download/MacMosh-$RELEASE_VERSION.dmg"
+          : > dist/download/volume.attached
+      - name: Copy the app out
+        id: image-copy
+        run: ditto dist/download/volume/MacMosh.app dist/download/from-image/MacMosh.app
+      - name: Record whether the quarantine flag came along from the disk image
+        id: image-quarantine
+        run: |
+          # Recorded, never a stop (design risk 9): the checks of the copied app below are the ones that stop.
+          if xattr -p com.apple.quarantine dist/download/from-image/MacMosh.app > /dev/null 2>&1; then
+            found=present
+          else
+            found=absent
+          fi
+          echo "$found" > dist/download/quarantine-disk-image.txt || true
+          echo "check-download: the quarantine flag is $found on the MacMosh.app copied from the disk image"
+          exit 0
+      - name: Check the copied app
+        id: image-app
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict --verbose=2 dist/download/from-image/MacMosh.app
+          # Gatekeeper's whole answer names the certificate's owner, so only its source= line is printed.
+          status=0
+          spctl --assess --type execute -vv dist/download/from-image/MacMosh.app > dist/download/gatekeeper-copied-app.txt 2>&1 || status=$?
+          grep -m 1 '^source=' dist/download/gatekeeper-copied-app.txt || true
+          exit "$status"
+      - name: Check that the disk image's app is the zip's app
+        id: image-same-app
+        run: |
+          set -euo pipefail
+          # codesign's whole answer names the certificate's owner, so it goes into a file and only the one CandidateCDHashFull line is read.
+          work="$RUNNER_TEMP/image-same-app"
+          mkdir -p "$work"
+          codesign --display -vvv dist/download/from-image/MacMosh.app > "$work/copy.txt" 2>&1 ||
+            { echo "check-download: FAILED: codesign could not read the copied app." >&2; exit 1; }
+          codesign --display -vvv dist/download/unpacked/MacMosh.app > "$work/zip.txt" 2>&1 ||
+            { echo "check-download: FAILED: codesign could not read the zip's app." >&2; exit 1; }
+          copy_hash=$(sed -n 's/^CandidateCDHashFull sha256=//p' "$work/copy.txt")
+          zip_hash=$(sed -n 's/^CandidateCDHashFull sha256=//p' "$work/zip.txt")
+          if ! { [ -n "$copy_hash" ] && [ "$copy_hash" = "$zip_hash" ]; }; then
+            echo "check-download: FAILED: the disk image's app is not the zip's app." >&2
+            exit 1
+          fi
+      - name: Run macmosh --version from the disk image's copy
+        id: image-version
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          printed=$(dist/download/from-image/MacMosh.app/Contents/Helpers/macmosh --version)
+          echo "macmosh --version: $printed"
+          if [ "$printed" != "$RELEASE_VERSION" ]; then
+            echo "check-download: FAILED: macmosh --version from the disk image's copy printed $printed, not $RELEASE_VERSION." >&2
+            exit 1
+          fi
+      - name: Close the disk image
+        id: image-close
+        if: always()
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          if [ -e dist/download/volume.attached ]; then
+            hdiutil detach "$GITHUB_WORKSPACE/dist/download/volume"
+            echo closed > dist/download/image-close.txt
+          else
+            echo "check-download: the disk image was not opened; nothing to close"
+            echo "not opened" > dist/download/image-close.txt
+          fi
       - name: Write the table
         if: always()
         env:
@@ -871,6 +999,18 @@ jobs:
           TICKET: ${{ steps.ticket.outcome }}
           GATEKEEPER: ${{ steps.gatekeeper.outcome }}
           VERSION: ${{ steps.version.outcome }}
+          IMAGE_DOWNLOAD: ${{ steps.image-download.outcome }}
+          IMAGE_CHECKSUM: ${{ steps.image-checksum.outcome }}
+          IMAGE_MARK: ${{ steps.image-mark.outcome }}
+          IMAGE_SIGNATURE: ${{ steps.image-signature.outcome }}
+          IMAGE_TICKET: ${{ steps.image-ticket.outcome }}
+          IMAGE_GATEKEEPER: ${{ steps.image-gatekeeper.outcome }}
+          IMAGE_OPEN: ${{ steps.image-open.outcome }}
+          IMAGE_COPY: ${{ steps.image-copy.outcome }}
+          IMAGE_APP: ${{ steps.image-app.outcome }}
+          IMAGE_SAME_APP: ${{ steps.image-same-app.outcome }}
+          IMAGE_VERSION: ${{ steps.image-version.outcome }}
+          IMAGE_CLOSE: ${{ steps.image-close.outcome }}
         run: |
           set -uo pipefail
           row() {
@@ -882,6 +1022,8 @@ jobs:
           }
           download=$DOWNLOAD_RELEASE
           quarantine=$(cat dist/download/quarantine.txt 2> /dev/null || echo "not recorded")
+          image_quarantine=$(cat dist/download/quarantine-disk-image.txt 2> /dev/null || echo "not recorded")
+          image_close=$(cat dist/download/image-close.txt 2> /dev/null || echo "not recorded")
           gatekeeper_status=$(sed -n 's/^spctl --status: //p' dist/download/runner.txt 2> /dev/null || true)
           {
             echo "| Check the download ($KIND) | Result |"
@@ -896,4 +1038,21 @@ jobs:
             row "Gatekeeper" "$GATEKEEPER"
             row "macmosh --version" "$VERSION"
             echo "| spctl --status | ${gatekeeper_status:-not recorded} |"
+            row "Disk image download" "$IMAGE_DOWNLOAD"
+            row "Disk image checksum" "$IMAGE_CHECKSUM"
+            row "Disk image marked as downloaded" "$IMAGE_MARK"
+            row "Disk image signature" "$IMAGE_SIGNATURE"
+            row "Disk image ticket" "$IMAGE_TICKET"
+            row "Gatekeeper on the disk image" "$IMAGE_GATEKEEPER"
+            row "Disk image opened" "$IMAGE_OPEN"
+            row "App copied out" "$IMAGE_COPY"
+            echo "| Quarantine flag on the app from the disk image | $image_quarantine |"
+            row "Copied app's signature and Gatekeeper" "$IMAGE_APP"
+            row "Same app as the zip" "$IMAGE_SAME_APP"
+            row "macmosh --version from the disk image" "$IMAGE_VERSION"
+            if [ "$IMAGE_CLOSE" = success ]; then
+              echo "| Disk image closed | $image_close |"
+            else
+              echo "| Disk image closed | FAIL (${IMAGE_CLOSE:-not run}) |"
+            fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
