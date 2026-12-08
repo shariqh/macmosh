@@ -1,1 +1,1 @@
-2026-11-28T10:00:00.0000000Z verify-publication: two assets, SHA-256 {{FINAL_SHA256}}
+2026-11-28T10:00:00.0000000Z verify-publication: four assets, zip SHA-256 {{FINAL_SHA256}}, disk image SHA-256 {{IMAGE_SHA256}}

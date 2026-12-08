@@ -80,6 +80,44 @@ private func text(_ path: String) throws -> String {
                     #expect(approve.contains(piece), "\(refusal): \(piece)") } } }
         #expect(rows >= 3) }
 
+    /// The guide and the earlier design's table name the disk image (issue #246): each new text is present, each replaced sentence gone.
+    @Test func theRunbookNamesTheDiskImage() throws {
+        let page = try text("docs/releasing.md")
+        let added = [
+            "- A **disk image** (`.dmg`) is a file that opens as a disk; `hdiutil` makes it. `codesign` signs the app and the disk image. `notarytool` sends each to Apple's notary service, Apple's automatic check for malware. `stapler` attaches Apple's ticket, the record that the check passed, to the app and to the disk image. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app or disk image first opens.",
+            "  - `scripts/release-checks.sh` checks the app at each stage: built, signed, notarized, and as a downloaded copy; and the disk image when it is made, signed and notarized.",
+            "  - `scripts/make-disk-image.sh` makes the disk image from the signed app and the window's layout in `scripts/disk-image/`.",
+            "  - `scripts/sign-disk-image.sh` signs the disk image.",
+            "  - `scripts/notarize.sh` sends the app, and then the disk image, to Apple, checks Apple's answer and staples the ticket.",
+            "A last job downloads the public zip and disk image as a user would and checks them.",
+            "and so did the step that removed the keychain and the steps that made, signed and checked the disk image;",
+            "- for Publish: Notarize shows, for the app and for the disk image, Apple's Accepted answer with a submission ID, a validated staple, Gatekeeper's acceptance, a passed check of the copy and a SHA-256, and that the app in the disk image is the notarized app; `verify-publication` shows the same two SHA-256 values; no other release or draft exists for the tag; no higher version is published.",
+            "It reads the public release (published, latest, four files, the notes) and the table of the `check-download` job. Then, on your own Mac, it downloads the zip from the public address, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`. It downloads the disk image, checks its checksum, attaches it read-only and hidden with `diskutil image attach --readOnly --nobrowse`, checks its signature, ticket and Gatekeeper's answer, checks that its app is the zip's app, runs that app's `macmosh --version`, and ejects it with `diskutil eject`.",
+            "published, marked latest, the four files, and this run's marker",
+            "- `make-disk-image.sh: FAILED: …`: the disk image could not be made from the signed app. The agent reads the run and fixes it by a pull request.",
+            "- `sign-disk-image.sh: FAILED: …`: `codesign` could not sign the disk image. The agent reads the run; a certificate fault is set again as for `import-signing.sh`, anything else is fixed by a pull request.",
+            "- `notarize.sh: FAILED: …` or `notarize.sh: disk image: FAILED: …`: Apple refused, or did not answer in 30 minutes, or the ticket would not staple. What notarytool said is printed above it, with the key's ID and issuer replaced by their names. A passing fault gets one re-run (section 5).",
+        ]
+        for part in added { #expect(page.contains(part), "missing: \(part)") }
+        let replaced = [
+            "`codesign` signs the app. `notarytool` sends it to Apple's notary service",
+            "to the app. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app first opens.",
+            "and as a downloaded copy.\n",
+            "`scripts/notarize.sh` sends the app to Apple, checks",
+            "A last job downloads the public zip as a user would and checks it.",
+            "and so did the step that removed the keychain;",
+            "Notarize shows Apple's Accepted answer with a submission ID, a validated staple, Gatekeeper's acceptance, a passed check of the unpacked copy and a SHA-256; `verify-publication` shows the same SHA-256;",
+            "(published, latest, two files, the notes)",
+            "published, marked latest, the two files, and this run's marker",
+            "- `notarize.sh: FAILED: …`: Apple refused",
+        ]
+        for part in replaced { #expect(!page.contains(part), "still there: \(part)") }
+
+        let design = try text("docs/superpowers/specs/2026-11-27-release-from-github-design.md")
+        #expect(design.components(separatedBy: "`notarize`, the app's and the disk image's notarize steps").count == 3, "the table's two notarize rows")
+        #expect(!design.contains("`notarize`, notarize step"), "`notarize`, notarize step")
+        #expect(design.contains("\nAmended by `2026-12-06-release-disk-image-design.md`, section 5.2, when approved.\n"), "the amendment line") }
+
     @Test func theV1DesignSaysReleasesComeFromATag() throws {
         let lines = try text("docs/superpowers/specs/2026-11-18-macmosh-v1-design.md").components(separatedBy: "\n")
         #expect(lines.count > 575)

@@ -13,13 +13,15 @@ This page has two readers. Sections 1 to 3 and 6 to 9 are for you, the owner. Se
 - An **artifact** is a file one job keeps for a later job.
 - `gh` is GitHub's command-line tool. `op` is 1Password's. `base64` turns a file into text, so it can be stored as a secret.
 - The **SDK version** is the version of Apple's macOS tools an app was built with, and the app records it. macOS draws the app's window frame by it, so a release checks it (issue #203).
-- `codesign` signs the app. `notarytool` sends it to Apple's notary service, Apple's automatic check for malware. `stapler` attaches Apple's ticket, the record that the check passed, to the app. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app first opens.
+- A **disk image** (`.dmg`) is a file that opens as a disk; `hdiutil` makes it. `codesign` signs the app and the disk image. `notarytool` sends each to Apple's notary service, Apple's automatic check for malware. `stapler` attaches Apple's ticket, the record that the check passed, to the app and to the disk image. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app or disk image first opens.
 - Our own scripts, all in `scripts/` and all tested:
   - `scripts/release-tag-gate.sh` checks the tag and the commit, and that the zip holds exactly the app's files.
-  - `scripts/release-checks.sh` checks the app at each stage: built, signed, notarized, and as a downloaded copy.
+  - `scripts/release-checks.sh` checks the app at each stage: built, signed, notarized, and as a downloaded copy; and the disk image when it is made, signed and notarized.
   - `scripts/import-signing.sh` puts the signing certificate into a throwaway keychain on the runner, and removes it.
   - `scripts/sign-app.sh` signs the command inside the app, then the app.
-  - `scripts/notarize.sh` sends the app to Apple, checks Apple's answer and staples the ticket.
+  - `scripts/make-disk-image.sh` makes the disk image from the signed app and the window's layout in `scripts/disk-image/`.
+  - `scripts/sign-disk-image.sh` signs the disk image.
+  - `scripts/notarize.sh` sends the app, and then the disk image, to Apple, checks Apple's answer and staples the ticket.
   - `scripts/release-approve.sh` is run by the agent before each approval. It only reads from GitHub, and prints either the approval comment or the reason it refuses.
   - `scripts/release.sh --rehearsal` builds and checks the app on your Mac and sends nothing (section 7).
 
@@ -29,7 +31,7 @@ This page has two readers. Sections 1 to 3 and 6 to 9 are for you, the owner. Se
 2. The agent pushes the tag `vX.Y.Z` on that commit. Nothing else starts a release, and only one runs at a time.
 3. GitHub builds the app with no secrets, in the workflow "Release inputs" (`.github/workflows/macos-release.yml`). A second, protected workflow, "Notarized release" (`.github/workflows/macos-release-protected.yml`), checks where the build came from, signs it, has Apple notarize it, and checks it the way your Mac would.
 4. At each of the three protected stages (Sign, Notarize, Publish) the agent runs `scripts/release-approve.sh`. Only if every check passes does it approve, on your account, writing what it checked into the approval.
-5. The last stage publishes the release and marks it latest by itself, with notes it writes. A last job downloads the public zip as a user would and checks it. The agent then tests the download on your own Mac and tells you it is out.
+5. The last stage publishes the release and marks it latest by itself, with notes it writes. A last job downloads the public zip and disk image as a user would and checks them. The agent then tests the download on your own Mac and tells you it is out.
 
 ## 2. What you do once
 
@@ -164,8 +166,8 @@ The agent runs these commands in its own copy of the repository, so `gh` knows w
 - the commit and the run's workflow commit are on `main`'s first-parent history, and every commit between them that touches `.github/` or `scripts/` came from a merged pull request whose two CI checks passed;
 - every earlier job and every step named `Check …` succeeded;
 - for Sign: the zip `verify-handoff` checked is the producer's, and its version is the tag's;
-- for Notarize: Sign's steps for signature, entitlements, hardened runtime, timestamp, arm64 only, no build paths, no sample menu, version, identity and team succeeded, and so did the step that removed the keychain;
-- for Publish: Notarize shows Apple's Accepted answer with a submission ID, a validated staple, Gatekeeper's acceptance, a passed check of the unpacked copy and a SHA-256; `verify-publication` shows the same SHA-256; no other release or draft exists for the tag; no higher version is published.
+- for Notarize: Sign's steps for signature, entitlements, hardened runtime, timestamp, arm64 only, no build paths, no sample menu, version, identity and team succeeded, and so did the step that removed the keychain and the steps that made, signed and checked the disk image;
+- for Publish: Notarize shows, for the app and for the disk image, Apple's Accepted answer with a submission ID, a validated staple, Gatekeeper's acceptance, a passed check of the copy and a SHA-256, and that the app in the disk image is the notarized app; `verify-publication` shows the same two SHA-256 values; no other release or draft exists for the tag; no higher version is published.
 
 **How it approves.** It reads the environment's ID from the waiting list, then approves:
 
@@ -203,7 +205,7 @@ gh api "repos/{owner}/{repo}/actions/runs/<run-id>/artifacts" --jq '.artifacts[]
 gh api --method DELETE "repos/{owner}/{repo}/actions/artifacts/<artifact id>"
 ```
 
-**Afterwards.** It reads the public release (published, latest, two files, the notes) and the table of the `check-download` job. Then, on your own Mac, it downloads the zip from the public address, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`. For the first release, that is the "done when" of issue #36. Then it updates the Homebrew cask: in the tap `bundlellc/homebrew-tap`, `Casks/macmosh.rb` takes the new `version` and the zip's `sha256` (the release run writes that file as `macmosh.rb` in its `final-notarized-release` artifact), pushed as one commit. The cask keeps its auto_updates true line. Then it sends you one announcement.
+**Afterwards.** It reads the public release (published, latest, four files, the notes) and the table of the `check-download` job. Then, on your own Mac, it downloads the zip from the public address, checks the checksum, opens the app as a downloaded copy and runs `macmosh --version`. It downloads the disk image, checks its checksum, attaches it read-only and hidden with `diskutil image attach --readOnly --nobrowse`, checks its signature, ticket and Gatekeeper's answer, checks that its app is the zip's app, runs that app's `macmosh --version`, and ejects it with `diskutil eject`. For the first release, that is the "done when" of issue #36. Then it updates the Homebrew cask: in the tap `bundlellc/homebrew-tap`, `Casks/macmosh.rb` takes the new `version` and the zip's `sha256` (the release run writes that file as `macmosh.rb` in its `final-notarized-release` artifact), pushed as one commit. The cask keeps its auto_updates true line. Then it sends you one announcement.
 
 **The log look.** After each release it reads both runs' logs, the producer's and the protected one's, for a secret, without printing a log. It saves them to `<scratch>` with `gh run view <run-id> --log > <scratch>/run-<run-id>.log`, then counts, with `grep -c`, the lines that hold `-----BEGIN`, `PRIVATE KEY`, or a run of 200 or more base64 characters (`grep -cE '[A-Za-z0-9+/=]{200,}'`). It also counts the lines that name one of the three secrets or four variables. A secret's name may appear only as a masked env line (`NAME: ***`), and a variable's name only as an env line of a step that uses it or inside a message that is committed in this repository and holds no value. Any other hit means: it tells you which secret to replace and asks before it deletes anything.
 
@@ -216,7 +218,7 @@ gh api --method DELETE "repos/{owner}/{repo}/actions/artifacts/<artifact id>"
 | A passing fault: a runner, a time-out at Apple's notary service or stapler, a GitHub error 5xx | Re-runs the producer run once, with `gh run rerun <producer-id>`. That starts a fresh protected run, which it follows from step 3. A second failure stops, and it tells you. |
 | A fault in the protected workflow file, in the `authorize` check of `scripts/release-tag-gate.sh`, or in `scripts/release-approve.sh` | These are the only parts a run reads from `main`. A fix pull request, merged by the usual rule, then that one re-run of the producer run. |
 | A fault in any other script, in the producer workflow, or in the app's code | Every job after `authorize` runs the scripts of the tagged commit, and a re-run of the producer runs the tag's own workflow, so a fix on `main` never reaches them. A fix and version pull request, merged by the usual rule, then a new tag. A tag is never reused. |
-| The reply to Publish's final update was lost (the release may be published) | It reads the release with GET requests: published, marked latest, the two files, and this run's marker as the last line of the notes. If all of that is there, the release is out and it goes on to "Afterwards". If not, it stops and tells you. It never re-runs Publish: `scripts/release-approve.sh` refuses every stage once a release or draft exists for the tag. |
+| The reply to Publish's final update was lost (the release may be published) | It reads the release with GET requests: published, marked latest, the four files, and this run's marker as the last line of the notes. If all of that is there, the release is out and it goes on to "Afterwards". If not, it stops and tells you. It never re-runs Publish: `scripts/release-approve.sh` refuses every stage once a release or draft exists for the tag. |
 
 A run can be re-run only within 30 days of its start.
 
@@ -260,8 +262,10 @@ If a signed test build is needed again before a release, the hand start comes ba
 - `release-tag-gate.sh: FAILED: …`: the tag, the commit or the zip is not what it should be. A lightweight tag, or a tag whose version is not the app's, needs a new version and tag; the agent does that.
 - `release-checks.sh: FAILED: … records sdk …, not 26.x …` in the step `Check the built app`: GitHub's macOS 26 runner now builds with another SDK (issue #203). macOS draws the app's window frame by this record, so a change is a decision: the agent asks you on #203, then a pull request names the new value.
 - `release-checks.sh: FAILED: …` anywhere else: the build or its signing went wrong. The agent reads the run and fixes it by a pull request.
+- `make-disk-image.sh: FAILED: …`: the disk image could not be made from the signed app. The agent reads the run and fixes it by a pull request.
+- `sign-disk-image.sh: FAILED: …`: `codesign` could not sign the disk image. The agent reads the run; a certificate fault is set again as for `import-signing.sh`, anything else is fixed by a pull request.
 - `import-signing.sh: FAILED: … APPLE_… is empty …` or `… did not import …`: a secret or variable is missing or wrong. Set it again (section 2).
-- `notarize.sh: FAILED: …`: Apple refused, or did not answer in 30 minutes, or the ticket would not staple. What notarytool said is printed above it, with the key's ID and issuer replaced by their names. A passing fault gets one re-run (section 5).
+- `notarize.sh: FAILED: …` or `notarize.sh: disk image: FAILED: …`: Apple refused, or did not answer in 30 minutes, or the ticket would not staple. What notarytool said is printed above it, with the key's ID and issuer replaced by their names. A passing fault gets one re-run (section 5).
 - `publish: FAILED: …`: nothing was published unless the line says the release is kept for a re-run. A release or draft that already exists for the tag, or a higher published version, is a stop the agent reports to you.
 - `release-approve.sh: refused: …`: the agent did not approve. It rejects the stage and tells you, or recovers, as section 4 says.
 

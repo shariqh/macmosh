@@ -775,6 +775,7 @@ extension ReleaseHarness {
                         cp "$file" "$dir/"
                         case "$file" in
                             *.zip) has download-differs && printf 'x' | dd of="$dir/${file##*/}" bs=1 seek=0 conv=notrunc 2> /dev/null ;;
+                            *.dmg) has image-download-differs && printf 'x' | dd of="$dir/${file##*/}" bs=1 seek=0 conv=notrunc 2> /dev/null ;;
                         esac
                     done
                 done

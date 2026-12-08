@@ -73,12 +73,14 @@ private let imageMountPrefix = "macmosh-image-mount."
 /// A harness with both scripts and the made-up layout files, a stand-in app in dist/app (holding a link,
 /// Contents/Resources/current -> one, when asked), and the image Task 2's script makes from it in dist/out.
 /// `appVersion` gives the app a readable Info.plist that says that version (image-notarized reads it).
+/// Its main program, Contents/MacOS/MacMosh, is the app's one owner-executable file (mode 0755), as the real app's are.
 private func imageHarness(link: Bool = false, appVersion: String? = nil) throws -> ReleaseHarness {
     let h = try ReleaseHarness(scripts: ["make-disk-image.sh", checks], standInBuild: false, diskImageLayout: true)
     let files = FileManager.default
     let contents = h.repo.appendingPathComponent("\(imageApp)/Contents")
     try files.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
     try "stand-in app\n".write(to: contents.appendingPathComponent("MacOS/MacMosh"), atomically: true, encoding: .utf8)
+    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: contents.appendingPathComponent("MacOS/MacMosh").path)
     if let appVersion {
         try """
             <?xml version="1.0" encoding="UTF-8"?>
@@ -107,10 +109,12 @@ private func imageHarness(link: Bool = false, appVersion: String? = nil) throws 
 /// adds one more entry at the top level, `appLinkTo` makes `MacMosh.app` a link, and `appIsAFile` a regular file.
 /// Below the top level: `backgroundExtra` adds a second file to `.background`, `backgroundLinkTo` makes `.background` a
 /// link to that path, `layoutLinkTo` makes `.DS_Store` a link to that path and `pictureLinkTo` makes the picture one.
+/// `appFileModes` sets the mode of files of the app in the image only, by path inside the app (`Contents/MacOS/MacMosh`).
 private func makeCustomImage(_ h: ReleaseHarness, applications: String? = "/Applications", background: Bool = true,
                              otherPicture: Bool = false, extra: String? = nil, appLinkTo: String? = nil,
                              appIsAFile: Bool = false, backgroundExtra: Bool = false, backgroundLinkTo: String? = nil,
-                             layoutLinkTo: String? = nil, pictureLinkTo: String? = nil) throws -> String {
+                             layoutLinkTo: String? = nil, pictureLinkTo: String? = nil,
+                             appFileModes: [String: Int] = [:]) throws -> String {
     let files = FileManager.default
     let folder = h.repo.appendingPathComponent("dist/custom-src")
     let layout = h.repo.appendingPathComponent("scripts/disk-image")
@@ -121,6 +125,9 @@ private func makeCustomImage(_ h: ReleaseHarness, applications: String? = "/Appl
         try files.createSymbolicLink(atPath: folder.appendingPathComponent("MacMosh.app").path, withDestinationPath: appLinkTo)
     } else {
         try files.copyItem(at: h.repo.appendingPathComponent(imageApp), to: folder.appendingPathComponent("MacMosh.app"))
+        for (path, mode) in appFileModes {
+            try files.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.appendingPathComponent("MacMosh.app/\(path)").path)
+        }
     }
     if let layoutLinkTo {
         try files.createSymbolicLink(atPath: folder.appendingPathComponent(".DS_Store").path, withDestinationPath: layoutLinkTo)
@@ -490,12 +497,17 @@ extension HostScriptTests {
                     == calls[2].replacingOccurrences(of: "hdiutil detach ", with: ""), "\(calls)")
             #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("codesign ") }, "the stage calls no codesign")
             let checked = h.repo.appendingPathComponent("dist/checks")
-            #expect(try FileManager.default.contentsOfDirectory(atPath: checked.path).sorted() == ["app-links.txt", "image-app-links.txt", "image-listing.txt"])
+            #expect(try FileManager.default.contentsOfDirectory(atPath: checked.path).sorted()
+                    == ["app-executables.txt", "app-links.txt", "image-app-executables.txt", "image-app-links.txt", "image-listing.txt"])
             let listing = try String(contentsOf: checked.appendingPathComponent("image-listing.txt"), encoding: .utf8)
             #expect(Set(listing.split(separator: "\n").map(String.init)) == [".DS_Store", ".background", "Applications", "MacMosh.app"], "\(listing)")
             let inImage = try String(contentsOf: checked.appendingPathComponent("image-app-links.txt"), encoding: .utf8)
             let inApp = try String(contentsOf: checked.appendingPathComponent("app-links.txt"), encoding: .utf8)
             #expect(inImage == "./Contents/Resources/current -> one\n" && inApp == inImage, "\(inImage) \(inApp)")
+            // The executable files of the app in the image and of the app it was made from: equal, not empty, and by name.
+            let executablesInImage = try String(contentsOf: checked.appendingPathComponent("image-app-executables.txt"), encoding: .utf8)
+            let executablesInApp = try String(contentsOf: checked.appendingPathComponent("app-executables.txt"), encoding: .utf8)
+            #expect(executablesInImage == "./Contents/MacOS/MacMosh\n" && executablesInApp == executablesInImage, "\(executablesInImage) \(executablesInApp)")
             #expect(try mountFolders(h).isEmpty)
             #expect(trashed(h).contains { $0.hasPrefix(imageMountPrefix) }) }
 
@@ -673,6 +685,45 @@ extension HostScriptTests {
             #expect(!out.stdout.contains("passed"), "\(out.stdout)")
             #expect(try mountFolders(h).isEmpty) }
 
+        /// Modes are compared as which regular files of the app are owner-executable (issue #246, ruling P-19): the image's
+        /// copy lost the bit of the main program, or gained one on a data file, and the contents are otherwise the same, so
+        /// only this comparison sees it. Each run also stops with the image detached and its mount folder gone.
+        @Test(arguments: [("Contents/MacOS/MacMosh", 0o644), ("Contents/Info.plist", 0o755)])
+        func imageBuiltStopsWhenTheExecutableFilesDiffer(_ path: String, _ mode: Int) throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let image = try makeCustomImage(h, appFileModes: [path: mode])
+            let before = h.calls.count
+            let out = runImageBuilt(h, image: image)
+            #expect(out.exitCode == 1, "\(out.stderr)")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in \(imageName) does not have the executable files of \(imageApp).", "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            let calls = hdiutilCalls(h, since: before)
+            #expect(calls.contains { $0.hasPrefix("hdiutil attach ") } && calls.contains { $0.hasPrefix("hdiutil detach ") }, "\(calls)")
+            let checked = h.repo.appendingPathComponent("dist/checks")
+            let inImage = try String(contentsOf: checked.appendingPathComponent("image-app-executables.txt"), encoding: .utf8)
+            let inApp = try String(contentsOf: checked.appendingPathComponent("app-executables.txt"), encoding: .utf8)
+            #expect(inApp == "./Contents/MacOS/MacMosh\n" && inImage != inApp, "\(inImage) \(inApp)")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// An app with no owner-executable file is never right, and two empty lists would be equal without having compared
+        /// anything: the image's copy has none either, and the stage still refuses.
+        @Test func imageBuiltRefusesAnAppThatHoldsNoExecutableFile() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            try FileManager.default.setAttributes([.posixPermissions: 0o644],
+                                                  ofItemAtPath: h.repo.appendingPathComponent("\(imageApp)/Contents/MacOS/MacMosh").path)
+            let image = try makeCustomImage(h)
+            let before = h.calls.count
+            let out = runImageBuilt(h, image: image)
+            #expect(out.exitCode == 1, "\(out.stderr)")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: \(imageApp) holds no executable file.", "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            let calls = hdiutilCalls(h, since: before)
+            #expect(calls.contains { $0.hasPrefix("hdiutil attach ") } && calls.contains { $0.hasPrefix("hdiutil detach ") }, "\(calls)")
+            let checked = h.repo.appendingPathComponent("dist/checks")
+            #expect(try String(contentsOf: checked.appendingPathComponent("image-app-executables.txt"), encoding: .utf8).isEmpty)
+            #expect(try String(contentsOf: checked.appendingPathComponent("app-executables.txt"), encoding: .utf8).isEmpty)
+            #expect(try mountFolders(h).isEmpty) }
+
         /// Rule 4.1.5: the top level is the four entries and only the entries `image_allowed_extras` lists.
         @Test func imageBuiltAllowsOnlyTheListedExtras() throws {
             let listed = try allowedExtras()
@@ -759,8 +810,9 @@ extension HostScriptTests {
                                             "openssl x509 -inform DER -in dist/checks/certificate-disk-image-0 -noout -fingerprint -sha1"], "\(calls)")
             let checked = h.repo.appendingPathComponent("dist/checks")
             #expect(try FileManager.default.contentsOfDirectory(atPath: checked.path).sorted()
-                    == ["app-links.txt", "certificate-disk-image-0", "certificate-disk-image-1", "certificate-disk-image-2",
-                        "certificates-disk-image.txt", "image-app-links.txt", "image-listing.txt", "signature-disk-image.txt"])
+                    == ["app-executables.txt", "app-links.txt", "certificate-disk-image-0", "certificate-disk-image-1", "certificate-disk-image-2",
+                        "certificates-disk-image.txt", "image-app-executables.txt", "image-app-links.txt", "image-listing.txt",
+                        "signature-disk-image.txt"])
             let signature = try String(contentsOf: checked.appendingPathComponent("signature-disk-image.txt"), encoding: .utf8)
             #expect(signature.hasPrefix("Identifier=io.example.macmosh.dmg\n") && signature.contains("TeamIdentifier=TEAM000000"), "\(signature)")
             #expect(try mountFolders(h).isEmpty) }
@@ -797,6 +849,20 @@ extension HostScriptTests {
                              "codesign --display --extract-certificates=dist/checks/certificate-disk-image- \(imageFile)",
                              "openssl x509 -inform DER -in dist/checks/certificate-disk-image-0 -noout -fingerprint -sha1"]
             #expect(signingCalls(h, since: before) == Array(signature.prefix(codesignCalls)), "\(signingCalls(h, since: before))")
+            #expect(try mountFolders(h).isEmpty) }
+
+        /// image-signed runs image-built's checks first, so an image whose copy lost the main program's executable bit stops
+        /// there, before any signature call. (image-notarized does not call image-built's checks.)
+        @Test func imageSignedStopsWhenTheAppInTheImageLostAnExecutableBit() throws {
+            let h = try imageHarness(); defer { h.cleanUp() }
+            let image = try makeCustomImage(h, appFileModes: ["Contents/MacOS/MacMosh": 0o644])
+            signImage(h, image)
+            let before = h.calls.count
+            let out = runImageSigned(h, image: image)
+            #expect(out.exitCode == 1, "\(out.stderr)")
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in \(imageName) does not have the executable files of \(imageApp).", "\(out.stderr)")
+            #expect(!out.stdout.contains("passed"), "\(out.stdout)")
+            #expect(signingCalls(h, since: before).isEmpty, "\(signingCalls(h, since: before))")
             #expect(try mountFolders(h).isEmpty) }
 
         /// An image nobody signed does not verify: the stand-in's codesign --verify refuses it (the stand-in's choice, as no

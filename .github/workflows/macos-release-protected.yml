@@ -167,6 +167,15 @@ jobs:
         run: scripts/import-signing.sh import
       - name: Sign the helper, then the app
         run: scripts/sign-app.sh --app dist/app/MacMosh.app --entitlements App/MacMosh.entitlements --identity "$(cat "$RUNNER_TEMP/macmosh-identity.sha1")" --keychain "$RUNNER_TEMP/macmosh-signing/signing.keychain-db"
+      - name: Make the disk image
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        timeout-minutes: 10
+        run: scripts/make-disk-image.sh --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/signed
+      - name: Sign the disk image
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: scripts/sign-disk-image.sh --image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --identity "$(cat "$RUNNER_TEMP/macmosh-identity.sha1")" --keychain "$RUNNER_TEMP/macmosh-signing/signing.keychain-db"
       - name: Remove the signing keychain
         if: always()
         run: scripts/import-signing.sh cleanup
@@ -211,6 +220,12 @@ jobs:
           RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --check team --team
+      - name: Check the disk image
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        timeout-minutes: 10
+        run: scripts/release-checks.sh image-signed --image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --identity-sha1-file "$RUNNER_TEMP/macmosh-identity.sha1" --team
       - name: Zip the signed app
         run: |
           set -euo pipefail
@@ -279,6 +294,12 @@ jobs:
           RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: scripts/release-checks.sh signed --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --team
+      - name: Check the disk image again
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        timeout-minutes: 10
+        run: scripts/release-checks.sh image-signed --image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/checks --team
       - name: Zip the app for Apple
         run: ditto -c -k --keepParent dist/app/MacMosh.app dist/for-notary.zip
       - name: Notarize and staple
@@ -299,6 +320,21 @@ jobs:
           # checksum go on to dist/final, the folder that is uploaded.
           mkdir -p dist/final
           cp "dist/download/MacMosh-$RELEASE_VERSION.zip" "dist/download/MacMosh-$RELEASE_VERSION.zip.sha256" dist/final/
+      - name: Notarize and staple the disk image
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          APPLE_NOTARY_PRIVATE_KEY_BASE64: ${{ secrets.APPLE_NOTARY_PRIVATE_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+        run: scripts/notarize.sh --disk-image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --out dist/notary-disk-image
+      - name: Check the stapled disk image
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          scripts/release-checks.sh image-notarized --image "dist/signed/MacMosh-$RELEASE_VERSION.dmg" --app dist/app/MacMosh.app --version "$RELEASE_VERSION" --out dist/image-checks
+          cp "dist/signed/MacMosh-$RELEASE_VERSION.dmg" "dist/image-checks/MacMosh-$RELEASE_VERSION.dmg.sha256" dist/final/
       - name: Write the notes and the cask
         env:
           RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
@@ -306,6 +342,7 @@ jobs:
         run: |
           set -euo pipefail
           zip="MacMosh-$RELEASE_VERSION.zip"
+          image="MacMosh-$RELEASE_VERSION.dmg"
           sha=$(sed -n '1s/ .*//p' "dist/final/$zip.sha256")
           if ! printf '%s\n' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
             echo "notarize: FAILED: dist/final/$zip.sha256 holds no SHA-256, so no cask was written." >&2
@@ -315,7 +352,7 @@ jobs:
           printf '%s\n' \
             "MacMosh $RELEASE_VERSION for Macs with Apple silicon and macOS 15 or later." \
             "" \
-            "Download $zip, open it, and move MacMosh.app to Applications. To check the download first, put $zip.sha256 beside it and run: shasum -a 256 -c $zip.sha256" \
+            "Download $image, open it and drag MacMosh to Applications. To check the download first, put $image.sha256 beside it and run: shasum -a 256 -c $image.sha256" \
             > dist/final/RELEASE_NOTES.md
           # The cask for the tap (issue 37), the text scripts/release.sh printed, with this repository's address.
           printf '%s\n' \
@@ -345,6 +382,12 @@ jobs:
           submission=$(sed -n 's/^  "submission_id": "\([^"]*\)",$/\1/p' "$receipt")
           status=$(sed -n 's/^  "status": "\([^"]*\)",$/\1/p' "$receipt")
           sha=$(sed -n '1s/ .*//p' "dist/final/MacMosh-$RELEASE_VERSION.zip.sha256")
+          image_receipt=dist/notary-disk-image/notary-receipt.json
+          image_submission=$(sed -n 's/^  "submission_id": "\([^"]*\)",$/\1/p' "$image_receipt")
+          image_status=$(sed -n 's/^  "status": "\([^"]*\)",$/\1/p' "$image_receipt")
+          image_sha=$(sed -n '1s/ .*//p' "dist/final/MacMosh-$RELEASE_VERSION.dmg.sha256")
+          app_cdhash=$(sed -n 's/^app //p' dist/image-checks/cdhash.txt)
+          image_app_cdhash=$(sed -n 's/^disk-image-app //p' dist/image-checks/cdhash.txt)
           mkdir -p dist/evidence
           {
             printf '{\n'
@@ -357,7 +400,15 @@ jobs:
             printf '  "stapled": true,\n'
             printf '  "gatekeeper": "accepted",\n'
             printf '  "download": "passed",\n'
-            printf '  "zip_sha256": "%s"\n' "$sha"
+            printf '  "zip_sha256": "%s",\n' "$sha"
+            printf '  "disk_image_submission_id": "%s",\n' "$image_submission"
+            printf '  "disk_image_status": "%s",\n' "$image_status"
+            printf '  "disk_image_stapled": true,\n'
+            printf '  "disk_image_gatekeeper": "accepted",\n'
+            printf '  "disk_image_check": "passed",\n'
+            printf '  "disk_image_sha256": "%s",\n' "$image_sha"
+            printf '  "app_cdhash": "%s",\n' "$app_cdhash"
+            printf '  "disk_image_app_cdhash": "%s"\n' "$image_app_cdhash"
             printf '}\n'
           } > dist/evidence/evidence-notarize.json
           cat dist/evidence/evidence-notarize.json
@@ -406,7 +457,9 @@ jobs:
             exit 1
           }
           zip="MacMosh-$RELEASE_VERSION.zip"
-          expected=$(printf '%s\n' "$zip" "$zip.sha256" RELEASE_NOTES.md macmosh.rb release-context.json | LC_ALL=C sort | tr '\n' ' ')
+          image="MacMosh-$RELEASE_VERSION.dmg"
+          expected=$(printf '%s\n' "$zip" "$zip.sha256" "$image" "$image.sha256" RELEASE_NOTES.md macmosh.rb release-context.json |
+            LC_ALL=C sort | tr '\n' ' ')
           listed=$(ls -A dist/final | LC_ALL=C sort | tr '\n' ' ')
           [ "$listed" = "$expected" ] || fail "dist/final holds $listed, not exactly $expected."
           sha=$(sed -n "s/^\([0-9a-f]\{64\}\)  MacMosh-$RELEASE_VERSION\.zip\$/\1/p" "dist/final/$zip.sha256")
@@ -416,12 +469,20 @@ jobs:
           else
             (cd dist/final && shasum -a 256 -c "$zip.sha256") > /dev/null 2>&1 || fail "$zip is not the file its checksum names."
           fi
+          image_sha=$(sed -n "s/^\([0-9a-f]\{64\}\)  MacMosh-$RELEASE_VERSION\.dmg\$/\1/p" "dist/final/$image.sha256")
+          [ -n "$image_sha" ] && [ "$(grep -c '' "dist/final/$image.sha256")" = 1 ] || fail "$image.sha256 does not name $image with one SHA-256."
+          if command -v sha256sum > /dev/null 2>&1; then
+            (cd dist/final && sha256sum -c "$image.sha256") > /dev/null 2>&1 || fail "$image is not the file its checksum names."
+          else
+            (cd dist/final && shasum -a 256 -c "$image.sha256") > /dev/null 2>&1 || fail "$image is not the file its checksum names."
+          fi
           cmp -s dist/final/release-context.json dist/handoff/release-context.json || fail "the context is not the one verify-handoff checked."
           [ -s dist/final/RELEASE_NOTES.md ] || fail "RELEASE_NOTES.md is empty."
           mkdir -p dist/verified-publish-handoff
-          cp "dist/final/$zip" "dist/final/$zip.sha256" dist/final/RELEASE_NOTES.md dist/final/release-context.json dist/verified-publish-handoff/
-          [ "$(ls -A dist/verified-publish-handoff | grep -c '')" = 4 ] || fail "the publish hand-off does not hold exactly four files."
-          echo "verify-publication: two assets, SHA-256 $sha"
+          cp "dist/final/$zip" "dist/final/$zip.sha256" "dist/final/$image" "dist/final/$image.sha256" dist/final/RELEASE_NOTES.md \
+            dist/final/release-context.json dist/verified-publish-handoff/
+          [ "$(ls -A dist/verified-publish-handoff | grep -c '')" = 6 ] || fail "the publish hand-off does not hold exactly six files."
+          echo "verify-publication: four assets, zip SHA-256 $sha, disk image SHA-256 $image_sha"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-publish-handoff
@@ -481,6 +542,7 @@ jobs:
           }
           tab=$(printf '\t')
           zip_name="MacMosh-$RELEASE_VERSION.zip"
+          image_name="MacMosh-$RELEASE_VERSION.dmg"
           run_mark="$PRODUCER_RUN_ID.$PRODUCER_RUN_ATTEMPT"
           staging_title="MacMosh $RELEASE_VERSION staging $run_mark"
           final_title="MacMosh $RELEASE_VERSION"
@@ -548,16 +610,18 @@ jobs:
           }
           trap finish EXIT
 
-          # 1. The hand-off verify-publication checked: exactly four files, this release's context, the zip its checksum names.
+          # 1. The hand-off verify-publication checked: exactly six files, this release's context, the zip and the disk image
+          # their checksums name.
           handoff="$work/handoff"
           gh run download "$GITHUB_RUN_ID" -n verified-publish-handoff -D "$handoff" > /dev/null 2>&1 ||
             fail "could not download verified-publish-handoff from run $GITHUB_RUN_ID."
           listed=$(ls -A "$handoff" | LC_ALL=C sort | tr '\n' ' ')
-          expected=$(printf '%s\n' "$zip_name" "$zip_name.sha256" RELEASE_NOTES.md release-context.json | LC_ALL=C sort | tr '\n' ' ')
-          [ "$listed" = "$expected" ] || fail "the hand-off is not exactly the zip, its checksum, the notes and the context."
-          for name in "$zip_name" "$zip_name.sha256" RELEASE_NOTES.md release-context.json; do
+          expected=$(printf '%s\n' "$zip_name" "$zip_name.sha256" "$image_name" "$image_name.sha256" RELEASE_NOTES.md release-context.json |
+            LC_ALL=C sort | tr '\n' ' ')
+          [ "$listed" = "$expected" ] || fail "the hand-off is not exactly the zip, the disk image, their checksums, the notes and the context."
+          for name in "$zip_name" "$zip_name.sha256" "$image_name" "$image_name.sha256" RELEASE_NOTES.md release-context.json; do
             [ -f "$handoff/$name" ] && [ ! -L "$handoff/$name" ] ||
-              fail "the hand-off is not exactly the zip, its checksum, the notes and the context."
+              fail "the hand-off is not exactly the zip, the disk image, their checksums, the notes and the context."
           done
           context="$handoff/release-context.json"
           tag_object=$(read_key tag_object "$context")
@@ -568,7 +632,10 @@ jobs:
           fi
           zip_sha=$(sha256_of "$handoff/$zip_name")
           [ "$(cat "$handoff/$zip_name.sha256")" = "$zip_sha  $zip_name" ] || fail "the zip is not the one its checksum names."
-          expected_assets=$(printf '%s\n' "$zip_name=$(size_of "$handoff/$zip_name")" "$zip_name.sha256=$(size_of "$handoff/$zip_name.sha256")" |
+          image_sha=$(sha256_of "$handoff/$image_name")
+          [ "$(cat "$handoff/$image_name.sha256")" = "$image_sha  $image_name" ] || fail "the disk image is not the one its checksum names."
+          expected_assets=$(printf '%s\n' "$zip_name=$(size_of "$handoff/$zip_name")" "$zip_name.sha256=$(size_of "$handoff/$zip_name.sha256")" \
+            "$image_name=$(size_of "$handoff/$image_name")" "$image_name.sha256=$(size_of "$handoff/$image_name.sha256")" |
             LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
 
           # 2. The markers: the draft's private body, and the public one, the notes' last line, which renders as nothing.
@@ -576,11 +643,14 @@ jobs:
           staging_json="\"$staging_body\""
           marker="<!-- macmosh-release run=$run_mark commit=$RELEASE_COMMIT sha256=$zip_sha -->"
 
-          # same_files: the release's two files, downloaded, are byte for byte the hand-off's.
+          # same_files: the release's four files, downloaded, are byte for byte the hand-off's.
           same_files() {
-            gh release download "$RELEASE_TAG" -p "$zip_name" -p "$zip_name.sha256" -D "$work/remote" --repo "$GH_REPO" > /dev/null 2>&1 &&
+            gh release download "$RELEASE_TAG" -p "$zip_name" -p "$zip_name.sha256" -p "$image_name" -p "$image_name.sha256" \
+              -D "$work/remote" --repo "$GH_REPO" > /dev/null 2>&1 &&
               cmp -s "$work/remote/$zip_name" "$handoff/$zip_name" &&
-              cmp -s "$work/remote/$zip_name.sha256" "$handoff/$zip_name.sha256"
+              cmp -s "$work/remote/$zip_name.sha256" "$handoff/$zip_name.sha256" &&
+              cmp -s "$work/remote/$image_name" "$handoff/$image_name" &&
+              cmp -s "$work/remote/$image_name.sha256" "$handoff/$image_name.sha256"
           }
 
           # 3. Any release or draft for the tag: this run's own published release is a no-op; anything else stops.
@@ -668,7 +738,7 @@ jobs:
             fail "GitHub's reply to the draft is not the draft this run asked for."
 
           # 8. Upload, then read the draft back and download its files.
-          gh release upload "$RELEASE_TAG" "$handoff/$zip_name" "$handoff/$zip_name.sha256" --repo "$GH_REPO" > /dev/null 2>&1 ||
+          gh release upload "$RELEASE_TAG" "$handoff/$zip_name" "$handoff/$zip_name.sha256" "$handoff/$image_name" "$handoff/$image_name.sha256" --repo "$GH_REPO" > /dev/null 2>&1 ||
             fail "the upload to the draft failed."
           if ! release_info "$release_id" || [ "$r_draft" != true ] || [ "$r_tag" != "$RELEASE_TAG" ] ||
             [ "$r_name" != "$staging_title" ] || [ "$r_body" != "$staging_json" ] || [ "$r_assets" != "$expected_assets" ] ||
@@ -789,6 +859,134 @@ jobs:
             echo "check-download: FAILED: macmosh --version printed $printed, not $RELEASE_VERSION." >&2
             exit 1
           fi
+      - name: Download the disk image as a user would
+        id: image-download
+        env:
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG"
+          for name in "MacMosh-$RELEASE_VERSION.dmg" "MacMosh-$RELEASE_VERSION.dmg.sha256"; do
+            curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+              --output "dist/download/$name" "$base/$name"
+          done
+      - name: Check the disk image's checksum
+        id: image-checksum
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist/download
+          shasum -a 256 -c "MacMosh-$RELEASE_VERSION.dmg.sha256"
+      - name: Mark the disk image as downloaded
+        id: image-mark
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+          # Placeholder until the coordinator gives the flags of a browser download (plan open point 6).
+          QUARANTINE_FLAGS: "0081"
+        run: |
+          set -euo pipefail
+          xattr -w com.apple.quarantine "$QUARANTINE_FLAGS;$(printf '%x' "$(date +%s)");MacMosh check-download;" "dist/download/MacMosh-$RELEASE_VERSION.dmg"
+      - name: Check the disk image's signature
+        id: image-signature
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: codesign --verify --strict --verbose=2 "dist/download/MacMosh-$RELEASE_VERSION.dmg"
+      - name: Check the disk image's ticket
+        id: image-ticket
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: xcrun stapler validate "dist/download/MacMosh-$RELEASE_VERSION.dmg"
+      - name: Check Gatekeeper on the disk image
+        id: image-gatekeeper
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Gatekeeper's whole answer names the certificate's owner, so only its source= line is printed.
+          status=0
+          spctl -a -t open -vvv --context context:primary-signature "dist/download/MacMosh-$RELEASE_VERSION.dmg" > dist/download/gatekeeper-disk-image.txt 2>&1 || status=$?
+          grep -m 1 '^source=' dist/download/gatekeeper-disk-image.txt || true
+          exit "$status"
+      - name: Open the disk image
+        id: image-open
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          mkdir -p dist/download/volume
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$GITHUB_WORKSPACE/dist/download/volume" "dist/download/MacMosh-$RELEASE_VERSION.dmg"
+          : > dist/download/volume.attached
+      - name: Copy the app out
+        id: image-copy
+        run: ditto dist/download/volume/MacMosh.app dist/download/from-image/MacMosh.app
+      - name: Record whether the quarantine flag came along from the disk image
+        id: image-quarantine
+        run: |
+          # Recorded, never a stop (design risk 9): the checks of the copied app below are the ones that stop.
+          if xattr -p com.apple.quarantine dist/download/from-image/MacMosh.app > /dev/null 2>&1; then
+            found=present
+          else
+            found=absent
+          fi
+          echo "$found" > dist/download/quarantine-disk-image.txt || true
+          echo "check-download: the quarantine flag is $found on the MacMosh.app copied from the disk image"
+          exit 0
+      - name: Check the copied app
+        id: image-app
+        run: |
+          set -euo pipefail
+          codesign --verify --deep --strict --verbose=2 dist/download/from-image/MacMosh.app
+          # Gatekeeper's whole answer names the certificate's owner, so only its source= line is printed.
+          status=0
+          spctl --assess --type execute -vv dist/download/from-image/MacMosh.app > dist/download/gatekeeper-copied-app.txt 2>&1 || status=$?
+          grep -m 1 '^source=' dist/download/gatekeeper-copied-app.txt || true
+          exit "$status"
+      - name: Check that the disk image's app is the zip's app
+        id: image-same-app
+        run: |
+          set -euo pipefail
+          # codesign's whole answer names the certificate's owner, so it goes into a file and only the one CandidateCDHashFull line is read.
+          work="$RUNNER_TEMP/image-same-app"
+          mkdir -p "$work"
+          codesign --display -vvv dist/download/from-image/MacMosh.app > "$work/copy.txt" 2>&1 ||
+            { echo "check-download: FAILED: codesign could not read the copied app." >&2; exit 1; }
+          codesign --display -vvv dist/download/unpacked/MacMosh.app > "$work/zip.txt" 2>&1 ||
+            { echo "check-download: FAILED: codesign could not read the zip's app." >&2; exit 1; }
+          copy_hash=$(sed -n 's/^CandidateCDHashFull sha256=//p' "$work/copy.txt")
+          zip_hash=$(sed -n 's/^CandidateCDHashFull sha256=//p' "$work/zip.txt")
+          if ! { [ -n "$copy_hash" ] && [ "$copy_hash" = "$zip_hash" ]; }; then
+            echo "check-download: FAILED: the disk image's app is not the zip's app." >&2
+            exit 1
+          fi
+      - name: Run macmosh --version from the disk image's copy
+        id: image-version
+        env:
+          RELEASE_VERSION: ${{ needs.authorize.outputs.version }}
+        run: |
+          set -euo pipefail
+          printed=$(dist/download/from-image/MacMosh.app/Contents/Helpers/macmosh --version)
+          echo "macmosh --version: $printed"
+          if [ "$printed" != "$RELEASE_VERSION" ]; then
+            echo "check-download: FAILED: macmosh --version from the disk image's copy printed $printed, not $RELEASE_VERSION." >&2
+            exit 1
+          fi
+      - name: Close the disk image
+        id: image-close
+        if: always()
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          if [ -e dist/download/volume.attached ]; then
+            hdiutil detach "$GITHUB_WORKSPACE/dist/download/volume"
+            echo closed > dist/download/image-close.txt
+          else
+            echo "check-download: the disk image was not opened; nothing to close"
+            echo "not opened" > dist/download/image-close.txt || true
+          fi
       - name: Write the table
         if: always()
         env:
@@ -801,6 +999,18 @@ jobs:
           TICKET: ${{ steps.ticket.outcome }}
           GATEKEEPER: ${{ steps.gatekeeper.outcome }}
           VERSION: ${{ steps.version.outcome }}
+          IMAGE_DOWNLOAD: ${{ steps.image-download.outcome }}
+          IMAGE_CHECKSUM: ${{ steps.image-checksum.outcome }}
+          IMAGE_MARK: ${{ steps.image-mark.outcome }}
+          IMAGE_SIGNATURE: ${{ steps.image-signature.outcome }}
+          IMAGE_TICKET: ${{ steps.image-ticket.outcome }}
+          IMAGE_GATEKEEPER: ${{ steps.image-gatekeeper.outcome }}
+          IMAGE_OPEN: ${{ steps.image-open.outcome }}
+          IMAGE_COPY: ${{ steps.image-copy.outcome }}
+          IMAGE_APP: ${{ steps.image-app.outcome }}
+          IMAGE_SAME_APP: ${{ steps.image-same-app.outcome }}
+          IMAGE_VERSION: ${{ steps.image-version.outcome }}
+          IMAGE_CLOSE: ${{ steps.image-close.outcome }}
         run: |
           set -uo pipefail
           row() {
@@ -812,6 +1022,8 @@ jobs:
           }
           download=$DOWNLOAD_RELEASE
           quarantine=$(cat dist/download/quarantine.txt 2> /dev/null || echo "not recorded")
+          image_quarantine=$(cat dist/download/quarantine-disk-image.txt 2> /dev/null || echo "not recorded")
+          image_close=$(cat dist/download/image-close.txt 2> /dev/null || echo "not recorded")
           gatekeeper_status=$(sed -n 's/^spctl --status: //p' dist/download/runner.txt 2> /dev/null || true)
           {
             echo "| Check the download ($KIND) | Result |"
@@ -826,4 +1038,21 @@ jobs:
             row "Gatekeeper" "$GATEKEEPER"
             row "macmosh --version" "$VERSION"
             echo "| spctl --status | ${gatekeeper_status:-not recorded} |"
+            row "Disk image download" "$IMAGE_DOWNLOAD"
+            row "Disk image checksum" "$IMAGE_CHECKSUM"
+            row "Disk image marked as downloaded" "$IMAGE_MARK"
+            row "Disk image signature" "$IMAGE_SIGNATURE"
+            row "Disk image ticket" "$IMAGE_TICKET"
+            row "Gatekeeper on the disk image" "$IMAGE_GATEKEEPER"
+            row "Disk image opened" "$IMAGE_OPEN"
+            row "App copied out" "$IMAGE_COPY"
+            echo "| Quarantine flag on the app from the disk image | $image_quarantine |"
+            row "Copied app's signature and Gatekeeper" "$IMAGE_APP"
+            row "Same app as the zip" "$IMAGE_SAME_APP"
+            row "macmosh --version from the disk image" "$IMAGE_VERSION"
+            if [ "$IMAGE_CLOSE" = success ]; then
+              echo "| Disk image closed | $image_close |"
+            else
+              echo "| Disk image closed | FAIL (${IMAGE_CLOSE:-not run}) |"
+            fi
           } | tee -a "$GITHUB_STEP_SUMMARY"

@@ -2,3 +2,7 @@
 2026-11-28T10:00:00.0000000Z notarize.sh: stapled and validated dist/app/MacMosh.app
 2026-11-28T10:00:00.0000000Z release-checks.sh: notarized: Gatekeeper accepted dist/app/MacMosh.app (source=Notarized Developer ID)
 2026-11-28T10:00:00.0000000Z release-checks.sh: download: the unpacked copy passed; MacMosh-0.1.0.zip SHA-256 {{FINAL_SHA256}}
+2026-11-28T10:00:00.0000000Z notarize.sh: disk image: Apple accepted submission 2efe2717-0000-4000-8000-000000000037
+2026-11-28T10:00:00.0000000Z notarize.sh: disk image: stapled and validated dist/signed/MacMosh-0.1.0.dmg
+2026-11-28T10:00:00.0000000Z release-checks.sh: image-notarized: Gatekeeper accepted the disk image (source=Notarized Developer ID)
+2026-11-28T10:00:00.0000000Z release-checks.sh: image-notarized: the mounted copy passed; MacMosh-0.1.0.dmg SHA-256 {{IMAGE_SHA256}}

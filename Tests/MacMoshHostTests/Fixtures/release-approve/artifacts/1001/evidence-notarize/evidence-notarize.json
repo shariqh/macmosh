@@ -8,5 +8,13 @@
   "stapled": true,
   "gatekeeper": "accepted",
   "download": "passed",
-  "zip_sha256": "{{FINAL_SHA256}}"
+  "zip_sha256": "{{FINAL_SHA256}}",
+  "disk_image_submission_id": "2efe2717-0000-4000-8000-000000000037",
+  "disk_image_status": "Accepted",
+  "disk_image_stapled": true,
+  "disk_image_gatekeeper": "accepted",
+  "disk_image_check": "passed",
+  "disk_image_sha256": "{{IMAGE_SHA256}}",
+  "app_cdhash": "{{APP_CDHASH}}",
+  "disk_image_app_cdhash": "{{APP_CDHASH}}"
 }
