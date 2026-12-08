@@ -511,9 +511,9 @@ link_list() {
 
 # The regular files under <tree> whose owner-executable bit is set, one ./path line each, sorted. man find says of -perm:
 # "If the mode is preceded by a dash (“-”), this primary evaluates to true if at least all of the bits in the mode are set
-# in the file's mode bits." The form was run inside the app on a mounted read-only image and inside the app the image was
-# made from, on GitHub's macOS 15 and 26 runners (run 47925950414, 7 December 2026): both printed ./Contents/Helpers/macmosh
-# and ./Contents/MacOS/MacMosh.
+# in the file's mode bits." [S26] The form was run inside the app on a mounted read-only image and inside the app the
+# image was made from, on GitHub's macOS 15 and 26 runners (run 47925950414, 7 December 2026): both printed
+# ./Contents/Helpers/macmosh and ./Contents/MacOS/MacMosh.
 executable_list() {
     local tree=$1
     (
