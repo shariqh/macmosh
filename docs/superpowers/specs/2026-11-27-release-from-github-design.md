@@ -148,10 +148,12 @@ All in the environment `macos-release`; none at repository level. Each is named 
 |---|---|---|---|
 | `APPLE_DEVELOPER_ID_P12_BASE64` | secret | the Developer ID certificate and private key, base64 | `sign`, import step |
 | `APPLE_DEVELOPER_ID_P12_PASSWORD` | secret | the `.p12` file's password | `sign`, import step |
-| `APPLE_NOTARY_PRIVATE_KEY_BASE64` | secret | the App Store Connect team key (`.p8`), base64 | `notarize`, notarize step |
+| `APPLE_NOTARY_PRIVATE_KEY_BASE64` | secret | the App Store Connect team key (`.p8`), base64 | `notarize`, the app's and the disk image's notarize steps |
 | `APPLE_DEVELOPER_IDENTITY` | variable | the certificate's name | `sign`, import step only (later steps use the hash) |
 | `APPLE_TEAM_ID` | variable | the team ID | `sign` import and check steps; `notarize` check steps |
-| `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID` | variables | the team key's ID and issuer | `notarize`, notarize step |
+| `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID` | variables | the team key's ID and issuer | `notarize`, the app's and the disk image's notarize steps |
+
+Amended by `2026-12-06-release-disk-image-design.md`, section 5.2, when approved.
 
 **What the public log shows.** A variable named in a step's `env:` is printed in clear in that step's log header; a secret shows as `***`. Agent Inbox's public Sign log shows its identity and team ID 11 times each, and its secrets masked (read 2026-11-28, values not printed). So the identity, team ID, key ID and issuer of MacMosh's steps will be public. The identity and team are what any signed copy of the app shows; the key ID and issuer are useless without the `.p8`; with the same certificate and key as Agent Inbox (open point 2) nothing new is shown.
 
