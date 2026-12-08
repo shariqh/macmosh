@@ -10,6 +10,10 @@ import Foundation
 /// (`letRegisterGo()`, `letStatusGo()`): the call records itself and takes its answer when it begins, so a held
 /// `status()` returns the status as it was then, and a held `register()` has already changed it. The test waits, with
 /// a limit, until that call has begun (`registerBegan()`, `statusBegan()`).
+///
+/// Every wait here ends at its signal, so its limit costs a passing test nothing. The limits are a minute for a call to
+/// begin and two minutes for a held call, because a test run can be held up for longer than ten seconds (issue #267):
+/// a held call that gave up after ten would let the work its test is holding back go on.
 final class FakeLoginItem: LoginItemService, @unchecked Sendable {
     private let lock = NSLock()
     private var current: LoginItemStatus
@@ -55,7 +59,7 @@ final class FakeLoginItem: LoginItemService, @unchecked Sendable {
         }
         if held {
             statusBegun.signal()
-            _ = statusGo.wait(timeout: .now() + 10)
+            _ = statusGo.wait(timeout: .now() + 120)
         }
         return answer
     }
@@ -70,7 +74,7 @@ final class FakeLoginItem: LoginItemService, @unchecked Sendable {
         }
         if held {
             registerBegun.signal()
-            _ = registerGo.wait(timeout: .now() + 10)
+            _ = registerGo.wait(timeout: .now() + 120)
         }
         return registerChange
     }
@@ -87,11 +91,11 @@ final class FakeLoginItem: LoginItemService, @unchecked Sendable {
         lock.withLock { recorded.append("open") }
     }
 
-    /// Whether the held `register()` has begun within five seconds. The wait runs off the main actor, so the runner's
+    /// Whether the held `register()` has begun within a minute. The wait runs off the main actor, so the runner's
     /// main-actor work goes on meanwhile.
     func registerBegan() async -> Bool { await Self.began(registerBegun) }
 
-    /// Whether the held `status()` has begun within five seconds.
+    /// Whether the held `status()` has begun within a minute.
     func statusBegan() async -> Bool { await Self.began(statusBegun) }
 
     func letRegisterGo() { registerGo.signal() }
@@ -106,8 +110,8 @@ final class FakeLoginItem: LoginItemService, @unchecked Sendable {
         }
     }
 
-    /// A blocking wait of at most five seconds, for a Dispatch queue only.
+    /// A blocking wait of at most a minute, for a Dispatch queue only.
     private static func signalled(_ semaphore: DispatchSemaphore) -> Bool {
-        semaphore.wait(timeout: .now() + 5) == .success
+        semaphore.wait(timeout: .now() + 60) == .success
     }
 }

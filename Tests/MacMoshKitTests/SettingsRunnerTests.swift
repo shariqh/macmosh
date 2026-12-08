@@ -640,14 +640,17 @@ extension SettingsRunnerTests {
         /// The enclosing suite's rig and its two workhorses.
         private let outer = SettingsRunnerTests()
 
-        /// Work asked second waits until the work asked first has ended, however long that takes.
+        /// Work asked second waits until the work asked first has ended, however long that takes. The gate's limit is
+        /// only there so that a test that never opens it does not hold a thread for good: it is two minutes, because a
+        /// test run can be held up for longer than ten seconds (issue #267), and with a limit of ten the first work
+        /// ended by itself in such a run, before this test had looked.
         @Test func workRunsInTheOrderAsked() async throws {
             let r = try await outer.rig()
             let recorded = Box<[String]>([])
             let gate = DispatchSemaphore(value: 0)
             let first = Task {
                 await r.runner.inOrder {
-                    _ = gate.wait(timeout: .now() + 10)
+                    _ = gate.wait(timeout: .now() + 120)
                     recorded.value.append("a")
                 }
             }
