@@ -44,7 +44,47 @@ import Testing
         }
     }
 
-    /// The pid of a `/usr/bin/true` that has already ended and been waited on.
+    /// A `/bin/sleep 30` that a test ends itself. Its end is waited for through the process's end handler, for at
+    /// most a minute, and not with `waitUntilExit()`: these tests await between starting it and ending it, so the
+    /// wait can run in another thread than the one that called `run()`. There `waitUntilExit()` returned late or
+    /// never (issue #273): one CI test run on macOS 15 never ended, and in a scratch program on macOS 27.3, 1,902
+    /// of 1,958 such waits took over a tenth of a second and six more never returned.
+    ///
+    /// Apple, Process.waitUntilExit() (macOS 10.0,
+    /// https://developer.apple.com/documentation/foundation/process/waituntilexit()): "Then it polls the current run
+    /// loop using NSDefaultRunLoopMode until the task completes." Apple, Process.terminationHandler (macOS 10.7,
+    /// https://developer.apple.com/documentation/foundation/process/terminationhandler): "A completion block the
+    /// system invokes when the task completes." Apple, Process.terminate() (macOS 10.0,
+    /// https://developer.apple.com/documentation/foundation/process/terminate()): "This method has no effect if the
+    /// receiver was already launched and has already finished executing."
+    final class Sleeper: @unchecked Sendable {
+        private let process = Process()
+        private let ended = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var gone = false
+
+        init() throws {
+            process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            process.arguments = ["30"]
+            process.terminationHandler = { [ended] _ in ended.signal() }
+            try process.run()
+        }
+
+        var pid: Int32 { process.processIdentifier }
+
+        /// Ends the process and waits for its end handler. False when the handler has not run within a minute.
+        @discardableResult func end() -> Bool {
+            lock.withLock {
+                if gone { return true }
+                process.terminate()
+                gone = ended.wait(timeout: .now() + 60) == .success
+                return gone
+            }
+        }
+    }
+
+    /// The pid of a `/usr/bin/true` that has already ended and been waited on. No `await` stands between `run()`
+    /// and the wait, so both run in one thread (see `Sleeper`).
     func endedPid() throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/true")
@@ -64,15 +104,9 @@ import Testing
     @Test func aProcessThatNeverEndsOpensNothing() async throws {
         let box = try Sandbox()
         defer { box.remove() }
-        let sleeper = Process()
-        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        sleeper.arguments = ["30"]
-        try sleeper.run()
-        defer {
-            sleeper.terminate()
-            sleeper.waitUntilExit()
-        }
-        let result = await box.run([String(sleeper.processIdentifier), box.installed, "-", "-"], exitPolls: 4)
+        let sleeper = try Sleeper()
+        defer { #expect(sleeper.end()) }
+        let result = await box.run([String(sleeper.pid), box.installed, "-", "-"], exitPolls: 4)
         #expect(result.exitCode == 75)
         #expect(!FileManager.default.fileExists(atPath: box.opened.path))
     }
@@ -149,27 +183,21 @@ import Testing
         let open = try writeRecordingOpen(in: box)
         setenv("MACMOSH_TEST_LEAK", "1", 1)
         defer { unsetenv("MACMOSH_TEST_LEAK") }
-        let sleeper = Process()
-        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        sleeper.arguments = ["30"]
-        try sleeper.run()
-        defer {
-            if sleeper.isRunning { sleeper.terminate() }
-            sleeper.waitUntilExit()
-        }
+        let sleeper = try Sleeper()
+        defer { sleeper.end() }
         let script = UpdateWaiter.script(open: open, exitPolls: 20, markerPolls: 4)
 
         let started = Date()
-        try ProcessWaiterLauncher().launch(script, arguments: [String(sleeper.processIdentifier), box.installed, "-", "-"])
+        try ProcessWaiterLauncher().launch(script, arguments: [String(sleeper.pid), box.installed, "-", "-"])
         #expect(Date().timeIntervalSince(started) < 2)
 
         // Two polls of the waiter pass with the process still alive: nothing is opened.
         try await Task.sleep(for: .milliseconds(1200))
         #expect(!FileManager.default.fileExists(atPath: box.opened.path))
 
-        // `kill -0` still succeeds on a process that has not been reaped, so the test reaps it.
-        sleeper.terminate()
-        sleeper.waitUntilExit()
+        // `kill -0` still succeeds on a process that has ended and has not been collected. Foundation started this
+        // one: the waiter's line below does not come unless the process was collected after its end.
+        #expect(sleeper.end())
         #expect(await box.waitForLines(1))
         #expect(box.lines == [box.installed])
 

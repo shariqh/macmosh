@@ -12,6 +12,9 @@ jobs:
   check:
     name: check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # A test run that never ends is stopped here, not after GitHub's default of 360 minutes (issue #274). In the 45
+    # successful runs from 4 to 7 December 2026 the job took 45 to 60 minutes on both runners.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
