@@ -114,18 +114,20 @@ final class StandInProtocol: URLProtocol, @unchecked Sendable {
         try await net.get(url(path), headers: headers, timeout: .seconds(15))
     }
 
-    /// Waits up to five seconds for `condition` on what the stand-in saw at `path`.
+    /// Waits for `condition` on what the stand-in saw at `path`: 500 looks, 10 ms apart, so five seconds when nothing
+    /// holds the test up. It counts looks, not time, because a test run can be held up for longer than five seconds
+    /// (issue #267): a wait that ended by the clock gave up after a single look.
     func eventually(_ path: String, _ condition: (StandInProtocol.Seen) -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < deadline {
+        for _ in 0..<500 {
             if let seen = book.seen(path), condition(seen) { return true }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        return false
+        return book.seen(path).map(condition) ?? false
     }
 
-    /// Pieces enough to take four seconds at one every 20 ms.
-    var long: [Data] { Array(repeating: Data(repeating: 0x61, count: 1_000), count: 200) }
+    /// A body long enough that a held-up test does not find it finished before stopping it (issue #267): 3,000
+    /// pieces, a minute's worth at the stand-in's one every 20 ms, which is this suite's time limit.
+    var long: [Data] { Array(repeating: Data(repeating: 0x61, count: 1_000), count: 3_000) }
 
     @Test func aTwoHundredGivesItsBodyThenEnds() async throws {
         book.serve("ok", .answer(status: 200, headers: [:], pieces: [Data("one".utf8), Data("two".utf8), Data("three".utf8)]))
