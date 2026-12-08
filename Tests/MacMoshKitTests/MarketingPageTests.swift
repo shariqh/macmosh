@@ -146,7 +146,7 @@ private let contact = "admin@bundleapps.io"
         #expect(!text.contains("!"))
     }
 
-    /// The release carries a disk image beside the zip, and the page sends people to the disk image.
+    /// The page sends people to the disk image, and no longer to the zip.
     @Test func theLandingPageOffersTheDiskImage() throws {
         let text = readableText(try page())
         #expect(text.contains("The release is a disk image of the signed app, notarized by Apple, with a SHA-256 checksum file beside it."))
