@@ -58,6 +58,13 @@ jobs:
           # The SDK the macos-26 runner's Xcode records, by its major version (issue 203): any 26.x passes. 15.x or
           # 27.x stops the release, because macOS draws the window's frame by this record, so a change is a decision.
           scripts/release-checks.sh built --app "dist/release/$version/MacMosh.app" --version "$version" --sdk 26
+      - name: Make and check an ad hoc disk image
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$RUNNER_TEMP/release-context.json")
+          scripts/make-disk-image.sh --app "dist/release/$version/MacMosh.app" --version "$version" --out dist/image-check
+          scripts/release-checks.sh image-built --image "dist/image-check/MacMosh-$version.dmg" --app "dist/release/$version/MacMosh.app" --version "$version" --out dist/image-check/checks
       - name: Zip the app and bind it to the context
         run: |
           set -euo pipefail

@@ -101,6 +101,34 @@ enum ReleaseWorkflows {
     /// The regular expression the Build job gives `swift test --filter`: one whole suite segment named `Release…Tests`.
     static let testFilter = "[./]Release[A-Za-z]*Tests/"
 
+    /// The steps that run `hdiutil` (design section 4.4), each as `<job id>/<step name>`, in the design's order. A task
+    /// that adds such a step appends its entry here; the entry fails the limit rule below until the step exists.
+    static let hdiutilSteps = ["build/Make and check an ad hoc disk image"]
+
+    /// The jobs of the protected workflow; every other job id of an entry names a job of the producer.
+    static let protectedJobs: Set<String> = ["authorize", "verify-handoff", "sign", "notarize", "verify-publication",
+                                             "publish", "check-download"]
+
+    static func workflowPath(job: String) -> String { protectedJobs.contains(job) ? protectedPath : producerPath }
+
+    /// What is wrong with the steps that run `hdiutil`: a listed step that is missing or has no ten-minute limit, and a
+    /// step outside the list with a line (by text) that contains `hdiutil`.
+    static func hdiutilProblems(producer: WorkflowFile, protected: WorkflowFile, listed: [String] = hdiutilSteps) -> [String] {
+        var problems: [String] = []
+        for entry in listed {
+            let parts = entry.split(separator: "/", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { problems.append("\(entry): not <job>/<step>"); continue }
+            let file = workflowPath(job: parts[0]) == protectedPath ? protected : producer
+            guard let step = step(file, job: parts[0], named: parts[1]) else { problems.append("\(entry): no such step"); continue }
+            if step.timeoutMinutes != "10" { problems.append("\(entry): timeout-minutes is \(step.timeoutMinutes ?? "not set")") }
+        }
+        for (path, file) in [(producerPath, producer), (protectedPath, protected)] {
+            for job in file.jobs {
+                for step in job.steps where (step.run ?? "").contains("hdiutil") && !listed.contains("\(job.id)/\(step.name ?? "")") {
+                    problems.append("\(path) \(job.id): \(label(step)) runs hdiutil and is not in the list") } } }
+        return problems
+    }
+
     // MARK: The rules, as functions, so that a test can also show that each catches a broken copy of the file
 
     /// Design section 5's map: each secret and variable, its kind, and the only steps whose `env:` may name it.
@@ -284,6 +312,7 @@ jobs:
           echo "hi: $WHO"
 
             echo indented
+        timeout-minutes: 3
   two:
     needs:
       - one
@@ -321,6 +350,7 @@ extension HostScriptTests {
             #expect(say.name == "Say it" && say.id == "say" && say.firstLine == 24)
             #expect(say.env == ["WHO": "${{ github.actor }}", "QUOTED": "0081"])
             #expect(say.run == "set -euo pipefail\n# a comment inside the script\necho \"hi: $WHO\"\n\n  echo indented\n")
+            #expect(say.timeoutMinutes == "3" && checkout.timeoutMinutes == nil)
             #expect(jobs[1].steps[0].run == "echo plain\n")
             #expect(file.stepEnvValueLines == [27, 28])
 
@@ -614,22 +644,38 @@ extension HostScriptTests {
             #expect(build.steps.map(ReleaseWorkflows.label) == [
                 "uses:actions/checkout", "Require a release tag", "Use only the versions in Package.resolved",
                 "Run the release scripts' tests", "Build the app ad hoc", "Check the built app",
-                "Zip the app and bind it to the context", "uses:actions/upload-artifact", "uses:actions/upload-artifact"])
+                "Make and check an ad hoc disk image", "Zip the app and bind it to the context", "uses:actions/upload-artifact", "uses:actions/upload-artifact"])
             for job in [validate, build] {
                 #expect(job.steps[0].with == ["fetch-depth": "0", "persist-credentials": "false", "ref": "${{ github.ref }}"], "\(job.id)") }
             #expect(build.steps[1].run == gate)
             #expect(build.steps[2].run == "swift package --force-resolved-versions resolve\n")
             #expect(build.steps[3].run == "swift test --filter '\(ReleaseWorkflows.testFilter)'\n")
             #expect(build.steps[4].run?.contains("scripts/build-app.sh --adhoc --into \"dist/release/$version\"\n") == true)
-            let zip = build.steps[6].run ?? ""
+            let image = build.steps[6].run ?? ""
+            #expect(image.contains("scripts/make-disk-image.sh --app \"dist/release/$version/MacMosh.app\" --version \"$version\" --out dist/image-check\n"))
+            #expect(image.contains("scripts/release-checks.sh image-built --image \"dist/image-check/MacMosh-$version.dmg\" --app \"dist/release/$version/MacMosh.app\" --version \"$version\" --out dist/image-check/checks\n"))
+            let zip = build.steps[7].run ?? ""
             #expect(zip.contains("ditto -c -k --norsrc --noextattr --noacl --keepParent \"dist/release/$version/MacMosh.app\" dist/release-unsigned/MacMosh-unsigned.zip"))
             #expect(zip.contains("--zip dist/release-unsigned/MacMosh-unsigned.zip --output dist/release-context/release-context.json"))
-            for (step, name, path) in [(build.steps[7], "release-context", "dist/release-context/release-context.json"),
-                                       (build.steps[8], "release-unsigned", "dist/release-unsigned/MacMosh-unsigned.zip")] {
+            for (step, name, path) in [(build.steps[8], "release-context", "dist/release-context/release-context.json"),
+                                       (build.steps[9], "release-unsigned", "dist/release-unsigned/MacMosh-unsigned.zip")] {
                 #expect(step.with == ["name": name, "path": path, "if-no-files-found": "error", "retention-days": "7"], "\(name)") }
             for step in build.steps where step.run != nil {
                 for line in (step.run ?? "").split(separator: "\n") where line.contains("version=$(") {
                     #expect(line == #"version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$RUNNER_TEMP/release-context.json")"#, "\(line)") } } }
+
+        /// Design section 4.4: every step that runs `hdiutil` stops after ten minutes, and none is missing from the list.
+        @Test func everyHdiutilStepHasATenMinuteLimit() throws {
+            let producer = try ReleaseWorkflows.producer(), protected = try ReleaseWorkflows.protected()
+            #expect(ReleaseWorkflows.hdiutilProblems(producer: producer, protected: protected) == [])
+            // The rule fails when it should: a listed step without the limit, a listed step that is not there, and a step
+            // outside the list that runs hdiutil.
+            let unlimited = try WorkflowFile(text: producer.text.replacingOccurrences(of: "        timeout-minutes: 10\n", with: ""))
+            #expect(ReleaseWorkflows.hdiutilProblems(producer: unlimited, protected: protected).count == 1)
+            #expect(ReleaseWorkflows.hdiutilProblems(producer: producer, protected: protected,
+                                                     listed: ReleaseWorkflows.hdiutilSteps + ["sign/Not a step"]).count == 1)
+            let extra = try WorkflowFile(text: producer.text + "      - name: Sneak\n        run: hdiutil attach x.dmg\n")
+            #expect(ReleaseWorkflows.hdiutilProblems(producer: extra, protected: protected).count == 1) }
 
         /// The trial of 30 November 2026 failed here: `--filter Release` also selected two desk tests whose own names
         /// hold "Released" and "Releases", and those need tmux, which the Build job does not install. The filter now
