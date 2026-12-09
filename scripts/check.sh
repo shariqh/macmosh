@@ -29,8 +29,10 @@ swiftc -typecheck scripts/disk-image/draw-background.swift
 echo "check.sh: swift build"
 swift build
 
-echo "check.sh: swift test"
-swift test
+echo "check.sh: swift test, a process for each test target"
+# The host tests keep threads of Swift's shared pool that the timed tests of MacMoshKitTests need (issue #278).
+scripts/test-target.sh MacMoshKitTests
+scripts/test-target.sh MacMoshHostTests
 
 if [ -f host/macmosh-host ]; then
     echo "check.sh: shellcheck host/macmosh-host"
@@ -39,6 +41,8 @@ fi
 echo "check.sh: shellcheck scripts/embed-host-script.sh scripts/embed-dot-art.sh"
 shellcheck scripts/embed-host-script.sh scripts/embed-dot-art.sh
 
+echo "check.sh: shellcheck scripts/test-target.sh"
+shellcheck scripts/test-target.sh
 echo "check.sh: shellcheck scripts/build-app.sh"
 shellcheck scripts/build-app.sh
 echo "check.sh: shellcheck scripts/sign-app.sh"
