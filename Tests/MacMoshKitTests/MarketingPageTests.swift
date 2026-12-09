@@ -146,6 +146,15 @@ private let contact = "admin@bundleapps.io"
         #expect(!text.contains("!"))
     }
 
+    /// The page sends people to the disk image, and no longer to the zip.
+    @Test func theLandingPageOffersTheDiskImage() throws {
+        let text = readableText(try page())
+        #expect(text.contains("The release is a disk image of the signed app, notarized by Apple, with a SHA-256 checksum file beside it."))
+        #expect(text.contains("Download the disk image, open it and drag MacMosh to Applications."))
+        #expect(!text.contains("The release is a zip"))
+        #expect(!text.contains("Download the zip"))
+    }
+
     /// The same skeleton as Agent Inbox's page: a title, one h1, a skip link, light appearance unless the scoutTheme
     /// parameter asks for dark, chosen before paint, and a footer button that switches it.
     @Test func thePageHasAgentInboxsSkeleton() throws {
