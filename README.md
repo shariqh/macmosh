@@ -59,11 +59,11 @@ In Apple's Terminal, each tab opens as a window. Use Mosh unless you have a reas
 
 MacMosh needs a Mac with Apple silicon and macOS 15 or later.
 
-Download the zip from the [latest release](https://github.com/shariqh/macmosh/releases/latest), open it and move `MacMosh.app` to Applications. The app is signed and notarized.
+Download the disk image from the [latest release](https://github.com/shariqh/macmosh/releases/latest), open it and drag MacMosh to Applications. The app is signed and notarized.
 
 Or install with Homebrew: `brew install --cask bundlellc/tap/macmosh`
 
-To check a download first, put the release's `.sha256` file beside the zip and run `shasum -a 256 -c` on that file.
+To check a download first, put the release's `.sha256` file beside it and run `shasum -a 256 -c` on that file.
 
 MacMosh checks GitHub once a day for a newer release; you can switch that off in Settings.
 
