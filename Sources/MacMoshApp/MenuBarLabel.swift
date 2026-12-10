@@ -11,7 +11,8 @@ import SwiftUI
 /// the M with that triangle at its bottom right (`MenuBarIcon`), in colour, so not a template image: the M is drawn
 /// black on a light bar and white on a dark one, by the appearance AppKit draws it with. The colour scheme is part
 /// of the image's key, so a change of appearance gives a new image.
-/// One `Image`, never an `if`, so the label keeps its identity, and with it the `.task` the app hangs on it.
+/// One `Image`, never an `if`, so the label keeps its identity, and with it the two `.onReceive`s for the menu's
+/// tracking notices that the app hangs on it.
 struct MenuBarLabel: View {
     let icon: MenuBarIcon
     /// Apple, EnvironmentValues.colorScheme (https://developer.apple.com/documentation/swiftui/environmentvalues/colorscheme):

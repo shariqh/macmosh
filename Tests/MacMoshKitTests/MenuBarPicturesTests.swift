@@ -23,6 +23,30 @@ import Testing
         #expect(ax.contains("value of attribute \"AXTitle\"") && driver.contains("[ \"$title\" = \"$want\" ]"))
     }
 
+    /// Task 20 (issue #241): the check of a start through open with saved state needs windows kept at quit. No script
+    /// changes a setting (`AppBundleTests`), so the `pictures` job turns it on in a step of its own, runs the check, and
+    /// turns it off again whatever happened; `drive-window.sh` only reads it.
+    @Test func theSavedStateSettingIsTurnedOnAndOffByTheWorkflow() throws {
+        let flow = try file(".github/workflows/menu-pictures.yml")
+        let steps = flow.components(separatedBy: "      - name: ")
+        let writes = steps.filter { $0.contains("defaults write -g NSQuitAlwaysKeepsWindows -bool true") }
+        #expect(writes.count == 1)
+        #expect(writes.first?.hasPrefix("Keep windows at quit\n") == true)
+        let run = try #require(steps.first { $0.hasPrefix("A start through open with saved state\n") })
+        #expect(run.contains("run: scripts/ci/drive-window.sh saved-state"))
+        #expect(run.contains("menu-pictures/window-saved-state"))
+        let off = try #require(steps.first { $0.hasPrefix("Close windows at quit again\n") })
+        #expect(off.contains("defaults delete -g NSQuitAlwaysKeepsWindows") && off.contains("always()"))
+        let order = ["Drive the window\n", "Keep windows at quit\n", "A start through open with saved state\n",
+            "Close windows at quit again\n", "Picture the menu bar\n"].map { name in steps.firstIndex { $0.hasPrefix(name) } }
+        #expect(order.allSatisfy { $0 != nil })
+        let found = order.compactMap { $0 }
+        #expect(found.count == 5 && found == found.sorted() && Set(found).count == 5)
+        let driver = try file("scripts/ci/drive-window.sh")
+        #expect(driver.contains("defaults read -g NSQuitAlwaysKeepsWindows"))
+        #expect(!driver.contains("defaults write") && !driver.contains("defaults delete"))
+    }
+
     /// The driver's verdict for "the system recolours the mark", run as `drive-menu-bar.sh --verdict`.
     func verdict(ours ink: Int, theirs tink: Int, oursFar od: String, theirsFar td: String) throws -> String {
         let run = Process()

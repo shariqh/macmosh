@@ -1,14 +1,14 @@
 import Foundation
 import os
 
-/// What the menu-bar app did, written to the Mac's system log so that a problem can be read
+/// What MacMosh did, written to the Mac's system log so that a problem can be read
 /// afterwards without a screenshot. To read the last hour on that Mac:
 ///
 ///     /usr/bin/log show --last 1h --predicate 'subsystem == "io.github.shariqh.macmosh"'
 ///
-/// Every line is fixed words and numbers. A workhorse's name, address and user never go in, and
+/// Every line is fixed words and numbers. A remote Mac's name, address and user never go in, and
 /// neither do the sentences the menu shows, because a failed command's last line can name the
-/// workhorse. Of a menu action only the subcommand is kept (`connect`, not the desk).
+/// remote Mac. Of a menu action only the subcommand is kept (`connect`, not the desk).
 public enum MenuLog {
     public static let subsystem = MacMoshInfo.bundleID
     private static let logger = Logger(subsystem: subsystem, category: "menu")
@@ -19,7 +19,7 @@ public enum MenuLog {
     }
 
     static let opened = "menu opened"
-    /// The MacMosh window came on screen (main window design, section 7.3). CI checks it is not there at launch.
+    /// The MacMosh window came on screen (main window design, section 7.3). CI checks it is there at launch (regular-app design rule 1).
     public static let windowOpened = "window opened"
     /// `window action: newDesk ok`, `window action: remove failed`: one of the window's desk actions ended
     /// (main window design, section 7.3). Never the desk, the workhorse or a command.
@@ -31,8 +31,50 @@ public enum MenuLog {
     public static func windowSetting(ok: Bool) -> String {
         "window action: setting \(ok ? "ok" : "failed")"
     }
-    /// The person removed the menu-bar icon, so the app quits (main window design, section 7.2).
-    public static let iconRemoved = "menu-bar icon removed: quitting"
+    /// The person removed the menu-bar icon (main window design, section 7.2). The app no longer quits for it.
+    public static let iconRemoved = "menu-bar icon removed"
+    /// Command-Q hid the app instead of quitting it (regular-app design rule 6).
+    public static let appHidden = "app hidden"
+    /// A second open (a Dock click, for one) reached the app's reopen handler (regular-app design rule 3).
+    public static let appReopened = "app reopened"
+    /// AppKit posted `didBecomeActiveNotification`: the app is the active one (issue #241, regular-app design [S50]).
+    public static let appBecameActive = "app state: active"
+    /// AppKit posted `didResignActiveNotification`: the app gave up being the active one (regular-app design [S51]).
+    public static let appResignedActive = "app state: not active"
+    /// AppKit posted `didHideNotification`: the app is hidden (regular-app design [S52]).
+    public static let appDidHide = "app state: hidden"
+    /// AppKit posted `didUnhideNotification`: the app is visible again (regular-app design [S53]).
+    public static let appDidUnhide = "app state: shown"
+    /// `show MacMosh: hidden=true active=false`: what `showMacMosh` found when it was asked to show the app, before it
+    /// changed anything (issue #241, regular-app design [S54][S55]). Two flags and fixed words, nothing else.
+    public static func showing(hidden: Bool, active: Bool) -> String {
+        "show MacMosh: hidden=\(hidden) active=\(active)"
+    }
+    /// `showMacMosh` found no MacMosh window to order in front at its last look, about a second after it opened the
+    /// window (issue #265, regular-app design [S62]). Fixed words only.
+    public static let showNoWindow = "show MacMosh: no window to order front"
+    /// `showMacMosh` left out its request to become the active app, because the debug app was started with
+    /// `MACMOSH_SAMPLE_NO_ACTIVATE=1`, CI's stand-in for a request macOS does not grant (issue #265); debug builds only.
+    public static let showNoActivate = "show MacMosh: no activation request (sample)"
+    /// The open-application event said the app was started at login (regular-app design [S16]); the delegate then hides the app.
+    public static let startedAtLogin = "started at login"
+    /// `login item: on ok`, `login item: off ok`; `login item: failed` whenever `ok` is false (regular-app design rule 12).
+    public static func loginItem(on: Bool, ok: Bool) -> String {
+        ok ? "login item: \(on ? "on" : "off") ok" : "login item: failed"
+    }
+    /// `login item status: enabled`: what macOS answered after the runner's one real registration; debug builds only (issue #241, ruling 4).
+    public static func loginItemStatus(_ status: LoginItemStatus) -> String {
+        "login item status: \(status.rawValue)"
+    }
+    /// `activation policy: regular`: the policy found at start, in the fixed words of `AppPolicy` (regular-app design [S38]).
+    public static func activationPolicy(_ policy: AppPolicy) -> String {
+        "activation policy: \(policy.rawValue)"
+    }
+    /// `main menu hid: View, Help`: the top-level menus the app hid from its menu bar (Gate A3, issue #241), in debug
+    /// builds. It never starts `main menu: `, because the picture run reads lines that do as the menu's summary.
+    public static func mainMenuHid(_ titles: [String]) -> String {
+        "main menu hid: " + titles.joined(separator: ", ")
+    }
     /// The app is about to quit, by whatever path.
     public static let quitting = "app quitting"
     static let listUnreadable = "menu refreshed: the saved list can't be read"
@@ -47,9 +89,9 @@ public enum MenuLog {
         "menu refreshed: symbol=\(menu.symbol) workhorses=\(workhorses) lines=\(menu.items.count)"
     }
 
-    /// `menu tracking: object=other`: which menu AppKit says began tracking. The app opens the
-    /// menu-bar menu on every such notice, and once it has a window a pop-up in it would send one
-    /// too; this line shows which object came, so the two can be told apart (main window design 7.3).
+    /// `menu tracking: object=other`: which menu AppKit says began tracking. Every notice but the
+    /// main menu's counts as the M's menu opening (regular-app design rule 17, [S31]), and once it has a window a
+    /// pop-up in it would send one too; this line shows which object came, so the two can be told apart (main window design 7.3).
     public static func tracking(_ object: MenuTrackingObject) -> String {
         "menu tracking: object=\(object.rawValue)"
     }
@@ -191,4 +233,13 @@ public enum MenuTrackingObject: String, Sendable, CaseIterable {
         guard let object, let mainMenu, object === mainMenu else { return .other }
         return .mainMenu
     }
+
+    /// False only for the app's main menu bar (rule 17, regular-app design [S31]); every other object opens the M's menu.
+    ///
+    /// A regular app has a main menu bar of its own, and a click on it posts the same tracking notice as the M's
+    /// menu; it must not start a check or hold the M's menu still. Apple: the notice's object "is the main menu
+    /// bar ([NSApp mainMenu]) or the root menu of a popup button" (regular-app design [S31]). Apple does not
+    /// say which of the two the M's own menu carries; if it is the main menu bar, this drops the M's menu too
+    /// (regular-app design risk 13), and the required check's click on the M shows it.
+    public var countsAsMenuOpen: Bool { self != .mainMenu }
 }

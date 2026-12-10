@@ -38,7 +38,7 @@ jobs:
             exit 1
           fi
 
-          # Start the app on an empty support folder (no workhorses, so no ssh call) and see it stay up.
+          # Start the app on an empty support folder (no remote Macs, so no ssh call) and see it stay up.
           support=$(mktemp -d)
           MACMOSH_SUPPORT_DIR="$support" dist/MacMosh.app/Contents/MacOS/MacMosh &
           app_pid=$!
@@ -49,43 +49,56 @@ jobs:
             exit 1
           fi
 
-          # The app says in the system log what its menu did (MenuLog). With no workhorses saved, the
-          # first check must end in the "No remote Macs yet" menu. Without that line the menu would
-          # still say "Checking…" and offer nothing to click.
-          want='menu refreshed: symbol=plus.circle workhorses=0 lines=2'
-          seen=0
+          # The app says in the system log what it did (MenuLog). Within the check's 30 seconds the log
+          # must hold all three lines:
+          # - With no remote Macs saved, the first check must end in the "No remote Macs yet" menu.
+          #   Without that line the menu would still say "Checking…" and offer nothing to click.
+          # - The window opens at launch (regular-app design rule 1), on Add a Mac.
+          # - The activation policy is regular: the Info.plist change reached the running app.
+          # missing_lines prints each of the three the log does not hold yet, one per line.
+          missing_lines() {
+            for want in 'menu refreshed: symbol=plus.circle workhorses=0 lines=2' \
+                'window opened' 'activation policy: regular'; do
+              grep -qF "$want" "$support/app-log.txt" || echo "$want"
+            done
+          }
+          missing=unread
           for _ in 1 2 3 4 5 6; do
             /usr/bin/log show --last 5m --style compact \
               --predicate 'subsystem == "io.github.shariqh.macmosh"' > "$support/app-log.txt" 2>&1 || true
-            if grep -qF "$want" "$support/app-log.txt"; then
-              seen=1
+            missing=$(missing_lines)
+            if [ -z "$missing" ]; then
               break
             fi
             sleep 5
           done
-          if [ "$seen" -ne 1 ]; then
-            echo "the app never logged: $want" >&2
+          if [ -n "$missing" ]; then
+            echo "the app never logged:" >&2
+            echo "$missing" >&2
             echo "what it did log:" >&2
             cat "$support/app-log.txt" >&2
             exit 1
           fi
 
-          # The MacMosh window never opens at launch, only from the menu's Open MacMosh line (issue #125).
-          if grep -qF 'window opened' "$support/app-log.txt"; then
-            echo "the app logged 'window opened' at launch:" >&2
-            cat "$support/app-log.txt" >&2
-            exit 1
-          fi
-
-          # Nobody has opened the menu yet, so the log must not say that anyone did.
+          # Nobody has opened the menu yet, so the log must not say that anyone did. The window's
+          # opening does not log it, and a main-menu tracking notice no longer counts (regular-app
+          # design rule 17).
           if grep -qF 'menu opened' "$support/app-log.txt"; then
             echo "the app logged 'menu opened' before anyone opened the menu:" >&2
             cat "$support/app-log.txt" >&2
             exit 1
           fi
 
+          # An ordinary start is not a start at login (regular-app design rule 2): the app would hide itself.
+          if grep -qF 'started at login' "$support/app-log.txt"; then
+            echo "the app logged 'started at login' at an ordinary start:" >&2
+            cat "$support/app-log.txt" >&2
+            exit 1
+          fi
+
           # Open the menu the way a person does, by clicking its icon, and see the app say so.
           # The click can take until the menu closes to come back, so it runs in the background.
+          # It logs every menu bar's item count and the bar it clicked (regular-app design risk 20).
           osascript scripts/ci-open-menu.applescript > "$support/click.txt" 2>&1 &
           click_pid=$!
           opened=0
@@ -106,7 +119,7 @@ jobs:
           wait "$app_pid" || true
           if [ "$opened" -ne 1 ]; then
             echo "the app never logged 'menu opened' after its icon was clicked" >&2
-            echo "what the click said:" >&2
+            echo "what the click said (every menu bar's item count, and the bar it clicked):" >&2
             cat "$support/click.txt" >&2
             echo "what the app logged:" >&2
             cat "$support/app-log.txt" >&2

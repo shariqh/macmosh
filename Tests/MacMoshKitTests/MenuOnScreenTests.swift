@@ -86,12 +86,12 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
 /// The object the menu's view observes (issue #107): only the menu on screen and its notice, let
 /// through by `HoldStill`.
 @MainActor @Suite struct MenuOnScreenTests {
-    private func make(_ steps: [[Gathered]], log: Lines = Lines(),
+    private func make(_ steps: [[Gathered]], inMenuBar: Bool = true, log: Lines = Lines(),
                       moments: Moments = Moments()) -> (MenuRefresher, MenuOnScreen) {
         let answers = Answers(steps)
         let r = MenuRefresher(load: { [.sample(id: "mbp", name: "MacBook Pro")] }, gather: { _ in answers.next() },
                               save: { _ in }, log: { _ in }, pause: { _ in })
-        return (r, MenuOnScreen(refresher: r, log: { log.add($0) }, sleep: { await moments.sleep($0) }))
+        return (r, MenuOnScreen(refresher: r, inMenuBar: inMenuBar, log: { log.add($0) }, sleep: { await moments.sleep($0) }))
     }
 
     @Test func itStartsWithTheRefreshersMenu() {
@@ -237,6 +237,58 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
     }
 
+    /// The M's menu's close is paired with its opening (regular-app design rule 17, [S31]): once its beginning counted,
+    /// its end counts whatever object the end notice carries.
+    @Test func theMsMenuEndsWhateverObjectItsEndNoticeCarries() async {
+        let log = Lines()
+        let moments = Moments()
+        let (r, screen) = make([[ready()], [ready("Renamed")]], log: log, moments: moments)
+        await r.refresh()
+        let first = screen.shown
+        screen.menuBegan()
+        await r.refresh()
+        #expect(screen.shown == first)
+        #expect(log.all == ["menu held a change: open with a submenu"])
+        #expect(screen.menuEnded(.mainMenu) == true)
+        #expect(screen.shown == first)   // not in the close notice
+        #expect(screen.closing != nil)
+        moments.end(0)
+        await screen.closing?.value
+        #expect(moments.durations == [.milliseconds(300)])
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
+        #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
+    }
+
+    /// Rule 17: a menu of the app's own menu bar, with no M's menu open, holds nothing and starts no wait.
+    @Test func theEndOfAMainMenuBarMenuDoesNothing() async {
+        let log = Lines()
+        let moments = Moments()
+        let (r, screen) = make([[ready()], [ready("Renamed")]], log: log, moments: moments)
+        await r.refresh()
+        #expect(screen.menuEnded(.mainMenu) == false)
+        #expect(screen.closing == nil)
+        #expect(moments.durations.isEmpty)
+        await r.refresh()
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")   // at once: nothing holds it
+        #expect(moments.durations.isEmpty)
+        #expect(log.all.isEmpty)
+    }
+
+    /// A close whose opening was never heard keeps today's behaviour when its own object counts.
+    @Test func aCloseWhoseOpeningWasNeverHeardStillCounts() async {
+        let moments = Moments()
+        let (r, screen) = make([[ready()]], moments: moments)
+        await r.refresh()
+        for (number, object) in [MenuTrackingObject.statusMenu, .popUp, .other].enumerated() {
+            #expect(screen.menuEnded(object) == true, "\(object)")
+            #expect(screen.closing != nil, "\(object)")
+            await moments.asked(number + 1)
+            moments.end(number)
+            await screen.closing?.value
+        }
+        #expect(moments.durations == [.milliseconds(300), .milliseconds(300), .milliseconds(300)])
+    }
+
     @Test func aMissedCloseIsMadeUpForWhenTheMenuNextOpens() async {
         let log = Lines()
         let (r, screen) = make([[ready()], [ready("Renamed")]], log: log)
@@ -323,5 +375,50 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         await r.refresh()
         #expect(headlines(screen.shown.menu).first == "MacBook Pro · Locked after a restart")
         #expect(screen.shown.update == "Update to 1.1.0…")
+    }
+
+    /// Issue #107: whether the M is in the menu bar is apart from what the menu shows. It never passes through
+    /// HoldStill, and a new menu does not publish it.
+    @Test func theMIsApartFromTheMenu() async {
+        let (r, screen) = make([[ready()]], inMenuBar: false)
+        #expect(!screen.inMenuBar)
+        var published = 0
+        let watch = screen.$inMenuBar.dropFirst().sink { _ in published += 1 }
+        let before = screen.shown
+        screen.setInMenuBar(true)
+        screen.setInMenuBar(true)
+        #expect(screen.inMenuBar)
+        #expect(published == 1)
+        #expect(screen.shown == before)
+        await r.refresh()
+        #expect(screen.shown != before)
+        #expect(screen.inMenuBar)
+        #expect(published == 1)
+        watch.cancel()
+    }
+
+    /// Rule 9 (regular-app design): only a person's change is saved. A value equal to `inMenuBar` is SwiftUI
+    /// echoing a change the app made itself.
+    @Test func theBindingSavesOnlyAPersonsChange() {
+        let log = Lines()
+        let (_, screen) = make([], log: log)
+        #expect(screen.inMenuBar)
+        #expect(screen.bindingSet(true) == false)
+        #expect(log.all.isEmpty)
+        #expect(screen.bindingSet(false) == true)
+        #expect(!screen.inMenuBar)
+        #expect(log.all == ["menu-bar icon removed"])
+        #expect(screen.bindingSet(false) == false)
+        #expect(log.all == ["menu-bar icon removed"])
+        screen.setInMenuBar(true)
+        #expect(screen.bindingSet(true) == false)
+        #expect(log.all == ["menu-bar icon removed"])
+        screen.setInMenuBar(false)
+        #expect(screen.bindingSet(false) == false)
+        #expect(log.all == ["menu-bar icon removed"])
+        #expect(!screen.inMenuBar)
+        #expect(screen.bindingSet(true) == true)
+        #expect(screen.inMenuBar)
+        #expect(log.all == ["menu-bar icon removed"])
     }
 }

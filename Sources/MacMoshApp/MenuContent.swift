@@ -33,23 +33,17 @@ struct MenuContent: View {
             // A plain button like Quit, not a line of the menu's model, so the menu's lines and the log's
             // "lines=" count do not change (main window design 7.2).
             Button { openMacMosh() } label: { Text(verbatim: WindowWords.openLine) }
-            Button("Quit MacMosh") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+            // A real quit through `terminate(_:)` (regular-app design rule 7), with no ⌘Q beside it: Command-Q hides
+            // MacMosh (rule 6), so the line no longer shows it (Question Q8).
+            Button(AppMenuWords.quit) { NSApplication.shared.terminate(nil) }
         }
         // No `onAppear` here: macOS runs it once, when the app starts, not each time the menu
         // opens (seen on the first run, Task 20). The label in `MacMoshApp` hears the menu open.
     }
 
-    /// Opens the MacMosh window, or brings it to the front, then asks for the app to come forward.
-    /// Apple, openWindow (macOS 13.0, https://developer.apple.com/documentation/swiftui/environmentvalues/openwindow):
-    /// "If the targeted scene is a Window, the system orders it to the front." An app with no Dock icon
-    /// is not made active by that, so: Apple, NSApplication `activate()` (macOS 14.0,
-    /// https://developer.apple.com/documentation/appkit/nsapplication/activate()): "Use this method to
-    /// request app activation; calling this method doesn't guarantee app activation." Whether it comes
-    /// in front of the terminal on a real Mac is for the sitting (design, section 11).
+    /// Opens the MacMosh window the way every way of opening it from MacMosh's own items does (`showMacMosh`).
     private func openMacMosh() {
-        openWindow(id: WindowWords.windowID)
-        NSApp.activate()
+        showMacMosh(openWindow)
     }
 
     /// Does what a line or a row asks, then checks again. `click` says which, for the log. A state line's action
@@ -65,6 +59,85 @@ struct MenuContent: View {
         let refresher = screen.refresher, actions = actions, title = row.title
         Task { await refresher.perform(action, title: title, from: click, using: actions) }
     }
+}
+
+/// Shows MacMosh again if it is hidden [S12], opens the window or brings it forward [S4], and asks to come forward,
+/// which "doesn't guarantee app activation" [S26]. Every way of opening the window from MacMosh's own items uses it
+/// (design 1.2).
+///
+/// In the order of design 1.2, "first shows MacMosh again if it is hidden": Apple, `unhide(_:)`: "Restores hidden
+/// windows to the screen and makes the receiver active." (regular-app design [S12]). Then a minimized window comes
+/// back out of the Dock: Apple's pages on the window and on `openWindow` (regular-app design [S4][S8]) do not say
+/// whether opening it does that, so the function does it itself (`bringBackMinimizedWindow()`, regular-app design
+/// [S36]). Then the window: Apple, Window: "If the window is already open when you call this action, the action
+/// brings the open window to the front." (regular-app design [S4]); OpenWindowAction: "If the targeted scene is a
+/// Window, the system orders it to the front." (regular-app design [S8]). Apple does not say whether ordering the
+/// window to the front also makes the app active, so it then asks: NSApplication `activate()`: "Use this method to
+/// request app activation; calling this method doesn’t guarantee app activation." (regular-app design [S26]).
+/// Whether MacMosh comes in front of the terminal on a real Mac is for the owner's sitting (regular-app design 7.3).
+///
+/// It first writes `MenuLog.showing(hidden:active:)`, what it found, because the picture run of 7 December 2026 in two
+/// of about 63 tries found the app not active about 3 seconds after this ran, and the log could not say why
+/// (regular-app design, notes from building). Apple, `isActive`: "A Boolean value indicating whether this is the
+/// active app."; `isHidden`: "A Boolean value indicating whether the app is hidden." (regular-app design [S54][S55]).
+///
+/// Between opening the window and asking to come forward, it orders the window to the front of its level itself
+/// (issue #265). Apple: "In macOS 14, app activation is driven by user intent. It is treated by the system as a request
+/// and is not always guaranteed to be honored or to succeed." (regular-app design [S61]). When macOS did not grant the
+/// request, a window already open behind another app's window stayed there: on the owner's Mac, and in issue #265's
+/// probe on GitHub's macOS 15 and 26 runners with the request left out (0 of 5 in front, 5 of 5 with the order).
+/// `orderFrontRegardless()`: "Moves the window to the front of its level, even if its application isn’t active,
+/// without changing either the key window or the main window." (regular-app design [S62]). So when macOS does not
+/// grant the request, the window is in front but not key; a click in it makes MacMosh active, as the picture runs show
+/// (the driver's click on the title bar, then app_state's active=true). The window is
+/// found as `bringBackMinimizedWindow()` finds it (`orderMacMoshWindowFront(look:)`); the request is sent at once and
+/// does not wait for it.
+///
+/// In debug builds only, with `MACMOSH_SAMPLE_NO_ACTIVATE` set to `1`, it leaves the request out and logs
+/// `MenuLog.showNoActivate`: CI's stand-in for a request macOS does not grant, which GitHub's runners never showed.
+@MainActor func showMacMosh(_ openWindow: OpenWindowAction) {
+    MenuLog.write(MenuLog.showing(hidden: NSApp.isHidden, active: NSApp.isActive))
+    if NSApp.isHidden { NSApp.unhide(nil) }
+    bringBackMinimizedWindow()
+    openWindow(id: WindowWords.windowID)
+    orderMacMoshWindowFront(look: 1)
+    #if DEBUG
+    if ProcessInfo.processInfo.environment["MACMOSH_SAMPLE_NO_ACTIVATE"] == "1" {
+        MenuLog.write(MenuLog.showNoActivate)
+        return
+    }
+    #endif
+    NSApp.activate()
+}
+
+/// Orders the MacMosh window to the front of its level with `orderFrontRegardless()` (regular-app design [S62]), for
+/// `showMacMosh`. The window is the one `bringBackMinimizedWindow()` finds: titled `WindowWords.title`, not a sheet.
+/// When it is not there yet, it looks again on the main queue every 50 ms, at most 20 more times; look 1 is the first,
+/// right after `openWindow` returned. In issue #265's probe the window was there at the first look in all 40 tries.
+/// Nothing is logged when it is ordered; `MenuLog.showNoWindow` when the last look finds none.
+@MainActor private func orderMacMoshWindowFront(look: Int) {
+    if let window = NSApp.windows.first(where: { $0.title == WindowWords.title && $0.sheetParent == nil }) {
+        window.orderFrontRegardless()
+        return
+    }
+    guard look < 21 else {
+        MenuLog.write(MenuLog.showNoWindow)
+        return
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) {
+        MainActor.assumeIsolated { orderMacMoshWindowFront(look: look + 1) }
+    }
+}
+
+/// Brings the MacMosh window back out of the Dock when it is minimized; nothing otherwise. The one lookup of the
+/// window that `showMacMosh` and the reopen handler (`AppDelegate`) share: the window titled `WindowWords.title`, the
+/// title CI's tools and the key monitor find it by, that is not a sheet (no `sheetParent`). Apple, NSWindow
+/// `isMiniaturized`: "A Boolean value that indicates whether the window is minimized."; `deminiaturize(_:)`: "Invoke
+/// this method to programmatically deminimize a minimized window in the Dock." (regular-app design [S36]).
+@MainActor func bringBackMinimizedWindow() {
+    guard let window = NSApp.windows.first(where: { $0.title == WindowWords.title && $0.sheetParent == nil }),
+          window.isMiniaturized else { return }
+    window.deminiaturize(nil)
 }
 
 /// A list of rows, keyed by their ids. A row that opens a submenu is a SwiftUI `Menu` inside the menu.

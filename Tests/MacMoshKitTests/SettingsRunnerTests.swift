@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 @testable import MacMoshKit
@@ -17,18 +18,26 @@ import Testing
         let reloaded: Box<Int>
         /// How many checks a save asked for.
         let checks: Box<Int>
+        /// What the M was told, one value per `setInMenuBar` call.
+        let moved: Box<[Bool]>
+        /// macOS's login item, as this rig's stand-in answers.
+        let login: FakeLoginItem
     }
 
-    private func rig(_ list: [Workhorse]? = nil, keyFiles: Set<String> = []) async throws -> Rig {
+    /// `readFirst: false` leaves out the first read, for a stand-in whose first `status()` is held.
+    private func rig(_ list: [Workhorse]? = nil, keyFiles: Set<String> = [],
+                     login: FakeLoginItem = FakeLoginItem(status: .notRegistered), readFirst: Bool = true) async throws -> Rig {
         let paths = try temporaryPaths()
         let store = WorkhorseStore(paths: paths)
         try store.save(list ?? [attic, spare])
-        let log = Box<[String]>([]), reloaded = Box(0), checks = Box(0)
+        let log = Box<[String]>([]), reloaded = Box(0), checks = Box(0), moved = Box<[Bool]>([])
         let runner = SettingsRunner(store: store, home: "/Users/alex", keyFileExists: { keyFiles.contains($0) },
                                     pickForMe: { .iterm2 }, log: { line in log.value.append(line) },
-                                    saved: { reloaded.value += 1 }, check: { checks.value += 1 })
-        await runner.reload()
-        return Rig(paths: paths, store: store, runner: runner, log: log, reloaded: reloaded, checks: checks)
+                                    saved: { reloaded.value += 1 }, check: { checks.value += 1 },
+                                    loginItem: login, showsInMenuBar: true, setInMenuBar: { moved.value.append($0) })
+        if readFirst { await runner.reload() }
+        return Rig(paths: paths, store: store, runner: runner, log: log, reloaded: reloaded, checks: checks, moved: moved,
+                   login: login)
     }
 
     /// The saved list's fields as JSON objects, to show exactly which changed.
@@ -183,6 +192,200 @@ import Testing
         #expect(r.runner.checksAutomatically)        // unreadable settings: on
     }
 
+    // MARK: The menu bar box
+
+    @Test func theMenuBarBoxSavesOnlyItsKeyAndMovesTheM() async throws {
+        let r = try await rig()
+        try Data(#"{"terminal":"iterm2"}"#.utf8).write(to: r.paths.settingsFile)
+        await r.runner.reload()
+        await r.runner.setShowsInMenuBar(false)
+        let saved = try JSONDecoder().decode(AppSettings.self, from: Data(contentsOf: r.paths.settingsFile))
+        #expect(saved.terminal == .iterm2)
+        #expect(saved.showsInMenuBar == false)
+        #expect(r.moved.value == [false])
+        #expect(!r.runner.showsInMenuBar)
+        #expect(r.log.value == ["window action: setting ok"])
+        #expect(r.runner.lines.isEmpty)
+    }
+
+    /// With a settings file that can't be read, clearing the box saves nothing and leaves the file as it was, but the
+    /// M still leaves the menu bar and the box still shows clear, for this run; no line shows under the box, and at
+    /// the next start the M is back (design 3.5, step 5; rule 15).
+    @Test func aDamagedFileSavesNothingAndTheMStillFollows() async throws {
+        let r = try await rig()
+        try Data("not JSON".utf8).write(to: r.paths.settingsFile)
+        await r.runner.setShowsInMenuBar(false)
+        #expect(r.log.value == ["window action: setting failed"])
+        #expect(try Data(contentsOf: r.paths.settingsFile) == Data("not JSON".utf8))
+        #expect(r.moved.value == [false])
+        #expect(!r.runner.showsInMenuBar)
+        #expect(r.runner.lines.isEmpty)
+        #expect(AppSettings.inMenuBar(in: r.store))
+    }
+
+    @Test func aMenuBarSaveCreatesTheSettingsFile() async throws {
+        let r = try await rig()
+        #expect(!FileManager.default.fileExists(atPath: r.paths.settingsFile.path))
+        await r.runner.setShowsInMenuBar(false)
+        #expect(try r.store.loadSettings().showsInMenuBar == false)
+        #expect(r.log.value == ["window action: setting ok"])
+    }
+
+    @Test func choosingATerminalKeepsTheMenuBarBox() async throws {
+        let r = try await rig()
+        await r.runner.setShowsInMenuBar(false)
+        _ = await r.runner.chooseTerminal("terminal")
+        let saved = try r.store.loadSettings()
+        #expect(saved.terminal == .appleTerminal)
+        #expect(saved.showsInMenuBar == false)
+    }
+
+    // MARK: Open at login
+
+    /// macOS's record is the only one: the page reads it when it opens and never changes it (regular-app design rule 12).
+    @Test func theBoxReadsMacOSsRecordWhenThePageOpens() async throws {
+        let cases: [(LoginItemStatus, Bool, LoginLine?)] = [(.enabled, true, nil), (.requiresApproval, true, .allow),
+                                                            (.notRegistered, false, nil), (.notFound, false, nil)]
+        for (status, isOn, line) in cases {
+            let login = FakeLoginItem(status: status)
+            let r = try await rig(login: login)
+            await r.runner.reload(clearingLines: true)
+            #expect(r.runner.openAtLogin == isOn)
+            #expect(r.runner.loginLine == line)
+            #expect(r.runner.page.thisMac.openAtLogin == isOn)
+            #expect(r.runner.page.thisMac.loginLine == line)
+            #expect(!login.calls.contains("register"))
+            #expect(!login.calls.contains("unregister"))
+            #expect(login.calls.allSatisfy { $0 == "status" })
+            #expect(r.log.value.isEmpty)
+        }
+    }
+
+    @Test func tickingRegistersAndClearingUnregisters() async throws {
+        let login = FakeLoginItem(status: .notRegistered)
+        let r = try await rig(login: login)
+        await r.runner.reload()
+        var before = login.calls.count
+        await r.runner.setOpenAtLogin(true)
+        #expect(Array(login.calls.dropFirst(before)) == ["register", "status"])
+        #expect(r.runner.openAtLogin)
+        #expect(r.runner.loginLine == nil)
+        #expect(r.log.value == ["login item: on ok"])
+        before = login.calls.count
+        await r.runner.setOpenAtLogin(false)
+        #expect(Array(login.calls.dropFirst(before)) == ["unregister", "status"])
+        #expect(!r.runner.openAtLogin)
+        #expect(r.runner.loginLine == nil)
+        #expect(r.log.value == ["login item: on ok", "login item: off ok"])
+    }
+
+    @Test func approvalShowsTheButton() async throws {
+        let login = FakeLoginItem(status: .notRegistered, register: .launchDeniedByUser, registered: .requiresApproval)
+        let r = try await rig(login: login)
+        await r.runner.setOpenAtLogin(true)
+        #expect(r.runner.openAtLogin)
+        #expect(r.runner.loginLine == .allow)
+        #expect(r.runner.page.thisMac.loginLine == .allow)
+        #expect(r.log.value == ["login item: failed"])
+        r.runner.allowInLoginItems()
+        #expect(login.calls.last == "open")
+    }
+
+    /// Ruling 5: the line stays through the background re-reads and goes when the page opens again.
+    @Test func aRefusalShowsItsLineUntilThePageOpensAgain() async throws {
+        let login = FakeLoginItem(status: .notRegistered, register: .failed, registered: .notRegistered)
+        let r = try await rig(login: login)
+        await r.runner.setOpenAtLogin(true)
+        #expect(!r.runner.openAtLogin)
+        #expect(r.runner.loginLine == .failed)
+        #expect(r.log.value == ["login item: failed"])
+        await r.runner.reload()
+        #expect(r.runner.loginLine == .failed)
+        #expect(r.runner.page.thisMac.loginLine == .failed)
+        await r.runner.reload(clearingLines: true)
+        #expect(r.runner.loginLine == nil)
+    }
+
+    @Test func alreadyAskedIsNoLine() async throws {
+        let login = FakeLoginItem(status: .notRegistered, register: .alreadyRegistered, registered: .enabled,
+                                  unregister: .jobNotFound, unregistered: .notRegistered)
+        let r = try await rig(login: login)
+        await r.runner.setOpenAtLogin(true)
+        #expect(r.runner.openAtLogin)
+        #expect(r.runner.loginLine == nil)
+        #expect(r.log.value == ["login item: on ok"])
+        await r.runner.setOpenAtLogin(false)
+        #expect(!r.runner.openAtLogin)
+        #expect(r.runner.loginLine == nil)
+        #expect(r.log.value == ["login item: on ok", "login item: off ok"])
+    }
+
+    /// Rule 12's row for `.enabled` is "ticked, none": once the person allows MacMosh in System Settings, the next read
+    /// takes the button away, though the last change was a refusal for approval.
+    @Test func theButtonGoesOnceMacOSSaysEnabled() async throws {
+        let login = FakeLoginItem(status: .notRegistered, register: .launchDeniedByUser, registered: .requiresApproval)
+        let r = try await rig(login: login)
+        await r.runner.setOpenAtLogin(true)
+        #expect(r.runner.loginLine == .allow)
+        login.setStatus(.enabled)
+        await r.runner.reload()
+        #expect(r.runner.loginLine == nil)
+        #expect(r.runner.openAtLogin)
+    }
+
+    /// Ruling 5: the refusal line stays through a background read and goes when the page opens again, or at the next
+    /// change of the box that works.
+    @Test func theRefusalLineGoesAtTheNextChange() async throws {
+        let login = FakeLoginItem(status: .notRegistered, register: .failed, registered: .notRegistered)
+        let r = try await rig(login: login)
+        await r.runner.setOpenAtLogin(true)
+        #expect(r.runner.loginLine == .failed)
+        await r.runner.reload()
+        #expect(r.runner.loginLine == .failed)
+        await r.runner.reload(clearingLines: true)
+        #expect(r.runner.loginLine == nil)
+        await r.runner.setOpenAtLogin(true)
+        #expect(r.runner.loginLine == .failed)
+        await r.runner.setOpenAtLogin(false)
+        #expect(r.runner.loginLine == nil)
+    }
+
+    /// A second refused tick changes neither the box nor its line, yet the click ticked the checkbox: the runner still
+    /// publishes, so the view reads the box's value again (fix wave A1).
+    @Test func aRefusedTickAlwaysPublishes() async throws {
+        let login = FakeLoginItem(status: .notRegistered, register: .failed, registered: .notRegistered)
+        let r = try await rig(login: login)
+        let emitted = Box(0)
+        let watching = r.runner.objectWillChange.sink { _ in emitted.value += 1 }
+        await r.runner.setOpenAtLogin(true)
+        let afterFirst = emitted.value
+        #expect(afterFirst >= 1)
+        await r.runner.setOpenAtLogin(true)
+        #expect(emitted.value - afterFirst >= 1)
+        #expect(!r.runner.openAtLogin)
+        #expect(r.runner.loginLine == .failed)
+        watching.cancel()
+    }
+
+    @Test func nothingAboutLoginIsSaved() async throws {
+        let r = try await rig()
+        try r.store.saveSettings(AppSettings(terminal: .iterm2))
+        let bytes = try Data(contentsOf: r.paths.settingsFile)
+        await r.runner.setOpenAtLogin(true)
+        #expect(try Data(contentsOf: r.paths.settingsFile) == bytes)
+        await r.runner.setOpenAtLogin(false)
+        #expect(try Data(contentsOf: r.paths.settingsFile) == bytes)
+        // An unreadable file does not stop the box: it does not use the file (rule 15).
+        let damaged = try await rig()
+        try Data("not JSON".utf8).write(to: damaged.paths.settingsFile)
+        await damaged.runner.reload()
+        await damaged.runner.setOpenAtLogin(true)
+        #expect(damaged.login.calls.contains("register"))
+        #expect(damaged.runner.openAtLogin)
+        #expect(damaged.runner.settings == nil)
+        #expect(try Data(contentsOf: damaged.paths.settingsFile) == Data("not JSON".utf8))
+    }
+
     /// The page opened again forgets the last changes' lines; the next save sets only its own section's.
     @Test func openingThePageAgainClearsTheLinesAndTheNextSaveSetsOnlyItsOwn() async throws {
         let r = try await rig()
@@ -206,7 +409,8 @@ import Testing
         let gate = Gate(), asked = Box(0)
         let runner = SettingsRunner(store: store, home: "/Users/alex", keyFileExists: { _ in true },
                                     pickForMe: { .iterm2 }, log: { _ in },
-                                    check: { asked.value += 1; Task { await gate.hold() } })
+                                    check: { asked.value += 1; Task { await gate.hold() } },
+                                    loginItem: FakeLoginItem(status: .notRegistered))
         await runner.reload()
         _ = await runner.save(.connection, of: "attic", typed: "tabs")
         #expect(asked.value == 1)
@@ -351,6 +555,22 @@ import Testing
         #expect(r.runner.page.workhorses[0].name == "Loft")
     }
 
+    // MARK: One order for the runner's work (the tests that hold a call are in `HeldCalls`, below)
+
+    /// Off then on, asked one after the other: the file, the box and the M end on, every time.
+    @Test func offThenOnKeepsOn() async throws {
+        for _ in 0..<20 {
+            let r = try await rig()
+            let off = Task { await r.runner.setShowsInMenuBar(false) }
+            let on = Task { await r.runner.setShowsInMenuBar(true) }
+            await off.value
+            await on.value
+            #expect(try r.store.loadSettings().showsInMenuBar == true)
+            #expect(r.runner.showsInMenuBar)
+            #expect(r.moved.value.last == true)
+        }
+    }
+
     // MARK: Beside a background check
 
     /// A check's `absorb` writes the report's fields; a save writes one setting. Both go through `update` under the
@@ -405,6 +625,92 @@ import Testing
         _ = await r.runner.save(.name, of: "attic", typed: "Loft")
         let w = try r.store.find("attic")
         #expect(w.name == "Loft" && w.mode == .ssh)
+    }
+}
+
+
+/// The tests that hold a call of the runner's work, `register()` or `status()` until they let it go. A held call blocks
+/// one thread of Swift's shared pool while it is held, because the runner runs that work off the main thread by design,
+/// and the pool is small (three threads on a CI runner; see the comment at the top of
+/// `Tests/MacMoshHostTests/Support/HostScriptTests.swift`). `.serialized` keeps it to one held call at a time in the
+/// whole run, each held for at most a few hundred milliseconds; the stand-in's wait for a held call to begin
+/// (`FakeLoginItem.registerBegan()`, `statusBegan()`) runs on a Dispatch queue, outside the pool.
+extension SettingsRunnerTests {
+    @MainActor @Suite(.serialized) struct HeldCalls {
+        /// The enclosing suite's rig and its two workhorses.
+        private let outer = SettingsRunnerTests()
+
+        /// Work asked second waits until the work asked first has ended, however long that takes. The gate's limit is
+        /// only there so that a test that never opens it does not hold a thread for good: it is two minutes, because a
+        /// test run can be held up for longer than ten seconds (issue #267), and with a limit of ten the first work
+        /// ended by itself in such a run, before this test had looked.
+        @Test func workRunsInTheOrderAsked() async throws {
+            let r = try await outer.rig()
+            let recorded = Box<[String]>([])
+            let gate = DispatchSemaphore(value: 0)
+            let first = Task {
+                await r.runner.inOrder {
+                    _ = gate.wait(timeout: .now() + 120)
+                    recorded.value.append("a")
+                }
+            }
+            let second = Task { await r.runner.inOrder { recorded.value.append("b") } }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(recorded.value.isEmpty)
+            gate.signal()
+            await first.value
+            await second.value
+            #expect(recorded.value == ["a", "b"])
+        }
+
+        /// A tick then a clear, the second asked while the first's `register()` is still running: macOS ends with the
+        /// item unregistered and the box clear.
+        @Test func tickedThenClearedLeavesItClear() async throws {
+            let login = FakeLoginItem(status: .notRegistered, holdFirstRegister: true)
+            let r = try await outer.rig(login: login)
+            let before = login.calls.count
+            let tick = Task { await r.runner.setOpenAtLogin(true) }
+            #expect(await login.registerBegan())
+            let clear = Task { await r.runner.setOpenAtLogin(false) }
+            try await Task.sleep(for: .milliseconds(100))
+            login.letRegisterGo()
+            await tick.value
+            await clear.value
+            #expect(Array(login.calls.dropFirst(before)) == ["register", "status", "unregister", "status"])
+            #expect(!r.runner.openAtLogin)
+            #expect(r.log.value == ["login item: on ok", "login item: off ok"])
+        }
+
+        /// A read asked before a tick, whose `status()` was still running: its older answer never undoes the tick's.
+        @Test func anOlderReadDoesNotUndoAChange() async throws {
+            let login = FakeLoginItem(status: .notRegistered, holdFirstStatus: true)
+            let r = try await outer.rig(login: login, readFirst: false)
+            let read = Task { await r.runner.reload() }
+            #expect(await login.statusBegan())
+            let tick = Task { await r.runner.setOpenAtLogin(true) }
+            try await Task.sleep(for: .milliseconds(100))
+            login.letStatusGo()
+            await read.value
+            await tick.value
+            #expect(r.runner.openAtLogin)
+        }
+
+        /// The menu-bar box's save, asked while Open at login's `register()` runs, waits until that ends.
+        @Test func theMenuBarSaveWaitsItsTurn() async throws {
+            let login = FakeLoginItem(status: .notRegistered, holdFirstRegister: true)
+            let r = try await outer.rig(login: login)
+            let tick = Task { await r.runner.setOpenAtLogin(true) }
+            #expect(await login.registerBegan())
+            let menuBar = Task { await r.runner.setShowsInMenuBar(false) }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(AppSettings.inMenuBar(in: r.store))
+            #expect(r.runner.showsInMenuBar)
+            login.letRegisterGo()
+            await tick.value
+            await menuBar.value
+            #expect(try r.store.loadSettings().showsInMenuBar == false)
+            #expect(r.moved.value == [false])
+        }
     }
 }
 

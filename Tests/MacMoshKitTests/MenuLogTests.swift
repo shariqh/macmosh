@@ -63,10 +63,54 @@ private final class Lines: @unchecked Sendable {
         #expect(MenuLog.windowSetting(ok: false) == "window action: setting failed")
     }
 
-    /// How the app comes to quit: the icon removed, and the quit itself.
+    /// The quit line, and the line for the menu-bar icon removed.
     @Test func theQuitLinesAreFixedWords() {
-        #expect(MenuLog.iconRemoved == "menu-bar icon removed: quitting")
+        #expect(MenuLog.iconRemoved == "menu-bar icon removed")
         #expect(MenuLog.quitting == "app quitting")
+    }
+
+    @Test func theRegularAppsLinesAreFixedWords() {
+        #expect(MenuLog.appHidden == "app hidden")
+        #expect(MenuLog.appReopened == "app reopened")
+        #expect(AppPolicy.allCases.map(MenuLog.activationPolicy) == ["activation policy: regular", "activation policy: accessory",
+                                                                     "activation policy: prohibited", "activation policy: unknown"])
+    }
+
+    /// Issue #241: the lines for the app becoming active, giving that up, hiding and showing, and the one `showMacMosh`
+    /// writes. None is read by the picture run as the menu's summary, Command-Q's line or the window's.
+    @Test func theAppStateLinesAreFixedWords() {
+        #expect(MenuLog.appBecameActive == "app state: active")
+        #expect(MenuLog.appResignedActive == "app state: not active")
+        #expect(MenuLog.appDidHide == "app state: hidden")
+        #expect(MenuLog.appDidUnhide == "app state: shown")
+        #expect(MenuLog.showing(hidden: true, active: false) == "show MacMosh: hidden=true active=false")
+        #expect(MenuLog.showing(hidden: false, active: true) == "show MacMosh: hidden=false active=true")
+        // Issue #265: the window not found to order in front, and the debug sample that leaves out the request.
+        #expect(MenuLog.showNoWindow == "show MacMosh: no window to order front")
+        #expect(MenuLog.showNoActivate == "show MacMosh: no activation request (sample)")
+        let all = [MenuLog.appBecameActive, MenuLog.appResignedActive, MenuLog.appDidHide, MenuLog.appDidUnhide,
+                   MenuLog.showing(hidden: true, active: false), MenuLog.showing(hidden: false, active: true),
+                   MenuLog.showNoWindow, MenuLog.showNoActivate]
+        for line in all {
+            #expect(!line.contains("main menu: "))
+            #expect(!line.contains("app hidden"))
+            #expect(!line.contains("window opened"))
+        }
+    }
+
+    /// Issue #241: the lines for Open at login and for a start at login. Fixed words only: no name, path or address.
+    @Test func theLoginLinesAreFixedWords() {
+        #expect(MenuLog.startedAtLogin == "started at login")
+        #expect([MenuLog.loginItem(on: true, ok: true), MenuLog.loginItem(on: false, ok: true), MenuLog.loginItem(on: true, ok: false),
+                 MenuLog.loginItem(on: false, ok: false)] == ["login item: on ok", "login item: off ok", "login item: failed", "login item: failed"])
+        #expect(MenuLog.loginItemStatus(.requiresApproval) == "login item status: requiresApproval")
+        let all = [MenuLog.startedAtLogin, MenuLog.loginItem(on: true, ok: true), MenuLog.loginItem(on: false, ok: true),
+                   MenuLog.loginItem(on: true, ok: false)] + LoginItemStatus.allCases.map(MenuLog.loginItemStatus)
+        for line in all {
+            #expect(!line.contains("main menu: "))
+            #expect(!line.contains("app hidden"))
+            #expect(!line.contains("window opened"))
+        }
     }
 
     /// Issue #107: a change held back while the menu is open with a submenu, and when it was shown.
@@ -85,6 +129,12 @@ private final class Lines: @unchecked Sendable {
         #expect(MenuTrackingObject.allCases.map(\.rawValue) == ["mainMenu", "statusMenu", "popUp", "other"])
     }
 
+    /// Gate A3 (issue #241): the line is not read as the menu's summary, which starts `main menu: `.
+    @Test func theHidLineNamesTheHiddenMenus() {
+        #expect(MenuLog.mainMenuHid(["View", "Help"]) == "main menu hid: View, Help")
+        #expect(!MenuLog.mainMenuHid(["View", "Help"]).hasPrefix("main menu: "))
+    }
+
     @Test func onlyTheMainMenuItselfCountsAsTheMainMenu() {
         let main = NSMenu(title: "Main")
         let sameTitle = NSMenu(title: "Main")
@@ -93,6 +143,12 @@ private final class Lines: @unchecked Sendable {
         #expect(MenuTrackingObject.of(NSMenu(title: "Other"), mainMenu: nil) == .other)
         #expect(MenuTrackingObject.of(nil, mainMenu: main) == .other)
         #expect(MenuTrackingObject.of(nil, mainMenu: nil) == .other)
+    }
+
+    /// Rule 17 (regular-app design): only the app's main menu bar is left out of what opens the M's menu.
+    @Test func onlyMenusOutsideTheMainMenuCount() {          // Review Focus 5
+        #expect(!MenuTrackingObject.mainMenu.countsAsMenuOpen)
+        #expect([MenuTrackingObject.statusMenu, .popUp, .other].allSatisfy { $0.countsAsMenuOpen })
     }
 
     @Test func anActionLineNamesOnlyTheSubcommand() {
