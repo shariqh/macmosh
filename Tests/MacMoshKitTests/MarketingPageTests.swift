@@ -155,6 +155,15 @@ private let contact = "admin@bundleapps.io"
         #expect(!text.contains("Download the zip"))
     }
 
+    /// The README's Install lines send people to the disk image, and no longer to the zip.
+    @Test func theReadmeOffersTheDiskImage() throws {
+        let readme = try String(contentsOf: repoRoot().appendingPathComponent("README.md"), encoding: .utf8)
+        #expect(readme.contains("Download the disk image from the [latest release]("))
+        #expect(readme.contains("open it and drag MacMosh to Applications. The app is signed and notarized."))
+        #expect(readme.contains("file beside it and run `shasum -a 256 -c` on that file."))
+        #expect(!readme.contains("Download the zip"))
+    }
+
     /// The same skeleton as Agent Inbox's page: a title, one h1, a skip link, light appearance unless the scoutTheme
     /// parameter asks for dark, chosen before paint, and a footer button that switches it.
     @Test func thePageHasAgentInboxsSkeleton() throws {
