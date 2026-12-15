@@ -119,9 +119,10 @@ public enum StatusFormat {
 
     /// "Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%". The lid-closed part is
     /// there for a laptop only: on when the report's value is 1, off when it is 0 or not listed (the
-    /// workhorse lists the setting only once it was first turned on).
+    /// workhorse lists the setting only once it was first turned on). "Running hot" comes first when
+    /// `hotFact` gives it (issue #91).
     public static func summaryLine(_ s: HostStatus) -> String {
-        summaryFacts(s).joined(separator: " · ")
+        ((hotFact(s).map { [$0] } ?? []) + summaryFacts(s)).joined(separator: " · ")
     }
 
     /// The facts `summaryLine` joins, one each, in its order: what the menu draws one per line (issue #124).
@@ -136,6 +137,27 @@ public enum StatusFormat {
             parts.append("On power")
         }
         return parts
+    }
+
+    // MARK: Heat (issue #91)
+
+    /// The macOS thermal pressure levels in the SDK header libkern/OSThermalNotification.h: Nominal 0, Moderate 1,
+    /// Heavy 2, Trapping 3, Sleeping 4. The header sets no "hot" threshold; Moderate is the design's choice
+    /// (its question 3, answer (a)).
+    static let hotPressures = 1...4
+
+    /// Whether the report's thermal pressure is Moderate or more. No record, no value, Nominal and anything above 4
+    /// are not hot: above 4 is the header's other numbering (0 to 50 in steps of 10) or a value it does not name, and
+    /// is not guessed at. The raw value stays in `HostStatus.Heat`.
+    public static func isHot(_ heat: HostStatus.Heat?) -> Bool {
+        guard let pressure = heat?.pressure else { return false }
+        return hotPressures.contains(pressure)
+    }
+
+    /// "Running hot" when `isHot`, for any remote Mac (question 3, answer (a)); nil otherwise. Not one of
+    /// `summaryFacts`, so the summary's facts and the menu's summary ids stay as they are.
+    public static func hotFact(_ s: HostStatus) -> String? {
+        isHot(s.heat) ? "Running hot" : nil
     }
 
     // MARK: The glance (issue #135)

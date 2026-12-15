@@ -41,6 +41,8 @@ public enum OSSupport {
 /// - a `glance` value (script 0.15.0 and later) that is not plain digits, with at most one dot that has digits on
 ///   both sides, is nil, and so is a whole-number field too large for `Int`. A report without the record has no
 ///   glance.
+/// - a `heat` pressure (script 0.16.0 and later) that is not plain digits, or is too large for `Int`, is nil. Any
+///   other whole number is kept as it is, whatever its range. A report without the record has no heat.
 public struct HostStatus: Sendable, Equatable {
     public enum Tri: String, Sendable { case yes, no, unknown }
     public struct Power: Sendable, Equatable {
@@ -127,6 +129,17 @@ public struct HostStatus: Sendable, Equatable {
             self.disksize = disksize
         }
     }
+    /// The `heat` record (script 0.16.0 and later, issue #91): the thermal pressure level the script read with
+    /// `notifyutil`. Kept raw, whatever its range, so a value outside the macOS levels can still be read in the
+    /// report; `StatusFormat.isHot` judges it.
+    public struct Heat: Sendable, Equatable {
+        /// nil when the script sent `-`, or anything that is not a plain whole number.
+        public var pressure: Int?
+
+        public init(pressure: Int? = nil) {
+            self.pressure = pressure
+        }
+    }
     public struct Definition: Sendable, Equatable {
         public var name: DeskName
         public var reopen, keep: Bool
@@ -158,6 +171,8 @@ public struct HostStatus: Sendable, Equatable {
     public var definitions: [Definition] = []
     /// nil: the script sent no `glance` record (older than 0.15.0).
     public var glance: Glance?
+    /// nil: the script sent no `heat` record (older than 0.16.0).
+    public var heat: Heat?
 
     /// A workhorse with a battery is a laptop.
     public var isLaptop: Bool { battery.present }
@@ -277,6 +292,7 @@ public struct HostStatus: Sendable, Equatable {
             case "def":
                 if let definition = definition(f) { s.definitions.append(definition) }
             case "glance": s.glance = glance(f)
+            case "heat": s.heat = heat(f)
             default:
                 break   // a record type from a later version
             }
@@ -396,6 +412,17 @@ public struct HostStatus: Sendable, Equatable {
             }
         }
         return g
+    }
+
+    /// `heat`: `key=value` fields, like `glance`. A key this version doesn't know is ignored.
+    private static func heat(_ f: [String]) -> Heat {
+        var h = Heat()
+        for item in f.dropFirst() {
+            let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, parts[0] == "pressure" else { continue }
+            h.pressure = whole(String(parts[1]))
+        }
+        return h
     }
 
     /// The script's `mm_number` pattern, `^[0-9]+(\.[0-9]+)?$`: ASCII digits, and at most one dot with digits on
