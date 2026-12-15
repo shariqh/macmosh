@@ -28,6 +28,21 @@ extension DeskResult {
     }
 }
 
+/// The actions `--json` runs (issue #99): the real ssh, the saved list, and warnings on standard error.
+func agentActions() -> AgentActions {
+    let paths = Paths.standard()
+    return AgentActions(checker: makeChecker(paths: paths), commands: HostCommands(runner: ProcessRunner(), paths: paths),
+                        store: WorkhorseStore(paths: paths), warn: { printError($0) })
+}
+
+extension DeskJSON {
+    /// Prints the object as one line on standard output, and ends the command with its cause's exit code.
+    func finish() throws {
+        print(try line())
+        if exitCode != 0 { throw ExitCode(exitCode) }
+    }
+}
+
 struct DeskCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "desk",
@@ -83,7 +98,11 @@ struct DeskCommand: AsyncParsableCommand {
         @Option(name: .customLong("clone"), help: ArgumentHelp(NewDeskRequest.cloneHelp, valueName: "address"))
         var clone: String?
 
+        @Flag(help: ArgumentHelp(DeskJSON.flagHelp))
+        var json = false
+
         func run() async throws {
+            if json && clone != nil { throw ValidationError(DeskJSON.notWithClone) }
             let request: NewDeskRequest
             do {
                 request = try NewDeskRequest.fromFlags(name: desk, folder: folder, reopen: reopen, noReopen: noReopen,
@@ -92,6 +111,7 @@ struct DeskCommand: AsyncParsableCommand {
             } catch let mistake as DeskUsageError {
                 throw ValidationError(mistake.description)
             }
+            if json { return try await agentActions().newDesk(mac: workhorse, request: request).finish() }
             let ui = TerminalInteraction()
             var outcome: DeskResult
             switch await checkedForDesk(workhorse) {
@@ -128,7 +148,14 @@ struct DeskCommand: AsyncParsableCommand {
         @Flag(help: "Say what will close and ask first. On yes the desk's windows close too, as with --kill. This is what the menu's Remove runs.")
         var ask = false
 
+        @Flag(help: ArgumentHelp(DeskJSON.flagHelp))
+        var json = false
+
         func run() async throws {
+            if json {
+                if ask { throw ValidationError(DeskJSON.notWithAsk) }
+                return try await agentActions().removeDesk(mac: workhorse, desk: desk, kill: kill).finish()
+            }
             let ui = TerminalInteraction()
             var outcome: DeskResult
             switch await checkedForDesk(workhorse) {
@@ -164,7 +191,11 @@ struct DeskCommand: AsyncParsableCommand {
         @Argument(help: "The new name: letters, digits, - and _ only. Leave it out to be asked.")
         var newName: String?
 
+        @Flag(help: ArgumentHelp(DeskJSON.flagHelp))
+        var json = false
+
         func run() async throws {
+            if json { return try await agentActions().renameDesk(mac: workhorse, desk: desk, newName: newName).finish() }
             let ui = TerminalInteraction()
             var outcome: DeskResult
             switch await checkedForDesk(workhorse) {
@@ -234,7 +265,11 @@ struct DeskCommand: AsyncParsableCommand {
         @Argument(help: "The desk's name.")
         var desk: String
 
+        @Flag(help: ArgumentHelp(DeskJSON.flagHelp))
+        var json = false
+
         func run() async throws {
+            if json { return try await agentActions().addWindow(mac: workhorse, desk: desk).finish() }
             switch await checkedForDesk(workhorse) {
             case .failure(let failed): try failed.finishPlainly()
             case .success(let check):

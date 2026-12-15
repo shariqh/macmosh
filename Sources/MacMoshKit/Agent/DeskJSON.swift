@@ -82,6 +82,13 @@ public struct DeskJSON: Sendable, Equatable {
     /// `desk rename <mac> <desk> --json` with no new name.
     public static let renameNeedsNewName = needs("a new name", for: "desk rename")
 
+    /// The help of `--json` on `desk new`, `rename`, `remove` and `window`.
+    public static let flagHelp = "Ask nothing, print the result as one line of JSON for programs, and exit with a code that says what happened."
+    /// `desk new --json --clone`: refused as a usage mistake, with no JSON.
+    public static let notWithClone = "--json can't be used with --clone."
+    /// `desk remove --json --ask`: refused as a usage mistake, with no JSON, because `--ask` asks.
+    public static let notWithAsk = "--json can't be used with --ask."
+
     /// One remote Mac's desks: the rows of `macmosh desks --json`, beside its state. For a check that is Ready.
     public static func desks(of check: CheckResult) -> DeskJSON {
         let listing = Listing.desks(state: StatusFormat.stateName(check.state), reason: StatusFormat.reasonName(check.state),
