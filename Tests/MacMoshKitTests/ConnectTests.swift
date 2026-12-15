@@ -334,6 +334,21 @@ import Testing
         #expect(interactive.calls.first?.last == "~/.macmosh/macmosh-host attach --cc website")
     }
 
+    /// Issue 290: a fresh check is Ready at the first address that gets through, so after a drop the next try
+    /// goes to that address, not to the one the tab was opened at.
+    @Test func aRetryDialsTheAddressTheFreshCheckReached() async {
+        let interactive = FakeInteractive(exitCodes: [255, 0])
+        let fresh = check(.ready(signIns: true), answeredAt: "192.168.1.20")
+        let code = await ConnectRunner(interactive: interactive, sleep: { _ in }, checkNow: { fresh })
+            .connect(check(.ready(signIns: true), answeredAt: "workhorse"), desk: DeskName("website")!,
+                     requestedMode: .tabs, paths: .test, environment: ["TERM_PROGRAM": "iTerm.app"],
+                     findMosh: { nil }, ui: ScriptedInteraction())
+        #expect(code == 0 && interactive.calls.count == 2)
+        #expect(interactive.calls.first?.contains("alex@workhorse") == true)
+        #expect(interactive.calls.last?.contains("alex@192.168.1.20") == true)
+        #expect(interactive.calls.last?.last == "~/.macmosh/macmosh-host attach --cc website")
+    }
+
     /// The rule `connect` follows, which the menu's gate asks too (menu design 8.3): Tabs mode needs iTerm2.
     @Test func theModeUsedIsTabsOnlyInITerm2() {
         #expect(ConnectionMode.tabs.used(inITerm2: true) == .tabs)
