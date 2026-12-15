@@ -694,6 +694,55 @@ private final class Saved: @unchecked Sendable {
         #expect(r.waitingForDeskServer.isEmpty)
     }
 
+    // MARK: state changes (issue #33)
+
+    /// Each list of notices the refresher hands on, in order.
+    private final class Notices: @unchecked Sendable {
+        private let lock = NSLock()
+        private var sent: [[StateNotice]] = []
+        func add(_ notices: [StateNotice]) { lock.withLock { sent.append(notices) } }
+        var all: [[StateNotice]] { lock.withLock { sent } }
+    }
+
+    /// Attic, on the list alone, with one scripted answer per gather (a second look takes one too) and no waiting.
+    private func noticing(_ steps: [[Gathered]], notices: Notices, lines: LockedLines = LockedLines()) -> MenuRefresher {
+        let script = Script(steps)
+        return MenuRefresher(load: { [.sample(id: "attic", name: "Attic")] }, gather: { _ in script.next() },
+                             save: { _ in }, log: { lines.add($0) }, pause: { _ in },
+                             notify: { notices.add($0) })
+    }
+
+    private static func attic(_ state: WorkhorseState, onAC: Bool = true) -> Gathered {
+        var status = HostStatus.sampleReady
+        status.battery = HostStatus.Battery(present: true, onAC: onAC, percent: 80)
+        return .checked(.sample(state, workhorse: .sample(id: "attic", name: "Attic"),
+                                status: state == .ready(signIns: true) ? status : nil))
+    }
+
+    @Test func eachRoundsStateChangesAreHandedOnAndLogged() async {
+        let notices = Notices(), lines = LockedLines()
+        let r = noticing([[Self.attic(.ready(signIns: true))], [Self.attic(.locked)], [Self.attic(.ready(signIns: true))]],
+                         notices: notices, lines: lines)
+        await r.refresh()
+        #expect(notices.all.isEmpty)
+        await r.refresh()
+        #expect(notices.all == [[StateNotice(id: "attic", name: "Attic", kind: .locked)]])
+        await r.refresh()
+        #expect(notices.all.map { $0.map(\.kind) } == [[.locked], [.backToReady]])
+        // Fixed words only: never the Mac's name.
+        #expect(lines.all.filter { $0.hasPrefix("state notice") } == ["state notice: locked", "state notice: backToReady"])
+    }
+
+    @Test func theSecondLooksAnswerIsTheOneThatCounts() async {
+        let notices = Notices()
+        // On power, then a miss whose second look finds it Ready on battery.
+        let r = noticing([[Self.attic(.ready(signIns: true))], [Self.attic(.cantReach(.nothingAnswers))],
+                          [Self.attic(.ready(signIns: true), onAC: false)]], notices: notices)
+        await r.refresh()
+        await r.refresh()
+        #expect(notices.all == [[StateNotice(id: "attic", name: "Attic", kind: .onBattery)]])
+    }
+
     /// A saved list a test can change, or make unreadable, between refreshes.
     private final class SavedList: @unchecked Sendable {
         private let lock = NSLock()

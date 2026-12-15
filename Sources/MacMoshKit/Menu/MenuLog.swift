@@ -134,6 +134,11 @@ public enum MenuLog {
         "tab records cleared: \(count)"
     }
 
+    /// `state notice: onBattery`: a notice a round made due (issue #33), by its kind alone, never the Mac.
+    static func stateNotice(_ kind: StateNotice.Kind) -> String {
+        "state notice: \(kind.rawValue)"
+    }
+
     /// `tabs opened: 3`, then `(another way: 1)` when some were opened with a command file, and
     /// `(already open: 1)` when some were tabs opened a moment ago and brought forward instead.
     static func tabsOpened(_ count: Int, anotherWay: Int, alreadyOpen: Int = 0) -> String {

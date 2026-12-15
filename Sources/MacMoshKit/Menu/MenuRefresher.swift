@@ -64,6 +64,9 @@ public final class MenuRefresher: ObservableObject {
     /// Which workhorses have just been logged in to and are given a minute to start their desk server (issue #88).
     private var deskServerWait = DeskServerWait()
     private var endedTracker = EndedDeskTracker()
+    /// What each round's results make due for the notices (issue #33), and where they go; the default sends nothing.
+    private var stateChanges = StateChanges()
+    private let notify: @Sendable ([StateNotice]) -> Void
     /// Sends the app's script to a remote Mac at an address (`HostInstaller.replaceScript`); nil sends nothing.
     private let copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)?
     /// The script version this app carries, which the remote Macs' scripts are compared with.
@@ -86,6 +89,7 @@ public final class MenuRefresher: ObservableObject {
     /// ones, with `tabTerminal`'s answer, go into each menu (issue #124).
     /// `copyScript` sends the app's script to a remote Mac whose script is older (issue #253); with none, the default,
     /// nothing is sent and the versions read are still kept. `appScriptVersion` is the version compared with.
+    /// `notify` is handed the state changes each round makes due (`StateChanges`), when there are any.
     public init(load: @escaping @Sendable () throws -> [Workhorse],
                 gather: @escaping @Sendable ([Workhorse]) async -> [Gathered],
                 save: @escaping @Sendable (CheckResult) -> Void,
@@ -95,7 +99,8 @@ public final class MenuRefresher: ObservableObject {
                 now: @escaping @Sendable () -> Date = { Date() },
                 tabTerminal: @escaping @Sendable () -> TerminalApp = { .iterm2 },
                 copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)? = nil,
-                appScriptVersion: String = HostScript.version) {
+                appScriptVersion: String = HostScript.version,
+                notify: @escaping @Sendable ([StateNotice]) -> Void = { _ in }) {
         self.load = load
         self.gather = gather
         self.save = save
@@ -106,6 +111,7 @@ public final class MenuRefresher: ObservableObject {
         self.tabTerminal = tabTerminal
         self.copyScript = copyScript
         self.appScriptVersion = appScriptVersion
+        self.notify = notify
         self.menu = MenuLines(symbol: MenuModel.stillCheckingSymbol,
                               entries: [MenuEntry(id: "top:checking", title: "Checking…")])
     }
@@ -171,6 +177,12 @@ public final class MenuRefresher: ObservableObject {
         // From here to the menu there is no wait, so the window's board takes the new results and the tabs
         // that go with them in the same turn of the main actor.
         keep(gathered, list: list)
+        // The round's final answers, after any second look: a first miss that the second look clears is never seen.
+        let notices = stateChanges.take(gathered, onList: all)
+        if !notices.isEmpty {
+            for notice in notices { log(MenuLog.stateNotice(notice.kind)) }
+            notify(notices)
+        }
         let (orders, lines) = scriptUpdates.take(checked, round: round, onList: all, appVersion: appScriptVersion,
                                                  copies: copyScript != nil, now: now)
         for line in lines { log(line) }
