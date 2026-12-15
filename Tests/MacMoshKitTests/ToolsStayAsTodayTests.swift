@@ -90,6 +90,19 @@ struct ToolsStayAsTodayTests {
         }
     }
 
+    /// The door, row by row: before task 11, a row the fix acts on never fetches. Whenever the tools row is
+    /// `.automatic`, `toolsFix` is `.homebrew(...)`. Without Homebrew `toolsFix` would fetch, but today's row never asks
+    /// it to. Task 11 tightens this to "`.automatic` if and only if `toolsFix` is non-nil".
+    @Test(arguments: places) func aRowTheFixActsOnNeverFetches(_ place: Place) throws {
+        for s in Self.reports(place) where try Self.row(s).action == .automatic {
+            let fix = WorkhorseChecks.toolsFix(s)
+            guard case .homebrew? = fix else {
+                Issue.record("\(place.testDescription) \(s.tools): the row is .automatic and the fix is \(String(describing: fix))")
+                continue
+            }
+        }
+    }
+
     /// Today's words, spelled out, so the rule above is not only checked against itself.
     @Test func todaysWordsSpelledOut() throws {
         var s = HostStatus.everythingRight
