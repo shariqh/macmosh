@@ -1,6 +1,6 @@
 # A command line and an MCP server for agents (#99): design
 
-Draft written on 14 December 2026 for the owner's review. Nothing here is approved.
+Written on 14 December 2026. Approved on 15 December 2026 with the recommended answer to every question.
 
 Written against `main` at 03ee659. Three approaches were compared (see Approaches). This draft
 recommends C and takes parts from the others.
