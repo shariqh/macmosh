@@ -145,6 +145,16 @@ private let alexPaths = Paths(supportDir: URL(fileURLWithPath: "/Users/alex/Libr
         #expect(split == expected)
     }
 
+    /// `ShellQuote` writes each backslash outside the quotes (issue #148); this run shows Perl's `shellwords`
+    /// splits a key path ending in a backslash back too.
+    @Test func theMoshStringSurvivesAKeyPathEndingInABackslash() async {
+        let w = Workhorse.sample(id: "mbp", identityFile: #"/Users/alex/keys\ it's\"#)
+        let split = await moshSplit(SSHInvocation.sshStringForMosh(for: w, paths: alexPaths))
+        let expected: [String] = ["ssh"] + SSHInvocation.options(for: w, paths: alexPaths, batch: false) + SSHInvocation.noPasswordOptions
+        #expect(expected.contains(#"/Users/alex/keys\ it's\"#))
+        #expect(split == expected)
+    }
+
     @Test func theMoshStringRefusesPasswordsAndHasNoBatchMode() {
         let s = SSHInvocation.sshStringForMosh(for: .sample(id: "mbp"), paths: alexPaths)
         #expect(s.hasPrefix("ssh "))

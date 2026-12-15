@@ -64,6 +64,24 @@ private func desksListing(_ names: [String]) -> FakeRunner {
             "~/.macmosh/macmosh-host desk-new web '/Users/alex/My \"Proj\" $HOME it'\\''s' --reopen --command 'echo \"$((6*7))\"'")
     }
 
+    /// Issue #148: a startup command with a backslash and a single quote. Each backslash is written outside the
+    /// single quotes, because the issue says fish reads one inside them as an escape (unverified).
+    @Test func newDeskSendsABackslashOutsideTheQuotes() async throws {
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        try await HostCommands(runner: runner, paths: .test).newDesk(
+            on: .sample(), address: "workhorse", name: DeskName("web")!, folder: "/Users/alex/web",
+            reopen: true, keep: false, permanent: false, command: #"echo \'; echo end\"#)
+        let remote = try #require(runner.calls[0].argv.last)
+        #expect(remote ==
+            #"~/.macmosh/macmosh-host desk-new web /Users/alex/web --reopen --command 'echo '\\''\''; echo end'\\''"#)
+        // What /bin/sh makes of it: the same string with `printf` in place of the script prints each argument.
+        let script = SSHInvocation.remoteScript + " "
+        #expect(remote.hasPrefix(script))
+        let r = await ProcessRunner().run("/bin/sh", ["-c", "printf '%s\\n' " + remote.dropFirst(script.count)],
+                                          environment: [:], stdin: nil, timeout: .seconds(5))
+        #expect(r.stdout == "desk-new\nweb\n/Users/alex/web\n--reopen\n--command\n" + #"echo \'; echo end\"# + "\n")
+    }
+
     @Test func argumentsAlwaysSayWhetherToReopenAndCarryTheOtherFlagsOnlyWhenGiven() {
         let bare = HostCommands.newDeskArguments(name: web, folder: "/a", reopen: false, keep: false,
                                                  permanent: false, command: nil)
