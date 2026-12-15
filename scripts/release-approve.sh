@@ -328,10 +328,10 @@ end'
 
 # unfinished <result of checks_passed> <commit>: keeps the first check that has not finished, which a later run may
 # pass. It is refused only after check 13, so a completed failure on any commit checked is named first.
-waiting=""
+not_finished=""
 unfinished() {
-    [ -n "$waiting" ] || [ "${1%%"$tab"*}" != unfinished ] ||
-        waiting="${1#*"$tab"} has not finished on $(short "$2"); run this again when it has."
+    [ -n "$not_finished" ] || [ "${1%%"$tab"*}" != unfinished ] ||
+        not_finished="${1#*"$tab"} has not finished on $(short "$2"); run this again when it has."
 }
 
 # 10 and 11: the release's tag and its pull request.
@@ -393,7 +393,7 @@ end' "$(short "$sha") changed .github/ or scripts/ without a merged pull request
     [ "${failed%%"$tab"*}" != failed ] ||
         refuse "$(short "$sha") changed .github/ or scripts/ without a merged pull request whose two checks passed."
 done
-[ -z "$waiting" ] || refuse "$waiting"
+[ -z "$not_finished" ] || refuse "$not_finished"
 
 # 14: every job before the stage's succeeded, and so did each of their "Check ..." steps.
 case "$stage" in
