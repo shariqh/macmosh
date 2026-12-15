@@ -61,11 +61,18 @@ private struct GlanceCellView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .center, spacing: 6) {
-                // Apple, Image(systemName:) (macOS 11.0,
+                // The picture over a hidden semibold digit of the number's size, so the first line is a text line
+                // high in every cell, the heat cell's with no number too, and the four labels share one line. Apple,
+                // Image(systemName:) (macOS 11.0,
                 // https://developer.apple.com/documentation/swiftui/image/init(systemname:)): "Creates a system symbol
                 // image."
-                Image(systemName: cell.symbol)
-                    .foregroundStyle(LookColor.mark(cell.mark))
+                ZStack(alignment: .leading) {
+                    Text(verbatim: "0")
+                        .fontWeight(.semibold)
+                        .hidden()
+                    Image(systemName: cell.symbol)
+                        .foregroundStyle(LookColor.mark(cell.mark))
+                }
                 if let number = cell.number {
                     Text(verbatim: number)
                         .fontWeight(.semibold)
