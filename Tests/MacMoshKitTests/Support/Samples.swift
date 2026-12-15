@@ -95,6 +95,14 @@ extension HostStatus {
     }
 }
 
+extension HostStatus.Glance {
+    /// A `glance` record with made-up numbers, the same as `StatusFormatTests`' own: it reads "Load 12.8 on 8 cores",
+    /// "Memory 10 of 16 GB" and "739 GB free".
+    static let sample = HostStatus.Glance(load: 12.84, cpus: 8, memsize: 17_179_869_184, pagesize: 16384,
+                                          active: 328_182, wired: 202_874, compressed: 136_028,
+                                          diskfree: 775_727_182, disksize: 2_353_602_874)
+}
+
 extension Hints {
     /// A daily Mac with Tailscale on, the workhorse online on it, a network, no other VPN, at home.
     static let allFine = Hints(tailscaleRunning: true, peerOnline: true, hasNetwork: true, otherVPN: false, atHome: true)

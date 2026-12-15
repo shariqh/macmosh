@@ -188,6 +188,22 @@ private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title)
                                                                                    tabs: [["connect", "attic", "recipes"]]))))
     }
 
+    /// Issue #135: the board carries the block's glance beside its summary.
+    @Test func aReadyWorkhorseCarriesTheGlanceFromItsBlock() throws {
+        var status = try boardReport()
+        #expect(try #require(board([result(.ready(signIns: true), status: status)]).workhorses.first).glance == nil)
+        status.glance = .sample
+        let r = result(.ready(signIns: true), status: status)
+        let w = try #require(board([r]).workhorses.first)
+        let block = WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+        #expect(w.glance == block.glance)
+        #expect(w.glance == "Load 12.8 on 8 cores · Memory 10 of 16 GB · 739 GB free")
+        #expect(w.summary == "Sign-ins working · Awake on power · Lid-closed mode on · On power, 100%")
+        var locked = try boardReport()
+        locked.glance = .sample
+        #expect(try #require(board([result(.locked, status: locked)]).workhorses.first).glance == nil)
+    }
+
     @Test func readyWithSignInsOffHasTheHintAndFixFirst() throws {
         let status = try boardReport { $0.replacingOccurrences(of: "signins\tok", with: "signins\toff") }
         let r = result(.ready(signIns: false), status: status)

@@ -124,6 +124,16 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
 
     // MARK: A Ready workhorse's page
 
+    /// Issue #135: the page carries the glance beside the summary; nil with no glance record.
+    @Test func aReadyPageHasTheGlanceBesideTheSummary() throws {
+        var status = try report()
+        #expect(try page(result(.ready(signIns: true), status: status)).glance == nil)
+        status.glance = .sample
+        let p = try page(result(.ready(signIns: true), status: status))
+        #expect(p.glance == "Load 12.8 on 8 cores · Memory 10 of 16 GB · 739 GB free")
+        #expect(p.summary == "Sign-ins working · Awake on power · Lid-closed mode on · On power, 100%")
+    }
+
     @Test func aReadyPageHasTheHeaderTheDeskButtonsAndTheRarerButtonsAtTheFoot() throws {
         let p = try page(result(.ready(signIns: true), status: try report()))
         #expect(p.id == "attic")

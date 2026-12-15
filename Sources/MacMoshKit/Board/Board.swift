@@ -33,6 +33,8 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
     public var isWaitingForDeskServer: Bool
     /// The menu's summary line, for a Ready workhorse with a report.
     public var summary: String?
+    /// The block's glance, "Load 12.8 on 8 cores · …" (issue #135), for a Ready workhorse whose report has one.
+    public var glance: String?
     /// Whether this Mac can reach its home address; for a Ready workhorse whose home address is known.
     public var homeReachable: Bool?
     /// The desks of a Ready workhorse, in name order, closed permanent desks among them. Empty otherwise.
@@ -65,7 +67,7 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
     public var lastScriptVersion: String?
 
     public init(id: String, name: String, state: WorkhorseState?, symbol: String, headline: String, hint: String?,
-                checkedAt: Date?, isChecking: Bool, isWaitingForDeskServer: Bool, summary: String?,
+                checkedAt: Date?, isChecking: Bool, isWaitingForDeskServer: Bool, summary: String?, glance: String? = nil,
                 homeReachable: Bool?, desks: [BoardDesk], ended: [EndedDesk], lastReadyDesks: [BoardDesk]?,
                 lastReadyAt: Date?, buttons: [BoardButton], result: String?, scriptVersion: String? = nil,
                 pill: StatePill, resultKind: ResultKind? = nil, updateFailed: Bool = false,
@@ -80,6 +82,7 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
         self.isChecking = isChecking
         self.isWaitingForDeskServer = isWaitingForDeskServer
         self.summary = summary
+        self.glance = glance
         self.homeReachable = homeReachable
         self.desks = desks
         self.ended = ended
