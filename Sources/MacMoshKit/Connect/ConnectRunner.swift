@@ -33,16 +33,17 @@ public struct ConnectRunner: Sendable {
     /// `connectionEnded` runs once the connection is over for good, before the tab says why and waits for a key.
     func run(_ plan: ConnectPlan, title: String, workhorse: Workhorse?, ui: Interaction,
              connectionEnded: () -> Void = {}) async -> Int32 {
-        ui.say(plan.intro)
+        // `say` adds a line break, so an empty intro (This Mac's) would be a blank line.
+        if !plan.intro.isEmpty { ui.say(plan.intro) }
         ui.say(TabTitle.escape(title))
-        var code = await interactive.runAttached(plan.argv, environment: plan.environment)
+        var code = await interactive.runAttached(plan.argv, environment: plan.environment, removing: plan.removing)
         while plan.retryOnDrop, code == Self.connectionLost {
             ui.say("Connection lost. Trying again in 3 seconds…")
             await sleep(Self.retryAfter)
             let state = await stateNow()
             switch state {
             case .ready, .cantReach:
-                code = await interactive.runAttached(plan.argv, environment: plan.environment)
+                code = await interactive.runAttached(plan.argv, environment: plan.environment, removing: plan.removing)
             default:
                 connectionEnded()
                 let result = Self.result(state, workhorse)
@@ -51,13 +52,20 @@ public struct ConnectRunner: Sendable {
             }
         }
         connectionEnded()
-        return ui.finish(code, reason: Self.reason(for: code, tool: plan.argv.first, desk: title))
+        return ui.finish(code, reason: Self.reason(for: code, tool: plan.argv.first, desk: title, workhorse: workhorse))
     }
 
     /// The workhorse script's exit code for "no such desk", which ssh hands on as its own.
     static let noSuchDesk: Int32 = 4
 
-    private static func reason(for code: Int32, tool: String?, desk: String) -> String {
+    private static func reason(for code: Int32, tool: String?, desk: String, workhorse: Workhorse?) -> String {
+        if let w = workhorse, w.isThisMac {
+            // No connection was made, and the program that ran is bash, which means nothing to the person.
+            if code == noSuchDesk {
+                return "\(w.name) has no desk named \(desk) now. If it was renamed or removed, open it again from the menu."
+            }
+            return "\(desk) ended with exit code \(code)."
+        }
         let name = tool.map { ($0 as NSString).lastPathComponent } ?? "The connection"
         var sentence = "\(name) ended with exit code \(code)."
         if code == connectionLost {
@@ -93,20 +101,28 @@ public struct ConnectRunner: Sendable {
             return ui.finish(1, reason: StatusFormat.hint(check) ?? "MacMosh can't open a desk there yet.")
         }
 
-        let asked = requestedMode ?? w.mode
-        let mode = asked.used(inITerm2: environment["TERM_PROGRAM"] == "iTerm.app")
-        if mode != asked {
-            ui.say("Tabs mode needs iTerm2, and this isn't iTerm2. Opening over mosh instead.")
-        }
-        if tab != nil, mode == .tabs {
-            return ui.finish(1, reason: "Tabs mode already shows every window as its own tab.")
-        }
+        // This Mac (issue #136, design part 7) has no mode: the planner gives it a plain attach through the script
+        // here, so `--mode`, Tabs mode and mosh are passed over with no message. With no host folder there is no
+        // script to run; This Mac is never listed then (`WorkhorseList`).
+        var mode = ConnectionMode.ssh
         var moshPath = ""
-        if mode == .mosh {
-            guard let found = findMosh() else {
-                return ui.finish(1, reason: "mosh isn't installed on this Mac. Run: macmosh prepare \(w.id) --fix")
+        if w.isThisMac {
+            guard LocalInvocation.script(paths) != nil else { return ui.finish(1, reason: ThisMac.refusal) }
+        } else {
+            let asked = requestedMode ?? w.mode
+            mode = asked.used(inITerm2: environment["TERM_PROGRAM"] == "iTerm.app")
+            if mode != asked {
+                ui.say("Tabs mode needs iTerm2, and this isn't iTerm2. Opening over mosh instead.")
             }
-            moshPath = found
+            if tab != nil, mode == .tabs {
+                return ui.finish(1, reason: "Tabs mode already shows every window as its own tab.")
+            }
+            if mode == .mosh {
+                guard let found = findMosh() else {
+                    return ui.finish(1, reason: "mosh isn't installed on this Mac. Run: macmosh prepare \(w.id) --fix")
+                }
+                moshPath = found
+            }
         }
 
         var request: TabRequest?

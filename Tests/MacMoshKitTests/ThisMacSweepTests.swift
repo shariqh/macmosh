@@ -176,6 +176,14 @@ import Testing
         try? await commands.nameWindow(on: .thisMac, address: "", desk: den, window: "@3", to: .afterItsProgram)
         _ = try? await commands.folders(on: withProjects, address: "")
         #expect(s.runner.calls.count == 7, "every desk command ran: \(s.runner.calls.map(\.argv))")
+        let connect = ConnectRunner(interactive: s.interactive, sleep: { _ in }, stateNow: { .ready(signIns: true) })
+        let ready = CheckResult(workhorse: .thisMac, state: .ready(signIns: true), status: .recoveryReady(desks: ["Den"]),
+                                probes: ProbeSet(), answeredAt: nil, homeReachable: nil, checkedAt: Date())
+        for mode in [ConnectionMode.mosh, .tabs, .ssh] {
+            _ = await connect.connect(ready, desk: den, requestedMode: mode, paths: s.paths,
+                                      environment: ["TERM_PROGRAM": "iTerm.app"], findMosh: { "/opt/homebrew/bin/mosh" }, ui: s.ui)
+        }
+        #expect(s.interactive.calls.count == 3, "every connect ran: \(s.interactive.calls)")
         _ = try? await s.removal.remove(.thisMac, forgetOnly: false, skipQuestion: true, ui: s.ui)
         for setting in PowerSetting.allCases { _ = await s.power.power(.thisMac, setting: setting, ui: s.ui) }
         _ = try? await s.pairing.add(target: ThisMac.id, name: nil)

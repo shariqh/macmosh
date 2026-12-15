@@ -1,16 +1,20 @@
 import Foundation
 
-/// What `macmosh connect` will run: the command line, the environment to add, whether a dropped
-/// connection is tried again, and the sentence said before it starts.
+/// What `macmosh connect` will run: the command line, the environment to add and the names to take out
+/// of it, whether a dropped connection is tried again, and the sentence said before it starts (none when
+/// it is empty).
 public struct ConnectPlan: Sendable, Equatable {
     public var argv: [String]
     public var environment: [String: String]
+    public var removing: Set<String>
     public var retryOnDrop: Bool
     public var intro: String
 
-    public init(argv: [String], environment: [String: String], retryOnDrop: Bool, intro: String) {
+    public init(argv: [String], environment: [String: String], removing: Set<String> = [], retryOnDrop: Bool,
+                intro: String) {
         self.argv = argv
         self.environment = environment
+        self.removing = removing
         self.retryOnDrop = retryOnDrop
         self.intro = intro
     }
@@ -33,10 +37,13 @@ public enum ConnectPlanner {
     /// `tab`, for a tab opened with a window option, puts `--label <word>` and that option before the desk's
     /// name (menu design 8.3). Without it the lines are exactly as before. `connect` never asks for it in
     /// Tabs mode.
+    ///
+    /// This Mac gets `local`, whatever mode and address it is given.
     public static func plan(workhorse w: Workhorse, desk: DeskName, mode: ConnectionMode, address: String,
                             paths: Paths, moshPath: String, localeEnvironment: [String: String],
                             path: String? = ProcessInfo.processInfo.environment["PATH"],
                             tab: TabRequest? = nil) -> ConnectPlan {
+        if w.isThisMac { return local(desk: desk, paths: paths, tab: tab) }
         switch mode {
         case .mosh:
             return mosh(w, desk: desk, address: address, paths: paths, moshPath: moshPath,
@@ -89,6 +96,17 @@ public enum ConnectPlanner {
                                       extraOptions: SSHInvocation.noPasswordOptions + keepAliveOptions,
                                       remote: SSHInvocation.hostCommand(attach))
         return ConnectPlan(argv: argv, environment: [:], retryOnDrop: control, intro: intro)
+    }
+
+    /// This Mac (issue #136, design part 7): the script here with `attach` and the desk, as `LocalInvocation` runs it,
+    /// with no ssh or mosh in between. A plain attach is enough on the Mac you sit at, so there is no retry, and the
+    /// normal case needs no words, so there is no intro. Without a host folder there is no script, and the argv is
+    /// empty; `ConnectRunner` never runs this plan then.
+    private static func local(desk: DeskName, paths: Paths, tab: TabRequest?) -> ConnectPlan {
+        let attach = ["attach"] + (tab?.attachArguments ?? []) + [desk.value]
+        return ConnectPlan(argv: LocalInvocation.argv(paths, attach) ?? [],
+                           environment: LocalInvocation.environment(paths) ?? [:],
+                           removing: LocalInvocation.removing, retryOnDrop: false, intro: "")
     }
 
     // MARK: - Pieces
