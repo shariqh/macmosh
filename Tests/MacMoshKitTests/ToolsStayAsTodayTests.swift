@@ -118,11 +118,25 @@ struct ToolsStayAsTodayTests {
         #expect(o?.action == nil)
     }
 
-    /// No report leads `--fix` to the fetch: it asks the network for nothing and copies nothing, whatever the tools.
+    /// A made-up pin for MacMosh's mosh build, which task 10 pins for real, so that a fix reaching for mosh-server
+    /// alone would fetch something here too. Nothing at these addresses is ever served.
+    static let moshStandIn = ToolPin(
+        name: "mosh", version: "1.4.0",
+        archive: PinnedFile(address: URL(string: "https://github.com/shariqh/macmosh/releases/download/mosh-1.4.0-macmosh.1/mosh-1.4.0-macmosh.1-macos-arm64.tar.gz")!,
+                            size: 1_234_567, sha256: String(repeating: "ab", count: 32)),
+        members: [PinnedMember(path: "mosh-server", size: 2_345_678, sha256: String(repeating: "cd", count: 32)),
+                  PinnedMember(path: "mosh-client", size: 2_222_222, sha256: String(repeating: "ef", count: 32)),
+                  PinnedMember(path: "mosh", size: 33_333, sha256: String(repeating: "01", count: 32))],
+        versionLine: "mosh-server (mosh 1.4.0) [build mosh-1.4.0]",
+        licences: PinnedFile(address: URL(string: "https://github.com/shariqh/macmosh/releases/download/mosh-1.4.0-macmosh.1/mosh-1.4.0-macmosh.1-LICENSES.tar.gz")!,
+                             size: 45_678, sha256: String(repeating: "23", count: 32)))
+
+    /// No report leads `--fix` to the fetch: it asks the network for nothing and copies nothing, whatever the tools,
+    /// with tmux's pin and a stand-in for mosh's.
     @Test(arguments: places) func theFixNeverFetches(_ place: Place) async {
         for s in Self.reports(place) {
             let net = FakeNetwork([:])
-            let f = ChecklistFixture(report: s, workhorse: Self.attic, network: net)
+            let f = ChecklistFixture(report: s, workhorse: Self.attic, network: net, pins: [ToolPins.tmux, Self.moshStandIn])
             let said = ProgressLines()
             _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { said.add($0) })
             #expect(net.requests.isEmpty, "\(s.tools)")
