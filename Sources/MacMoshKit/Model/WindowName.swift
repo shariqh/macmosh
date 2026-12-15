@@ -56,8 +56,10 @@ public enum FirstWindow: Sendable, Equatable {
     /// Why `text` can't name the first window of the desk called `desk`, or nil when it can. The desk's own name always
     /// can, however long: a desk name can be 64 characters and a window name 32, so the script takes a desk's own name
     /// whole, and a desk name holds only characters a window name allows. Anything else keeps `WindowName`'s rule.
+    /// The desk's own name is matched byte for byte, as the script matches it, not with `==`, which takes two
+    /// spellings of the same text that are different bytes as equal; such a spelling keeps the rule (issue 166).
     public static func problem(_ text: String, desk: String) -> String? {
-        text == desk ? nil : WindowName.problem(text)
+        text.utf8.elementsEqual(desk.utf8) ? nil : WindowName.problem(text)
     }
 
     /// What `desk-new --window-name` gets for this desk, or nil when nothing is sent.
