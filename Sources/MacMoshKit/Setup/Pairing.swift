@@ -9,7 +9,8 @@ public enum PairingError: Error, Equatable {
     case declined
     /// `ssh-copy-id` exited with this code.
     case copyFailed(Int32)
-    /// After copying, signing in with the key still didn't work.
+    /// After copying, signing in with the key still didn't work. `ssh-copy-id -f` exited 0, so the
+    /// key was added to the remote Mac's authorized_keys.
     case keyNotAccepted
     /// The key ssh would sign in with can't be used: "your ssh key is locked".
     case identityUnusable(path: String)
@@ -127,12 +128,21 @@ public struct Pairing: Sendable {
         return paired
     }
 
-    /// `ssh-copy-id -i <identity>.pub`, the options that pin the host key, `--`, then `user@address`.
+    /// `ssh-copy-id -f -i <identity>.pub`, the options that pin the host key, `--`, then `user@address`.
     /// It has no other `-i` (`ssh-copy-id` refuses a second one), so it doesn't use
     /// `SSHInvocation.options`. The system's `ssh-copy-id` reads its options with `getopts`, which
     /// stops at `--`, so the destination is never read as an option.
+    ///
+    /// `-f` because without it `ssh-copy-id` first tries to sign in with the key and skips it when
+    /// that works (ssh-copy-id(1), DESCRIPTION), and that sign-in also offers any IdentityFile in the
+    /// user's ssh settings, even with IdentitiesOnly (ssh_config(5), IdentitiesOnly and IdentityFile).
+    /// The user's own key could then sign in and MacMosh's key would never be installed (#285).
+    /// `-f` installs it without that check (ssh-copy-id(1), -f). Pairing again adds the line again;
+    /// the host script's uninstall removes every copy. `-f` comes before `-i` because the system's
+    /// `ssh-copy-id` looks for it while handling `-i`, and with it needs no private key (read in
+    /// /usr/bin/ssh-copy-id on macOS 27.3, 14 December 2026).
     public func copyIDArgv(for w: Workhorse) -> [String] {
-        ["ssh-copy-id", "-i", KeyManager.identityURL(for: w, paths: paths).path + ".pub"]
+        ["ssh-copy-id", "-f", "-i", KeyManager.identityURL(for: w, paths: paths).path + ".pub"]
             + SSHInvocation.hostKeyOptions(for: w, paths: paths)
             + ["--", "\(w.user)@\(w.mainAddress)"]
     }
