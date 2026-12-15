@@ -495,7 +495,10 @@ of MacMosh's tmux, and only MacMosh's, with the pin. A Homebrew tmux of another 
 - **New app, an older script.** The tmux copy waits for the new script (row 6); the script fix runs in the
   same pass, and task 7's second look copies tmux.
 - **Old app, new script.** The `tool` line format is unchanged and the app accepts a `tool` line of any name
-  (`HostStatus.swift:216-220`), so a `tmux-next` line is ignored. The old app sees tmux and passes it. Its
+  (`HostStatus.swift:216-220`), so a `tmux-next` line is ignored. The old app sees tmux and passes it. That
+  includes a MacMosh tmux that no longer runs: the new script reports it with a path and no version, and the old
+  app counts any tmux with a path (`WorkhorseChecks.swift:140-141`), so it shows as installed there until that
+  app is updated. Its
   `HostInstaller` treats the newer script as too new and leaves it alone. Its own Remove runs the remote
   script's `uninstall`, which removes the new files too.
 - **Old app on a second Mac you sit at, stage B on the remote Mac.** See stage B above: its mosh fails until
