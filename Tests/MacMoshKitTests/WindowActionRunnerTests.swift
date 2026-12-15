@@ -191,6 +191,50 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(ssh.calls.allSatisfy { $0.stdin == nil && $0.timeout == .seconds(15) && $0.argv.contains("BatchMode=yes") })
     }
 
+    // MARK: a name saved since the last check (issue 160)
+
+    /// A rename on the Settings page saves the name and asks for no check; the board shows it at once, and so do the
+    /// New desk form and the result line, before the next check brings it.
+    @Test func newDeskUsesTheNameSavedSinceTheLastCheck() async throws {
+        let ssh = ok()
+        let rig = try await Rig(ssh: ssh, projects: nil)
+        try rig.store.update(id: "attic") { $0.name = "Loft" }
+        #expect(rig.refresher.latest["attic"]?.workhorse.name == "Attic")
+        var form = try #require(await rig.runner.newDeskForm("attic"))
+        #expect(form.title == "New desk on Loft")
+        #expect(form.projectsFolderLine == "Projects folder on Loft:")
+        form.projectsFolderSaved("~/Development")
+        form.folders = .listed(["api", "garden-planner"])
+        form.choose("api")
+        #expect(form.nameProblem == "Loft already has a desk called api.")
+        form.choose("garden-planner")
+        form.openInTab = false
+        #expect(await rig.runner.newDesk(form) == .done("Created the desk garden-planner on Loft."))
+        #expect(ssh.calls.first?.argv.contains("alex@192.168.1.20") == true)
+        await rig.runner.idle()
+    }
+
+    /// The script's refusal is put in words from the check the call was given, so that check carries the new name too.
+    @Test func aRefusalUsesTheNameSavedSinceTheLastCheck() async throws {
+        let ssh = FakeRunner { _ in FakeRunner.failed(7, stderr: "macmosh-host: the desk garden-planner already exists\n") }
+        let rig = try await Rig(ssh: ssh)
+        try rig.store.update(id: "attic") { $0.name = "Loft" }
+        #expect(await rig.runner.newDesk(try await rig.form()) == .failed("Loft already has a desk with that name. Pick another name."))
+        await rig.runner.idle()
+    }
+
+    @Test func renameUsesTheNameSavedSinceTheLastCheck() async throws {
+        let ssh = ok()
+        let rig = try await Rig(ssh: ssh)
+        try rig.store.update(id: "attic") { $0.name = "Loft" }
+        #expect(rig.refresher.latest["attic"]?.workhorse.name == "Attic")
+        var rename = try #require(rig.runner.renameForm("attic", desk: "api"))
+        rename.name = "api-v2"
+        #expect(await rig.runner.rename(rename) == .done("Renamed api to api-v2 on Loft."))
+        #expect(ssh.calls.map { $0.argv.last } == ["~/.macmosh/macmosh-host desk-rename api api-v2"])
+        await rig.runner.idle()
+    }
+
     // MARK: failures
 
     @Test func aRefusalIsAPlainSentenceAndTheResultLineSaysSo() async throws {
@@ -554,6 +598,16 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(r.refresher.notice == r.refresher.results["attic"])
         #expect(r.lines.all.contains("window action: nameWindow ok"))
         #expect(!r.lines.all.contains { $0.contains("front") || $0.contains("website") || $0.contains("@3") })
+    }
+
+    /// A name saved on the Settings page since the last check is the one the result line uses (issue 160).
+    @Test func theResultLineUsesTheNameSavedSinceTheLastCheck() async throws {
+        let r = try await rig(ok())
+        try r.store.update(id: "attic") { $0.name = "Loft" }
+        #expect(r.refresher.latest["attic"]?.workhorse.name == "Attic")
+        let f = try form(r, "front end")
+        #expect(await r.runner.nameWindow(f, to: try #require(f.naming)) == .done("Named window 2 of website \"front end\" on Loft."))
+        await r.runner.idle()
     }
 
     @Test func aClosedWindowIsAPlainSentence() async throws {
