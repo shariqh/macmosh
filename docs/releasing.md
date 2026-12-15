@@ -262,6 +262,7 @@ If a signed test build is needed again before a release, the hand start comes ba
 - `release-tag-gate.sh: FAILED: …`: the tag, the commit or the zip is not what it should be. A lightweight tag, or a tag whose version is not the app's, needs a new version and tag; the agent does that.
 - `release-checks.sh: FAILED: … records sdk …, not 26.x …` in the step `Check the built app`: GitHub's macOS 26 runner now builds with another SDK (issue #203). macOS draws the app's window frame by this record, so a change is a decision: the agent asks you on #203, then a pull request names the new value.
 - `release-checks.sh: FAILED: …` anywhere else: the build or its signing went wrong. The agent reads the run and fixes it by a pull request.
+- `sign-app.sh: FAILED: …`: `codesign` could not sign the app. The agent reads the run; a certificate fault is set again as for `import-signing.sh`, anything else is fixed by a pull request.
 - `make-disk-image.sh: FAILED: …`: the disk image could not be made from the signed app. The agent reads the run and fixes it by a pull request.
 - `sign-disk-image.sh: FAILED: …`: `codesign` could not sign the disk image. The agent reads the run; a certificate fault is set again as for `import-signing.sh`, anything else is fixed by a pull request.
 - `import-signing.sh: FAILED: … APPLE_… is empty …` or `… did not import …`: a secret or variable is missing or wrong. Set it again (section 2).
