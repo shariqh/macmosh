@@ -547,7 +547,11 @@ question 5. It never runs on `ubuntu-slim`.
 ## The work
 
 Each task is its own child issue and pull request, "Part of #N" for its child issue. Each can merge on its
-own; nothing a user sees changes until task 6.
+own, with two limits on what is released. Task 5 makes a server pairable, and until task 6 the checklist reads a
+server's report as a Mac's (the keychain sentence with the restart tab, Homebrew's installer, "macOS" in the
+first line), so task 5 is released together with task 6. The app tasks (4 and 5) are released after task 2: an
+app without it installs a script with no Linux branch on a paired server. Nothing else a user sees changes
+until task 6.
 
 | # | Task | Size | Before the owner decides? |
 |---|---|---|---|
