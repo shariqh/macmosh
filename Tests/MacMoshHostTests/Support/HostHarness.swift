@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 
 /// Runs `host/macmosh-host` against a throwaway tmux socket and a temporary HOME.
 ///
@@ -198,20 +199,44 @@ final class HostHarness {
         try? inPipe.fileHandleForWriting.close()
 
         let deadline = Date().addingTimeInterval(limit)
+        var ended = true
         while process.isRunning {
             if Date() > deadline {
-                process.terminate()
+                let call = ([URL(fileURLWithPath: executable).lastPathComponent] + arguments.prefix(1))
+                    .joined(separator: " ")
+                Issue.record("\(call) ran past \(String(format: "%g", limit)) seconds")
+                ended = stop(process)
                 break
             }
             Thread.sleep(forTimeInterval: 0.02)
         }
-        process.waitUntilExit()
+        // Only a call that has ended is waited for, so a call that outlives even SIGKILL cannot hold the run up.
+        if ended { process.waitUntilExit() }
         try? outHandle.close()
         try? errHandle.close()
 
         let stdout = (try? String(contentsOf: outURL, encoding: .utf8)) ?? ""
         let stderr = (try? String(contentsOf: errURL, encoding: .utf8)) ?? ""
-        return Output(exitCode: process.terminationStatus, stdout: stdout, stderr: stderr)
+        return Output(exitCode: ended ? process.terminationStatus : -1, stdout: stdout, stderr: stderr)
+    }
+
+    /// Ends a call that ran past its limit, with what it started in its process group (a tmux client, a sleep).
+    /// The script ignores SIGTERM while it makes a view, and a trap waits for the command in front to finish
+    /// (man bash, SIGNALS), so SIGKILL follows two seconds later. Only the call's own process, or the group it
+    /// leads, is signalled. `Process` has no setting for a process group, but each call has led a group of its
+    /// own (seen in HarnessTimeLimitTests on this Mac); if one does not, only its own process is signalled.
+    /// Returns whether the call has ended.
+    private func stop(_ process: Process) -> Bool {
+        let pid = process.processIdentifier
+        let target = getpgid(pid) == pid ? -pid : pid
+        kill(target, SIGTERM)
+        var until = Date().addingTimeInterval(2)
+        while process.isRunning && Date() < until { Thread.sleep(forTimeInterval: 0.02) }
+        // A child may ignore SIGTERM as the script can, so the group is killed even when the script has gone.
+        if target < 0 || process.isRunning { kill(target, SIGKILL) }
+        until = Date().addingTimeInterval(5)
+        while process.isRunning && Date() < until { Thread.sleep(forTimeInterval: 0.02) }
+        return !process.isRunning
     }
 
     static func repoRoot() -> URL {
