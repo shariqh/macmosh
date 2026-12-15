@@ -51,7 +51,8 @@ extension KeyManager {
     /// passphrase, mode 0600, with the comment `macmosh@<this Mac's name>`. Creates the ssh folder at
     /// mode 0700 when it is missing. **Never overwrites:** if anything exists at the key's path or at
     /// its `.pub` path, even a file that can't be used, it does nothing. It only ever touches
-    /// MacMosh's own key, never a key a workhorse's `identityFile` names.
+    /// MacMosh's own key, never a key a workhorse's `identityFile` names. A new key has never worked on
+    /// any workhorse, so each saved workhorse that uses it forgets when a key last worked (issue 289).
     public func ensureIdentity() async throws {
         let key = paths.defaultIdentity
         let pub = key.appendingPathExtension("pub")
@@ -70,6 +71,23 @@ extension KeyManager {
             throw IdentityError.createFailed(said ?? "ssh-keygen exited with code \(result.exitCode)")
         }
         chmod(key.path, 0o600)
+        try forgetAcceptedOwnKey()
+    }
+
+    /// Clears `lastKeyAccepted` on every saved workhorse that uses MacMosh's own key, so a refusal of the new
+    /// key reads as Not paired, with the pair tab, and not as Locked (v1 design 7.6: "The app never shows Locked
+    /// just because a key is missing or unusable"). Each record is read again under the store's lock.
+    private func forgetAcceptedOwnKey() throws {
+        let store = WorkhorseStore(paths: paths)
+        for w in try store.load() where (w.identityFile ?? "").isEmpty && w.lastKeyAccepted != nil {
+            do {
+                try store.update(id: w.id) { saved in
+                    if (saved.identityFile ?? "").isEmpty { saved.lastKeyAccepted = nil }
+                }
+            } catch StoreError.notFound {
+                continue   // removed in the meantime
+            }
+        }
     }
 
     /// The base64 field of `<identity>.pub`: the public key MacMosh installs on the workhorse and,
