@@ -24,9 +24,14 @@ enum WorkhorseChecks {
         case fetchTmux
     }
 
-    static let toolsScriptVersion = ""
+    /// The first script that finds and reports the tools MacMosh puts in `~/.macmosh/tools/bin` (design #261, step 6).
+    /// tmux is copied there only for this script or a newer one (step 4, row 6).
+    static let toolsScriptVersion = "0.15.0"
 
-    static func toolsFix(_ s: HostStatus) -> ToolsFix? { nil }
+    /// What `--fix` does about the tools row; nil when it does nothing. The tools row's `.automatic` comes from here.
+    static func toolsFix(_ s: HostStatus) -> ToolsFix? {
+        toolsRow(s, name: "", id: "").fix
+    }
 
     static func outcomes(_ r: CheckResult, saved: Workhorse, installed: InstalledScript, builtIn: String) -> [CheckOutcome] {
         let c = Context(r: r, saved: saved)
@@ -147,23 +152,72 @@ enum WorkhorseChecks {
     }
 
     private static func tools(_ c: Context) -> CheckOutcome {
-        let title = "Homebrew, mosh and tmux are installed"
-        guard let s = c.report else { return unknown(.toolsInstalled, title, c) }
+        guard let s = c.report else { return unknown(.toolsInstalled, toolsTitle, c) }
+        let row = toolsRow(s, name: c.name, id: c.id)
+        return outcome(.toolsInstalled, row.passed, row.kind, toolsTitle, row.detail, row.action)
+    }
+
+    private static let toolsTitle = "mosh and tmux are installed"
+
+    private struct ToolsRow {
+        var passed: Bool
+        var kind: FixKind
+        var detail: String
+        var action: FixAction?
+        var fix: ToolsFix?
+    }
+
+    /// Design #261, step 4's table, rows 1 to 8, tried in order (row 0, no report, is `tools`'s). Homebrew's tools come
+    /// first wherever Homebrew is installed; without it, MacMosh gets tmux itself on a Mac that fits once the remote Mac
+    /// has a script that knows MacMosh's tools folder, and the Homebrew tab stays for everything else.
+    private static func toolsRow(_ s: HostStatus, name: String, id: String) -> ToolsRow {
         func tool(_ name: String) -> HostStatus.Tool? { s.tools.first { $0.name == name && $0.path != nil } }
+        let homebrew = tool("brew") != nil
+        let tmux = tool("tmux")
+        // MacMosh's own tmux runs when it reports a version. The script asks it for one with `-V` (`mm_tool_records`),
+        // so an empty version means it didn't run. Its version is not compared with this MacMosh's pin here: one of
+        // another version came from another MacMosh, and an older MacMosh must not put an older tmux back (a newer pin
+        // is design #261's task 9). Any other tmux counts when it has a path, as before.
+        let ourTmuxDoesntRun = tmux.map { ($0.path ?? "").hasSuffix("/.macmosh/tools/bin/tmux") && $0.version == nil } ?? false
         let missing = ["mosh-server", "tmux"].filter { tool($0) == nil }
+        let names = missing.joined(separator: " and ")
+        let verb = missing.count == 1 ? "isn't" : "aren't"
+        let newScript = HostInstaller.isAtLeast(s.scriptVersion, toolsScriptVersion)
+
+        if ourTmuxDoesntRun {
+            return ToolsRow(passed: false, kind: .auto,
+                            detail: "tmux in ~/.macmosh/tools/bin doesn't run on \(name). MacMosh gets it again.",
+                            action: newScript ? .automatic : nil, fix: newScript ? .fetchTmux : nil)
+        }
         if missing.isEmpty {
             let list = ["mosh-server", "tmux"].compactMap(tool).map { t in t.version.map { "\(t.name) \($0)" } ?? t.name }
-            return outcome(.toolsInstalled, true, .auto, title, list.joined(separator: " and ") + ".")
+            return ToolsRow(passed: true, kind: .auto, detail: list.joined(separator: " and ") + ".", action: nil, fix: nil)
         }
-        let names = missing.joined(separator: " and ")
-        if tool("brew") != nil {
-            return outcome(.toolsInstalled, false, .auto, title,
-                           "\(names) \(missing.count == 1 ? "isn't" : "aren't") installed on \(c.name). MacMosh installs them with its Homebrew.",
-                           .automatic)
+        if homebrew {
+            // Only the missing ones, so a tmux in use is never replaced under a running desk server (row 4).
+            let formulas = missing.map { $0 == "mosh-server" ? "mosh" : $0 }
+            return ToolsRow(passed: false, kind: .auto,
+                            detail: "\(names) \(verb) installed on \(name). MacMosh installs them with its Homebrew.",
+                            action: .automatic, fix: .homebrew(formulas))
         }
-        return outcome(.toolsInstalled, false, .passwordTab, title,
-                       "\(names) \(missing.count == 1 ? "isn't" : "aren't") installed on \(c.name), and neither is Homebrew. Homebrew's installer runs in a tab and asks for the Mac's password; then --fix installs the rest.",
-                       .tab(["prepare", c.id, "--install-homebrew"]))
+        if tmux == nil && fits(s) {
+            // With an older script the script row's fix runs in this pass, and the next look copies tmux (row 6).
+            let detail = missing.count == 1
+                ? "tmux isn't installed on \(name). MacMosh gets it from GitHub."
+                : "\(names) aren't installed on \(name). MacMosh gets tmux from GitHub."
+            return ToolsRow(passed: false, kind: .auto, detail: detail,
+                            action: newScript ? .automatic : nil, fix: newScript ? .fetchTmux : nil)
+        }
+        return ToolsRow(passed: false, kind: .passwordTab,
+                        detail: "\(names) \(verb) installed on \(name), and neither is Homebrew. Homebrew's installer runs in a tab and asks for the Mac's password; then --fix installs the rest.",
+                        action: .tab(["prepare", id, "--install-homebrew"]), fix: nil)
+    }
+
+    /// A remote Mac tmux-builds' program is for: Apple silicon and macOS 15 or later (design #261, Sources 4 and 8).
+    /// An empty field does not fit.
+    private static func fits(_ s: HostStatus) -> Bool {
+        guard s.arch == "arm64", let major = Int(s.osVersion.split(separator: ".").first ?? "") else { return false }
+        return major >= 15
     }
 
     private static func script(_ c: Context, installed: InstalledScript, builtIn: String) -> CheckOutcome {

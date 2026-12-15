@@ -103,16 +103,20 @@ struct LocalMac: Sendable {
 /// fixes, and the two terminal-tab flows the checklist points to.
 ///
 /// What `--fix` may do by itself is fixed here: install mosh on this Mac with Homebrew, create MacMosh's
-/// own key when none is there, install mosh and tmux on the workhorse with its Homebrew, put the script
-/// and its login agent there, ask the login agent to start a stopped desk server, and save the home
-/// address. It never runs `sudo`, never changes a power, sharing or security setting, and never restarts
-/// the desk server (that closes desks, so it waits for the person to type `restart`).
+/// own key when none is there, install mosh and tmux on the workhorse with its Homebrew, fetch tmux into
+/// MacMosh's folder on the remote Mac when it has no Homebrew, put the script and its login agent there,
+/// ask the login agent to start a stopped desk server, and save the home address. It never runs `sudo`,
+/// never changes a power, sharing or security setting, and never restarts the desk server (that closes
+/// desks, so it waits for the person to type `restart`).
 public struct Checklist: Sendable {
     /// Homebrew's own install command, copied from https://brew.sh on 2026-11-20 ("Install Homebrew").
     public static let homebrewInstallCommand =
         "/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
-    /// The workhorse's tools, with Homebrew's folders added to the end of `PATH` as the script does.
-    static let workhorseBrewCommand = "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; brew install mosh tmux"
+    /// The workhorse's missing tools, by their Homebrew formulas, with Homebrew's folders added to the end of `PATH` as
+    /// the script does. Only the missing ones (design #261, step 5), so a tmux in use is never replaced.
+    static func workhorseBrewCommand(_ formulas: [String]) -> String {
+        "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; brew install " + formulas.joined(separator: " ")
+    }
     /// Asks macOS to run the login agent now, in the login session. Without `-k`, so a running agent is left alone.
     static let kickstartCommand = "launchctl kickstart \"gui/$(id -u)/\(MacMoshInfo.agentLabel)\""
     /// The remote command that puts tmux, checked on this Mac, into MacMosh's own folder on a remote Mac without
@@ -147,6 +151,9 @@ public struct Checklist: Sendable {
     static let brewTimeLimit: Duration = .seconds(600)
     /// The short ssh calls: the script's version, the kickstart, the desk server's restart.
     static let shortTimeLimit: Duration = .seconds(30)
+    /// Each copy of a fetched tool or its licences: about 1.9 MB for tmux, so more than the short calls get
+    /// (design #261, step 3).
+    static let toolCopyTimeLimit: Duration = .seconds(120)
 
     static let restartQuestion = "Type restart to go ahead: "
     static let restartWord = "restart"
@@ -273,10 +280,18 @@ public struct Checklist: Sendable {
                 progress("Creating MacMosh's own ssh key: ~/.ssh/macmosh_ed25519")
                 do { try await keys.ensureIdentity() } catch { progress("That didn't work: \(error)") }
             case .toolsInstalled:
-                guard let address = WorkhorseChecks.signedInAddress(before.result) else { continue }
-                progress("Installing mosh and tmux on \(name) with its Homebrew: brew install mosh tmux. This can take a few minutes.")
-                let r = await ssh(before.workhorse, address, [Self.workhorseBrewCommand], timeout: Self.brewTimeLimit)
-                if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
+                guard let address = WorkhorseChecks.signedInAddress(before.result), let report = before.result.status,
+                      let fix = WorkhorseChecks.toolsFix(report) else { continue }
+                switch fix {
+                case .homebrew(let formulas):
+                    progress("Installing \(formulas.joined(separator: " and ")) on \(name) with its Homebrew: brew install \(formulas.joined(separator: " ")). This can take a few minutes.")
+                    let r = await ssh(before.workhorse, address, [Self.workhorseBrewCommand(formulas)],
+                                      timeout: Self.brewTimeLimit)
+                    if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
+                case .fetchTmux:
+                    let homebrew = report.tools.contains { $0.name == "brew" && $0.path != nil }
+                    await fetchTmux(before.workhorse, address, offerHomebrew: !homebrew, progress: progress)
+                }
             case .hostScriptCurrent:
                 guard let address = WorkhorseChecks.signedInAddress(before.result) else { continue }
                 progress("Installing macmosh-host \(HostScript.version) and its login agent on \(name).")
@@ -312,9 +327,81 @@ public struct Checklist: Sendable {
         return "That didn't work (exit code \(r.exitCode))" + (last.isEmpty ? "." : ": \(last)")
     }
 
-    private func ssh(_ w: Workhorse, _ address: String, _ remote: [String], timeout: Duration) async -> CommandResult {
+    private func ssh(_ w: Workhorse, _ address: String, _ remote: [String], stdin: Data? = nil,
+                     timeout: Duration) async -> CommandResult {
         let argv = SSHInvocation.argv(for: w, address: address, paths: paths, batch: true, tty: false, remote: remote)
-        return await runner.run(argv[0], Array(argv.dropFirst()), environment: [:], stdin: nil, timeout: timeout)
+        return await runner.run(argv[0], Array(argv.dropFirst()), environment: [:], stdin: stdin, timeout: timeout)
+    }
+
+    // MARK: - tmux for a remote Mac without Homebrew
+
+    /// Design #261, steps 3 and 5: the pinned tmux and its licences are fetched and checked on this Mac, then copied,
+    /// the licences first, so a tmux in place always has them beside it. A failed licence copy stops before tmux.
+    /// Each failure says one line, then, on a Mac without Homebrew, offers Homebrew's tab instead.
+    private func fetchTmux(_ w: Workhorse, _ address: String, offerHomebrew: Bool,
+                           progress: @Sendable (String) -> Void) async {
+        func fail(_ line: String) {
+            progress(line)
+            if offerHomebrew {
+                progress("Or install Homebrew instead: run macmosh " + ShellQuote.join(["prepare", w.id, "--install-homebrew"]))
+            }
+        }
+        progress("Getting \(pin.name) \(pin.version) from \(Self.source(of: pin)).")
+        let fetched: FetchedTool
+        do {
+            fetched = try await ToolFetcher(network: network).fetch(pin)
+        } catch let problem as ToolFetchProblem {
+            fail(Self.fetchFailed(problem, pin: pin))
+            return
+        } catch {
+            fail("That didn't work: \(error)")
+            return
+        }
+        progress("Copying \(pin.name) to \(w.name).")
+        let licences = await ssh(w, address, [Self.licenceCopyCommand(token: token(), byteCount: fetched.licences.count)],
+                                 stdin: fetched.licences, timeout: Self.toolCopyTimeLimit)
+        if let line = Self.copyFailed(licences, tool: pin.name, on: w.name) {
+            fail(line)
+            return
+        }
+        let program = await ssh(w, address, [Self.toolCopyCommand(token: token(), byteCount: fetched.program.count,
+                                                                  version: pin.versionLine)],
+                                stdin: fetched.program, timeout: Self.toolCopyTimeLimit)
+        if let line = Self.copyFailed(program, tool: pin.name, on: w.name) { fail(line) }
+    }
+
+    /// Where the pin's files come from, as a person reads it: the host and the project, `github.com/tmux/tmux-builds`.
+    private static func source(of pin: ToolPin) -> String {
+        let address = pin.archive.address
+        return ([address.host() ?? ""] + address.pathComponents.filter { $0 != "/" }.prefix(2)).joined(separator: "/")
+    }
+
+    /// One line for a fetch that went wrong (design #261, step 5). Nothing was written anywhere.
+    private static func fetchFailed(_ problem: ToolFetchProblem, pin: ToolPin) -> String {
+        switch problem {
+        case .fetch(.transport):
+            return "Couldn't reach \(pin.archive.address.host() ?? "github.com") from this Mac. Nothing changed."
+        case .fetch(.status(let status)):
+            return "GitHub answered \(status) for the \(pin.name) file. Nothing changed."
+        case .fetch(.badRedirect), .fetch(.tooManyRedirects):
+            return "GitHub sent the \(pin.name) file from a place MacMosh doesn't trust. Nothing changed."
+        case .stoppedPartway:
+            return "The \(pin.name) download stopped partway. Nothing changed."
+        case .mismatch:
+            return "The \(pin.name) file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed."
+        }
+    }
+
+    /// One line for a copy that went wrong, or nil when it worked (design #261, step 3). Like `failed`, it shows the
+    /// last line on stderr; the copy's cleanup always exits 1, so the exit code says nothing and is left out.
+    private static func copyFailed(_ r: CommandResult, tool: String, on name: String) -> String? {
+        if r.timedOut {
+            return "Copying \(tool) to \(name) didn't finish in \(toolCopyTimeLimit.components.seconds) seconds."
+        }
+        guard r.exitCode != 0 else { return nil }
+        let last = r.stderr.split(whereSeparator: \.isNewline).last.map(String.init)?
+            .trimmingCharacters(in: .whitespaces) ?? ""
+        return "\(tool) didn't go into place on \(name), so MacMosh removed it" + (last.isEmpty ? "." : ": \(last)")
     }
 
     // MARK: - Restarting the desk server
