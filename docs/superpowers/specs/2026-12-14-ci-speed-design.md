@@ -282,8 +282,8 @@ GitHub's API: 121 jobs, 116 of them on macOS. Every number below is recomputed f
   pictures 118, Terminal scripts 15, Disk image pictures 7, Icon pictures 6). The two CI jobs waited 9 and 11
   minutes and ran 59 and 61. The last job, Menu pictures' `pictures (macos-15)`, waited 58 minutes and ended 88
   minutes after the runs were created. The push itself is not in the list.
-- The push round on `main`, run 49466530208, created at 04:53:00: `check (macos-15)` waited 9 min 35 s before it
-  started, `check (macos-26)` 66 min 37 s.
+- The push round on `main`, run 49466530208, whose jobs were created at 04:53:00: `check (macos-15)` waited
+  9 min 35 s before it started, `check (macos-26)` 66 min 37 s.
 - The newest pull request round that had not started, run 49468713517 (branch `test/250-socket-rule-full-path`),
   created at 05:09:36: both its jobs had been queued for 104 minutes when the list was read.
 - At 06:54, 3 jobs were running and 7 were queued, all on macOS. From 04:53:59, when the oldest of the 7 was
