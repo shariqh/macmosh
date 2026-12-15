@@ -31,9 +31,72 @@ import Testing
         #expect(try command().line == "/usr/local/bin/macmosh connect mbp website")
     }
 
+    /// A path no tab can carry: empty, or with a character that ends or breaks a line.
     @Test func theProgramsOwnPathIsCheckedToo() {
-        #expect(throws: TabCommandError.self) { try TabCommand(macmoshPath: "/Users/a b/macmosh", arguments: []) }
-        #expect(throws: TabCommandError.self) { try TabCommand(macmoshPath: "", arguments: ["pair"]) }
+        for bad in ["", "/Users/alex/a\nb/macmosh", "/Users/alex/a\rb/macmosh", "/Users/alex/a\u{0}b/macmosh",
+                    "/Users/alex/a\tb/macmosh", "/Users/alex/a\u{7F}b/macmosh"] {
+            #expect(throws: TabCommandError.self) { try TabCommand(macmoshPath: bad, arguments: ["pair"]) }
+        }
+    }
+
+    /// Issue #298: an app named `MacMosh 2.app`, or in a folder whose name has a space or another character a
+    /// shell reads, still opens its tabs. Only that path is quoted; the arguments stay as strict as before.
+    static let awkwardPaths = [
+        "/Applications/MacMosh 2.app/Contents/Helpers/macmosh",
+        "/Users/alex/My Apps/MacMosh copy.app/Contents/Helpers/macmosh",
+        "/Users/alex/alex's apps/MacMosh.app/Contents/Helpers/macmosh",
+        #"/Users/alex/a\b/MacMosh.app/Contents/Helpers/macmosh"#,
+        #"/Users/alex/$HOME "x" `id` !! ~ * ; & |/MacMosh.app/Contents/Helpers/macmosh"#,
+        "/Users/alex/Programme/Caf\u{E9}/MacMosh.app/Contents/Helpers/macmosh",
+    ]
+
+    @Test(arguments: awkwardPaths)
+    func anAppPathWithASpaceOrAQuoteGoesInATabQuoted(_ path: String) throws {
+        let c = try TabCommand(macmoshPath: path, arguments: ["connect", "attic", "den"])
+        #expect(c.argv == [path, "connect", "attic", "den"])
+        #expect(c.line == ShellQuote.posix(path) + " connect attic den")
+        #expect(c.line.hasPrefix("'"))
+    }
+
+    @Test func aPlainPathIsNotQuoted() throws {
+        #expect(try TabCommand(macmoshPath: "/Applications/MacMosh.app/Contents/Helpers/macmosh", arguments: ["my_desk-2"]).line
+                == "/Applications/MacMosh.app/Contents/Helpers/macmosh my_desk-2")
+    }
+
+    /// The line read back by the shells a tab's line goes to gives exactly `argv`: sh for the command file, and
+    /// zsh, the login shell Terminal's `do script` types into on a Mac set up as shipped (unverified).
+    @Test(arguments: awkwardPaths)
+    func aShellReadsTheQuotedLineBackAsTheSameArguments(_ path: String) async throws {
+        let c = try TabCommand(macmoshPath: path, arguments: ["connect", "attic", "den"])
+        for (shell, options) in [("/bin/sh", ["-c"]), ("/bin/zsh", ["-f", "-c"])] {
+            let script = "set -- \(c.line); for a; do printf '%s\\n' \"$a\"; done"
+            let result = await ProcessRunner().run(shell, options + [script], environment: [:], stdin: nil,
+                                                   timeout: .seconds(20))
+            #expect(result.exitCode == 0, "\(shell): \(result.stderr)")
+            #expect(result.stdout == c.argv.map { $0 + "\n" }.joined(), "\(shell)")
+        }
+    }
+
+    @Test func theCommandFileExecsAQuotedPath() async throws {
+        let folder = try scratchFolder()
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        let c = try TabCommand(macmoshPath: "/Applications/MacMosh 2.app/Contents/Helpers/macmosh", arguments: ["pair"])
+        try await CommandFileLauncher(runner: runner, app: .appleTerminal, folder: folder).openTab(c, title: "pair")
+        let file = URL(fileURLWithPath: try #require(runner.calls.first?.argv.last))
+        #expect(try String(contentsOf: file, encoding: .utf8)
+                == "#!/bin/sh\nexec '/Applications/MacMosh 2.app/Contents/Helpers/macmosh' pair\n")
+    }
+
+    @Test func theAppleScriptGetsTheQuotedLineAsItsArgument() async throws {
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        let c = try TabCommand(macmoshPath: "/Applications/MacMosh 2.app/Contents/Helpers/macmosh", arguments: ["pair"])
+        try await AppleTerminalLauncher(runner: runner).openTab(c, title: "pair")
+        try await ITermLauncher(runner: runner).openTab(c, title: "pair")
+        for call in runner.calls {
+            #expect(call.argv.count == 4)
+            #expect(call.argv.last == "'/Applications/MacMosh 2.app/Contents/Helpers/macmosh' pair")
+            #expect(!call.argv[2].contains("MacMosh 2"))
+        }
     }
 
     @Test func nonASCIILookalikesAndTrailingNewlinesAreRefused() {
