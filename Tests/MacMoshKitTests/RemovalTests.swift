@@ -49,6 +49,77 @@ private let uninstallRemote = "~/.macmosh/macmosh-host uninstall --key \(sampleK
         }
     }
 
+    // MARK: Programs MacMosh got (#261, design step 8)
+
+    private static let seventh = "Programs MacMosh got for Attic: ~/.macmosh/tools"
+
+    /// A Ready check whose report has these tool lines.
+    private static func reported(_ tools: [HostStatus.Tool]) -> ScriptedCheck {
+        var s = HostStatus.recoveryReady()
+        s.tools = tools
+        return ScriptedCheck(.ready(signIns: true), status: s, answeredAt: "workhorse")
+    }
+
+    private static let homebrews = [HostStatus.Tool(name: "brew", path: "/opt/homebrew/bin/brew", version: nil),
+                                    HostStatus.Tool(name: "mosh-server", path: "/opt/homebrew/bin/mosh-server", version: "1.4.0"),
+                                    HostStatus.Tool(name: "tmux", path: "/opt/homebrew/bin/tmux", version: "3.8a")]
+
+    @Test func sixLinesWithNoMacMoshToolReported() {
+        let attic = Workhorse.sample(id: "attic", name: "Attic")
+        #expect(Removal.whatIsRemoved(from: attic, report: nil) == Removal.whatIsRemoved)
+        var s = HostStatus.recoveryReady()
+        s.tools = Self.homebrews + [HostStatus.Tool(name: "tmux", path: nil, version: nil),
+                                    HostStatus.Tool(name: "tmux", path: "/Users/alex/.macmosh/tools/binx/tmux", version: "3.8a"),
+                                    HostStatus.Tool(name: "tmux", path: "/Users/alex/.macmosh/tmux", version: "3.8a")]
+        #expect(Removal.whatIsRemoved(from: attic, report: s) == Removal.whatIsRemoved)
+    }
+
+    @Test(arguments: ["tmux", "mosh-server"])
+    func sevenLinesWithOneMacMoshToolReported(_ name: String) {
+        var s = HostStatus.recoveryReady()
+        s.tools = Self.homebrews.filter { $0.name != name }
+            + [HostStatus.Tool(name: name, path: "/Users/alex/.macmosh/tools/bin/\(name)", version: nil)]
+        let lines = Removal.whatIsRemoved(from: .sample(id: "attic", name: "Attic"), report: s)
+        #expect(lines == Removal.whatIsRemoved + [Self.seventh])
+    }
+
+    @Test func removeListsTheSeventhLineBeforeTheQuestion() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        let f = try RemovalFixture(answers: ["remove"],
+                                   check: Self.reported([HostStatus.Tool(name: "tmux", path: "/Users/alex/.macmosh/tools/bin/tmux",
+                                                                         version: "3.8a")]),
+                                   workhorse: attic)
+        try await f.removal.remove(attic, forgetOnly: false, ui: f.ui)
+        let last = try #require(f.ui.indexOfSaid(Removal.whatIsRemoved[5]))
+        let seventh = try #require(f.ui.indexOfSaid("  - " + Self.seventh))
+        let question = try #require(f.ui.indexOfFirstQuestion)
+        #expect(last < seventh && seventh < question)
+        #expect(f.checker.checks == 1)
+        #expect(f.runner.calls.count == 1)
+        #expect(!f.stillListed)
+    }
+
+    @Test func removeListsSixLinesWhenNothingIsReported() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        let f = try RemovalFixture(answers: ["remove"], check: Self.reported(Self.homebrews), workhorse: attic)
+        try await f.removal.remove(attic, forgetOnly: false, ui: f.ui)
+        #expect(f.ui.indexOfSaid("Programs MacMosh got") == nil)
+        #expect(f.checker.checks == 1)
+    }
+
+    @Test func anUnreachableMacStillListsAndAsksBeforeItStops() async throws {
+        let f = try RemovalFixture(answers: ["remove"], check: .usual(.cantReach(.tailscaleOff)))
+        await #expect(throws: RemovalError.self) {
+            try await f.removal.remove(.sample(id: "mbp"), forgetOnly: false, ui: f.ui)
+        }
+        let question = try #require(f.ui.indexOfFirstQuestion)
+        let reason = try #require(f.ui.indexOfSaid("macmosh remove mbp --forget-only"))
+        #expect(try #require(f.ui.indexOfSaid(Removal.whatIsRemoved[5])) < question)
+        #expect(question < reason)
+        #expect(f.ui.indexOfSaid("Programs MacMosh got") == nil)
+        #expect(f.checker.checks == 1)
+    }
+
     @Test func removeNeedsTheWord() async throws {
         for answer in ["", "yes", "Remove", "remove it", "no"] {
             let f = try RemovalFixture(answers: [answer])

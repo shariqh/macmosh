@@ -21,6 +21,13 @@ public struct Removal: Sendable {
         "The one line in ~/.ssh/authorized_keys that holds this Mac's MacMosh key. The rest of that file stays as it is.",
     ]
 
+    /// The six things, and a seventh, MacMosh's own programs, when the remote Mac's report has a tool in
+    /// `~/.macmosh/tools/bin` (#261, design step 8).
+    public static func whatIsRemoved(from w: Workhorse, report: HostStatus?) -> [String] {
+        let fetched = report?.tools.contains { $0.path?.contains("/.macmosh/tools/bin/") == true } ?? false
+        return fetched ? whatIsRemoved + ["Programs MacMosh got for \(w.name): ~/.macmosh/tools"] : whatIsRemoved
+    }
+
     static let question = "Type remove to go ahead: "
     static let word = "remove"
     static let openDesksKeepRunning = "Desks that are open keep running until you close them."
@@ -64,11 +71,14 @@ public struct Removal: Sendable {
             }
         }
 
+        // The check comes before the list, whose seventh line depends on its report; what it found still
+        // stops the removal only after the question, as before.
+        let check = forgetOnly ? nil : await checker.check(w)
         if forgetOnly {
             ui.say("This removes \(w.name) from this Mac's list. Nothing on \(w.name) changes: what MacMosh put there stays.")
         } else {
             ui.say("Removing MacMosh from \(w.name) takes off:")
-            for item in Self.whatIsRemoved { ui.say("  - " + item) }
+            for item in Self.whatIsRemoved(from: w, report: check?.status) { ui.say("  - " + item) }
             ui.say(Self.openDesksKeepRunning)
         }
         if !skipQuestion {
@@ -76,8 +86,7 @@ public struct Removal: Sendable {
             guard answer == Self.word else { throw stop(ui, "Nothing was removed.") }
         }
 
-        if !forgetOnly {
-            let r = await checker.check(w)
+        if let r = check {
             guard Self.canUninstall(r.state), let address = r.answeredAt, !address.isEmpty else {
                 ui.say(StatusFormat.headline(r))
                 var reason = StatusFormat.hint(r).map { $0 + " " } ?? ""
