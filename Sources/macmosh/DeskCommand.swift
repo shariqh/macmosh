@@ -8,7 +8,7 @@ func checkedForDesk(_ name: String) async -> Result<CheckResult, DeskResult> {
     let paths = Paths.standard()
     let store = WorkhorseStore(paths: paths)
     let found: Workhorse
-    do { found = try store.find(name) } catch { return .failure(.failure(StatusFormat.storeMessage(error))) }
+    do { found = try WorkhorseList.find(store, includeThisMac: false, name) } catch { return .failure(.failure(StatusFormat.storeMessage(error))) }
     let result = await makeChecker(paths: paths).check(found)
     save([result], in: store)
     return .success(result)

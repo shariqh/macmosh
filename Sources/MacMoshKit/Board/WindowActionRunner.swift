@@ -190,7 +190,8 @@ public final class WindowActionRunner: ObservableObject {
     /// list can't be read or lacks `id`.
     public func repositoryDeskForm(_ id: String) async -> RepositoryDeskForm? {
         let store = self.store
-        guard let list = await Task.detached(operation: { try? store.load() }).value, list.contains(where: { $0.id == id }) else {
+        guard let list = await Task.detached(operation: { try? WorkhorseList.load(store, includeThisMac: false) }).value,
+              list.contains(where: { $0.id == id }) else {
             return nil
         }
         return RepositoryDeskForm(macs: list.map { RepositoryDeskForm.Mac(check: refresher.latest[$0.id], saved: $0) }, from: id)
@@ -453,7 +454,7 @@ public final class WindowActionRunner: ObservableObject {
     /// The workhorse's saved record, read off the main thread.
     private func saved(_ id: String) async -> Workhorse? {
         let store = self.store
-        return await Task.detached { try? store.load().first { $0.id == id } }.value
+        return await Task.detached { try? WorkhorseList.load(store, includeThisMac: false).first { $0.id == id } }.value
     }
 
     private static func noCheck(_ name: String) -> String {
