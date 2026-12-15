@@ -285,4 +285,25 @@ import Testing
         #expect(code == 0)
         #expect(box.lines == [box.installed])
     }
+
+    /// Installed, marker and old paths with a space, a single quote and a new line each reach `open` whole. The
+    /// stand-in ends each argument with a NUL, since a new line is part of the paths.
+    @Test func pathsWithASpaceAQuoteAndANewLine() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let folder = box.root.appendingPathComponent("Den Loft's\nApps")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let installed = folder.appendingPathComponent("Mac Mosh's\n.app").path
+        let old = folder.appendingPathComponent(".stage 'x'\n/Mac Mosh's\n.app").path
+        let marker = folder.appendingPathComponent("install ing'\n")
+        try Data().write(to: marker)
+        let record = box.root.appendingPathComponent("opened0")
+        let open = try writeScript("nul-open", in: box, "printf '%s\\0' \"$1\" >> \(ShellQuote.posix(record.path))")
+
+        let code = try await box.run([try endedPid(), installed, marker.path, old], markerPolls: 1, standIn: open)
+        #expect(code == 0)
+        let opened = try Data(contentsOf: record).split(separator: 0, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
+        #expect(opened == [installed, old, ""])
+    }
 }
