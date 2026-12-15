@@ -133,6 +133,13 @@ private func items(_ reader: LineReader) -> [LineReader.Item] {
 
     @Test func aLineUpToTheLimitIsKept() {
         #expect(items(reader("12345678\n", limit: 8)) == [.line("12345678")])
+        // A CRLF line is read as its LF form, so its carriage return doesn't count, even when it comes in a read of
+        // its own before the newline.
+        #expect(items(reader("12345678\r\n", limit: 8)) == [.line("12345678")])
+        #expect(items(reader([Array("12345678\r".utf8), [0x0A]], limit: 8)) == [.line("12345678")])
+        // A carriage return with more of the line after it counts.
+        #expect(items(reader([Array("12345678\r".utf8), Array("9\nnext\n".utf8)], limit: 8)) == [.tooLong, .line("next")])
+        #expect(items(reader("123456789\r\n", limit: 8)) == [.tooLong])
     }
 
     @Test func aLinePastTheLimitIsMarkedAndTheNextLineIsReadAsUsual() {
@@ -154,6 +161,8 @@ private func items(_ reader: LineReader) -> [LineReader.Item] {
         let exactly = [UInt8](repeating: 0x61, count: LineReader.limit)
         let kept = stride(from: 0, to: exactly.count, by: 65_536).map { Array(exactly[$0..<$0 + 65_536]) } + [[0x0A]]
         #expect(items(reader(kept)) == [.line(String(repeating: "a", count: LineReader.limit))])
+        let keptCRLF = stride(from: 0, to: exactly.count, by: 65_536).map { Array(exactly[$0..<$0 + 65_536]) } + [[0x0D, 0x0A]]
+        #expect(items(reader(keptCRLF)) == [.line(String(repeating: "a", count: LineReader.limit))])
     }
 
     @Test func theReaderReadsAFileDescriptor() throws {

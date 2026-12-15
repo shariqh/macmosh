@@ -135,10 +135,13 @@ private func needsFolder() throws -> MCPToolResult {
     }
 
     @Test func theTextOfAToolResultIsTheLineOfDeskJSON() throws {
-        let object = DeskJSON.failure(.failure("Attic · Locked\nafter a restart / today", cause: .notReady),
-                                      check: CheckResult.sample(.locked, workhorse: attic))
+        let message = "Attic · Locked\nafter a restart / today"
+        let object = DeskJSON.failure(.failure(message, cause: .notReady), check: CheckResult.sample(.locked, workhorse: attic))
         let result = try MCPToolResult(object)
         #expect(result.text == (try object.line()))
+        // The newline in the message is escaped, so the text is one line, and the message comes back whole.
+        #expect(!result.text.utf8.contains(0x0A))
+        #expect(result.structured["message"] == .string(message))
         #expect(result.isError)
         #expect(result.structured == (try JSONLine.decode(object.line())))
         #expect(try MCPToolResult(DeskJSON.done(message: "Added a window to Loft.", desk: "Loft", mac: "attic")).isError == false)
@@ -185,16 +188,20 @@ private func needsFolder() throws -> MCPToolResult {
     @Test func aRequestReadWhileACallRunsIsAnsweredAfterIt() async throws {
         // The call waits until the reader has handed out the ping that follows it, so the ping is read while the
         // call runs. Then the input ends while the call still runs: both answers are still written, in order.
+        // A reader that stopped while a call runs would never hand out the ping during the call; the wait gives up
+        // after 5 seconds so that such a reader fails the test instead of hanging it.
         let pingRead = Flag()
+        let pingReadDuringTheCall = Flag()
         let tools = FakeTools([try created()]) {
             for _ in 0..<500 where !pingRead.isSet { try? await Task.sleep(for: .milliseconds(10)) }
+            if pingRead.isSet { pingReadDuringTheCall.set() }
         }
         let written = Written()
         let input = [#"{"jsonrpc":"2.0","id":"call","method":"tools/call","params":{\#(meta),"name":"new_desk","arguments":{}}}"# + "\n",
                      #"{"jsonrpc":"2.0","id":"ping","method":"ping","params":{\#(meta)}}"# + "\n"]
         let lineReader = reader(input) { index in if index == 1 { pingRead.set() } }
         await MCPServer(tools: tools).serve(lineReader.items()) { written.append($0) }
-        #expect(pingRead.isSet)
+        #expect(pingReadDuringTheCall.isSet, "the reader did not read the ping while the call ran")
         let ids = written.all.split(separator: "\n").map { (try? JSONLine.decode(String($0)))?["id"] }
         #expect(ids == [.string("call"), .string("ping")])
     }
