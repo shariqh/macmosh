@@ -228,13 +228,14 @@ public enum StatusFormat {
         var user: String
         var mainAddress: String
         var homeAddress: String?
+        var homePrefix: Int?
         var localName: String?
         var paired: Bool
         var mode: String
         var lastSeen: Date?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, user, mainAddress, homeAddress, localName, paired, mode, lastSeen
+            case id, name, user, mainAddress, homeAddress, homePrefix, localName, paired, mode, lastSeen
         }
 
         func encode(to encoder: Encoder) throws {
@@ -244,6 +245,7 @@ public enum StatusFormat {
             try c.encode(user, forKey: .user)
             try c.encode(mainAddress, forKey: .mainAddress)
             try c.encode(homeAddress, forKey: .homeAddress)
+            try c.encode(homePrefix, forKey: .homePrefix)
             try c.encode(localName, forKey: .localName)
             try c.encode(paired, forKey: .paired)
             try c.encode(mode, forKey: .mode)
@@ -268,7 +270,7 @@ public enum StatusFormat {
     public static func listJSON(_ list: [Workhorse]) throws -> String {
         try encode(list.map { w in
             ListRow(id: w.id, name: w.name, user: w.user, mainAddress: w.mainAddress, homeAddress: w.homeAddress,
-                    localName: w.localName, paired: w.paired, mode: w.mode.rawValue, lastSeen: w.lastSeen)
+                    homePrefix: w.homePrefix, localName: w.localName, paired: w.paired, mode: w.mode.rawValue, lastSeen: w.lastSeen)
         })
     }
 

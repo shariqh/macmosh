@@ -2,8 +2,9 @@ import Foundation
 
 /// The words and the JSON `macmosh prepare` prints.
 public enum ChecklistFormat {
-    /// One block per check, under a heading for each side: "✓ title" for a pass, "✗ title: detail"
-    /// with a "   Fix: …" line for a failure, and "• title: detail" for information. Steps are numbered.
+    /// One block per check, under a heading for each side: "✓ title" for a pass ("✓ title: detail" for
+    /// the recorded home address, so the address shows), "✗ title: detail" with a "   Fix: …" line for
+    /// a failure, and "• title: detail" for information. Steps are numbered.
     public static func text(_ outcomes: [CheckOutcome]) -> String {
         var lines: [String] = []
         var side: CheckSide?
@@ -14,6 +15,8 @@ public enum ChecklistFormat {
                 side = o.side
             }
             switch o.passed {
+            case true? where o.id == .homeAddressRecorded && !o.detail.isEmpty:
+                lines.append("✓ \(o.title): \(o.detail)")
             case true?: lines.append("✓ \(o.title)")
             case false?: lines.append("✗ \(o.title): \(o.detail)")
             case nil: lines.append("• \(o.title): \(o.detail)")

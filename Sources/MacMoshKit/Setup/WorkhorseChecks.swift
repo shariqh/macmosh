@@ -248,7 +248,9 @@ enum WorkhorseChecks {
     private static func homeAddress(_ c: Context) -> CheckOutcome {
         let title = "The home address is recorded"
         if let saved = c.saved.homeAddress, !saved.isEmpty {
-            return outcome(.homeAddressRecorded, true, .auto, title, saved)
+            // The prefix length gives the home network's range; the same bound as `Hints.atHome`.
+            let range = c.saved.homePrefix.flatMap { (1...32).contains($0) ? "/\($0)" : nil } ?? ""
+            return outcome(.homeAddressRecorded, true, .auto, title, saved + range)
         }
         guard let s = c.report else { return unknown(.homeAddressRecorded, title, c) }
         if let reported = s.home.address, !reported.isEmpty {
