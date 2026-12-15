@@ -108,6 +108,8 @@ Nobody has followed these steps from start to end yet.
 
 ### From a remote Mac
 
+Before you start, remove the desks you no longer need with `Remove…` in each desk's details in the window. Once MacMosh is off the remote Mac, it can't list or close them.
+
 1. **On the daily Mac**, choose `Open MacMosh` in the menu, then `Settings` in the sidebar.
 2. **In the remote Mac's panel**, click `Remove MacMosh from this remote Mac…`. A terminal tab opens and lists what goes:
    - the MacMosh script, `~/.macmosh/macmosh-host`
@@ -116,6 +118,8 @@ Nobody has followed these steps from start to end yet.
    - its log, `~/.macmosh/host.log`
    - the login agent that starts the desk server, `~/Library/LaunchAgents/io.github.shariqh.macmosh.host.plist`
    - the one line in `~/.ssh/authorized_keys` that holds the daily Mac's MacMosh key. The rest of that file stays as it is.
+
+   If you named your own key under `Advanced` > `ssh key file` in this panel, the line removed is the one for your key, so your key no longer signs you in to that remote Mac.
 3. **Type `remove`** and press Return. The tab says MacMosh is off the remote Mac, and the remote Mac leaves your list.
 
 What stays on the remote Mac: desks that are open keep running until you close them. mosh, tmux and Homebrew stay installed, and Remote Login and Screen Sharing stay on. Power settings changed through MacMosh stay as they are; the tab lists the commands MacMosh ran, in case you want to put them back.
@@ -124,27 +128,33 @@ What stays on the remote Mac: desks that are open keep running until you close t
 
 Removing the app leaves two things behind, whether you installed it from the disk image or with Homebrew: the folder `~/Library/Application Support/MacMosh`, which holds your list of remote Macs, their host keys and the app's settings, and MacMosh's ssh key, the two files `~/.ssh/macmosh_ed25519` and `~/.ssh/macmosh_ed25519.pub`.
 
-1. **Quit MacMosh.** Choose `Quit MacMosh` in the menu.
-2. **Remove the app.** If you installed it from the disk image, drag MacMosh from Applications to the Trash. If you installed it with Homebrew, run `brew uninstall --cask macmosh` instead.
+1. **Quit MacMosh.** Choose `Quit MacMosh` in the menu. The M leaves the menu bar.
+2. **Remove the app.** If you installed it from the disk image, drag MacMosh from Applications to the Trash. If you installed it with Homebrew, run `brew uninstall --cask macmosh` in Terminal instead. Either way, MacMosh is no longer in your Applications folder.
 3. **Remove its folder.** In Terminal, run `open -R ~/Library/Application\ Support/MacMosh`. Finder opens with the MacMosh folder selected. Drag it to the Trash.
-4. **Remove its key.** Run `open -R ~/.ssh/macmosh_ed25519`. Finder opens with the key selected. Drag it and `macmosh_ed25519.pub` beside it to the Trash, and leave the other files in that folder alone.
+4. **Remove its key.** Run `open -R ~/.ssh/macmosh_ed25519`. Finder opens with the key selected. Drag it and `macmosh_ed25519.pub` beside it to the Trash, and leave the other files in that folder alone. Then empty the Trash: until you do, the key is still on the Mac.
 
 What stays on the daily Mac: mosh and Homebrew. If you installed MacMosh with Homebrew, `brew uninstall` may remove mosh too, when nothing else needs it.
 
 ### If something's off
 
-- **The tab says MacMosh can't reach the remote Mac**: nothing was removed, and the remote Mac stays in your list. Try again when it shows `Ready`. The command the tab names, with `--forget-only`, takes the remote Mac off your list alone and leaves MacMosh's files on it.
+- **The tab says MacMosh can't reach the remote Mac**: nothing was removed, and the remote Mac stays in your list. Try again when it shows `Ready`. If it stays out of reach, take it off your list alone:
+  1. Note the id in the command the tab names, `macmosh remove <id> --forget-only`.
+  2. In Terminal, run `/Applications/MacMosh.app/Contents/Helpers/macmosh remove <id> --forget-only`, with that id in place of `<id>`. It asks you to type `remove`.
+  3. Type `remove` and press Return. Terminal says the remote Mac is no longer in your list.
+
+  MacMosh's files stay on that remote Mac, and so does the line for your key in its `~/.ssh/authorized_keys`.
+- **You named your own key under `ssh key file`**: MacMosh may never have made its own key, and then step 4 of From the daily Mac has nothing to remove. Leave your own key where it is.
 
 ## Security and privacy
 
-- **MacMosh's own key.** MacMosh signs in to the remote Mac with an ssh key it makes when you pair, `~/.ssh/macmosh_ed25519`. MacMosh's own ssh key has no passphrase, so anyone who can use your account on the daily Mac can open a shell on the remote Mac. The password of that account is what protects it.
+- **MacMosh's own key.** MacMosh signs in to the remote Mac with an ssh key it makes when you pair, `~/.ssh/macmosh_ed25519`, unless you named your own key under `Advanced` > `ssh key file` in Settings. MacMosh's own ssh key has no passphrase, so anyone who can use your account on the daily Mac can open a shell on the remote Mac. Keep the daily Mac locked when you are away.
 - **Passwords.** MacMosh keeps no passwords. Where macOS asks for one, you type it into ssh, `sudo` or Screen Sharing, and MacMosh can't see it.
-- **The remote Mac's identity.** When you pair, MacMosh saves the remote Mac's host key, which ssh uses to tell that it is talking to the right Mac. Every connection checks that key, and ssh refuses to connect if it has changed.
-- **No root.** MacMosh never runs as root on either Mac. A few fixes need an administrator, such as keeping the remote Mac awake on power. For those, the tab shows the command first, and you type the password into ssh.
+- **The remote Mac's identity.** When you pair, MacMosh saves the remote Mac's host key, which ssh uses to tell that it is talking to the right Mac. Every ssh and mosh connection checks that key, and ssh refuses to connect if it has changed.
+- **No root.** MacMosh itself never runs as root on either Mac. The few commands that need an administrator, such as power settings, a restart of the remote Mac and Homebrew's installer, run with `sudo` in a terminal tab, and you type the password into ssh.
 - **What it keeps on the daily Mac.** The list of remote Macs (names, addresses, user names, host keys and settings), the app's settings and update downloads, all in `~/Library/Application Support/MacMosh`, and its key in `~/.ssh`.
 - **What it keeps on the remote Mac.** The files listed under [Remove MacMosh](#remove-macmosh), all in your home folder. The script is plain shell, so you can read what it does: [host/macmosh-host](host/macmosh-host).
-- **What it writes to the system log.** What the menu and the window did, in fixed words and numbers, under `io.github.shariqh.macmosh`. No names, addresses or user names of your Macs.
-- **What it connects to.** Your remote Macs, with ssh and mosh, and Screen Sharing when you log in after a restart. GitHub, for the daily release check described under [Install](#install) and for an update you choose to download. To see whether a remote Mac is online, it also asks the `tailscale` command on the daily Mac.
+- **What it writes to the system log.** What the menu, the window and updates did, in short lines, under `io.github.shariqh.macmosh`. No names, addresses or user names of your Macs.
+- **What it connects to.** Your remote Macs, with ssh and mosh, and Screen Sharing when you log in after a restart. GitHub, for the daily release check described under [Install](#install) and for an update you choose to download. To see whether a remote Mac is online, it also asks the `tailscale` command on the daily Mac. When you let the checklist install mosh, tmux or Homebrew, Homebrew downloads them from the internet, and Homebrew's installer comes from GitHub. `Clone Repository…` has the remote Mac clone from the repository's address.
 
 ## How it is built
 
