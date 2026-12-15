@@ -10,7 +10,7 @@ enum HostScriptSource {
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.3
+MACMOSH_HOST_VERSION=0.14.4
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -441,6 +441,19 @@ mm_tmux_word() {
         *\;) printf '%s\\;' "${1%;}" ;;
         *) printf '%s' "$1" ;;
     esac
+}
+
+# The folder a window added to the desk $1 starts in (issue #291, 0.14.4): the desk's saved folder, when it is a
+# folder; else nothing. Given no -c, a new window started in the home folder the script ran from, not in the
+# desk's (seen with tmux 3.8, DeskViewTests and CloneDeskTests), and a clone's desk is made in the parent folder.
+# With nothing printed, the caller adds the window with no -c, as before.
+mm_desk_start_folder() {
+    local line
+    line=$(mm_def_line "$1")
+    [ -n "$line" ] || return 0
+    mm_read_def "$line"
+    if [ -d "$d_folder" ]; then printf '%s' "$d_folder"; fi
+    return 0
 }
 
 # The nearest folder above $1 that is there, when it is the home folder or inside it; else the home folder.
@@ -1119,7 +1132,7 @@ cmd_desk_closed() {
 }
 
 cmd_window_new() {
-    local name sid
+    local name sid folder added=0
     [ $# -eq 1 ] || mm_usage_error window-new "usage: window-new <desk>"
     name="$1"
     if ! mm_valid_desk_name "$name"; then
@@ -1135,7 +1148,13 @@ cmd_window_new() {
         mm_log window-new "no such desk: $name"
         return 4
     fi
-    if ! mm_tmux new-window -t "$sid:" >/dev/null 2>&1; then
+    folder=$(mm_desk_start_folder "$name")
+    if [ -n "$folder" ]; then
+        mm_tmux new-window -t "$sid:" -c "$(mm_tmux_word "$folder")" >/dev/null 2>&1 && added=1
+    else
+        mm_tmux new-window -t "$sid:" >/dev/null 2>&1 && added=1
+    fi
+    if [ "$added" != 1 ]; then
         echo "macmosh-host: could not add a window" >&2
         mm_log window-new "failed: $name"
         return 1
@@ -1334,7 +1353,7 @@ mm_end_spare_shells() {
 # when the desk or the window is gone, 1 when the view can't be made.
 mm_open_view() {
     # $1 desk name, $2 window id (@n) or empty, $3 1 for a new window, $4 label or empty
-    local name="$1" wid="$2" label="${4:-}" sid grouped group vid check want before
+    local name="$1" wid="$2" label="${4:-}" sid grouped group vid check want before start
     MM_VIEW_ID="" MM_VIEW_WINDOW=""
     if ! mm_lock; then
         echo "macmosh-host: could not lock the desk list" >&2
@@ -1415,8 +1434,13 @@ mm_open_view() {
     mm_view_bar "$vid"
     mm_view_title "$vid"
     if [ "$3" = 1 ]; then
-        # The desk's own session is the target, so the window starts in the desk's folder as window-new's do.
-        wid=$(mm_tmux new-window -d -P -F '#{window_id}' -t "$sid:" 2>/dev/null)
+        # The desk's own session is the target, and the window starts in the desk's folder as window-new's do.
+        start=$(mm_desk_start_folder "$name")
+        if [ -n "$start" ]; then
+            wid=$(mm_tmux new-window -d -P -F '#{window_id}' -t "$sid:" -c "$(mm_tmux_word "$start")" 2>/dev/null)
+        else
+            wid=$(mm_tmux new-window -d -P -F '#{window_id}' -t "$sid:" 2>/dev/null)
+        fi
         case "$wid" in
             @[0-9]*) ;;
             *)
