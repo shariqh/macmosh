@@ -91,7 +91,7 @@ applog() {
 wait_log() {
     local deadline=$((SECONDS + $3))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        applog "$1" | grep -qF "$2" && return 0
+        grep -qF "$2" <<<"$(applog "$1")" && return 0
         sleep 1
     done
     say "the app's log has no [$2] within $3 s"
@@ -554,7 +554,7 @@ changing() {
             result FAIL "the accessibility tree shows the submenu still open" "highlighted before [$sel_before], after [$sel_after]; see ax/$base-hold-*-submenu.txt"
         fi
         # From the start of the wait up to the click: no held change may be shown in that time.
-        if applog "$hold_since" | between "$watch_from" "$(stamp_ms)" | grep -qF "menu showed the held change"; then
+        if grep -qF "menu showed the held change" <<<"$(applog "$hold_since" | between "$watch_from" "$(stamp_ms)")"; then
             result FAIL "no held change is shown while the menu is open" "a 'menu showed the held change' line during the wait, before the click"
         else
             result PASS "no held change is shown while the menu is open" "no 'menu showed the held change' line from the start of the wait to the click"
