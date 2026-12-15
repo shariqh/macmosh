@@ -49,6 +49,7 @@ public enum UpdateLog {
     public static let swapped = "update: swapped"
 
     public static let stagedChanged = "update: the staged copy changed; not installing"
+    public static let installedChanged = "update: the installed app is not the running one; not installing"
     public static let notRecorded = "update: the attempt could not be recorded; not installing"
     public static let swapFailed = "update: swap failed"
     public static let waiterFailed = "update: the waiter did not start; swapped back"
