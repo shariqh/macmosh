@@ -134,9 +134,15 @@ public struct Checklist: Sendable {
     /// output (unverified; the tools probe and the sitting check it), so `grep` fails; one that prints the line and
     /// then fails would pass (no test covers a person's startup files that set pipefail).
     /// Every failure removes only this call's file, so the program already in place stays.
-    public static func toolCopyCommand(name: String, token: String, byteCount: Int, versionTest: String) -> String {
+    ///
+    /// With `asNext`, the program goes to `<name>.next` instead, never over the one in place, which may be running the
+    /// desk server; the script's `start` moves it into place when the server is down (design #261, "Later: new pins").
+    /// The temporary file keeps its name, which the script's uninstall removes.
+    public static func toolCopyCommand(name: String, token: String, byteCount: Int, versionTest: String,
+                                       asNext: Bool = false) -> String {
         let new = "~/.macmosh/tools/bin/\(name).new-\(token)"
-        return "mkdir -p ~/.macmosh/tools/bin && cat > \(new) && wc -c < \(new) | grep -qx ' *\(byteCount)' && chmod 755 \(new) && \(new) \(versionTest) && mv \(new) ~/.macmosh/tools/bin/\(name) || /bin/sh -c 'rm -f \(new); exit 1'"
+        let target = "~/.macmosh/tools/bin/\(name)" + (asNext ? ".next" : "")
+        return "mkdir -p ~/.macmosh/tools/bin && cat > \(new) && wc -c < \(new) | grep -qx ' *\(byteCount)' && chmod 755 \(new) && \(new) \(versionTest) && mv \(new) \(target) || /bin/sh -c 'rm -f \(new); exit 1'"
     }
 
     /// The test run of `toolCopyCommand` (design #261, step 3): tmux's `-V` must print exactly `tmux <version>`, and
@@ -298,7 +304,8 @@ public struct Checklist: Sendable {
                                       timeout: Self.brewTimeLimit)
                     if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
                 case .fetch(let programs):
-                    await fetchTools(programs, for: before.workhorse, address: address, progress: progress)
+                    await fetchTools(programs, for: before.workhorse, address: address,
+                                     ownTmuxInPlace: WorkhorseChecks.ownTmuxInPlace(report), progress: progress)
                 }
             case .hostScriptCurrent:
                 guard let address = WorkhorseChecks.signedInAddress(before.result) else { continue }
@@ -348,7 +355,11 @@ public struct Checklist: Sendable {
     /// has them beside it. A failed licence copy stops its program; a failure with one tool does not stop the other.
     /// Each failure says one line, then offers Homebrew's tab instead: the fetch is only for a remote Mac without
     /// Homebrew (`WorkhorseChecks.toolsFix`). A program no pin holds is left alone.
-    func fetchTools(_ programs: [String], for w: Workhorse, address: String,
+    ///
+    /// Where MacMosh's own tmux is in place (`ownTmuxInPlace`), it may be running the desk server, so the newer one
+    /// waits at `tmux.next` for the server's next start (design #261, "Later: new pins"). mosh-server is replaced in
+    /// place: a running one keeps the file it started from.
+    func fetchTools(_ programs: [String], for w: Workhorse, address: String, ownTmuxInPlace: Bool,
                     progress: @Sendable (String) -> Void) async {
         func fail(_ line: String) {
             progress(line)
@@ -380,7 +391,8 @@ public struct Checklist: Sendable {
                 }
                 let test = Self.versionTest(program: program, version: pin.version)
                 let copy = await ssh(w, address, [Self.toolCopyCommand(name: program, token: token(),
-                                                                       byteCount: bytes.count, versionTest: test)],
+                                                                       byteCount: bytes.count, versionTest: test,
+                                                                       asNext: program == "tmux" && ownTmuxInPlace)],
                                      stdin: bytes, timeout: Self.toolCopyTimeLimit)
                 if let line = Self.copyFailed(copy, tool: program, on: w.name) { fail(line) }
             }

@@ -38,19 +38,32 @@ enum WorkhorseChecks {
             let formulas = ["mosh-server", "tmux"].filter { tool($0) == nil }.map { $0 == "mosh-server" ? "mosh" : $0 }
             return formulas.isEmpty ? nil : .homebrew(formulas)
         }
-        let wanted = ["tmux", "mosh-server"].filter { name in tool(name).map { !works($0, pins: pins) } ?? true }
+        let wanted = ["tmux", "mosh-server"].filter { name in
+            tool(name).map { !works($0, next: s.tools.first { $0.name == "\(name)-next" }, pins: pins) } ?? true
+        }
         return wanted.isEmpty ? nil : .fetch(wanted)
     }
 
-    /// MacMosh's own program, in `~/.macmosh/tools/bin`, works when it reports its pin's version (design #261, step 4);
-    /// with no pin for it, when it reports any version. Any other program works when it has a path, as today.
-    static func works(_ t: HostStatus.Tool, pins: [ToolPin]) -> Bool {
+    /// MacMosh's own program, in `~/.macmosh/tools/bin`, works when it reports its pin's version (design #261, step 4),
+    /// or when `next`, the report's `<name>-next` line, names MacMosh's newer copy waiting at `<name>.next` and reports
+    /// the pin's version: it goes into place at the desk server's next start, so it is not fetched again ("Later: new
+    /// pins"). With no pin for it, MacMosh's program works when it reports any version. Any other program works when it
+    /// has a path, as today.
+    static func works(_ t: HostStatus.Tool, next: HostStatus.Tool? = nil, pins: [ToolPin]) -> Bool {
         guard let path = t.path else { return false }
         guard path.hasSuffix("/.macmosh/tools/bin/\(t.name)") else { return true }
         guard let pin = pins.first(where: { pin in pin.members.contains { $0.path == t.name } }) else {
             return t.version != nil
         }
-        return t.version == pin.version
+        if t.version == pin.version { return true }
+        guard let next, next.path?.hasSuffix("/.macmosh/tools/bin/\(t.name).next") == true else { return false }
+        return next.version == pin.version
+    }
+
+    /// Whether the report's tmux, the one in use, is MacMosh's own in `~/.macmosh/tools/bin`. A newer one then waits
+    /// at `tmux.next` (design #261, "Later: new pins"); a first copy goes to `tmux`.
+    static func ownTmuxInPlace(_ s: HostStatus) -> Bool {
+        s.tools.first { $0.name == "tmux" }?.path?.hasSuffix("/.macmosh/tools/bin/tmux") == true
     }
 
     static func outcomes(_ r: CheckResult, saved: Workhorse, installed: InstalledScript, builtIn: String) -> [CheckOutcome] {

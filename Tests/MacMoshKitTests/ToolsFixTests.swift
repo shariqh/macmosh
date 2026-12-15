@@ -88,9 +88,10 @@ struct ToolsFixTests {
     }
 
     /// The fetch and the copies for these programs, called directly, and the lines they said.
-    func fetch(_ programs: [String], _ f: ChecklistFixture) async -> [String] {
+    func fetch(_ programs: [String], _ f: ChecklistFixture, ownTmuxInPlace: Bool = false) async -> [String] {
         let said = ProgressLines()
-        await f.checklist.fetchTools(programs, for: Self.attic, address: Self.address, progress: { said.add($0) })
+        await f.checklist.fetchTools(programs, for: Self.attic, address: Self.address, ownTmuxInPlace: ownTmuxInPlace,
+                                     progress: { said.add($0) })
         return said.all
     }
 
@@ -316,6 +317,49 @@ struct ToolsFixTests {
         #expect(toolsFix([Self.ours("mosh-server", nil), Self.ours("tmux", nil)]) == .fetch(["tmux", "mosh-server"]))
         #expect(toolsFix([Self.ours("mosh-server", "1.4.0"), Self.ours("tmux", "3.8a")]) == nil)
         #expect(toolsFix([Self.brews("mosh-server", nil), Self.brews("tmux", nil)]) == nil)
+    }
+
+    // MARK: A newer pin (design #261, "Later: new pins")
+
+    static func oursNext(_ version: String?) -> HostStatus.Tool {
+        HostStatus.Tool(name: "tmux-next", path: "/Users/alex/.macmosh/tools/bin/tmux.next", version: version)
+    }
+
+    /// A newer tmux waiting at `tmux.next` for the desk server's next start counts while it reports the pin's version,
+    /// so the next press does not download it again. Only MacMosh's own tmux is compared with the pin (answer 4 (a)).
+    @Test func aWaitingTmuxThatMatchesThePinCounts() {
+        let mosh = Self.ours("mosh-server", "1.4.0")
+        #expect(toolsFix([mosh, Self.ours("tmux", "3.7"), Self.oursNext("3.8a")]) == nil)
+        #expect(toolsFix([mosh, Self.ours("tmux", nil), Self.oursNext("3.8a")]) == nil)
+        #expect(toolsFix([mosh, Self.ours("tmux", "3.7"), Self.oursNext("3.7")]) == .fetch(["tmux"]))
+        #expect(toolsFix([mosh, Self.ours("tmux", "3.7"), Self.oursNext(nil)]) == .fetch(["tmux"]))
+        // A tmux-next line that is not MacMosh's file says nothing.
+        let elsewhere = HostStatus.Tool(name: "tmux-next", path: "/usr/local/bin/tmux.next", version: "3.8a")
+        #expect(toolsFix([mosh, Self.ours("tmux", "3.7"), elsewhere]) == .fetch(["tmux"]))
+        // A waiting tmux does not stand in for a missing one.
+        #expect(toolsFix([mosh, Self.noTmux, Self.oursNext("3.8a")]) == .fetch(["tmux"]))
+    }
+
+    /// The newer tmux waits at `tmux.next` only where MacMosh's own tmux is in place; a first copy goes to `tmux`.
+    @Test func macMoshsOwnTmuxIsInPlaceOnlyWhenTheReportNamesIt() {
+        #expect(WorkhorseChecks.ownTmuxInPlace(Self.report([Self.ours("tmux", "3.7")])))
+        #expect(WorkhorseChecks.ownTmuxInPlace(Self.report([Self.ours("tmux", nil)])))
+        #expect(!WorkhorseChecks.ownTmuxInPlace(Self.report([Self.noTmux])))
+        #expect(!WorkhorseChecks.ownTmuxInPlace(Self.report([Self.brews("tmux", "3.8")])))
+        #expect(!WorkhorseChecks.ownTmuxInPlace(Self.report([Self.noTmux, Self.oursNext("3.8a")])))
+    }
+
+    @Test func withMacMoshsTmuxInPlaceTheNewerOneWaitsAtTmuxNext() async {
+        let f = fixture(network: network())
+        let said = await fetch(["tmux", "mosh-server"], f, ownTmuxInPlace: true)
+        let next = Checklist.toolCopyCommand(name: "tmux", token: Self.token, byteCount: tmuxProgram.count,
+                                             versionTest: "-V | grep -qx 'tmux 3.8a'", asNext: true)
+        #expect(next.hasSuffix("~/.macmosh/tools/bin/tmux.next || /bin/sh -c 'rm -f ~/.macmosh/tools/bin/tmux.new-\(Self.token); exit 1'"))
+        // mosh-server is replaced in place: a running one keeps the file it started from.
+        #expect(copies(f).map { sshRemote($0.argv) }
+            == [[tmuxLicenceCommand], [next], [moshLicenceCommand], [moshServerCommand]])
+        #expect(said == ["Getting tmux 3.8a from github.com/tmux/tmux-builds.", "Copying tmux to Attic.",
+                         "Getting mosh 1.4.0 from MacMosh's releases on GitHub.", "Copying mosh-server to Attic."])
     }
 
     // MARK: With Homebrew, through the fix loop
