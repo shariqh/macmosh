@@ -73,9 +73,11 @@ struct ScriptUpdates: Sendable, Equatable {
                 record.showFailure = true
                 lines.append(ScriptUpdateLog.stillOld(v))
             }
-            /// Orders a copy to the address that answered; without one, nothing. Returns whether it ordered.
+            /// Orders a copy to the address that answered; without one, nothing. This Mac (issue #136) is never reached
+            /// at an address, so its copy is ordered with an empty one, which `LocalInstaller.update` ignores. Returns
+            /// whether it ordered.
             func order() -> Bool {
-                guard let address = result.answeredAt else { return false }
+                guard let address = result.workhorse.isThisMac ? "" : result.answeredAt else { return false }
                 lastSerial += 1
                 orders.append(ScriptCopyOrder(workhorse: result.workhorse, address: address, from: v,
                                               serial: lastSerial))

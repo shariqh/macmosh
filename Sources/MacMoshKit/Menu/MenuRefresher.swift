@@ -12,6 +12,10 @@ public final class MenuRefresher: ObservableObject {
     /// the failures. Set only at the end of a round, with the menu, so a copy's end shows from the next
     /// round's end (Ruling 5).
     @Published public private(set) var scripts = ScriptsSeen()
+    /// The sentence of This Mac's last setup step that failed (issue #136, design part 9), for its page in the window;
+    /// nil when the last step worked, when nothing was due, and while This Mac is not on the list. A step that waits to
+    /// be tried again leaves it as it was.
+    @Published public private(set) var thisMacProblem: String?
 
     // What the checks found, kept for the window (main window design, section 7.2). The menu reads
     // none of it: it is built from each check's own results, as before.
@@ -74,6 +78,9 @@ public final class MenuRefresher: ObservableObject {
     /// Each copy still running, by its order's `serial`, so that two copies for one remote Mac are both kept.
     /// A copy's task removes itself when its end has reached `scriptUpdates`; nothing else removes or cancels one.
     private var copies: [Int: Task<Void, Never>] = [:]
+    /// Puts the script and its agent on This Mac while it is on the list (issue #136); nil does nothing.
+    private let localInstaller: LocalInstaller?
+    private var localRetry = LocalSetupRetry()
 
     /// How long to wait before looking again at a workhorse that has just stopped answering.
     static let secondLook: Duration = .seconds(5)
@@ -86,6 +93,7 @@ public final class MenuRefresher: ObservableObject {
     /// ones, with `tabTerminal`'s answer, go into each menu (issue #124).
     /// `copyScript` sends the app's script to a remote Mac whose script is older (issue #253); with none, the default,
     /// nothing is sent and the versions read are still kept. `appScriptVersion` is the version compared with.
+    /// `localInstaller` sets This Mac up at the start of each round it is on the list; with none, nothing is set up.
     public init(load: @escaping @Sendable () throws -> [Workhorse],
                 gather: @escaping @Sendable ([Workhorse]) async -> [Gathered],
                 save: @escaping @Sendable (CheckResult) -> Void,
@@ -95,7 +103,8 @@ public final class MenuRefresher: ObservableObject {
                 now: @escaping @Sendable () -> Date = { Date() },
                 tabTerminal: @escaping @Sendable () -> TerminalApp = { .iterm2 },
                 copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)? = nil,
-                appScriptVersion: String = HostScript.version) {
+                appScriptVersion: String = HostScript.version,
+                localInstaller: LocalInstaller? = nil) {
         self.load = load
         self.gather = gather
         self.save = save
@@ -106,6 +115,7 @@ public final class MenuRefresher: ObservableObject {
         self.tabTerminal = tabTerminal
         self.copyScript = copyScript
         self.appScriptVersion = appScriptVersion
+        self.localInstaller = localInstaller
         self.menu = MenuLines(symbol: MenuModel.stillCheckingSymbol,
                               entries: [MenuEntry(id: "top:checking", title: "Checking…")])
     }
@@ -144,6 +154,7 @@ public final class MenuRefresher: ObservableObject {
         }
         roundsStarted += 1
         let round = roundsStarted
+        await setUpThisMac(list)
 
         // Written only when it changes. That saves a redraw only when nothing changed: in the usual
         // run `checking` goes from empty to every id here and back to empty in `keep`.
@@ -337,6 +348,29 @@ public final class MenuRefresher: ObservableObject {
         if ended != endedTracker.ended { ended = endedTracker.ended }
     }
 
+    /// Before This Mac's check (design part 9): `LocalInstaller.ensure`, given This Mac's result from the round
+    /// before. Its file work runs off the main thread.
+    private func setUpThisMac(_ list: [Workhorse]) async {
+        guard let localInstaller, list.contains(where: \.isThisMac) else {
+            if thisMacProblem != nil { thisMacProblem = nil }
+            return
+        }
+        let last = latest[ThisMac.id], retry = localRetry, now = self.now()
+        let outcome = await Task.detached { await localInstaller.ensure(last: last, retry: retry, now: now) }.value
+        localRetry.took(outcome, now: now)
+        if case .waiting = outcome { return }
+        if thisMacProblem != outcome.problem { thisMacProblem = outcome.problem }
+    }
+
+    /// The copier `standard()` gives: This Mac's copy goes to `LocalInstaller.update`, which ignores the address, and
+    /// every other Mac's to `HostInstaller.replaceScript`, as before.
+    nonisolated static func copier(installer: HostInstaller, local: LocalInstaller)
+        -> @Sendable (Workhorse, String) async -> ScriptCopyOutcome {
+        { w, address in
+            w.isThisMac ? await local.update() : await installer.replaceScript(on: w, address: address)
+        }
+    }
+
     /// The real thing: this Mac's saved list and folders, the real checks with a 20-second budget,
     /// and `WorkhorseStore.absorb` to keep what the reports teach. With no workhorses saved it
     /// makes no ssh call at all. The only refresher that sends a remote Mac the app's script (Ruling 13).
@@ -346,8 +380,10 @@ public final class MenuRefresher: ObservableObject {
         let runner = ProcessRunner()
         let checker = StatusChecker(runner: runner, paths: paths, hints: SystemHints(runner: runner))
         let installer = HostInstaller(runner: runner, paths: paths)
+        let local = LocalInstaller(runner: runner, paths: paths)
+        // This Mac stays off the list until its setting exists (issue #136, part 2).
         return MenuRefresher(
-            load: { try store.load() },
+            load: { try WorkhorseList.load(store, includeThisMac: false) },
             gather: { list in await MenuData.gather(list, checker: checker, budget: .seconds(20)) },
             save: { try? store.absorb($0) },
             tabRecords: TabRecordStore(paths: paths),
@@ -355,7 +391,8 @@ public final class MenuRefresher: ObservableObject {
                 TabOpener.terminal(settings: (try? store.loadSettings()) ?? AppSettings(),
                                    fileExists: { FileManager.default.fileExists(atPath: $0) })
             },
-            copyScript: { w, address in await installer.replaceScript(on: w, address: address) })
+            copyScript: copier(installer: installer, local: local),
+            localInstaller: local)
     }
 }
 
