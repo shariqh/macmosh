@@ -4,7 +4,7 @@
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.3
+MACMOSH_HOST_VERSION=0.15.0
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -2292,6 +2292,71 @@ mm_battery_record() {
     printf 'battery\t%s\t%s\t%s\n' "$present" "$source" "$pct"
 }
 
+# $1 when the whole of it is digits with at most one dot between digits (10, 2.31), else "-". So "2." and ".5" give
+# "-", and a tab, a newline, a sign or a word in a tool's output never reaches the report. The test sets LC_ALL=C
+# because bash(1) (bash 3.2 on macOS 27.3, EXPANSION, Pattern Matching) says a range matches by "the current locale's
+# collating sequence and character set", and LC_ALL "overrides the value of LANG and any other LC_ variable". That
+# 0-9 is then exactly the ASCII digits is unverified.
+mm_number() {
+    local value="${1-}"
+    if ( LC_ALL=C; case "$value" in '' | *[!0-9.]* | .* | *. | *.*.*) exit 1 ;; esac; exit 0 ); then
+        printf '%s' "$value"
+    else
+        printf '%s' '-'
+    fi
+}
+
+# The number on the vm_stat line named $2 (without its colon), in vm_stat's output $1: "Pages active:   828182."
+# gives 828182. Only spaces and tabs before it and one dot after it are dropped; mm_number judges the rest.
+mm_vm_pages() {
+    printf '%s\n' "${1-}" | LC_ALL=C awk -v key="${2-}:" '
+        index($0, key) == 1 { v = substr($0, length(key) + 1); sub(/^[ \t]+/, "", v); sub(/\.$/, "", v); print v; exit }'
+}
+
+# The glance record (issue #135): processor load, memory and free disk, for the app to show. Each value is read once
+# per report with a tool macOS ships, called by its bare name, and goes through mm_number: the script judges nothing.
+# A tool that is missing, fails or prints something else gives "-" for its own fields, never a stop (set -u).
+# Every tool runs with LC_ALL=C, so a locale a Terminal passes on cannot change what it prints. That a tool would write
+# a decimal comma in another locale, and a dot in this one, is unverified.
+#   load      uptime(1): the word after "load averages:" ("load average:" is taken too), one trailing comma dropped.
+#             The manual page's example puts a comma after each load but the last; macOS 27.3 printed none (the
+#             fixtures in Tests/MacMoshHostTests/Fixtures/glance).
+#   cpus      sysctl -n hw.logicalcpu. sysctl(8): hw.ncpu "is deprecated" in favour of hw.logicalcpu and others.
+#   memsize   sysctl -n hw.memsize, in bytes. A call of its own, so a key that fails cannot move this value.
+#   pagesize, active, wired, compressed
+#             vm_stat(1) with no interval "displays all accumulated statistics along with the page size": the page
+#             size from its first line, and the "Pages active", "Pages wired down" and "Pages occupied by compressor"
+#             lines, in pages.
+#   diskfree, disksize
+#             df -k -I "$HOME", the second line: Available and the size column, in 1024-byte blocks (df(1): -k, and
+#             -I leaves out the inode columns, which are now the default). A space in the file system's name moves
+#             the columns, so they are read only when the Capacity column after them ends in "%".
+mm_glance_record() {
+    local text="" load="" cpus="" memsize="" vm="" pagesize="" active="" wired="" compressed="" disk="" diskfree="" disksize=""
+
+    text=$(LC_ALL=C uptime 2>/dev/null)
+    load=$(printf '%s\n' "$text" | LC_ALL=C awk '{
+        for (i = 2; i < NF; i++) if ($(i - 1) == "load" && ($i == "averages:" || $i == "average:")) { print $(i + 1); exit }
+    }')
+    load=$(mm_number "${load%,}")
+
+    cpus=$(mm_number "$(LC_ALL=C sysctl -n hw.logicalcpu 2>/dev/null)")
+    memsize=$(mm_number "$(LC_ALL=C sysctl -n hw.memsize 2>/dev/null)")
+
+    vm=$(LC_ALL=C vm_stat 2>/dev/null)
+    pagesize=$(mm_number "$(printf '%s\n' "$vm" | LC_ALL=C sed -n '1s/.*page size of \([0-9][0-9]*\) bytes.*/\1/p')")
+    active=$(mm_number "$(mm_vm_pages "$vm" 'Pages active')")
+    wired=$(mm_number "$(mm_vm_pages "$vm" 'Pages wired down')")
+    compressed=$(mm_number "$(mm_vm_pages "$vm" 'Pages occupied by compressor')")
+
+    disk=$(LC_ALL=C df -k -I "$HOME" 2>/dev/null | LC_ALL=C awk 'NR == 2 { if ($5 ~ /%$/) print $2, $4; exit }')
+    disksize=$(mm_number "${disk%% *}")
+    diskfree=$(mm_number "${disk#* }")
+
+    printf 'glance\tload=%s\tcpus=%s\tmemsize=%s\tpagesize=%s\tactive=%s\twired=%s\tcompressed=%s\tdiskfree=%s\tdisksize=%s\n' \
+        "$load" "$cpus" "$memsize" "$pagesize" "$active" "$wired" "$compressed" "$diskfree" "$disksize"
+}
+
 mm_tool_record() {
     # $1 name, $2 path or empty, $3 version or empty
     printf 'tool\t%s\t%s\t%s\n' "$1" "${2:--}" "${3:--}"
@@ -2522,6 +2587,8 @@ cmd_status() {
             "$(mm_power_value sleep "$custom")" "$(mm_power_value womp "$custom")" \
             "$(mm_power_value autorestart "$custom")" "$(mm_lid_value "$plain_pmset")"
         mm_battery_record
+        # A record type older apps skip (protocol 1 stays), new in 0.15.0.
+        mm_glance_record
         mm_home_record
         printf 'firewall\t%s\n' "$firewall"
         printf 'screensharing\t%s\n' "$sharing"
