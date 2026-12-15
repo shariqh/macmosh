@@ -402,8 +402,8 @@ private func report(replacing target: String? = nil, with new: String = "") thro
     ] as [(Int, String, LookToken, String)])
     func theHeatLevelPicksThePictureItsColourAndItsWord(_ pressure: Int, _ symbol: String, _ mark: LookToken,
                                                          _ spoken: String) throws {
-        let level = try #require(StatusFormat.heatLevel(pressure), "\(pressure)")
-        #expect(level.rawValue == spoken && level.symbol == symbol && level.mark == mark, "\(pressure)")
+        let level = StatusFormat.heatLevel(pressure)
+        #expect(level?.rawValue == spoken && level?.symbol == symbol && level?.mark == mark, "\(pressure)")
         var s = try report()
         s.heat = HostStatus.Heat(pressure: pressure)
         #expect(StatusFormat.glanceCells(s) == [GlanceCell(part: .heat, symbol: symbol, number: nil, label: "Heat",
