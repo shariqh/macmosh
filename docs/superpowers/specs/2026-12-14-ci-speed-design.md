@@ -1,7 +1,8 @@
 # A CI round in under 20 minutes, with every test kept (#274, #279, #270): design
 
 Written on 14 December 2026. Approved on 15 December 2026 with the recommended answer to every open question:
-1 (a), 2 (a), 3 (a), 5 (a) and 6 (a). Question 4 needed no answer.
+1 (a), 2 (a), 3 (a), 5 (a) and 6 (a). Question 4 needed no answer. One change to 5 (a), decided the same day: the push
+round to `main` keeps every lane, because the release approval reads both checks on `main`'s merge commit.
 
 Written against `main` at 03ee659. Three approaches were compared (see Approaches). This draft recommends C and
 takes parts from the others. Each pull request built from it gets an issue of its own and says "Part of #N" for that
