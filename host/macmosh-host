@@ -2186,14 +2186,16 @@ cmd_uninstall() {
     # so this subcommand logs nothing: a log line would bring the folder back.
     # Remove only the names MacMosh makes there; a folder named by an environment variable
     # may hold other things. macmosh-host.previous and macmosh-host.new-* are the script update's
-    # kept copy and its temporary file (issue #253). Under tools are the tmux MacMosh got, its
-    # licences and their temporary files, and tmux-in-use records the tmux in use (issue #261).
+    # kept copy and its temporary file (issue #253). Under tools are the tmux and mosh-server MacMosh
+    # got, their licences and their temporary files, and tmux-in-use records the tmux in use (issue #261).
     rm -f "$MACMOSH_HOME/macmosh-host" "$MACMOSH_HOME/macmosh-host.new" \
         "$MACMOSH_HOME/tmux.conf" "$MACMOSH_HOME/$DESKS_FILE_NAME" "$MACMOSH_HOME/host.log" \
         "$MACMOSH_HOME/macmosh-host.previous" "$MACMOSH_HOME"/macmosh-host.new-* \
         "$MACMOSH_HOME/$DESKS_FILE_NAME".*.tmp "$MACMOSH_HOME/host.log".*.tmp \
         "$MACMOSH_HOME/tools/bin/tmux" "$MACMOSH_HOME"/tools/bin/tmux.new-* \
+        "$MACMOSH_HOME/tools/bin/mosh-server" "$MACMOSH_HOME"/tools/bin/mosh-server.new-* \
         "$MACMOSH_HOME/tools/licenses/tmux-LICENSES.tar.gz" "$MACMOSH_HOME"/tools/licenses/tmux-LICENSES.tar.gz.new-* \
+        "$MACMOSH_HOME/tools/licenses/mosh-LICENSES.tar.gz" "$MACMOSH_HOME"/tools/licenses/mosh-LICENSES.tar.gz.new-* \
         "$MM_TMUX_RECORD" "$MM_TMUX_RECORD".*.tmp
     rmdir "$MACMOSH_HOME/lock" 2>/dev/null
     rmdir "$MACMOSH_HOME/tools/licenses" "$MACMOSH_HOME/tools/bin" "$MACMOSH_HOME/tools" 2>/dev/null

@@ -187,17 +187,19 @@ extension HostScriptTests {
         #expect(!FileManager.default.fileExists(atPath: plistURL(h).path))
     }
 
-    /// Every name MacMosh's tools fix and `start` write (issue #261): tmux, its licences, their temporary files, and
-    /// the record of the tmux in use with its temporary file.
+    /// Every name MacMosh's tools fix and `start` write (issue #261): tmux and mosh-server, their licences, their
+    /// temporary files, and the record of the tmux in use with its temporary file.
     private func writeToolsFiles(_ folder: URL) throws {
         let bin = folder.appendingPathComponent("tools/bin")
         let licenses = folder.appendingPathComponent("tools/licenses")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: licenses, withIntermediateDirectories: true)
-        for name in ["tmux", "tmux.new-0123456789abcdef", "tmux.new-fedcba9876543210"] {
+        for name in ["tmux", "tmux.new-0123456789abcdef", "tmux.new-fedcba9876543210",
+                     "mosh-server", "mosh-server.new-0123456789abcdef", "mosh-server.new-fedcba9876543210"] {
             try "x".write(to: bin.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
-        for name in ["tmux-LICENSES.tar.gz", "tmux-LICENSES.tar.gz.new-0123456789abcdef"] {
+        for name in ["tmux-LICENSES.tar.gz", "tmux-LICENSES.tar.gz.new-0123456789abcdef",
+                     "mosh-LICENSES.tar.gz", "mosh-LICENSES.tar.gz.new-0123456789abcdef"] {
             try "x".write(to: licenses.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
         for name in ["tmux-in-use", "tmux-in-use.123.tmp"] {
