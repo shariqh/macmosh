@@ -207,6 +207,40 @@ private final class Saved: @unchecked Sendable {
         #expect(pauses.all == [.seconds(5)])
     }
 
+    /// With no `pause` given, the refresher's own wait runs: the real five seconds (issue #180).
+    @Test(.timeLimit(.minutes(1))) func aFirstMissWaitsTheRealSecondLookWhenNoPauseIsGiven() async {
+        let misses = Misses([true, false])
+        let r = MenuRefresher(
+            load: { [.sample(id: "mbp", name: "MacBook Pro")] },
+            gather: { list in
+                let missed = misses.next()
+                return list.map { w in
+                    missed ? .checked(.sample(.cantReach(.nothingAnswers), workhorse: w))
+                           : .checked(.sampleReady(id: w.id, name: w.name))
+                }
+            },
+            save: { _ in })
+        let clock = ContinuousClock()
+        let start = clock.now
+        await r.refresh()
+        let elapsed = clock.now - start
+        #expect(misses.checks == 2)
+        #expect(r.menu.symbol == "checkmark.circle")
+        #expect(elapsed >= MenuRefresher.secondLook)
+    }
+
+    /// A `pause` that is given is used instead of the real wait, not as well as it.
+    @Test func aGivenPauseIsUsedInsteadOfTheRealWait() async {
+        let pauses = Waits(limit: .max)
+        let r = refresher(missing: [], misses: Misses([true, false]), pauses: pauses)
+        let clock = ContinuousClock()
+        let start = clock.now
+        await r.refresh()
+        let elapsed = clock.now - start
+        #expect(pauses.all == [.seconds(5)])
+        #expect(elapsed < MenuRefresher.secondLook)
+    }
+
     @Test func aCheckThatReachesEveryWorkhorseIsNotRepeated() async {
         let misses = Misses([false])
         let pauses = Waits(limit: .max)
