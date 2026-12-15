@@ -211,9 +211,12 @@ public struct WorkhorsePage: Sendable, Equatable {
     private var footRightIndex: Int? { foot.firstIndex { ButtonKind.of($0.action) == .setApart } }
 
     /// The menu's notice as the page shows it under the header: left out when it is this workhorse's result
-    /// line, which the header shows already (a window action sets both).
+    /// line, which the header shows already (a window action sets both), or its name and hint, which a failed
+    /// Share screen on it says and the hint line shows already (issue #293).
     public func notice(_ notice: String?) -> String? {
-        notice == result ? nil : notice
+        if notice == result { return nil }
+        if let hint, notice == StatusFormat.named(name, hint) { return nil }
+        return notice
     }
 
     /// Rename needs script 0.6.0 (`desk-rename`, section 5.2); "Keep it, closed" needs 0.5.0 (`--permanent`).

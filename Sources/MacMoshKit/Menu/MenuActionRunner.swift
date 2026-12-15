@@ -250,12 +250,16 @@ public struct MenuActionRunner: Sendable {
     private func runInBackground(_ arguments: [String]) async -> ActionOutcome {
         let result = await runner.run(macmoshPath, arguments, environment: [:], stdin: nil, timeout: Self.runLimit)
         if result.exitCode == 0 { return ActionOutcome(summary: "ran", notice: nil) }
-        let lastLine = result.stderr
+        let lines = result.stderr
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .last { !$0.isEmpty }
+            .filter { !$0.isEmpty }
+        // "Opening Screen Sharing at …" is said before `open` runs, so it is never why the run failed (issue #293).
+        let reason = lines.last { !$0.hasPrefix(Recovery.openingScreenSharing) }
+        let stoppedAfterOpening = reason == nil && !lines.isEmpty && result.timedOut
         return ActionOutcome(summary: "run failed (exit code \(result.exitCode))",
-                             notice: lastLine ?? "That didn't work (exit code \(result.exitCode)).")
+                             notice: reason ?? (stoppedAfterOpening ? "That didn't finish in time."
+                                                : "That didn't work (exit code \(result.exitCode))."))
     }
 }
 

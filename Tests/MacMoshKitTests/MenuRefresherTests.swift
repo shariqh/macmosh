@@ -273,6 +273,27 @@ private final class Saved: @unchecked Sendable {
         #expect(r.notice == nil)
     }
 
+    /// Issue #293: a failed Share screen's notice can show on another Mac's page or in the menu, so it starts with the
+    /// name of the remote Mac it is about. Other actions keep their notice as it is.
+    @Test func aFailedShareScreenNamesItsRemoteMac() async {
+        let r = MenuRefresher(
+            load: { [.sample(id: "attic", name: "Attic")] },
+            gather: { list in list.map { .checked(.sampleReady(id: $0.id, name: $0.name)) } },
+            save: { _ in },
+            pause: { _ in })
+        await r.refresh()
+        let fake = FakeRunner { _ in FakeRunner.failed(1, stderr: "Tailscale is off on this Mac.\n") }
+        let actions = MenuActionRunner(macmoshPath: "/Applications/MacMosh.app/Contents/Helpers/macmosh",
+                                       tabs: RecordingTabs(), runner: fake, records: scratchTabRecords())
+        await r.perform(.line("Share screen", .run(["screen", "attic"])), using: actions)
+        #expect(r.notice == "Attic · Tailscale is off on this Mac.")
+        await r.perform(.line("New window", .run(["desk", "window", "attic", "website"])), using: actions)
+        #expect(r.notice == "Tailscale is off on this Mac.")
+        // A remote Mac the app has no check for keeps the sentence alone.
+        await r.perform(.line("Share screen", .run(["screen", "loft"])), using: actions)
+        #expect(r.notice == "Tailscale is off on this Mac.")
+    }
+
     // MARK: the wait after a login (issue #88)
 
     private static let t0 = Date(timeIntervalSince1970: 1_800_000_000)

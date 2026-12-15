@@ -60,6 +60,35 @@ import Testing
         #expect(await runner(fake: blank).perform(.run(["screen", "mbp"]), title: "x") == "That didn't work (exit code 5).")
     }
 
+    /// Issue #293: "Opening Screen Sharing at …" is never why a run failed. A run the app stopped at its limit after
+    /// that line says it didn't finish in time; any other failed run with only that line gives its exit code.
+    @Test func theOpeningLineIsNeverTheReason() async {
+        let opening = "Opening Screen Sharing at 192.168.1.20.\n"
+        let stopped = FakeRunner { _ in CommandResult(exitCode: -1, stdout: "", stderr: opening, timedOut: true) }
+        #expect(await runner(fake: stopped).perform(.run(["screen", "attic"]), title: "Share screen")
+                == "That didn't finish in time.")
+        let ended = FakeRunner { _ in FakeRunner.failed(1, stderr: opening) }
+        #expect(await runner(fake: ended).perform(.run(["screen", "attic"]), title: "Share screen")
+                == "That didn't work (exit code 1).")
+    }
+
+    /// Issue #293: the cases around the "Opening…" line keep the notice they had.
+    @Test func aReasonAfterTheOpeningLineOrNoLineKeepsItsNotice() async {
+        let notOpened = FakeRunner { _ in
+            FakeRunner.failed(1, stderr: "Opening Screen Sharing at 192.168.1.20.\nScreen Sharing didn't open.\n")
+        }
+        #expect(await runner(fake: notOpened).perform(.run(["screen", "attic"]), title: "Share screen")
+                == "Screen Sharing didn't open.")
+        let silent = FakeRunner { _ in CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true) }
+        #expect(await runner(fake: silent).perform(.run(["screen", "attic"]), title: "Share screen")
+                == "That didn't work (exit code -1).")
+        let window = FakeRunner { _ in
+            CommandResult(exitCode: -1, stdout: "", stderr: "first line\nThe desk server didn't answer.\n", timedOut: true)
+        }
+        #expect(await runner(fake: window).perform(.run(["desk", "window", "attic", "website"]), title: "New window")
+                == "The desk server didn't answer.")
+    }
+
     @Test func theTabOpenersNoticeIsPassedOn() async {
         let tabs = RecordingTabs(notice: "macOS hasn't let MacMosh control iTerm2, so the tab was opened another way.")
         let said = await runner(tabs: tabs).perform(.tab(["prepare", "mbp", "--pause"]), title: "Run the checklist…")
