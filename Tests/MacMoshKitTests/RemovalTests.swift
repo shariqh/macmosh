@@ -213,6 +213,58 @@ private let uninstallRemote = "~/.macmosh/macmosh-host uninstall --key \(sampleK
         }
     }
 
+    // MARK: Only MacMosh's own key (issue #286)
+
+    /// Writes a usable key `alex_ed25519` and its `.pub` next to MacMosh's own stand-in key:
+    /// a key of the person's own that the ssh key file setting can name.
+    private func writeOwnKey(in paths: Paths, blob: String) throws -> String {
+        let key = paths.sshDir.appendingPathComponent("alex_ed25519")
+        try Data("stand-in private key\n".utf8).write(to: key)
+        chmod(key.path, 0o600)
+        try Data("ssh-ed25519 \(blob) alex@example.com\n".utf8).write(to: key.appendingPathExtension("pub"))
+        return key.path
+    }
+
+    @Test func aKeyFileThatIsNotMacMoshsOwnIsNeverSentForDeletion() async throws {
+        let ownBlob = "AAAAC3NzaC1lZDI1NTE5AAAAIGFsZXhzZXZlcnlkYXlrZXlleGFtcGxla2V5YmxvYmFsZXg="
+        let paths = try temporaryPaths()
+        let path = try writeOwnKey(in: paths, blob: ownBlob)
+        let w = Workhorse.sample(id: "mbp", identityFile: path)
+        let f = try RemovalFixture(answers: ["remove"], workhorse: w, paths: paths)
+        try await f.removal.remove(w, forgetOnly: false, ui: f.ui)
+        let remote = try #require(f.runner.calls.last?.argv.last)
+        #expect(!remote.contains(ownBlob))
+        #expect(!remote.contains("--key"))
+        #expect(remote == "~/.macmosh/macmosh-host uninstall --keep-key")
+        #expect(f.ui.said.contains(Removal.keyLineStays(name: "MacBook Pro")))
+        #expect(f.ui.indexOfSaid(Removal.whatIsRemoved[5]) == nil)
+        for item in Removal.whatIsRemoved.dropLast() { #expect(f.ui.indexOfSaid(item) != nil) }
+        #expect(f.ui.said.contains("MacMosh is off MacBook Pro. " + Removal.keyLineLeft))
+        #expect(!f.stillListed)
+    }
+
+    @Test func aKeyFileThatNamesMacMoshsOwnKeyStillRemovesItsLine() async throws {
+        let paths = try temporaryPaths()
+        let w = Workhorse.sample(id: "mbp", identityFile: paths.defaultIdentity.path)
+        let f = try RemovalFixture(answers: ["remove"], workhorse: w, paths: paths)
+        try await f.removal.remove(w, forgetOnly: false, ui: f.ui)
+        #expect(f.runner.calls.last?.argv.last == uninstallRemote)
+    }
+
+    @Test func noLineHoldingTheKeyIsSaidInsteadOfSuccess() async throws {
+        let f = try RemovalFixture(answers: ["remove"], ssh: FakeRunner.ok("key-lines-removed\t0\n"))
+        try await f.removal.remove(.sample(id: "mbp"), forgetOnly: false, ui: f.ui)
+        #expect(f.ui.said.contains(Removal.noKeyLine(name: "MacBook Pro")))
+        #expect(!f.ui.said.contains("MacMosh is off MacBook Pro."))
+        #expect(!f.stillListed)
+    }
+
+    @Test func aRemovedLineIsTheUsualSuccess() async throws {
+        let f = try RemovalFixture(answers: ["remove"], ssh: FakeRunner.ok("key-lines-removed\t1\n"))
+        try await f.removal.remove(.sample(id: "mbp"), forgetOnly: false, ui: f.ui)
+        #expect(f.ui.said.contains("MacMosh is off MacBook Pro."))
+    }
+
     @Test func otherWorkhorsesStayInTheList() async throws {
         let f = try RemovalFixture(answers: ["remove"])
         try f.store.upsert(.sample(id: "air", name: "Air"))

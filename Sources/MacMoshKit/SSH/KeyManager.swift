@@ -32,6 +32,14 @@ public struct KeyManager: Sendable {
         return mode == 0o600 || mode == 0o400 ? .usable : .badPermissions
     }
 
+    /// True when the workhorse signs in with MacMosh's own key, `paths.defaultIdentity`. Any other key
+    /// file may be the person's everyday key, whose `authorized_keys` line removal must never touch
+    /// (issue #286). Paths are compared as written, after `~` is expanded: a symbolic link to
+    /// MacMosh's key counts as another key, which only keeps a line that could have gone.
+    public func isMacMoshsOwnKey(for w: Workhorse) -> Bool {
+        identityURL(for: w).standardizedFileURL.path == paths.defaultIdentity.standardizedFileURL.path
+    }
+
     /// Shared with `SSHInvocation`, which builds the `-i` option without a runner.
     static func identityURL(for w: Workhorse, paths: Paths) -> URL {
         guard let file = w.identityFile, !file.isEmpty else { return paths.defaultIdentity }
