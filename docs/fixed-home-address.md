@@ -24,7 +24,7 @@ Two names come up throughout. The **remote Mac** is the Mac that runs your work.
 
 ## Before you start
 
-Do this at home, with the remote Mac logged in. Sections 1 and 3 are at the remote Mac, section 2 on the daily Mac, and section 5 uses both. Have your router's app or admin page to hand.
+Do this at home, with the remote Mac logged in. Sections 1 and 3 are at the remote Mac, section 2 on the daily Mac, and section 5 uses both. Have your router's app or admin page ready.
 
 Section 2 and section 5 type commands into Terminal, Apple's app for typing commands. To open it, in the Finder open the /Applications/Utilities folder and double-click Terminal ([Apple](https://support.apple.com/guide/terminal/open-or-quit-terminal-apd5265185d-f365-44cb-8b09-71a064a42125/mac)). `macmosh` is MacMosh's own command, and it lives inside the app, so type its full path each time: where this guide says `macmosh status`, type `/Applications/MacMosh.app/Contents/Helpers/macmosh status`, then press Return.
 
