@@ -77,8 +77,14 @@ public enum ConnectPlanner {
         var environment: [String: String] = ["MOSH_TITLE_NOPREFIX": "1"]
         if let withMosh = pathWithFolderOf(moshPath, in: path) { environment["PATH"] = withMosh }
         if let name = localeVariableToSet(localeEnvironment) { environment[name] = "en_US.UTF-8" }
-        return ConnectPlan(argv: argv, environment: environment, retryOnDrop: false,
-                           intro: "Opening \"\(desk.value)\" on \(w.name) over mosh. If the network drops, this tab picks up by itself.")
+        // mosh keeps the server address it started with for the whole session (man mosh, DESCRIPTION: "it will
+        // select a single IPv4 or IPv6 server address to connect to for the lifetime of the session"). Away from
+        // the main address (the home address or the local name, when the main one didn't answer, for example
+        // just after a wake) the tab can't follow this Mac away from home, so the intro says so (issue 300).
+        let intro = address == w.mainAddress
+            ? "Opening \"\(desk.value)\" on \(w.name) over mosh. If the network drops, this tab picks up by itself."
+            : "Opening \"\(desk.value)\" on \(w.name) over mosh on the home network. If the network drops, this tab picks up by itself only there."
+        return ConnectPlan(argv: argv, environment: environment, retryOnDrop: false, intro: intro)
     }
 
     /// Tabs (`--cc`, iTerm2's control mode, with the retry loop) and plain ssh share one shape.
