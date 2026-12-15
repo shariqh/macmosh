@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import MacMoshKit
@@ -74,10 +75,16 @@ import Testing
     }
 
     @Test func theAppearanceNamesPickTheirTables() {   // Review Focus 4
-        let names = ["NSAppearanceNameAqua": LookAppearance.light, "NSAppearanceNameDarkAqua": .dark,
-                     "NSAppearanceNameAccessibilityHighContrastAqua": .lightIncreased,
-                     "NSAppearanceNameAccessibilityHighContrastDarkAqua": .darkIncreased, "NSAppearanceNameVibrantDark": .dark]
-        for (name, table) in names { #expect(LookAppearance.of(appearanceName: name) == table, "\(name)") }
+        // AppKit's own names, not typed ones: the Increase Contrast names' raw values are
+        // "NSAppearanceNameAccessibilityAqua" and "NSAppearanceNameAccessibilityDarkAqua", with no "HighContrast" in them.
+        let names: [NSAppearance.Name: LookAppearance] = [
+            .aqua: .light, .darkAqua: .dark, .vibrantDark: .dark,
+            .accessibilityHighContrastAqua: .lightIncreased, .accessibilityHighContrastDarkAqua: .darkIncreased,
+            .accessibilityHighContrastVibrantDark: .darkIncreased,
+        ]
+        for (name, table) in names {
+            #expect(LookAppearance.of(appearanceName: name.rawValue) == table, "\(name.rawValue)")
+        }
         #expect(LookAppearance.darkIncreased.isDark && LookAppearance.darkIncreased.isIncreased)
         #expect(!LookAppearance.light.isDark && !LookAppearance.dark.isIncreased)
     }
