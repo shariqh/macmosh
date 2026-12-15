@@ -64,7 +64,7 @@ private func items(_ reader: LineReader) -> [LineReader.Item] {
                 == #"{"io.modelcontextprotocol/serverInfo":"~/code/Loft"}"#)
     }
 
-    @Test func noEncodedLineHoldsANewline() {
+    @Test func noEncodedLineHoldsANewline() throws {
         let text = "one\ntwo\r\nthree\u{2028}four\u{2029}five\u{85}six\u{0}\u{1F}\t\u{8}\u{C}\"\\"
         let line = JSONLine.encode(.object(["text": .string(text), "key\nwith newline": .array([.string("\r")])]))
         #expect(!line.utf8.contains(0x0A))
