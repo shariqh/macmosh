@@ -44,6 +44,8 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
     public var lastReadyDesks: [BoardDesk]?
     /// When that last Ready check was.
     public var lastReadyAt: Date?
+    /// The last report said another account is logged in at the screen (script 0.14.4, issue #294).
+    public var consoleIsAnotherAccount: Bool
     /// Every button but the desks' own, in the menu's order, with the window's own among them.
     public var buttons: [BoardButton]
     /// What the last action on it said, if any.
@@ -69,7 +71,7 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
                 homeReachable: Bool?, desks: [BoardDesk], ended: [EndedDesk], lastReadyDesks: [BoardDesk]?,
                 lastReadyAt: Date?, buttons: [BoardButton], result: String?, scriptVersion: String? = nil,
                 pill: StatePill, resultKind: ResultKind? = nil, updateFailed: Bool = false,
-                lastScriptVersion: String? = nil) {
+                lastScriptVersion: String? = nil, consoleIsAnotherAccount: Bool = false) {
         self.id = id
         self.name = name
         self.state = state
@@ -92,6 +94,7 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
         self.resultKind = resultKind
         self.updateFailed = updateFailed
         self.lastScriptVersion = lastScriptVersion
+        self.consoleIsAnotherAccount = consoleIsAnotherAccount
     }
 }
 

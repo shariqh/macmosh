@@ -62,7 +62,10 @@ public enum StatusFormat {
         case .ready(let signIns):
             return signIns ? nil : "Tools that keep logins in the keychain look signed out here."
         case .waitingForLogin:
-            return "It is on and unlocked, but nobody has logged in."
+            // The report says whose the screen is (script 0.14.4, issue #294); an older script never says another's.
+            return r.status?.consoleIsAnotherAccount == true
+                ? "It is on and unlocked, but another account is logged in."
+                : "It is on and unlocked, but nobody has logged in."
         case .locked:
             let base = "The disk is locked until someone types the Mac's password."
             return w.canUnlockOverSSH ? base : base + " Unlock it at the Mac."

@@ -590,7 +590,7 @@ mm_require_server() {
     done
     if mm_server_up; then return 0; fi
     if [ "$who" = other ]; then
-        echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
+        echo "Another account is logged in at this Mac's screen, so desks can't start. Log in first." >&2
         mm_log "$1" "another account at the screen"
         exit 3
     fi
