@@ -220,11 +220,25 @@ final class HostHarness {
             .deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
     }
+
+    /// The functions `names` cut from `host/macmosh-host` as they are, after a `set -u` line, so a test can run the
+    /// very command lines the script runs. Each one must start with "name() {" and end with a "}" line of its own.
+    static func scriptFunctions(_ names: [String]) throws -> String {
+        let text = try String(contentsOf: repoRoot().appendingPathComponent("host/macmosh-host"), encoding: .utf8)
+        var script = "set -u\n"
+        for name in names {
+            guard let body = text.components(separatedBy: "\n\(name)() {\n").dropFirst().first?
+                .components(separatedBy: "\n}\n").first else { throw HarnessError.noSuchFunction(name) }
+            script += "\(name)() {\n\(body)\n}\n"
+        }
+        return script
+    }
 }
 
 enum HarnessError: Error {
     case badSocketName(String)
     case timedOut
+    case noSuchFunction(String)
 }
 
 /// Checks `condition` every tenth of a second; throws when `seconds` run out.

@@ -80,8 +80,8 @@ extension HostScriptTests.StatusReportTests {
         #expect(result.stdout.hasSuffix("\nend\n"))
     }
 
-    /// Empty output, output that fails, and output with tabs, newlines, words, signs, a dot at either end or another
-    /// key, never reach the report: each gives "-", and the report still ends.
+    /// Empty output, output that fails, and output with tabs, newlines, words, signs, a decimal, a dot at either end or
+    /// another key, never reach the report: each gives "-", and the report still ends.
     @Test func emptyOrJunkNotifyutilOutputGivesADash() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         let key = Self.pressureKey
@@ -100,6 +100,7 @@ extension HostScriptTests.StatusReportTests {
             "printf '\(key) -1\\n'",
             "printf '\(key) 2.\\n'",
             "printf '\(key) .5\\n'",
+            "printf '\(key) 2.5\\n'",
             "printf '\(key) 1.2.3\\n'",
             "printf '\(key) 0x10\\n'",
             "printf '\(key) nan\\n'",
@@ -132,27 +133,23 @@ extension HostScriptTests.StatusReportTests {
     /// The functions that make the glance and heat records, cut from the script as they are, and a line that calls
     /// both records, so the new reads can be timed together with the very command lines the script runs.
     private func newReadsScript() throws -> String {
-        let text = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("host/macmosh-host"),
-                              encoding: .utf8)
-        var script = "set -u\n"
-        for name in ["mm_number", "mm_vm_pages", "mm_glance_record", "mm_heat_record"] {
-            let body = try #require(text.components(separatedBy: "\n\(name)() {\n").dropFirst().first?
-                .components(separatedBy: "\n}\n").first, "\(name) is not in the script")
-            script += "\(name)() {\n\(body)\n}\n"
-        }
-        return script + "mm_glance_record\nmm_heat_record\n"
+        try HostHarness.scriptFunctions(["mm_number", "mm_vm_pages", "mm_glance_record", "mm_heat_record"])
+            + "mm_glance_record\nmm_heat_record\n"
     }
 
     /// The real tool of the Mac running the test (the CI runner, or the local gate's Mac). Shape only: a runner's level
     /// says nothing about a remote Mac, and `notifyutil -g` prints 0 for a key nobody serves (notifyutil(1)), so the
-    /// level is not printed here. The reads also have a budget: every check has 15 seconds for the whole report
+    /// level is not printed here. Because it always prints a value, a "-" from the real tool means the script's read
+    /// broke on this macOS (another layout, or a failing exit), and that fails here; "-" passes only where the tool
+    /// is missing. The reads also have a budget: every check has 15 seconds for the whole report
     /// (StatusChecker.sshTimeLimit), and the glance and heat reads together may take at most 2 of them.
     @Test func theHeatHasItsShapeWithTheRealToolWithinTheTimeBudget() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         let out = h.run(["status"]).stdout
         let lines = heatLines(out)
         #expect(lines.count == 1, "the report has \(lines.count) heat records")
-        let shape = try Regex(#"^heat\tpressure=([0-9]+|-)$"#)
+        let realTool = FileManager.default.isExecutableFile(atPath: "/usr/bin/notifyutil")
+        let shape = try Regex(realTool ? #"^heat\tpressure=[0-9]+$"# : #"^heat\tpressure=([0-9]+|-)$"#)
         #expect(lines.allSatisfy { $0.wholeMatch(of: shape) != nil }, "the heat record has another shape")
         #expect(out.hasSuffix("\nend\n"))
 

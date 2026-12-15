@@ -192,15 +192,7 @@ extension HostScriptTests.StatusReportTests {
     /// The glance functions cut from the script as they are, and a line that calls the record, so the reads can be
     /// timed alone with the very command lines the script runs.
     private func glanceReadsScript() throws -> String {
-        let text = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("host/macmosh-host"),
-                              encoding: .utf8)
-        var script = "set -u\n"
-        for name in Self.glanceFunctions {
-            let body = try #require(text.components(separatedBy: "\n\(name)() {\n").dropFirst().first?
-                .components(separatedBy: "\n}\n").first, "\(name) is not in the script")
-            script += "\(name)() {\n\(body)\n}\n"
-        }
-        return script + "mm_glance_record\n"
+        try HostHarness.scriptFunctions(Self.glanceFunctions) + "mm_glance_record\n"
     }
 
     /// The real tools of the Mac running the test (the CI runner, or the local gate's Mac). Shape only: a runner's
