@@ -328,17 +328,101 @@ import Testing
         }
     }
 
-    @Test func aMissingMoshSaysHowToFixIt() async {
-        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
-        let code = await connect(check(.ready(signIns: true)), mosh: nil, interactive: interactive, ui: ui)
-        #expect(code == 1 && interactive.calls.isEmpty)
-        #expect(ui.said.contains("mosh isn't installed on this Mac. Run: macmosh prepare mbp --fix"))
-        #expect(ui.waits == 1)
-    }
-
     @Test func plainSSHNeedsNoMosh() async {
         let interactive = FakeInteractive()
         let code = await connect(check(.ready(signIns: true)), mode: .ssh, mosh: nil, interactive: interactive)
         #expect(code == 0 && interactive.calls.count == 1)
+    }
+
+    // MARK: When mosh is missing (#261, design step 7)
+
+    /// Attic, set to Mosh, with a report whose `mosh-server` line has a path or not (`nil` means no report).
+    private func attic(moshServer: String?, report: Bool = true) -> CheckResult {
+        var s = HostStatus()
+        s.tools = [HostStatus.Tool(name: "brew", path: nil, version: nil),
+                   HostStatus.Tool(name: "mosh-server", path: moshServer, version: moshServer == nil ? nil : "1.4.0"),
+                   HostStatus.Tool(name: "tmux", path: "/opt/homebrew/bin/tmux", version: "3.8a")]
+        return CheckResult(workhorse: .sample(id: "attic", name: "Attic", user: "alex", mode: .mosh),
+                           state: .ready(signIns: true), status: report ? s : nil, probes: ProbeSet(),
+                           answeredAt: "192.168.1.20", homeReachable: nil, checkedAt: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    private func openingLines(_ ui: ScriptedInteraction) -> [String] {
+        ui.said.filter { $0.contains("Opening over") }
+    }
+
+    @Test func aRemoteMacWithoutMoshServerOpensOverSSH() async {
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        let code = await connect(attic(moshServer: nil), interactive: interactive, ui: ui)
+        #expect(code == 0 && interactive.calls.count == 1)
+        #expect(interactive.calls.first?.first == "ssh")
+        #expect(openingLines(ui) == ["mosh-server isn't installed on Attic. Opening over ssh instead."])
+        #expect(ui.waits == 0)
+    }
+
+    @Test func thisMacWithoutMoshOpensOverSSH() async {
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        let code = await connect(attic(moshServer: "/opt/homebrew/bin/mosh-server"), mosh: nil,
+                                 interactive: interactive, ui: ui)
+        #expect(code == 0 && interactive.calls.count == 1)
+        #expect(interactive.calls.first?.first == "ssh")
+        #expect(openingLines(ui) == ["mosh isn't installed on this Mac. Opening over ssh instead."])
+        #expect(ui.waits == 0)
+    }
+
+    @Test func missingOnBothMacsSaysOneLine() async {
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        _ = await connect(attic(moshServer: nil), mosh: nil, interactive: interactive, ui: ui)
+        #expect(interactive.calls.first?.first == "ssh")
+        #expect(openingLines(ui) == ["mosh-server isn't installed on Attic. Opening over ssh instead."])
+    }
+
+    @Test func tabsOutsideITermWithoutMoshServerSaysOneLine() async {
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        _ = await connect(attic(moshServer: nil), mode: .tabs, environment: ["TERM_PROGRAM": "Apple_Terminal"],
+                          interactive: interactive, ui: ui)
+        #expect(interactive.calls.first?.first == "ssh")
+        #expect(openingLines(ui) == ["Tabs mode needs iTerm2, and mosh-server isn't installed on Attic. Opening over ssh instead."])
+    }
+
+    @Test func tabsOutsideITermWithoutLocalMoshSaysOneLine() async {
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        _ = await connect(attic(moshServer: "/opt/homebrew/bin/mosh-server"), mode: .tabs,
+                          environment: ["TERM_PROGRAM": "Apple_Terminal"], mosh: nil, interactive: interactive, ui: ui)
+        #expect(interactive.calls.first?.first == "ssh")
+        #expect(openingLines(ui) == ["Tabs mode needs iTerm2, and mosh isn't installed on this Mac. Opening over ssh instead."])
+    }
+
+    @Test func noReportMeansNoChangeForTheRemoteMac() async {
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        _ = await connect(attic(moshServer: nil, report: false), interactive: interactive, ui: ui)
+        #expect(interactive.calls.first?.first == "/opt/homebrew/bin/mosh")
+        #expect(openingLines(ui).isEmpty)
+    }
+
+    @Test func aReportWithoutAMoshServerLineMeansNoChange() async {
+        var result = attic(moshServer: nil)
+        result.status?.tools.removeAll { $0.name == "mosh-server" }
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        _ = await connect(result, interactive: interactive, ui: ui)
+        #expect(interactive.calls.first?.first == "/opt/homebrew/bin/mosh")
+        #expect(openingLines(ui).isEmpty)
+    }
+
+    @Test func aReportedMoshServerKeepsMosh() async {
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        _ = await connect(attic(moshServer: "/opt/homebrew/bin/mosh-server"), interactive: interactive, ui: ui)
+        #expect(interactive.calls.first?.first == "/opt/homebrew/bin/mosh")
+        #expect(openingLines(ui).isEmpty)
+    }
+
+    @Test func plainSSHAndTabsInITermSayNothingAboutMosh() async {
+        for (mode, terminal) in [(ConnectionMode.ssh, "Apple_Terminal"), (.tabs, "iTerm.app")] {
+            let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+            _ = await connect(attic(moshServer: nil), mode: mode, environment: ["TERM_PROGRAM": terminal], mosh: nil,
+                              interactive: interactive, ui: ui)
+            #expect(interactive.calls.first?.first == "ssh")
+            #expect(openingLines(ui).isEmpty)
+        }
     }
 }
