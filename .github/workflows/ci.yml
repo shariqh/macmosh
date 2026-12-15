@@ -7,9 +7,8 @@ name: CI
 # that each host test was given to exactly one lane (scripts/ci-gate.sh).
 on:
   pull_request:
-  # A push to main runs the same four lanes and two gates as a pull request. The design's answer 5 (a) runs only the
-  # rules and lint stages on such a push; that half waits for a decision on the release checks, because
-  # scripts/release-approve.sh and docs/releasing.md read check (macos-15) and check (macos-26) on main's merge commit.
+  # A push to main runs the same four lanes and two gates as a pull request, because scripts/release-approve.sh and
+  # docs/releasing.md read check (macos-15) and check (macos-26) on main's merge commit (decided 15 December 2026).
   push:
     branches:
       - main

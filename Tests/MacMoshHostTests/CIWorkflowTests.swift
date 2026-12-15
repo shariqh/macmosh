@@ -141,10 +141,7 @@ extension HostScriptTests {
             #expect(file.list("on.push.branches") == ["main"])
             #expect(file.keys("permissions") == ["contents"] && file.scalar("permissions.contents") == "read")
             #expect(!file.text.contains("paths"))
-            #expect(!file.text.contains("secrets"))
-            // The push round to main keeps every lane until the release checks are decided: release-approve.sh and
-            // docs/releasing.md read the two check names on main's merge commit.
-            #expect(file.text.contains("waits for a decision on the release checks")) }
+            #expect(!file.text.contains("secrets")) }
 
         /// A pull request's newer commit cancels the round of the commit it replaces (answer 5 (a)); a push to main has a
         /// group of its own commit, so it is never cancelled.
