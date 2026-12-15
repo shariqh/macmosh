@@ -163,6 +163,10 @@ public struct Checklist: Sendable {
     /// `macmosh prepare`, a stand-in in tests.
     private let network: UpdateNetwork
     private let local: LocalMac
+    /// The tmux it fetches: `ToolPins.tmux`, or a stand-in in tests.
+    private let pin: ToolPin
+    /// Names each copy's one temporary file on the remote Mac.
+    private let token: @Sendable () -> String
 
     public init(runner: CommandRunner, paths: Paths, store: WorkhorseStore, checker: StatusChecker,
                 keys: KeyManager, hints: HintsProvider, network: UpdateNetwork) {
@@ -171,7 +175,8 @@ public struct Checklist: Sendable {
     }
 
     init(runner: CommandRunner, paths: Paths, store: WorkhorseStore, checker: StatusChecker,
-         keys: KeyManager, hints: HintsProvider, network: UpdateNetwork, local: LocalMac) {
+         keys: KeyManager, hints: HintsProvider, network: UpdateNetwork, local: LocalMac,
+         pin: ToolPin = ToolPins.tmux, token: @escaping @Sendable () -> String = HostInstaller.newToken) {
         self.runner = runner
         self.paths = paths
         self.store = store
@@ -180,6 +185,8 @@ public struct Checklist: Sendable {
         self.hints = hints
         self.network = network
         self.local = local
+        self.pin = pin
+        self.token = token
     }
 
     // MARK: - Looking

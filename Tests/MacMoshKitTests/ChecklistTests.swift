@@ -375,8 +375,9 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(o.action == .automatic)
     }
 
+    /// On a Mac where MacMosh can't get tmux itself (here, macOS 14; design #261, step 4, row 7).
     @Test func missingHomebrewOpensThePasswordTab() {
-        let o = check(.toolsInstalled, answered(with { $0.tools = [] }))
+        let o = check(.toolsInstalled, answered(with { $0.tools = []; $0.osVersion = "14.7" }))
         #expect(o.passed == false)
         #expect(o.fix == .passwordTab)
         #expect(o.action == .tab(["prepare", "mbp", "--install-homebrew"]))

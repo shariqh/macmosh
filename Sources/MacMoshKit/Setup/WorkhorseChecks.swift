@@ -16,6 +16,18 @@ enum InstalledScript: Sendable, Equatable {
 /// trusted, no fix is automatic and no password tab is offered. And a fix that changes power,
 /// sharing or security settings, or closes desks, is never `.automatic`.
 enum WorkhorseChecks {
+    /// What `--fix` does about the tools row (design #261, step 4).
+    enum ToolsFix: Sendable, Equatable {
+        /// `brew install` of these formulas on the remote Mac.
+        case homebrew([String])
+        /// tmux fetched on this Mac and copied, with its licences, into `~/.macmosh/tools` on the remote Mac.
+        case fetchTmux
+    }
+
+    static let toolsScriptVersion = ""
+
+    static func toolsFix(_ s: HostStatus) -> ToolsFix? { nil }
+
     static func outcomes(_ r: CheckResult, saved: Workhorse, installed: InstalledScript, builtIn: String) -> [CheckOutcome] {
         let c = Context(r: r, saved: saved)
         return [remoteLogin(c), screenSharing(c), keyAccepted(c), osAndChip(c), tools(c),
