@@ -38,6 +38,23 @@ public enum WindowNameError: Error, Equatable {
     static let closedLine = "That window has closed."
 }
 
+/// How much of a window's history to read (issue #184): the last N lines of it, then the visible screen, or all of it.
+public enum HistoryAmount: Sendable, Equatable {
+    case lines(Int)
+    case all
+
+    /// What a fetch reads when nothing is said: 2,000 lines (design question 4, the recommended answer).
+    public static let standard = HistoryAmount.lines(2000)
+}
+
+/// Why reading a window's history didn't work, besides `HostCommandError` and `WindowNameError.windowClosed`.
+public enum HistoryError: Error, Equatable {
+    /// Exit code 10 (script 0.15.0): a full-screen program shows in the window, and there is no history from before it.
+    case fullScreen
+    /// Exit code 2 with the usage text of a script that has no `history` command.
+    case scriptTooOld
+}
+
 /// The desk commands, run on a workhorse through the workhorse script. Every call is one batch ssh
 /// to `address`, which is where a status check just got its answer. Nothing here is checked for
 /// readiness: `DeskFlow` does that first.
@@ -109,7 +126,7 @@ public struct HostCommands: Sendable {
     /// own sentence for it is `WindowNameError.windowClosed`; any other exit code 4 is `noSuchDesk`.
     public func nameWindow(on w: Workhorse, address: String, desk: DeskName, window id: String,
                            to naming: WindowNaming) async throws {
-        let outcome = try await call(w, address, Self.nameWindowArguments(desk: desk, window: id, to: naming))
+        let outcome = try await call(w, address, Self.nameWindowArguments(desk: desk, window: id, to: naming)).outcome
         if case .remoteFailed(4, let stderr) = outcome,
            stderr.split(whereSeparator: \.isNewline).contains(where: { $0 == WindowNameError.closedLine }) {
             throw WindowNameError.windowClosed
@@ -126,31 +143,126 @@ public struct HostCommands: Sendable {
         return out.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
     }
 
+    // MARK: Reading a window's history (issue #184)
+
+    /// The script's arguments for reading one window's history (script 0.15.0): the desk, the window by its id, then
+    /// `--lines N` or `--all`, always one of the two. N is written from an `Int`, so it never has a leading zero.
+    public static func historyArguments(desk: DeskName, window id: String, amount: HistoryAmount) -> [String] {
+        switch amount {
+        case .lines(let n): return ["history", desk.value, id, "--lines", String(n)]
+        case .all: return ["history", desk.value, id, "--all"]
+        }
+    }
+
+    /// How long a history fetch may take. Both are placeholders until a fetch over a slow link has been measured
+    /// (design task 8).
+    static func historyTimeLimit(for amount: HistoryAmount) -> Duration {
+        switch amount {
+        case .lines: return .seconds(120)
+        case .all: return .seconds(600)
+        }
+    }
+
+    /// The script's size limit for one fetch, in bytes (`MM_HISTORY_CAP` in the script; a placeholder until a fetch has
+    /// been measured). Text larger than this is refused here too, in case a different script sent it. It does not
+    /// bound memory: `ProcessRunner` has already collected the whole output.
+    static let historyCap = 33_554_432
+    /// The script's sentence for a fetch over the cap, and the app's words too.
+    static let historyTooLarge = "That window's history is too large to fetch at once. Fetch fewer lines with --lines."
+    /// The first line of the usage text a script prints for a command it doesn't have (`usage` in `host/macmosh-host`,
+    /// exit 2), so a script older than 0.15.0.
+    static let usageLine = "usage: macmosh-host <subcommand>"
+
+    /// Reads one window's history: its text, cleaned and with the blank lines at its end dropped, or "" when nothing is
+    /// left. The whole output is collected before anything is returned, so a dropped link ends in an error, never in a
+    /// copy that looks whole. No compression is asked for (design task 9).
+    public func history(on w: Workhorse, address: String, desk: DeskName, window id: String,
+                        amount: HistoryAmount) async throws -> String {
+        let limit = Self.historyTimeLimit(for: amount)
+        let ended = try await call(w, address, Self.historyArguments(desk: desk, window: id, amount: amount), timeout: limit)
+        switch ended.outcome {
+        case .ok(let stdout):
+            guard stdout.utf8.count <= Self.historyCap else {
+                throw HostCommandError.failed(exitCode: 1, message: Self.historyTooLarge)
+            }
+            return Self.trimmed(Self.cleaned(stdout))
+        case .remoteFailed(10, _):
+            throw HistoryError.fullScreen
+        case .remoteFailed(4, let stderr) where Self.hasLine(stderr, WindowNameError.closedLine):
+            throw WindowNameError.windowClosed
+        case .remoteFailed(2, let stderr) where Self.hasLine(stderr, Self.usageLine):
+            throw HistoryError.scriptTooOld
+        case .timedOut where ended.timedOut:
+            // Stopped here at the limit: the sentence names the limit used. ssh's own connect time-out keeps the
+            // words of every other call.
+            throw HostCommandError.failed(exitCode: 255, message: Self.noAnswer(within: limit))
+        default:
+            throw Self.error(for: ended.outcome)
+        }
+    }
+
+    /// The text without control characters, so nothing from the remote Mac can act on the person's terminal. It works
+    /// on Unicode scalars, not `Character`s, since "\r\n" is one `Character`. Dropped: U+0000 to U+001F but tab and
+    /// newline, U+007F, and U+0080 to U+009F. Whether `capture-pane` without `-e` can pass a raw escape through is
+    /// unverified, so this runs whatever tmux does.
+    static func cleaned(_ text: String) -> String {
+        var kept = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x09, 0x0A: kept.append(scalar)
+            case 0x00...0x1F, 0x7F, 0x80...0x9F: continue
+            default: kept.append(scalar)
+            }
+        }
+        return String(kept)
+    }
+
+    /// The text with its trailing lines that are empty or only spaces dropped (a fresh pane's blank screen, and the
+    /// spaces `-J` keeps), each line ending in a newline; "" when nothing is left.
+    static func trimmed(_ text: String) -> String {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        while let last = lines.last, last.allSatisfy({ $0 == " " }) { lines.removeLast() }
+        return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Whether `line` is one of the lines of `stderr`, as it stands.
+    private static func hasLine(_ stderr: String, _ line: String) -> Bool {
+        stderr.split(whereSeparator: \.isNewline).contains { $0 == line }
+    }
+
     // MARK: - One call
 
     /// Key first: with the key unusable no ssh runs at all (ssh would only warn, then quietly try the
     /// user's own keys). Returns the script's standard output.
     private func run(_ w: Workhorse, _ address: String, _ arguments: [String]) async throws -> String {
-        let outcome = try await call(w, address, arguments)
+        let outcome = try await call(w, address, arguments).outcome
         if case .ok(let stdout) = outcome { return stdout }
         throw Self.error(for: outcome)
     }
 
-    /// The one ssh call, and how it ended.
-    private func call(_ w: Workhorse, _ address: String, _ arguments: [String]) async throws -> ProbeOutcome {
+    /// The one ssh call, and how it ended. `timedOut` says whether ssh was stopped here at `timeout`; `SSHProbe`
+    /// gives `.timedOut` for that and for ssh's own connect time-out alike. `extraOptions` go to ssh before the
+    /// destination.
+    private func call(_ w: Workhorse, _ address: String, _ arguments: [String], timeout: Duration = timeLimit,
+                      extraOptions: [String] = []) async throws -> (outcome: ProbeOutcome, timedOut: Bool) {
         guard KeyManager(paths: paths, runner: runner).identityState(for: w) == .usable else {
             throw HostCommandError.failed(exitCode: 255, message: "Your ssh key is locked: MacMosh can't use its key file. Run: macmosh status \(w.id)")
         }
         let argv = SSHInvocation.argv(for: w, address: address, paths: paths, batch: true, tty: false,
-                                      remote: SSHInvocation.hostCommand(arguments))
+                                      extraOptions: extraOptions, remote: SSHInvocation.hostCommand(arguments))
         let result = await runner.run(argv[0], Array(argv.dropFirst()), environment: [:], stdin: nil,
-                                      timeout: Self.timeLimit)
-        return SSHProbe.classify(result)
+                                      timeout: timeout)
+        return (SSHProbe.classify(result), result.timedOut)
     }
 
     /// Why a call failed when it passed `timeLimit`: ssh here was stopped, which may be after the script there
     /// did its work (`DeskFormat.windowUnsure`).
     public static let noAnswer = "The remote Mac didn't answer within \(Int(timeLimit.components.seconds)) seconds."
+
+    /// The same sentence for a call that had a limit of its own.
+    static func noAnswer(within limit: Duration) -> String {
+        "The remote Mac didn't answer within \(Int(limit.components.seconds)) seconds."
+    }
 
     private static func error(for outcome: ProbeOutcome) -> HostCommandError {
         func failed(_ message: String) -> HostCommandError { .failed(exitCode: 255, message: message) }
