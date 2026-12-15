@@ -583,6 +583,55 @@ extension HostScriptTests {
         #expect(allowed.0 == 0 && exists(h, "allowed/README"), "\(allowed.1)")
     }
 
+    // MARK: - What the phase 1 design left open: an answer typed into the first window, and a clone cut off part-way
+
+    /// The script starts git with no redirection, so a program that asks for an answer reads it from the first
+    /// window's terminal. The stand-in asks as a password prompt would; whether real git asks there is for the sitting
+    /// at a real remote Mac (unverified here).
+    @Test func aProgramInTheFirstWindowCanAskAndBeAnswered() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try fakeGit(h, "printf 'Password: '; read -r answer; printf '%s\\n' \"$answer\" > \"$HOME/answered\"; mkdir -p \"$4\"; exit 0")
+        _ = h.run(["start"])
+        let r = h.run(["desk-new", "garden", "~/Development/garden", "--clone", repositoryAddress(h)])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        try waitShowing(h, "garden") { screen(h, "garden").contains("Password:") }
+        _ = h.tmux(["send-keys", "-t", "=garden:", "-l", "--", "secret"])
+        _ = h.tmux(["send-keys", "-t", "=garden:", "Enter"])
+        let answered = h.home.appendingPathComponent("answered")
+        try waitShowing(h, "garden") { (try? String(contentsOf: answered, encoding: .utf8)) == "secret\n" }
+        // Exit 0 from the stand-in is what writes this line, and then the window's shell starts in the new folder.
+        try waitShowing(h, "garden") { hostLog(h).contains("first-window\tclone finished") }
+        try waitFor(seconds: 30) { paneIsIn(h, "garden", h.home.path + "/Development/garden") }
+        #expect(!hostLog(h).contains("secret") && !(desksFile(h) ?? "").contains("secret"))
+    }
+
+    /// A clone cut off by the desk server's end (a restart, or the remote Mac going down) leaves a half-made folder.
+    /// The desk comes back in that folder, and the clone is not run again. The stand-in writes one file into the
+    /// folder and then waits; `exec` keeps its process number, so the test can see whether it outlives the server.
+    /// What real git leaves behind when cut off is for the sitting (unverified here).
+    @Test func aCloneCutOffPartWayComesBackInTheHalfMadeFolder() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try fakeGit(h, "echo run >> \"$HOME/git-runs\"; echo $$ > \"$HOME/git-pid\"; mkdir -p \"$4\"; echo x > \"$4/half\"; exec sleep 60")
+        _ = h.run(["start"])
+        let r = h.run(["desk-new", "garden", "~/Development/garden", "--reopen", "--window-name", "garden", "--clone", repositoryAddress(h)])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        try waitFor(seconds: 30) { exists(h, "Development/garden/half") }
+        let pidText = try String(contentsOf: h.home.appendingPathComponent("git-pid"), encoding: .utf8)
+        let pid = try #require(pid_t(pidText.trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(pid > 1)
+        _ = h.tmux(["kill-server"])
+        _ = h.run(["start"])
+        try waitFor(seconds: 30) { hasSession(h, "garden") }
+        try waitFor(seconds: 30) { paneIsIn(h, "garden", h.home.path + "/Development/garden") }
+        Thread.sleep(forTimeInterval: 1)
+        #expect(exists(h, "Development/garden/half"))
+        let runs = try String(contentsOf: h.home.appendingPathComponent("git-runs"), encoding: .utf8)
+        #expect(runs == "run\n", "the clone ran again: \(runs)")
+        // Comment 2 of #218 says nothing was left running after a clone that finished. This asks the same of one that
+        // was cut off: whether tmux's kill-server ends the pane's program is unverified, and this check is the run.
+        try waitFor(seconds: 10) { kill(pid, 0) != 0 }
+    }
+
     @Test func firstWindowChecksTheAddressItself() throws {
         let h = try harness(); defer { h.cleanUp() }
         _ = h.run(["start"])
