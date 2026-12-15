@@ -118,6 +118,37 @@ extension HostScriptTests {
             #expect(toolLine(status)?.hasPrefix("tool\ttmux\t\(stub)\t") == true)
         }
 
+        /// A record left from an older start names a tmux that no longer answers. The call that finds the server down
+        /// asks the login agent to start it; that start records the tmux on PATH, and the call reads the record again
+        /// while it waits, so it talks to the server the start brought up.
+        @Test func aCallThatStartsTheServerTakesTheTmuxTheStartRecorded() throws {
+            let h = try HostHarness(); defer { h.cleanUp() }
+            let real = tmuxOnPath(h)
+            try #require(real.hasPrefix("/"))
+            let stale = h.home.appendingPathComponent("stale-tmux")
+            try "#!/bin/sh\necho \"$*\" >> \"$HOME/stale-tmux.log\"\nexit 1\n".write(to: stale, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stale.path)
+            try FileManager.default.createDirectory(at: h.home.appendingPathComponent(".macmosh"),
+                                                    withIntermediateDirectories: true)
+            try (stale.path + "\n").write(to: file(h, "tmux-in-use"), atomically: true, encoding: .utf8)
+            // Someone is at the screen, and the login agent runs the script's `start`, as in `DeskTests`.
+            try h.stub("stat", script: """
+                if [ "$1" = "-f" ] && [ "$2" = "%Su" ] && [ "$3" = "/dev/console" ]; then echo alex; exit 0; fi
+                exec /usr/bin/stat "$@"
+                """)
+            try h.stub("launchctl", script: """
+                if [ "$1" = "kickstart" ]; then "\(h.scriptURL.path)" start; fi
+                exit 0
+                """)
+
+            let r = h.run(["desk-new", "den", h.home.path])
+            #expect(r.exitCode == 0, "\(r.stderr)")
+            #expect(text(file(h, "tmux-in-use")) == real + "\n")
+            #expect(h.tmux(["has-session", "-t", "=den"]).exitCode == 0)
+            // The stale record was the one in use until the start replaced it.
+            #expect(text(h.home.appendingPathComponent("stale-tmux.log"))?.contains("list-sessions") == true)
+        }
+
         @Test(arguments: ["/no/such/folder/tmux", "tmux", ""])
         func aRecordThatNamesNoProgramIsPassedOver(record: String) throws {
             let h = try HostHarness(); defer { h.cleanUp() }

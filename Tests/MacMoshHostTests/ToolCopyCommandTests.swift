@@ -13,8 +13,11 @@ extension HostScriptTests {
         private static let version = "tmux 3.8a"
         private static let goodProgram = "#!/bin/sh\necho 'tmux 3.8a'\n"
         private static let wrongVersionProgram = "#!/bin/sh\necho 'tmux 3.7'\n"
-        /// What a program macOS refuses looks like from here: nothing on standard output, a non-zero exit.
+        /// What a program macOS refuses is expected to look like from here: nothing on standard output, a non-zero
+        /// exit (unverified; the tools probe and the sitting check it).
         private static let failingProgram = "#!/bin/sh\necho 'it did not start' >&2\nexit 1\n"
+        /// Cut off by a few bytes, it still prints the right line, so only the size check can refuse it.
+        private static let paddedProgram = "#!/bin/sh\necho 'tmux 3.8a'\n# padding\n"
         private static let oldProgram = "#!/bin/sh\necho 'tmux 3.7'\n# old\n"
         private static let licences = Data((0..<300).map { UInt8($0 % 256) })
         private static let oldLicences = Data("old licences".utf8)
@@ -99,7 +102,7 @@ extension HostScriptTests {
         func aCutOffProgramIsNeverPutInPlace(shell: String) async throws {
             let home = try Home(); defer { home.cleanUp() }
             try home.put(Data(Self.oldProgram.utf8), at: home.tmux, mode: 0o755)
-            let program = Data(Self.goodProgram.utf8)
+            let program = Data(Self.paddedProgram.utf8)
             let r = try await home.run(shell, Self.tmuxCommand(byteCount: program.count), input: program.prefix(program.count - 3))
             #expect(!r.timedOut && r.exitCode != 0, Self.describe(shell, r))
             #expect(home.bytes(home.tmux) == Data(Self.oldProgram.utf8), Self.describe(shell, r))

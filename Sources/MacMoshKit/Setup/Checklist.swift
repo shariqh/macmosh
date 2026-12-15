@@ -125,8 +125,11 @@ public struct Checklist: Sendable {
     /// the remote Mac will not run is never put there. The run counts by the line it prints, not by its exit code:
     /// `man bash` says "The return status of a pipeline is the exit status of the last command, unless the pipefail
     /// option is enabled.", and `man zshoptions` says of PIPE_FAIL "By default, … the exit status … reflects that of
-    /// the rightmost element of a pipeline." A program refused at start prints nothing, so `grep` fails; one that
-    /// prints the line and then fails would pass (no test covers a person's startup files that set pipefail).
+    /// the rightmost element of a pipeline." A program macOS refuses at start is expected to print nothing on
+    /// standard output (unverified; the tools probe and the sitting check it), so `grep` fails; one that prints the
+    /// line and then fails would pass (no test covers a person's startup files that set pipefail). Without `-F`
+    /// (man grep: "Interpret pattern as a set of fixed strings"), `grep` reads `version` as a pattern, so its dots
+    /// match any character; the design's exact string keeps it so.
     /// Every failure removes only this call's file, so the tmux already in place stays.
     public static func toolCopyCommand(token: String, byteCount: Int, version: String) -> String {
         let new = "~/.macmosh/tools/bin/tmux.new-\(token)"
