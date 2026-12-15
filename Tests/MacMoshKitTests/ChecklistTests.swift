@@ -433,19 +433,23 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
     }
 
     @Test func aStoppedServerWithNobodyLoggedInSaysLogIn() {
+        let saved = Workhorse.sample(homeAddress: "192.168.1.20")
         let o = check(.deskServerAndSignIns, answered(with { $0.serverUp = false; $0.consoleUser = nil },
-                                                      state: .waitingForLogin))
+                                                      state: .waitingForLogin), saved: saved)
         #expect(o.passed == false)
         #expect(o.fix == .atWorkhorse)
         #expect(o.action == .steps(["Log in at the Mac or with Log in…"]))
+        #expect(o.detail == "Nobody is logged in at \(saved.name), so the desk server can't start.")
     }
 
     @Test func aStoppedServerWithAnotherAccountAtTheScreenSaysLogIn() {
+        let saved = Workhorse.sample(homeAddress: "192.168.1.20")
         let o = check(.deskServerAndSignIns, answered(with { $0.serverUp = false; $0.consoleIsAnotherAccount = true },
-                                                      state: .waitingForLogin))
+                                                      state: .waitingForLogin), saved: saved)
         #expect(o.passed == false)
         #expect(o.fix == .atWorkhorse)
         #expect(o.action == .steps(["Log in at the Mac or with Log in…"]))
+        #expect(o.detail == "Another account is logged in at \(saved.name), so the desk server can't start.")
     }
 
     @Test func signInsOffOpensTheRestartTab() {

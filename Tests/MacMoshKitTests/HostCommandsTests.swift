@@ -149,6 +149,22 @@ private func desksListing(_ names: [String]) -> FakeRunner {
         #expect(expected.count == 5)
     }
 
+    /// Exit 3 with the script's own line for another account at the screen (script 0.14.4, issue #294).
+    @Test func exit3WithTheScriptsAnotherAccountLineIsItsOwnError() async {
+        let line = "Another account is logged in at this Mac's screen, so desks can't start. Log in first."
+        let runner = scriptEnds(3, stderr: "macmosh-host: some words\n" + line + "\n")
+        do {
+            try await commands(runner).newDesk(on: .sample(), address: "workhorse", name: web, folder: "/x",
+                                               reopen: false, keep: false, permanent: false, command: nil)
+            Issue.record("exit code 3 did not throw")
+        } catch {
+            #expect(error as? HostCommandError == .anotherAccountAtScreen)
+        }
+        // The app's copy of the line is the script's, so the two can't drift apart unseen.
+        #expect(HostCommandError.anotherAccountLine == line)
+        #expect(HostScriptSource.text.contains("echo \"" + HostCommandError.anotherAccountLine + "\" >&2"))
+    }
+
     @Test func everyMethodMapsTheCodes() async {
         let runner = scriptEnds(4)
         let hc = commands(runner)
@@ -225,7 +241,7 @@ private func desksListing(_ names: [String]) -> FakeRunner {
     @Test func everyErrorHasWordsForAPerson() {
         let w = Workhorse.sample(id: "mbp", name: "MacBook Pro")
         let named: [HostCommandError] = [.badInput, .alreadyExists, .noSuchDesk, .noProjectsFolder, .nobodyLoggedIn,
-                                         .serverDidNotStart]
+                                         .anotherAccountAtScreen, .serverDidNotStart]
         for error in named {
             #expect(DeskFormat.message(error, workhorse: w).contains("MacBook Pro"), "\(error)")
         }

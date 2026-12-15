@@ -346,6 +346,8 @@ extension HostScriptTests {
         let r = h.run(["desk-new", "x", h.home.path])
         #expect(r.exitCode == 3)
         #expect(r.stderr.contains("Log in first."))
+        #expect(r.stderr.contains("Another account is logged in at this Mac's screen, so desks can't start. Log in first."))
+        #expect(!r.stderr.contains("Nobody is logged in"))
         #expect(h.tmux(["list-sessions"]).exitCode != 0)
     }
 
@@ -439,6 +441,8 @@ extension HostScriptTests {
         let r = h.run(["restart-server", "--yes"])
         #expect(r.exitCode == 3)
         #expect(r.stderr.contains("Log in first."))
+        #expect(r.stderr.contains("Another account is logged in at this Mac's screen, so desks can't start. Log in first."))
+        #expect(!r.stderr.contains("Nobody is logged in"))
         #expect(h.tmux(["list-sessions"]).exitCode != 0)
     }
 }

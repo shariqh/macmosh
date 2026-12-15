@@ -620,6 +620,19 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
         #expect(p.stale?.lines.first == "These come back once someone logs in:")
     }
 
+    /// With another account at the screen (script 0.14.4, issue #294) no restart need have happened, so the desks
+    /// are listed as for any other state, with no promise.
+    @Test func waitingForLoginWithAnotherAccountAtTheScreenListsTheDesksWithNoPromise() throws {
+        let ready = result(.ready(signIns: true), status: try report(), at: readyAt)
+        let waiting = try report { $0.replacingOccurrences(of: "console\talex", with: "console\talex\tother")
+            .replacingOccurrences(of: "server\tup", with: "server\tdown") }
+        #expect(waiting.consoleIsAnotherAccount)
+        let p = try page(result(.waitingForLogin, status: waiting), lastReady: ready)
+        #expect(titles(p.underHint) == ["Log in…  (opens Screen Sharing)"])
+        #expect(p.stale == StaleDesks(heading: "Desks at the last good check (08:57)",
+                                      lines: ["api, blog, garden, notes, recipes, website."]))
+    }
+
     @Test func anyOtherStateListsTheDesksWithNoPromise() throws {
         let ready = result(.ready(signIns: true), status: try report(), at: readyAt)
         let p = try page(result(.cantVerify, status: nil), lastReady: ready)
