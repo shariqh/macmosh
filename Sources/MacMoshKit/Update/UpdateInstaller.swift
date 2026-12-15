@@ -61,8 +61,8 @@ public struct UpdateInstaller: UpdateInstalling {
     public func install(_ staged: StagedUpdate, from: UpdateVersion, to: UpdateVersion) -> InstallResult {
         log(UpdateLog.installing(from: from, to: to))
         // The stager made the folder so and checked its copy, but the click may come days later: the folder, then the
-        // stager's content checks (one app, this app's identifier at version `to`, rule 3's signature) are asked
-        // again. Gatekeeper is not.
+        // stager's content checks (one app that only this user can change, this app's identifier at version `to`,
+        // rule 3's signature) are asked again. Gatekeeper is not.
         guard Self.isStillAsStaged(staged),
               (try? StagedCopy.check(folder: staged.folder, bundleID: bundleID, version: to,
                                      signature: signature)) != nil else {
@@ -120,12 +120,13 @@ public struct UpdateInstaller: UpdateInstalling {
         return .installed
     }
 
-    /// The staged folder is a real directory (not a link) owned by this user at mode exactly 0700, and holds a real
-    /// directory `MacMosh.app`; both read with `lstat`, so a link is never followed.
+    /// The staged folder is a real directory (not a link) owned by this user at mode exactly 0700 with no access
+    /// list, and holds a real directory `MacMosh.app`; both read with `lstat`, so a link is never followed.
     private static func isStillAsStaged(_ staged: StagedUpdate) -> Bool {
         var folder = stat(), app = stat()
         return lstat(staged.folder.path, &folder) == 0 && folder.st_mode & S_IFMT == S_IFDIR
             && folder.st_uid == getuid() && folder.st_mode & 0o7777 == 0o700
+            && !StagedCopy.hasAccessList(staged.folder.path)
             && lstat(staged.app.path, &app) == 0 && app.st_mode & S_IFMT == S_IFDIR
     }
 
