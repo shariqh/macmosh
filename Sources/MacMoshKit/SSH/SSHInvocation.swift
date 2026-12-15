@@ -59,9 +59,9 @@ public enum SSHInvocation {
 
     /// The value for mosh's `--ssh`: `ssh`, the interactive options and `noPasswordOptions`, each
     /// quoted with `ShellQuote.posix`. mosh splits it with Perl's `shellwords`, which gives back
-    /// exactly these arguments. mosh adds the destination itself. `shellwords` treats a backslash inside
-    /// single quotes as an escape, so `ShellQuote` writes each backslash outside them, where `\\` is one
-    /// backslash; a key path ending in a backslash splits back too.
+    /// exactly these arguments. mosh adds the destination itself. `ShellQuote` writes each backslash outside
+    /// the quotes (issue #148), and `shellwords` reads `\\` there as one backslash, so a key path ending in a
+    /// backslash splits back too (SSHInvocationTests.theMoshStringSurvivesAKeyPathEndingInABackslash).
     public static func sshStringForMosh(for w: Workhorse, paths: Paths) -> String {
         ShellQuote.join(["ssh"] + options(for: w, paths: paths, batch: false) + noPasswordOptions)
     }

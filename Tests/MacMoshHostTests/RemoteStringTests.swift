@@ -27,8 +27,9 @@ extension HostScriptTests {
         /// Issue #148: a folder and a startup command with a backslash before a single quote and at the end reach
         /// the remote Mac byte for byte, whichever of these login shells reads the remote string. ssh hands it to
         /// the login shell with `-c` (man sshd, quoted in HostInstaller.swift); here `/bin/sh -c` starts that shell
-        /// the same way, with its startup files pointed at the test's own home. fish is not on a stock Mac, so it is
-        /// covered only by ShellQuoteTests: no single-quoted part of the string holds a backslash.
+        /// the same way, with its startup files pointed at the test's own home. fish is not in this list because it
+        /// may not be installed (unverified for a stock Mac), so it is covered only by ShellQuoteTests: no
+        /// single-quoted part of the string holds a backslash.
         @Test(arguments: ["/bin/sh", "/bin/zsh", "/bin/bash", "/bin/csh"])
         func backslashesSurviveEveryLoginShell(shell: String) throws {
             try #require(FileManager.default.isExecutableFile(atPath: shell), "\(shell) is not on this Mac")

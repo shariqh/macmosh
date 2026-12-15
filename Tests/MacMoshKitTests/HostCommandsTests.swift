@@ -65,7 +65,7 @@ private func desksListing(_ names: [String]) -> FakeRunner {
     }
 
     /// Issue #148: a startup command with a backslash and a single quote. Each backslash is written outside the
-    /// single quotes, so no login shell, fish included, reads it as an escape.
+    /// single quotes, because the issue says fish reads one inside them as an escape (unverified).
     @Test func newDeskSendsABackslashOutsideTheQuotes() async throws {
         let runner = FakeRunner { _ in FakeRunner.ok() }
         try await HostCommands(runner: runner, paths: .test).newDesk(
