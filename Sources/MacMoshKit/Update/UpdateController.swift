@@ -286,9 +286,16 @@ public final class UpdateController: ObservableObject {
             phase = .failed(failure, offer)
         default:
             // A cancel, whenever it landed. A stager whose `ditto` was stopped by it reports a mismatch, which is
-            // not shown; a staged copy finished despite it is left for the start-up clean-up (design 4.5).
+            // not shown; a staged copy finished despite it will not be installed, so it goes now.
             phase = .available(offer)
+            if case .success(let staged) = result { await discard(staged) }
         }
+    }
+
+    /// Removes a staged copy that will not be installed, off the main actor, as it is the size of the app.
+    private func discard(_ staged: StagedUpdate) async {
+        let stager = parts.stager
+        await Task.detached { stager.discard(staged) }.value
     }
 
     /// Stops the download, or the staging, that is running; the phase goes back to the offer when it has stopped.
@@ -322,9 +329,12 @@ public final class UpdateController: ObservableObject {
         let result = await Task.detached { installer.install(staged, from: from, to: offer.version) }.value
         switch result {
         case .installed:
+            // The staged folder now holds the old app, the way back (design 4.4 step 5 and 4.5): it stays.
             parts.quit()
         case .failed:
+            // The old app is still installed, so the staged folder holds only the new copy.
             phase = .failed(.swapFailed, offer)
+            await discard(staged)
         }
     }
 

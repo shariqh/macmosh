@@ -398,6 +398,41 @@ import Testing
             #expect(l.stagedFolders.count == (accepts ? 1 : 0), "accepts: \(accepts)")
         }
     }
+
+    // MARK: Discard
+
+    /// `discard` removes a staged folder with the stager's name; a folder with another name, and a link with the
+    /// stager's name, are left alone, and nothing behind the link is touched.
+    @Test func discardRemovesOnlyAStagedFolder() throws {
+        let fm = FileManager.default
+        let root = try temporaryFolder()
+        let applications = root.appendingPathComponent("Applications", isDirectory: true)
+        try fm.createDirectory(at: applications, withIntermediateDirectories: false)
+        let run = UpdateStager(installedApp: applications.appendingPathComponent("MacMosh.app"), bundleID: Self.bundleID,
+                               runner: FakeRunner { _ in FakeRunner.ok() }, signature: StubSignature(),
+                               gatekeeper: StubGatekeeper(), log: { _ in })
+        func folder(_ name: String, in parent: URL = applications) throws -> URL {
+            let url = parent.appendingPathComponent(name, isDirectory: true)
+            try fm.createDirectory(at: url.appendingPathComponent("MacMosh.app"), withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            return url
+        }
+
+        let staged = try folder(".MacMosh-update-0123456789abcdef")
+        run.discard(StagedUpdate(folder: staged))
+        #expect(!fm.fileExists(atPath: staged.path))
+
+        let other = try folder(".MacMosh-update-Attic")
+        run.discard(StagedUpdate(folder: other))
+        #expect(fm.fileExists(atPath: other.appendingPathComponent("MacMosh.app").path))
+
+        let target = try folder("Den", in: root)
+        let link = applications.appendingPathComponent(".MacMosh-update-fedcba9876543210")
+        try fm.createSymbolicLink(at: link, withDestinationURL: target)
+        run.discard(StagedUpdate(folder: link))
+        #expect(StagedCopy.kind(link) == S_IFLNK)
+        #expect(fm.fileExists(atPath: target.appendingPathComponent("MacMosh.app").path))
+    }
 }
 
 /// A zip written byte by byte, its entries stored uncompressed, for entries an archiver would not write: a `./`

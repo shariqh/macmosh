@@ -32,6 +32,10 @@ public protocol UpdateStaging: Sendable {
     /// ^download-[0-9a-f]{16}$) and returns the staged app; any failure removes the staged folder and that download
     /// folder and throws `.mismatch`, `.notSigned`, `.gatekeeper` or `.swapFailed`.
     func stage(zip: URL, offer: UpdateOffer) async throws -> StagedUpdate
+    /// Removes a staged copy that will not be installed (a cancel that came too late, or an install that failed and
+    /// left the old app in place), so it does not wait for a start-up clean-up an hour later. Only a folder with the
+    /// stager's name that `lstat` shows to be a real directory owned by this user is removed.
+    func discard(_ staged: StagedUpdate)
 }
 
 public struct UpdateStager: UpdateStaging {
@@ -73,6 +77,10 @@ public struct UpdateStager: UpdateStaging {
             log(UpdateLog.staged(error))
             throw error
         }
+    }
+
+    public func discard(_ staged: StagedUpdate) {
+        Self.removeOwnedFolder(staged.folder, isOurs: Self.isStagedName)
     }
 
     /// Steps 2 to 7 of the order above, on the copy in `staged`.
