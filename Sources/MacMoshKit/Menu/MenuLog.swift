@@ -60,12 +60,16 @@ public enum MenuLog {
     public static let startedAtLogin = "started at login"
     /// The login check found no current Apple event (issue #325). Never the words CI searches for, `started at login`.
     public static let loginCheckNoEvent = "login check: no event"
-    /// `login check: not at login (event aevt/oapp, keys prdt)`: the login check found an event without the login
-    /// keyword, and names the event's class, ID and parameter keywords, as four-character codes (issue #325). They are
-    /// codes, not values, so no name or path goes in. A code that is not four printable characters is in hexadecimal.
-    public static func loginCheckNotAtLogin(eventClass: UInt32, eventID: UInt32, keys: [UInt32]) -> String {
-        let named = keys.isEmpty ? "none" : keys.map(code).joined(separator: " ")
-        return "login check: not at login (event \(code(eventClass))/\(code(eventID)), keys \(named))"
+    /// `login check: at login (event aevt/oapp, keys lgit)`, `login check: not at login (event aevt/oapp, keys
+    /// prdt=enum:serv)`: what the login check found in the event, written at every check (issue #325). It names the
+    /// event's class, ID and parameter keywords, and after a keyword's `=` the codes given for its value, all as
+    /// four-character codes. They are codes, not values, so no name or path goes in. A code that is not four printable
+    /// characters is in hexadecimal. Never the words CI searches for, `started at login`.
+    public static func loginCheck(atLogin: Bool, eventClass: UInt32, eventID: UInt32,
+                                  keys: [(key: UInt32, value: [UInt32])]) -> String {
+        let named = keys.isEmpty ? "none" : keys.map { key, value in
+            code(key) + (value.isEmpty ? "" : "=" + value.map(code).joined(separator: ":")) }.joined(separator: " ")
+        return "login check: \(atLogin ? "at login" : "not at login") (event \(code(eventClass))/\(code(eventID)), keys \(named))"
     }
     private static func code(_ value: UInt32) -> String {
         let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: value >> $0) }

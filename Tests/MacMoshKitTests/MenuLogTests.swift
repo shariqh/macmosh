@@ -113,18 +113,26 @@ private final class Lines: @unchecked Sendable {
         }
     }
 
-    /// Issue #325: the login check's line when it finds no start at login. Fixed words and four-character codes, a
-    /// code that is not four printable characters in hexadecimal, and never the words CI searches the log for.
+    /// Issue #325: the login check's line, written at every check, a start at login or not. Fixed words and
+    /// four-character codes, a code that is not four printable characters in hexadecimal, a key's codes after `=`, and
+    /// never the words CI searches the log for.
     @Test func theLoginCheckLinesAreFixedWords() {
+        let aevt: UInt32 = 0x6165_7674, oapp: UInt32 = 0x6F61_7070
         #expect(MenuLog.loginCheckNoEvent == "login check: no event")
-        #expect(MenuLog.loginCheckNotAtLogin(eventClass: 0x6165_7674, eventID: 0x6F61_7070, keys: [])
+        #expect(MenuLog.loginCheck(atLogin: false, eventClass: aevt, eventID: oapp, keys: [])
                 == "login check: not at login (event aevt/oapp, keys none)")
-        #expect(MenuLog.loginCheckNotAtLogin(eventClass: 0x6165_7674, eventID: 0x6F61_7070, keys: [0x7072_6474, 0x2D2D_2D2D])
-                == "login check: not at login (event aevt/oapp, keys prdt ----)")
-        #expect(MenuLog.loginCheckNotAtLogin(eventClass: 0, eventID: 0x6F61_7001, keys: [0x0A00_0000])
-                == "login check: not at login (event 0x00000000/0x6F617001, keys 0x0A000000)")
-        let all = [MenuLog.loginCheckNoEvent, MenuLog.loginCheckNotAtLogin(eventClass: 0x7374_6172, eventID: 0x7465_6420,
-                                                                           keys: [0x6174_206C, 0x6F67_696E])]
+        #expect(MenuLog.loginCheck(atLogin: false, eventClass: aevt, eventID: oapp,
+                                   keys: [(0x7072_6474, [0x656E_756D, 0x7365_7276]), (0x2D2D_2D2D, [])])
+                == "login check: not at login (event aevt/oapp, keys prdt=enum:serv ----)")
+        #expect(MenuLog.loginCheck(atLogin: false, eventClass: 0, eventID: 0x6F61_7001, keys: [(0x0A00_0000, [0x0A00_0000])])
+                == "login check: not at login (event 0x00000000/0x6F617001, keys 0x0A000000=0x0A000000)")
+        #expect(MenuLog.loginCheck(atLogin: true, eventClass: aevt, eventID: oapp, keys: [(0x6C67_6974, [])])
+                == "login check: at login (event aevt/oapp, keys lgit)")
+        #expect(MenuLog.loginCheck(atLogin: true, eventClass: aevt, eventID: oapp, keys: [(0x7072_6474, [0x656E_756D, 0x6C67_6974])])
+                == "login check: at login (event aevt/oapp, keys prdt=enum:lgit)")
+        let all = [MenuLog.loginCheckNoEvent] + [false, true].map {
+            MenuLog.loginCheck(atLogin: $0, eventClass: 0x7374_6172, eventID: 0x7465_6420,
+                               keys: [(0x6174_206C, [0x6F67_696E]), (0x6F67_696E, [])]) }
         for line in all {
             #expect(!line.contains(MenuLog.startedAtLogin))
             #expect(!line.contains("main menu: ") && !line.contains("app hidden") && !line.contains("window opened"))
