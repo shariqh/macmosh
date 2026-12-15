@@ -37,8 +37,8 @@ mkdir -p .build
 
 if [ -n "$part" ]; then
     # The release suites: a whole suite segment named Release…Tests, the filter of the release Build job
-    # (ReleaseWorkflows.testFilter). It reads the same to `grep -E` and to `swift test --filter`; the count check below
-    # would catch it if it did not.
+    # (ReleaseWorkflows.testFilter). That `grep -E` and `swift test --filter` read it the same is unverified; the count
+    # check below catches it if they do not.
     release_suites='[./]Release[A-Za-z]*Tests/'
     names=".build/host-tests-$part.txt"
     log=".build/test-target-$target-$part.log"
@@ -58,8 +58,10 @@ if [ -n "$part" ]; then
     }
 
     echo "test-target.sh: $target, $title"
-    if ! list=$(swift test list 2>&1); then
+    # Its errors go to a file of their own, so that none can land inside a name.
+    if ! list=$(swift test list 2> .build/host-tests-list.err); then
         printf '%s\n' "$list" >&2
+        cat .build/host-tests-list.err >&2
         failed "swift test list failed."
         exit 1
     fi
@@ -88,7 +90,10 @@ if [ -n "$part" ]; then
     ran=$(sed -nE 's/.*Test run with ([0-9]+) tests? .*/\1/p' "$log" | tail -n 1)
     expected=$(wc -l < "$names" | tr -d " ")
     problem=""
-    if [ -z "$ran" ] || [ "$ran" -eq 0 ]; then
+    if [ -z "$ran" ] && [ "$status" -ne 0 ]; then
+        # Its tests may have run, as when a test crashes the run.
+        problem="the run ended with exit code $status before its summary."
+    elif [ -z "$ran" ] || [ "$ran" -eq 0 ]; then
         problem="no test of $target ran."
     elif [ "$ran" -ne "$expected" ]; then
         problem="the run counted $ran, and $names lists $expected."
