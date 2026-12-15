@@ -59,8 +59,9 @@ public final class MenuRefresher: ObservableObject {
     /// The last "menu refreshed" line written, so that a check that changes nothing writes nothing.
     private var lastRefreshLine: String?
     private var refreshAgain = false
-    /// How many checks in a row found a workhorse that can't be reached; sets the wait in `runInBackground`.
-    private var missesInARow = 0
+    /// By workhorse id, how many checks in a row found it out of reach; sets the wait in `runInBackground`. One count
+    /// for each, so a remote Mac that is always off does not take the second look away from the others (issue #299).
+    private var missesInARow: [String: Int] = [:]
     /// Which workhorses have just been logged in to and are given a minute to start their desk server (issue #88).
     private var deskServerWait = DeskServerWait()
     private var endedTracker = EndedDeskTracker()
@@ -138,7 +139,7 @@ public final class MenuRefresher: ObservableObject {
             if !checking.isEmpty { checking = [] }
             menu = MenuLines(symbol: "exclamationmark.triangle",
                              entries: [MenuEntry(id: "top:unreadable", title: StatusFormat.storeMessage(error))])
-            missesInARow = 0
+            missesInARow = [:]
             logRefresh(MenuLog.listUnreadable)
             return
         }
@@ -153,12 +154,12 @@ public final class MenuRefresher: ObservableObject {
         // One check that can't reach a workhorse is not news yet: a Mac that has just woken has no
         // network for a moment (issue #83). So the first miss gets a second look a few seconds
         // later, and the menu keeps what it showed until then. A miss that follows a miss is
-        // shown at once.
-        if missesInARow == 0, PollSchedule.isMiss(gathered) {
+        // shown at once. Each workhorse has its own count, so another one that stays off changes nothing.
+        if PollSchedule.hasNewMiss(gathered, before: missesInARow) {
             await pause(Self.secondLook)
             gathered = await gather(list)
         }
-        missesInARow = PollSchedule.isMiss(gathered) ? missesInARow + 1 : 0
+        missesInARow = PollSchedule.missesInARow(after: gathered, before: missesInARow)
         let save = self.save
         let checked: [CheckResult] = gathered.compactMap {
             if case .checked(let result) = $0 { return result }
@@ -271,7 +272,7 @@ public final class MenuRefresher: ObservableObject {
         while !Task.isCancelled {
             await refresh()
             if Task.isCancelled { break }
-            await sleep(PollSchedule.delay(missesInARow: missesInARow))
+            await sleep(PollSchedule.delay(missesInARow: missesInARow.values.max() ?? 0))
         }
     }
 
