@@ -541,12 +541,18 @@ private func desksListing(_ names: [String]) -> FakeRunner {
 
     // MARK: rename
 
-    static let renamedLine = "Renamed web to notes. Tabs that are open on it keep working; their titles may still say web."
+    // The terminal says what the window's Rename… says, so the two can't drift apart (issue 171).
+    static let attic = Workhorse.sample(name: "Attic")
+    static let renamedLine = "Renamed web to notes on Attic."
+
+    @Test func theTerminalsRenameLineIsTheWindows() {
+        #expect(Self.renamedLine == DeskFormat.windowDone(.rename, desk: DeskName("web")!, to: DeskName("notes")!, on: Self.attic))
+    }
 
     @Test func renameWithTheNewNameGivenAsksNothing() async {
         let runner = FakeRunner { _ in FakeRunner.ok() }
         let ui = ScriptedInteraction(answers: ["should not be read"])
-        let result = await flow(runner).renameDesk(checked(), from: "web", to: "notes", ui: ui)
+        let result = await flow(runner).renameDesk(checked(at: "workhorse", Self.attic), from: "web", to: "notes", ui: ui)
         #expect(result.code == 0)
         #expect(ui.asked.isEmpty)
         #expect(remote(runner) == "~/.macmosh/macmosh-host desk-rename web notes")
@@ -556,7 +562,7 @@ private func desksListing(_ names: [String]) -> FakeRunner {
     @Test func renameWithoutTheNewNameAsksForIt() async {
         let runner = FakeRunner { _ in FakeRunner.ok() }
         let ui = ScriptedInteraction(answers: ["  notes  "])
-        let result = await flow(runner).renameDesk(checked(), from: "web", to: nil, ui: ui)
+        let result = await flow(runner).renameDesk(checked(at: "workhorse", Self.attic), from: "web", to: nil, ui: ui)
         #expect(result.code == 0)
         #expect(ui.asked == ["New name for web: "])
         #expect(remote(runner) == "~/.macmosh/macmosh-host desk-rename web notes")
