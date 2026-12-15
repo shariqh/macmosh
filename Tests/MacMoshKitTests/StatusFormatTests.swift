@@ -404,10 +404,27 @@ private func report(replacing target: String? = nil, with new: String = "") thro
                                                          _ spoken: String) throws {
         let level = StatusFormat.heatLevel(pressure)
         #expect(level?.rawValue == spoken && level?.symbol == symbol && level?.mark == mark, "\(pressure)")
-        var s = try report()
+        var s = try Self.glance()
         s.heat = HostStatus.Heat(pressure: pressure)
-        #expect(StatusFormat.glanceCells(s) == [GlanceCell(part: .heat, symbol: symbol, number: nil, label: "Heat",
+        #expect(StatusFormat.glanceCells(s) == [Self.loadCell, Self.memoryCell, Self.diskCell,
+                                                GlanceCell(part: .heat, symbol: symbol, number: nil, label: "Heat",
                                                            mark: mark, spoken: spoken)], "\(pressure)")
+    }
+
+    /// Heat joins the panel only beside load, memory or free disk: alone, a grey thermometer would state the normal
+    /// case. No glance record, or a glance with no part that can be read, gives no cells at any pressure.
+    @Test func heatAloneGivesNoCells() throws {
+        for pressure in [0, 1, 2, 20] {
+            var none = try report()
+            none.heat = HostStatus.Heat(pressure: pressure)
+            #expect(StatusFormat.glanceCells(none).isEmpty, "no glance, \(pressure)")
+            var empty = try Self.glance { $0 = HostStatus.Glance() }
+            empty.heat = HostStatus.Heat(pressure: pressure)
+            #expect(StatusFormat.glanceCells(empty).isEmpty, "empty glance, \(pressure)")
+            var onlyDisk = try Self.glance { $0.load = nil; $0.memsize = nil }
+            onlyDisk.heat = HostStatus.Heat(pressure: pressure)
+            #expect(StatusFormat.glanceCells(onlyDisk).map(\.part) == [.disk, .heat], "only disk, \(pressure)")
+        }
     }
 
     /// Each colour step is also a different picture, so colour is never the only sign.
@@ -441,7 +458,7 @@ private func report(replacing target: String? = nil, with new: String = "") thro
 
     /// Question 3: any remote Mac, the same rule for a laptop and a desktop.
     @Test func aDesktopHasTheSameHeatCell() throws {
-        var s = try report()
+        var s = try Self.glance()
         s.battery = .init(present: false, onAC: nil, percent: nil)
         #expect(!s.isLaptop)
         s.heat = HostStatus.Heat(pressure: 1)
