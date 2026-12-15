@@ -493,7 +493,7 @@ Later, each only on a yes:
 
 ## Sources
 
-All read on 14 December 2026 on macOS 27.3 (build 26C5035r). The SDK headers come from the installed SDK, which
+All read on 14 December 2026 on macOS 27.3. The SDK headers come from the installed SDK, which
 `xcrun --show-sdk-version` reported as 27.2 (a run on this Mac on 14 December 2026). A manual
 page is the copy that ships with macOS 27.3, read with `man <section> <name>`; it has no URL. An SDK header is
 named by its path inside the SDK.
