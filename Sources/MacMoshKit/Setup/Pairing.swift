@@ -127,13 +127,15 @@ public struct Pairing: Sendable {
         return paired
     }
 
-    /// `ssh-copy-id -i <identity>.pub`, the options that pin the host key, `--`, then `user@address`.
-    /// It has no other `-i` (`ssh-copy-id` refuses a second one), so it doesn't use
+    /// `ssh-copy-id -i <identity>.pub`, the options that pin the host key, `SSHInvocation.noSharingOptions`,
+    /// `--`, then `user@address`. It has no other `-i` (`ssh-copy-id` refuses a second one), so it doesn't use
     /// `SSHInvocation.options`. The system's `ssh-copy-id` reads its options with `getopts`, which
-    /// stops at `--`, so the destination is never read as an option.
+    /// stops at `--`, so the destination is never read as an option. It passes every `-o` to each ssh it
+    /// runs, and the one that installs the key sets no `ControlPath` of its own (read in /usr/bin/ssh-copy-id
+    /// on macOS 27.3).
     public func copyIDArgv(for w: Workhorse) -> [String] {
         ["ssh-copy-id", "-i", KeyManager.identityURL(for: w, paths: paths).path + ".pub"]
-            + SSHInvocation.hostKeyOptions(for: w, paths: paths)
+            + SSHInvocation.hostKeyOptions(for: w, paths: paths) + SSHInvocation.noSharingOptions
             + ["--", "\(w.user)@\(w.mainAddress)"]
     }
 
