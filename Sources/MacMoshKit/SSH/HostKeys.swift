@@ -39,8 +39,9 @@ public enum HostKeys {
     /// `-G`), so it opens no connection. Throws `.throughAnotherHost` when the settings go through
     /// another host (a `proxyjump` or `proxycommand` line: a run of `ssh -G` on this Mac printed
     /// neither when it was unset or `none`), because `ssh-keyscan` can't follow that route and
-    /// would pin whatever answers at the address itself. When ssh can't say (it fails, times out,
-    /// or prints no host name), it returns the address as typed and no port, as before.
+    /// would pin whatever answers at the address itself. When ssh fails or times out, it returns
+    /// the address as typed and no port, as before. When ssh answers without a host name, the
+    /// address as typed stands in for it, with the port ssh printed, if any.
     public static func route(user: String, address: String, runner: CommandRunner) async throws -> Route {
         let result = await runner.run("ssh", ["-G", "--", "\(user)@\(address)"], environment: [:], stdin: nil,
                                       timeout: routeTimeLimit)
