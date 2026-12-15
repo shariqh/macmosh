@@ -235,6 +235,9 @@ private func ok() -> FakeRunner { FakeRunner { _ in FakeRunner.ok() } }
         #expect(rig.ended.contains("blog"))
         #expect(await rig.runner.startAgain("attic", desk: "blog", keepIt: false) == .failed("Attic already has a desk called blog."))
         #expect(ssh.calls.isEmpty)
+        // The click is not dead: the result line says why (issue 156, item 4).
+        #expect(rig.refresher.results["attic"] == "blog wasn't started again. Attic already has a desk called blog.")
+        #expect(rig.refresher.resultKinds["attic"] == .failed)
     }
 
     @Test func keepItOnAScriptOlderThan050SendsNothing() async throws {
@@ -243,6 +246,9 @@ private func ok() -> FakeRunner { FakeRunner { _ in FakeRunner.ok() } }
         #expect(await rig.runner.startAgain("attic", desk: "garden", keepIt: true)
                 == .failed("Start again and keep it needs the MacMosh script 0.5.0 or newer, and Attic has 0.4.2."))
         #expect(ssh.calls.isEmpty)
+        #expect(rig.refresher.results["attic"]
+                == "garden wasn't started again. Start again and keep it needs the MacMosh script 0.5.0 or newer, and Attic has 0.4.2.")
+        #expect(rig.refresher.resultKinds["attic"] == .failed)
     }
 
     @Test func aWorkhorseThatIsNotReadyGetsNoSSH() async throws {
@@ -255,6 +261,8 @@ private func ok() -> FakeRunner { FakeRunner { _ in FakeRunner.ok() } }
         }
         #expect(reason.hasPrefix("Attic · Locked"))
         #expect(ssh.calls.isEmpty)
+        #expect(rig.refresher.results["attic"] == "recipes wasn't started again. " + reason)
+        #expect(rig.refresher.resultKinds["attic"] == .failed)
     }
 
     @Test func aDeskNoLongerListedSendsNothing() async throws {
@@ -263,6 +271,20 @@ private func ok() -> FakeRunner { FakeRunner { _ in FakeRunner.ok() } }
         #expect(await rig.runner.startAgain("attic", desk: "api", keepIt: false)
                 == .failed("api is no longer among the ended desks of Attic."))
         #expect(ssh.calls.isEmpty)
+        #expect(rig.refresher.results["attic"] == "api wasn't started again. api is no longer among the ended desks of Attic.")
+        #expect(rig.refresher.resultKinds["attic"] == .failed)
+    }
+
+    /// No check yet: nothing is sent, and the result line on that workhorse's page says why.
+    @Test func noCheckYetSendsNothingAndSaysWhy() async throws {
+        let ssh = ok()
+        let rig = try await Rig(ssh: ssh)
+        #expect(await rig.runner.startAgain("spare", desk: "recipes", keepIt: false)
+                == .failed("MacMosh hasn't heard from spare yet. Wait for its check, then try again."))
+        #expect(ssh.calls.isEmpty)
+        #expect(rig.refresher.results["spare"]
+                == "recipes wasn't started again. MacMosh hasn't heard from spare yet. Wait for its check, then try again.")
+        #expect(rig.refresher.resultKinds["spare"] == .failed)
     }
 
     // MARK: one action per desk name
@@ -275,8 +297,13 @@ private func ok() -> FakeRunner { FakeRunner { _ in FakeRunner.ok() } }
         #expect(rig.runner.activity("attic").busy == ["recipes": .startAgain])
         // The same name: refused at once, nothing sent; Forget too.
         #expect(await rig.runner.startAgain("attic", desk: "recipes", keepIt: true) == .failed("Wait for the action on recipes to finish."))
+        // Each refused click says why on the result line (issue 156, item 4).
+        #expect(rig.refresher.results["attic"] == "recipes wasn't started again. Wait for the action on recipes to finish.")
+        #expect(rig.refresher.resultKinds["attic"] == .failed)
         rig.runner.forget("attic", desk: "recipes")
         #expect(rig.ended.contains("recipes"))
+        #expect(rig.refresher.results["attic"] == "recipes wasn't taken off the ended desks. Wait for the action on recipes to finish.")
+        #expect(rig.refresher.resultKinds["attic"] == .failed)
         // Another ended desk is usable meanwhile.
         let second = Task { await rig.runner.startAgain("attic", desk: "garden", keepIt: false) }
         #expect(await ssh.waitFor(2))
