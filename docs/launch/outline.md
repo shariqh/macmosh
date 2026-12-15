@@ -10,7 +10,7 @@ How to read the citations:
 - Words the outline uses without explaining them:
   - **Desk:** one named terminal session on the remote Mac that keeps running when you disconnect (`README.md`, line 19).
   - **Sitting:** a test session on the owner's real Macs, run from a written runbook and a helper script (11-19 11:39; 11-20 10:59).
-  - **CI:** the checks GitHub runs on each pull request, on GitHub's Macs (11-19 09:58).
+  - **CI:** the checks that run on GitHub, on macOS 15 and macOS 26 (11-19 09:58).
   - **Picture run:** a CI job that takes pictures of the real app, called "the pictures job" and "picture jobs" in the log (11-25 ≈11:28; 11-28 14:51).
   - **Keep race:** the bug where a desk's kept command started before its own entry was saved (11-19 13:10, 13:57).
 - Two names for the two Macs: the **remote Mac** runs the work, and the **daily Mac** is the one the owner sits at. The agents ran on the remote Mac (11-18 17:45 and the log's setup section). People are "the owner" and "the agent" (or "the coordinator", the session that ran the other agents).
@@ -21,7 +21,7 @@ Only the owner can settle these. Where the outline has to assume an answer, it s
 
 1. **Who the post is for:** developers who run long jobs or agents on a spare Mac, or anyone with a spare Mac. The agent proposed the first as a default and it was never confirmed (11-26 10:52). *This outline assumes developers who run long jobs or agents.*
 2. **Whether the post says openly that an AI agent built the app:** say it openly, mention it in passing, or leave it out. Proposed as "say openly that an agent built it with him" and never confirmed (11-26 10:52). *This outline assumes it is said openly, because most of the log's story is how the agents worked.*
-3. **Whether the launch material stays in this public repository:** keep this outline here, move it out once read, or keep only the shot list here. The post drafts themselves are in Notion, not here (11-26 10:38, 11-28 12:09).
+3. **Whether the launch material stays in this public repository:** keep this outline here, move it out once read, or keep only the shot list here. The post drafts themselves are in Notion, not here (11-26 10:38, 11-28 12:09, the Notion row).
 4. **Whether to fill in the build log for December from records:** fill it in from merged pull requests and issue comments, write only a short summary row, or leave the log ending on 30 November. *This outline assumes it is not filled in, and cites pull request numbers for December.*
 5. **Whether the video shows the name pun the owner joked about** (18 Nov, 08:45): show it, or say only that one name was taken and one was set aside. The project's design bars puns on the Mac's name (`docs/superpowers/specs/2026-11-18-macmosh-v1-design.md`, lines 90 and 581). *This outline assumes it is not shown.*
 6. **Which open issues, if any, the post names as what comes next:** for example #99 (a form of the `macmosh` command that an agent can drive without questions, and an MCP server; the command itself is already on main), #136 (desks on the daily Mac), #225 (Linux machines) or #241 (a regular app with a Dock icon). None of these is on main as described, so each would be said plainly as not built. *This outline assumes none is named.*
@@ -61,7 +61,7 @@ Draws on: 17 Nov; 17 Nov, decisions; 18 Nov, 08:45; 18 Nov, 08:56.
 - A fresh reader caught that the first draft would have shown "locked" for an ssh key that simply was not loaded, and offered an unlock for a disk that was not locked.
 - The owner approved the design the next morning, and the repository went public.
 
-Draws on: 11-18 17:45, 17:55, 17:58, 18:02, ≈18:09, 18:11; 11-19 08:48, 08:50.
+Draws on: 11-18 17:45, 17:55, 17:58 (the `git init` row), 18:02 (the keychain row), ≈18:09, 18:11; 11-19 08:48, 08:50.
 
 ### 4. A plan of 36 tasks, and "you should own it"
 
@@ -144,7 +144,7 @@ Draws on: #216, #220, #221, #222, #226, #228, #229, #234, #235, #236, #237, #248
 - 1.1.2 is the first release with a disk image beside the zip (#271, #277). The repository's own files say a release holds four files, the zip and the disk image among them (`docs/releasing.md`, section on afterwards). The README's install starts with the disk image and also offers Homebrew (#281).
 - Close with the download first and the repository second. Name what comes next only as choice 6 settles.
 
-Draws on: #277, #281; tag v1.1.2.
+Draws on: #271, #277, #281; `docs/releasing.md`; tag v1.1.2.
 
 ## Video shot list
 
@@ -173,7 +173,7 @@ Every bullet of the log's "## Shot list (video)" is here, reordered, with names 
 - tmux's exact-name target isn't exact: a desk named like a terminal device would have renamed somebody else's desk (11-22 22:08). *Needs new footage.*
 - "desktop app in flight?": thirteen agents on one script change, a menu redesigned in 14 minutes, and a load average of 110 on the remote Mac, which was also doing the owner's real work (11-23 10:38, ≈13:12, 13:17, 14:48). *Needs new footage.*
 - "The fact checker caught the coordinator": one line of Terminal's dictionary, read on the wrong Mac (11-23 15:11). *Needs new footage.*
-- "3 did not work": one word, `contents`, that means one thing in AppleScript and another inside iTerm2, in a script nobody could run until it reached the owner's Mac (11-23 20:53, ≈21:00). *Needs new footage.*
+- "3 did not work": one word, `contents`, that means one thing in AppleScript and another inside iTerm2, in a script nobody could run until it reached the daily Mac (11-23 20:53, ≈21:00). *Needs new footage.*
 - The fix for the fix: a CI job that installs iTerm2 on GitHub's Macs and runs the script for real, and what it took to make macOS allow that (11-23 23:11). *Needs new footage.*
 - "it creates a duplicate session": a window and a menu built side by side, and the window never learned the menu's rules (11-24 08:30, 10:18). *Needs new footage.*
 - The agent makes a desk for itself: tmux inside tmux, and zsh reading `=macmosh` as the name of a command (11-24 08:33). *Needs new footage.*
@@ -199,11 +199,11 @@ Every bullet of the log's "## Shot list (video)" is here, reordered, with names 
 
 ### Releases
 
-- `strings` found nothing where a byte search found 209 and 313: the coordinator had twice told the owner the built app holds no home path, and it was wrong (11-26 15:48). *Needs new footage.*
+- `strings` found nothing where a byte search found 209 and 313: the coordinator had twice told the owner the built app holds no home path, and it was wrong (the row under 11-26 15:48). *Needs new footage.*
 - The release script's first rehearsal: 35 seconds, "Nothing was sent to Apple's notary service", and Gatekeeper saying "rejected, source=Unnotarized Developer ID", as it should (11-26 21:10). *Needs new footage.*
 - "why are you recommending the differences?": a release design that added a start button, two approvals and a manual publish, against "i really wanted releases to be auto and not need much (if any) manual intervention", and the coordinator's own line, "the opposite of what he wanted" (11-28 08:12). *Needs new footage.*
 - "for the secret references, am i creating new stuff?": the answer was "No", read from names only (11-29 17:19). *Needs new footage.*
-- The bug only CI could find: on the macos-15 runner `plutil` writes its parse error on stdout, so the error text was taken for the notary's submission ID and the script carried on (11-29 22:53). *Needs new footage.*
+- The bug only CI could find: on the macos-15 runner `plutil` writes its parse error on stdout, so the error text was taken for the notary's submission ID and the script carried on (the row under 11-29 22:53). *Needs new footage.*
 - Three test gaps where a rule could be removed with every test green, and the one new test that changes a copy of the real workflow in each of those ways: 33 failures before the fix, none after (11-30 03:06). *Needs new footage.*
 - A release pipeline fully built and merged, the scripts in PR #206 and the two workflows in PR #208, and the read-back that follows: "no run of either new workflow" (11-30 03:12, both rows). *Needs new footage.*
 
