@@ -137,12 +137,15 @@ public struct Checklist: Sendable {
     ///
     /// With `asNext`, the program goes to `<name>.next` instead, never over the one in place, which may be running the
     /// desk server; the script's `start` moves it into place when the server is down (design #261, "Later: new pins").
-    /// The temporary file keeps its name, which the script's uninstall removes.
+    /// The temporary file keeps its name, which the script's uninstall removes. Without `asNext`, tmux straight into
+    /// place also removes `tmux.next`, an older tmux still waiting there, so the next `start` cannot move it over the
+    /// new one. Only that one path, and only for tmux.
     public static func toolCopyCommand(name: String, token: String, byteCount: Int, versionTest: String,
                                        asNext: Bool = false) -> String {
         let new = "~/.macmosh/tools/bin/\(name).new-\(token)"
         let target = "~/.macmosh/tools/bin/\(name)" + (asNext ? ".next" : "")
-        return "mkdir -p ~/.macmosh/tools/bin && cat > \(new) && wc -c < \(new) | grep -qx ' *\(byteCount)' && chmod 755 \(new) && \(new) \(versionTest) && mv \(new) \(target) || /bin/sh -c 'rm -f \(new); exit 1'"
+        let dropWaiting = name == "tmux" && !asNext ? " && rm -f ~/.macmosh/tools/bin/tmux.next" : ""
+        return "mkdir -p ~/.macmosh/tools/bin && cat > \(new) && wc -c < \(new) | grep -qx ' *\(byteCount)' && chmod 755 \(new) && \(new) \(versionTest) && mv \(new) \(target)\(dropWaiting) || /bin/sh -c 'rm -f \(new); exit 1'"
     }
 
     /// The test run of `toolCopyCommand` (design #261, step 3): tmux's `-V` must print exactly `tmux <version>`, and

@@ -111,7 +111,8 @@ extension HostScriptTests {
 
         /// Design #261, step 3, word for word.
         @Test func theCommandsAreTheDesignedOnes() {
-            #expect(Self.tmux.command(byteCount: 1_877_800) == "mkdir -p ~/.macmosh/tools/bin && cat > ~/.macmosh/tools/bin/tmux.new-0123456789abcdef && wc -c < ~/.macmosh/tools/bin/tmux.new-0123456789abcdef | grep -qx ' *1877800' && chmod 755 ~/.macmosh/tools/bin/tmux.new-0123456789abcdef && ~/.macmosh/tools/bin/tmux.new-0123456789abcdef -V | grep -qx 'tmux 3.8a' && mv ~/.macmosh/tools/bin/tmux.new-0123456789abcdef ~/.macmosh/tools/bin/tmux || /bin/sh -c 'rm -f ~/.macmosh/tools/bin/tmux.new-0123456789abcdef; exit 1'")
+            // tmux straight into place also removes an older tmux waiting at tmux.next, which start would move over it.
+            #expect(Self.tmux.command(byteCount: 1_877_800) == "mkdir -p ~/.macmosh/tools/bin && cat > ~/.macmosh/tools/bin/tmux.new-0123456789abcdef && wc -c < ~/.macmosh/tools/bin/tmux.new-0123456789abcdef | grep -qx ' *1877800' && chmod 755 ~/.macmosh/tools/bin/tmux.new-0123456789abcdef && ~/.macmosh/tools/bin/tmux.new-0123456789abcdef -V | grep -qx 'tmux 3.8a' && mv ~/.macmosh/tools/bin/tmux.new-0123456789abcdef ~/.macmosh/tools/bin/tmux && rm -f ~/.macmosh/tools/bin/tmux.next || /bin/sh -c 'rm -f ~/.macmosh/tools/bin/tmux.new-0123456789abcdef; exit 1'")
             #expect(Self.tmux.licenceCommand(byteCount: 5_923) == "mkdir -p ~/.macmosh/tools/licenses && cat > ~/.macmosh/tools/licenses/tmux-LICENSES.tar.gz.new-0123456789abcdef && wc -c < ~/.macmosh/tools/licenses/tmux-LICENSES.tar.gz.new-0123456789abcdef | grep -qx ' *5923' && chmod 644 ~/.macmosh/tools/licenses/tmux-LICENSES.tar.gz.new-0123456789abcdef && mv ~/.macmosh/tools/licenses/tmux-LICENSES.tar.gz.new-0123456789abcdef ~/.macmosh/tools/licenses/tmux-LICENSES.tar.gz || /bin/sh -c 'rm -f ~/.macmosh/tools/licenses/tmux-LICENSES.tar.gz.new-0123456789abcdef; exit 1'")
             #expect(Self.moshServer.command(byteCount: 1_234_567) == "mkdir -p ~/.macmosh/tools/bin && cat > ~/.macmosh/tools/bin/mosh-server.new-0123456789abcdef && wc -c < ~/.macmosh/tools/bin/mosh-server.new-0123456789abcdef | grep -qx ' *1234567' && chmod 755 ~/.macmosh/tools/bin/mosh-server.new-0123456789abcdef && ~/.macmosh/tools/bin/mosh-server.new-0123456789abcdef --version | grep -q '(mosh 1.4.0)' && mv ~/.macmosh/tools/bin/mosh-server.new-0123456789abcdef ~/.macmosh/tools/bin/mosh-server || /bin/sh -c 'rm -f ~/.macmosh/tools/bin/mosh-server.new-0123456789abcdef; exit 1'")
             // A newer tmux, where MacMosh's is in place, waits at tmux.next (design #261, "Later: new pins"); its
@@ -159,6 +160,37 @@ extension HostScriptTests {
             #expect(home.bytes(home.program(tool)) == Data(tool.oldProgram.utf8), Self.describe(shell, r))
             #expect(home.bytes(next) == program, Self.describe(shell, r))
             #expect(home.mode(next) == 0o755, Self.describe(shell, r))
+            #expect(home.leftovers(in: home.bin) == [], Self.describe(shell, r))
+        }
+
+        /// tmux straight into place removes an older tmux waiting at `tmux.next`, so the next `start` cannot move it over
+        /// the new one.
+        @Test(arguments: shells)
+        func aDirectTmuxCopyRemovesAnOlderWaitingOne(shell: String) async throws {
+            let home = try Home(); defer { home.cleanUp() }
+            let tool = Self.tmux
+            let next = home.bin.appendingPathComponent("tmux.next")
+            try home.put(Data(tool.oldProgram.utf8), at: next, mode: 0o755)
+            let program = Data(tool.goodProgram.utf8)
+            let r = try await home.run(shell, tool.command(byteCount: program.count), input: program)
+            #expect(!r.timedOut && r.exitCode == 0, Self.describe(shell, r))
+            #expect(home.bytes(home.program(tool)) == program, Self.describe(shell, r))
+            #expect(home.bytes(next) == nil, Self.describe(shell, r))
+            #expect(home.leftovers(in: home.bin) == [], Self.describe(shell, r))
+        }
+
+        /// A direct copy that fails changes nothing, the waiting tmux included.
+        @Test(arguments: shells)
+        func aDirectTmuxCopyThatFailsLeavesTheWaitingOne(shell: String) async throws {
+            let home = try Home(); defer { home.cleanUp() }
+            let tool = Self.tmux
+            let next = home.bin.appendingPathComponent("tmux.next")
+            try home.put(Data(tool.oldProgram.utf8), at: next, mode: 0o755)
+            let program = Data(tool.wrongVersionProgram.utf8)
+            let r = try await home.run(shell, tool.command(byteCount: program.count), input: program)
+            #expect(!r.timedOut && r.exitCode != 0, Self.describe(shell, r))
+            #expect(home.bytes(home.program(tool)) == nil, Self.describe(shell, r))
+            #expect(home.bytes(next) == Data(tool.oldProgram.utf8), Self.describe(shell, r))
             #expect(home.leftovers(in: home.bin) == [], Self.describe(shell, r))
         }
 
