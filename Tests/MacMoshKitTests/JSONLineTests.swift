@@ -169,4 +169,81 @@ private func items(_ reader: LineReader) -> [LineReader.Item] {
         for await item in reader("one\ntwo\n").items() { all.append(item) }
         #expect(all == [.line("one"), .line("two")])
     }
+
+    // MARK: the server's answer to a line that is not a request it can read
+
+    private static let parseError = #"{"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}"#
+    private static let invalid = #"{"error":{"code":-32600,"message":"Invalid Request"},"jsonrpc":"2.0"}"#
+
+    private func answer(_ item: LineReader.Item) async -> String? {
+        await MCPServer(tools: NoTools()).handle(item)
+    }
+
+    @Test func badJSONGetsAParseError() async {
+        #expect(await answer(.line("{not json")) == Self.parseError)
+        #expect(await answer(.line(#"{"jsonrpc":"2.0","id":1,"method":"ping"} x"#)) == Self.parseError)
+    }
+
+    @Test func aLineThatIsNotUTF8GetsAParseError() async {
+        #expect(await answer(.notUTF8) == Self.parseError)
+        #expect(items(reader([[0xFF, 0x0A]])) == [.notUTF8])
+    }
+
+    @Test func aLineTooLongIsAnInvalidRequest() async {
+        #expect(await answer(.tooLong) == Self.invalid)
+    }
+
+    @Test func aBatchIsAnInvalidRequest() async {
+        #expect(await answer(.line(#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#)) == Self.invalid)
+        #expect(await answer(.line("[]")) == Self.invalid)
+        #expect(await answer(.line("7")) == Self.invalid)
+    }
+
+    @Test func anIdThatIsNotAStringOrAnIntegerIsAnInvalidRequest() async {
+        for id in ["null", "1.5", "true", "{}", "[1]"] {
+            #expect(await answer(.line(#"{"jsonrpc":"2.0","id":\#(id),"method":"ping"}"#)) == Self.invalid, "\(id)")
+        }
+    }
+
+    @Test func aRequestWithNoMethodIsAnInvalidRequestWithItsId() async {
+        #expect(await answer(.line(#"{"jsonrpc":"2.0","id":"x"}"#))
+                == #"{"error":{"code":-32600,"message":"Invalid Request"},"id":"x","jsonrpc":"2.0"}"#)
+        #expect(await answer(.line(#"{"jsonrpc":"2.0","id":3,"method":7}"#))
+                == #"{"error":{"code":-32600,"message":"Invalid Request"},"id":3,"jsonrpc":"2.0"}"#)
+    }
+
+    @Test func anUnknownMethodIsNotFound() async {
+        #expect(await answer(.line(#"{"jsonrpc":"2.0","id":10,"method":"no/such"}"#))
+                == #"{"error":{"code":-32601,"message":"Method not found"},"id":10,"jsonrpc":"2.0"}"#)
+    }
+
+    @Test func aNotificationNeverGetsAnAnswer() async {
+        for method in ["notifications/initialized", "notifications/cancelled", "notifications/no-such", "ping", "no/such"] {
+            #expect(await answer(.line(#"{"jsonrpc":"2.0","method":"\#(method)"}"#)) == nil, "\(method)")
+        }
+        #expect(await answer(.line(#"{"jsonrpc":"2.0"}"#)) == nil)
+    }
+
+    @Test func aLinePastOneMebibyteIsRefusedAndTheNextLineIsAnswered() async {
+        let ping = #"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#
+        let long = [UInt8](repeating: 0x61, count: LineReader.limit + 1)
+        let chunks = stride(from: 0, to: long.count, by: 65_536).map { Array(long[$0..<min($0 + 65_536, long.count)]) }
+            + [Array(("\n" + ping + "\n").utf8)]
+        let server = MCPServer(tools: NoTools())
+        var answers: [String] = []
+        for await item in reader(chunks).items() {
+            if let answer = await server.handle(item) { answers.append(answer) }
+        }
+        #expect(answers.count == 2)
+        #expect(answers.first == Self.invalid)
+        #expect(answers.last?.hasPrefix(#"{"id":1,"jsonrpc":"2.0","result":{"#) == true)
+    }
+}
+
+/// A server with no tools, for the answers that never reach one.
+private struct NoTools: MCPTools {
+    var entries: [JSONValue] { [] }
+    func call(_ name: String, arguments: [String: JSONValue]) async -> MCPToolResult {
+        MCPToolResult(object: .object([:]), isError: true)
+    }
 }
