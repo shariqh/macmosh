@@ -216,8 +216,7 @@ public enum StatusFormat {
     // MARK: Text
 
     /// For a person: a headline per workhorse, the hint under it, and for a workhorse that is Ready
-    /// its desks, the summary line and, when its report has one, the glance line (issue #135). A blank
-    /// line between workhorses.
+    /// its desks and the summary line. A blank line between workhorses.
     public static func text(_ results: [CheckResult], now: Date = Date(), timeZone: TimeZone = .current) -> String {
         if results.isEmpty { return noWorkhorses + "\n" }
         let blocks = results.map { r -> String in
@@ -227,7 +226,6 @@ public enum StatusFormat {
                 let desks = deskLines(status)
                 lines += desks.isEmpty ? ["  No desks yet."] : desks.map { "  " + $0 }
                 lines.append("  " + summaryLine(status))
-                if let glance = glanceLine(status) { lines.append("  " + glance) }
             }
             return lines.joined(separator: "\n") + "\n"
         }
