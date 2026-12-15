@@ -31,7 +31,7 @@ public struct Removal: Sendable {
     /// Said in place of the list's last item when the ssh key file setting names a key that isn't
     /// MacMosh's own: that key may be the person's everyday key, so its line is never removed.
     static func keyLineStays(name: String) -> String {
-        "~/.ssh/authorized_keys stays as it is: \(name) signs in with a key that isn't MacMosh's own."
+        "~/.ssh/authorized_keys stays as it is: this Mac signs in to \(name) with a key that isn't MacMosh's own."
     }
     static let keyLineLeft = "~/.ssh/authorized_keys was left as it is."
     /// Said in place of the usual last line when the script found no line holding the key.
