@@ -451,9 +451,12 @@ extension HostScriptTests {
         let version = h.run(["version"])
         #expect(version.exitCode == 0)
         #expect(version.stdout == h.scriptVersion + "\n")
-        #expect(version.stdout == "0.14.3\n")
+        #expect(version.stdout == "0.15.0\n")
         let usage = h.run([])
         #expect(usage.exitCode == 2)
+        // An app reads an older script's refusal of history by this first line (#184).
+        #expect(usage.stderr.hasPrefix("usage: macmosh-host <subcommand>\n"))
+        #expect(usage.stderr.contains("\n  history <desk> <window id> [--lines N | --all]\n"))
         #expect(usage.stderr.contains("attach [--cc] [--window @<id> | --new-window] [--label <word>] [--dry-run] <desk>"))
         #expect(usage.stderr.contains("window-name <desk> <window id> <name> | --auto"))
         #expect(usage.stderr.contains("Without --cc, the tab's title is the"))
