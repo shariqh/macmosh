@@ -181,7 +181,7 @@ private func report(replacing target: String? = nil, with new: String = "") thro
     }
 
     /// The menu draws the summary one fact per line (issue #124): the same words the line joins, split where it
-    /// joins them.
+    /// joins them. None of these reports has a heat record; a hot one adds "Running hot" in front of the facts.
     @Test func theSummarysFactsAreTheWordsItsLineJoins() throws {
         let full = try report()
         #expect(StatusFormat.summaryFacts(full) == ["Sign-ins working", "Awake on power", "Lid-closed mode off", "On power, 82%"])

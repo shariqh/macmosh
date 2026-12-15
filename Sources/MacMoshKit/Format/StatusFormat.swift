@@ -125,7 +125,8 @@ public enum StatusFormat {
         ((hotFact(s).map { [$0] } ?? []) + summaryFacts(s)).joined(separator: " · ")
     }
 
-    /// The facts `summaryLine` joins, one each, in its order: what the menu draws one per line (issue #124).
+    /// The facts `summaryLine` joins after "Running hot", when there is one, in its order: what the menu draws
+    /// one per line (issue #124). The menu puts "Running hot" on a line of its own (issue #91).
     public static func summaryFacts(_ s: HostStatus) -> [String] {
         var parts: [String] = [s.signIns == .yes ? "Sign-ins working" : "Sign-ins off"]
         parts.append(s.power.sleepOnPower == 0 ? "Awake on power" : "Sleeps on power")
@@ -236,7 +237,8 @@ public enum StatusFormat {
     // MARK: Text
 
     /// For a person: a headline per workhorse, the hint under it, and for a workhorse that is Ready
-    /// its desks, the summary line and, when its report has one, the glance line (issue #135). A blank
+    /// its desks, the summary line ("Running hot" first when hot, issue #91) and, when its report has one, the
+    /// glance line (issue #135). A blank
     /// line between workhorses.
     public static func text(_ results: [CheckResult], now: Date = Date(), timeZone: TimeZone = .current) -> String {
         if results.isEmpty { return noWorkhorses + "\n" }
