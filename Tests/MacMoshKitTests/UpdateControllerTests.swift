@@ -276,6 +276,26 @@ import Testing
         #expect(r.phase == .ready(Self.offer(), r.staged))
     }
 
+    /// Cancelling the task that called `download()` stops the download as Cancel does: the downloader sees the cancel,
+    /// nothing is staged, and the phase goes back to the offer.
+    @Test(.timeLimit(.minutes(1))) func cancellingTheCallerStopsTheDownload() async throws {
+        let gate = Gate()
+        let r = try rig(progress: [0.2], downloadGate: gate)
+        await r.controller.checkNow()
+        let download = Task { await r.controller.download() }
+        #expect(await gate.reached())
+        download.cancel()
+        await gate.open()
+        await download.value
+        #expect(r.phase == .available(Self.offer()))
+        #expect(r.stager.zips.isEmpty)
+        #expect(r.state.load().highestVerified == nil)
+        // Nothing is left running: the next Download starts a new one.
+        await r.controller.download()
+        #expect(r.downloader.calls == 2)
+        #expect(r.phase == .ready(Self.offer(), r.staged))
+    }
+
     /// A cancel that lands while the stager runs: whatever the stager answers (its `ditto` stopped, or its last
     /// step done), the phase goes back to the offer, never a red line, and never stays on the bar.
     @Test(.timeLimit(.minutes(1)), arguments: [nil, UpdateFailure.mismatch])

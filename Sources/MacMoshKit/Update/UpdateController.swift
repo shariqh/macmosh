@@ -236,7 +236,8 @@ public final class UpdateController: ObservableObject {
     /// the release page instead and downloads nothing (design 4.2 step 1), so a build that is not a Developer ID
     /// build never downloads. Clicked while an automatic check runs, it waits for that check to end and then goes on
     /// with the phase the check left: a download while an offer stands, the page when this copy cannot update itself,
-    /// and nothing when no offer is left. A download never runs beside a check.
+    /// and nothing when no offer is left. A download never runs beside a check. Cancelling the task that called it
+    /// stops the download as `cancelDownload` does.
     public func download() async {
         while checking { await checkEnded() }
         guard work == nil else { return }
@@ -265,21 +266,26 @@ public final class UpdateController: ObservableObject {
         }
         work = task
 
-        var shown = 0.0
-        for await step in steps {
-            let fraction: Double
-            switch step {
-            case .fraction(let f): fraction = min(max(f, 0), 1)
-            case .staging: fraction = 1
+        // The work runs in a detached task, which the caller's cancel does not reach by itself, so the handler passes
+        // it on; the caller's cancel then counts as a Cancel.
+        let result = await withTaskCancellationHandler {
+            var shown = 0.0
+            for await step in steps {
+                let fraction: Double
+                switch step {
+                case .fraction(let f): fraction = min(max(f, 0), 1)
+                case .staging: fraction = 1
+                }
+                if fraction - shown >= Self.progressStep || (fraction == 1 && shown < 1) {
+                    shown = fraction
+                    phase = .downloading(offer, fraction: fraction)
+                }
             }
-            if fraction - shown >= Self.progressStep || (fraction == 1 && shown < 1) {
-                shown = fraction
-                phase = .downloading(offer, fraction: fraction)
-            }
+            return await task.result
+        } onCancel: {
+            task.cancel()
         }
-
-        let result = await task.result
-        let cancelled = cancelRequested
+        let cancelled = cancelRequested || Task.isCancelled
         work = nil
         cancelRequested = false
         switch result {
