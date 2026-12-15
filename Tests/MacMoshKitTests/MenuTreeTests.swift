@@ -182,7 +182,7 @@ private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "sp
             .checked(.sample(.locked, workhorse: spare, status: .sampleWithDesk, homeReachable: true)),
         ])
         #expect(with == without)
-        #expect(!with.entries[0].submenu.isEmpty)
+        #expect(with.entries.first { $0.id == "wh:mbp" }?.submenu.isEmpty == false)
         #expect(!allIDs(with.entries).contains { $0.contains(":glance") })
     }
 
