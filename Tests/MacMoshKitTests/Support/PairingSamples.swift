@@ -47,7 +47,8 @@ enum PairingSamples {
 /// A `Pairing` over a fresh temporary folder with no key in it. `ssh-keyscan` answers with
 /// `scannedKey`, `ssh -G` answers with `sshConfig` (by default the address as typed, on port 22),
 /// the key-works check (`ssh`) answers with `probe`, and `ssh-copy-id` exits with
-/// `copyExitCodes` (0 once they run out). Only `ssh-keygen` runs for real, in the temporary folder.
+/// `copyExitCodes` (0 once they run out). `probeAnswer`, when given, is asked at each check instead
+/// of `probe`. Only `ssh-keygen` runs for real, in the temporary folder.
 struct PairingFixture {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -62,6 +63,7 @@ struct PairingFixture {
     init(answers: [String], scannedKey: String = PairingSamples.hostKey, copyExitCodes: [Int32] = [],
          probe: CommandResult = FakeRunner.ok(PairingSamples.computerName + "\n"),
          sshConfig: CommandResult? = nil,
+         probeAnswer: (@Sendable () -> CommandResult)? = nil,
          onCopy: (@Sendable ([String]) -> Void)? = nil) throws {
         paths = try temporaryPathsWithoutKey()
         store = WorkhorseStore(paths: paths)
@@ -73,7 +75,7 @@ struct PairingFixture {
                 let host = (argv.last ?? "").split(separator: "@").last.map(String.init) ?? ""
                 return sshConfig ?? FakeRunner.ok("user alex\nhostname \(host)\nport 22\n")
             case "ssh":
-                return probe
+                return probeAnswer?() ?? probe
             default:
                 return FakeRunner.failed(127, stderr: "not expected in this test: \(argv.first ?? "")\n")
             }

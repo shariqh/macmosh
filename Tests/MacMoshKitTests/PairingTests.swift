@@ -112,6 +112,8 @@ private func mode(_ url: URL) throws -> Int {
         let w = Workhorse.sample(id: "mbp", user: "alex", mainAddress: "workhorse")
         let argv = f.pairing.copyIDArgv(for: w)
         #expect(argv.first == "ssh-copy-id")
+        // Forced, so it installs MacMosh's key even when another key of the user's already signs in (#285).
+        #expect(argv.dropFirst().first == "-f")
         #expect(argv.contains("StrictHostKeyChecking=yes"))
         #expect(argv.contains("HostKeyAlias=macmosh-mbp"))
         let iPositions = argv.indices.filter { argv[$0] == "-i" }
@@ -123,7 +125,7 @@ private func mode(_ url: URL) throws -> Int {
         #expect(tail == expectedTail)
         // ssh-copy-id hands every -o to each ssh it runs; ControlPath=none keeps them off a shared connection.
         let options: [String] = SSHInvocation.hostKeyOptions(for: w, paths: f.paths) + ["-o", "ControlPath=none"]
-        let middle: [String] = Array(argv.dropFirst(3).dropLast(2))
+        let middle: [String] = Array(argv.dropFirst(4).dropLast(2))
         #expect(middle == options)
     }
 
@@ -186,6 +188,35 @@ private func mode(_ url: URL) throws -> Int {
         #expect(probe.last == "scutil --get ComputerName")
         #expect(probe.contains(g.paths.defaultIdentity.path))
         #expect(g.ui.said.last == "Paired. Next: macmosh prepare workhorse --fix")
+    }
+
+    /// Issue #285. The user's own key, named as an IdentityFile in their ssh settings, already signs
+    /// in. ssh-copy-id's check that a key is already there offers that key too, so without `-f` it
+    /// says "All keys were skipped" and exits 0 having installed nothing. This fake does just that.
+    private static func copyThatSkipsUnlessForced(_ installed: Box<Bool>) -> @Sendable ([String]) -> Void {
+        { argv in if argv.contains("-f") { installed.value = true } }
+    }
+
+    @Test func pairInstallsItsOwnKeyWhenAnotherKeyAlreadySignsIn() async throws {
+        // The check signs in with the user's key, so it works whether MacMosh's key is there or not.
+        let installed = Box(false)
+        let f = try PairingFixture(answers: ["yes"], onCopy: Self.copyThatSkipsUnlessForced(installed))
+        let w = try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)
+        #expect(w.paired)
+        #expect(installed.value, "paired without MacMosh's key on the remote Mac")
+    }
+
+    @Test func pairInstallsItsOwnKeyWhenAnotherKeyNeedsTheAgent() async throws {
+        // The user's key signs in only through the agent, which the check turns off: the check
+        // works only once MacMosh's own key is there.
+        let installed = Box(false)
+        let denied = FakeRunner.failed(255, stderr: "alex@workhorse: Permission denied (publickey,password,keyboard-interactive).\n")
+        let f = try PairingFixture(answers: ["yes"],
+                                   probeAnswer: { installed.value ? FakeRunner.ok(PairingSamples.computerName + "\n") : denied },
+                                   onCopy: Self.copyThatSkipsUnlessForced(installed))
+        let w = try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)
+        #expect(w.paired)
+        #expect(installed.value)
     }
 
     @Test func aNameTakenFromTheAddressBecomesTheComputerName() async throws {
