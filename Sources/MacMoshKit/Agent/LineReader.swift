@@ -1,8 +1,9 @@
 import Foundation
 
 /// Cuts the MCP server's standard input into lines (issue #99, design 3). It reads in chunks with `read(2)` rather than
-/// `readLine()`, which would hold a whole line before its length could be checked. A line ends at `\n`; one `\r`
-/// before it goes, and a line of nothing but spaces and tabs is skipped.
+/// `readLine()`, which would hold a whole line before its length could be checked (unverified; the design says so
+/// without a source). A line ends at `\n`; one `\r` before it goes and doesn't count toward the limit, and a line of
+/// nothing but spaces and tabs is skipped.
 ///
 /// One thread at a time uses a reader: `items()` hands it to a thread of its own.
 public final class LineReader: @unchecked Sendable {
@@ -88,7 +89,8 @@ public final class LineReader: @unchecked Sendable {
             return
         }
         pending.append(contentsOf: bytes)
-        if pending.count > limit {
+        // A last `\r` may be the one that goes before the newline, so it doesn't count yet.
+        if pending.count - (pending.last == 0x0D ? 1 : 0) > limit {
             pending = []
             ready.append(.tooLong)
             dropping = !ends

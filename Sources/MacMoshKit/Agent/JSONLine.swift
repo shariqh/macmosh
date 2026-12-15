@@ -64,7 +64,8 @@ public enum JSONLine {
     }
 
     /// `JSONSerialization` gives every number and `true` and `false` as an `NSNumber`. A boolean is the shared
-    /// `CFBoolean`; an integer is one whose type is not a floating-point one and whose digits read back the same.
+    /// `CFBoolean`; an integer is one whose type is not a floating-point one and whose digits read back the same. (Shown
+    /// by JSONLineTests.numbersKeepTheirKind and decodesEveryKindOfValue.)
     private static func value(_ number: NSNumber) -> JSONValue {
         if CFGetTypeID(number) == CFBooleanGetTypeID() { return .bool(number.boolValue) }
         let type = String(cString: number.objCType)

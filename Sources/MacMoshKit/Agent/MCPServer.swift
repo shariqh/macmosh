@@ -87,7 +87,9 @@ public actor MCPServer {
         if !oldEra, let refusal = Self.versionRefusal(params, id: id) { return refusal }
         switch method {
         case "server/discover":
-            return answer(id, ["supportedVersions": .array([.string(Self.newVersion)]), "capabilities": Self.capabilities])
+            // The server's identity goes only in `_meta`, which `answer` adds, as the discover page's example and its
+            // DiscoverResult list show (S2; https://modelcontextprotocol.io/specification/2026-07-28/server/discover.md).
+            return answer(id,["supportedVersions": .array([.string(Self.newVersion)]), "capabilities": Self.capabilities])
         case "tools/list":
             return answer(id, ["tools": .array(tools.entries)])
         case "tools/call":
