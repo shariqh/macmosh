@@ -200,6 +200,7 @@ public struct HostStatus: Sendable, Equatable {
             case "console":
                 let user = field(f, 1)
                 s.consoleUser = user.isEmpty ? nil : user
+                s.consoleIsAnotherAccount = !user.isEmpty && field(f, 2) == "other"
             case "server": s.serverUp = field(f, 1) == "up"
             case "signins": s.signIns = tri(field(f, 1), yes: "ok", no: "off")
             case "filevault": s.fileVault = tri(field(f, 1), yes: "on", no: "off")
