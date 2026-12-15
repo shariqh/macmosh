@@ -66,8 +66,9 @@ extension HostScriptTests {
                 #expect(out.stderr.contains("test-target.sh: usage: scripts/test-target.sh <test target>"), "\(arguments)") }
             #expect(h.calls.isEmpty) }
 
-        /// `scripts/check.sh` runs the script once for each test target that `Package.swift` names, in that order, runs
-        /// no `swift test` of its own, and lints the script.
+        /// `scripts/check.sh` runs the script once for each test target that `Package.swift` names, in that order, in
+        /// the stages it runs when given none (issue #274). Its only other calls are the two parts of the host tests,
+        /// each in a stage of its own. It runs no `swift test` of its own, and lints the script.
         @Test func checkRunsEachTestTargetInAProcessOfItsOwn() throws {
             let root = HostHarness.repoRoot()
             let package = try String(contentsOf: root.appendingPathComponent("Package.swift"), encoding: .utf8)
@@ -76,11 +77,42 @@ extension HostScriptTests {
             // Every test target is read: a line written another way would be left out of the list, not of the count.
             #expect(targets.count == package.components(separatedBy: ".testTarget(").count - 1 && targets.count >= 2)
             let check = try String(contentsOf: root.appendingPathComponent("scripts/check.sh"), encoding: .utf8)
-            let code = check.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.hasPrefix("#") && !$0.hasPrefix("echo ") }
-            #expect(code.filter { $0.contains("test-target.sh") && !$0.hasPrefix("shellcheck ") }
+
+            // Each call of the script, with the stage it stands in. A stage is a block from `if want <stage>; then` to
+            // its `fi`. Its body is not indented, so an `if` inside it starts its line too: every `if` and `fi` at
+            // the start of a line opens or closes a block.
+            var open: [String?] = []
+            var calls: [(stage: String?, call: String)] = []
+            for line in check.split(separator: "\n").map(String.init) {
+                if line.hasPrefix("if ") {
+                    let stage = line.range(of: #"^if want [a-z-]+; then$"#, options: .regularExpression) == nil ? nil
+                        : String(line.dropFirst("if want ".count).dropLast("; then".count))
+                    open.append(stage)
+                } else if line == "fi" || line.hasPrefix("fi ") {
+                    #expect(open.popLast() != nil, "a fi with no if")
+                }
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard code.contains("test-target.sh"), !code.hasPrefix("#"), !code.hasPrefix("echo "), !code.hasPrefix("shellcheck ") else { continue }
+                // A call may set variables for itself first: `NAME=value scripts/test-target.sh <target>`.
+                var call = code
+                while let assignment = call.range(of: #"^[A-Za-z_][A-Za-z0-9_]*=[^\s]*\s+"#, options: .regularExpression) {
+                    call.removeSubrange(assignment) }
+                #expect(call.range(of: #"^scripts/test-target\.sh [A-Za-z][A-Za-z0-9_]*( [a-z]+)?$"#, options: .regularExpression) != nil, "\(line)")
+                calls.append((open.compactMap { $0 }.first, call)) }
+            #expect(open.isEmpty, "an if with no fi")
+
+            // Once for each target in the run with no argument, and nowhere outside a stage.
+            #expect(calls.filter { CheckScriptTests.everything.contains($0.stage ?? "") }.map { $0.call }
                     == targets.map { "scripts/test-target.sh \($0)" })
-            for line in code {
+            #expect(calls.allSatisfy { $0.stage != nil }, "\(calls)")
+            // The host tests: the whole target, and its two parts, each in a stage of its own.
+            let host = calls.filter { $0.call.hasPrefix("scripts/test-target.sh MacMoshHostTests") }
+            #expect(host.map { "\($0.stage ?? "none"): \($0.call)" }
+                    == ["host: scripts/test-target.sh MacMoshHostTests",
+                        "host-release: scripts/test-target.sh MacMoshHostTests release",
+                        "host-other: scripts/test-target.sh MacMoshHostTests other"])
+            for line in check.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) })
+            where !line.hasPrefix("#") && !line.hasPrefix("echo ") {
                 #expect(line.range(of: #"(^|[\s;&|(])swift\s+test(\s|$)"#, options: .regularExpression) == nil, "\(line)") }
             #expect(check.contains("\nshellcheck scripts/test-target.sh\n")) }
     }
