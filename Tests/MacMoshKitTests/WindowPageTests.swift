@@ -869,6 +869,16 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
         #expect(p.notice("The tab didn't open.") == "The tab didn't open.")
     }
 
+    /// Issue #293: a failed Share screen names its remote Mac before the hint it gave. On that Mac's own page the hint
+    /// line says it already, so the page leaves the notice out; a notice about another Mac still shows.
+    @Test func aNoticeThatIsThisPagesNameAndHintShowsOnce() throws {
+        let p = try page(result(.cantReach(.nothingAnswers), status: nil))
+        let h = try #require(p.hint)
+        #expect(p.notice("Attic · " + h) == nil)
+        #expect(p.resultSlot(notice: "Attic · " + h) == nil)
+        #expect(p.notice("Den · " + h) == "Den · " + h)
+    }
+
     // MARK: The result slot (look design 6.3)
 
     /// Attic's Ready page with that result line and kind.
