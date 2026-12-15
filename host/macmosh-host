@@ -4,7 +4,7 @@
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.3
+MACMOSH_HOST_VERSION=0.15.0
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -1228,6 +1228,122 @@ cmd_window_name() {
     else
         mm_log window-name "$name: named window $wid"
     fi
+    return 0
+}
+
+# history <desk> <window id> [--lines N | --all] (issue 184, 0.15.0): prints the text of the window's active pane,
+# from N lines of history back (2000 unless given, or all of it) to the bottom of the visible pane, so the Mac you
+# sit at can read it in one call. Read-only: no option, buffer or mode changes on the desk server.
+#
+# man tmux (3.8), capture-pane: "-S and -E specify the starting and ending line numbers, zero is the first line of
+# the visible pane and negative numbers are lines in the history. '-' to -S is the start of the history and to -E
+# the end of the visible pane." and "-J preserves trailing spaces and joins any wrapped lines". Seen with tmux 3.8
+# in HistoryTests: -S -N with no -E ends at the bottom of the visible pane, and -S counts screen rows, so a line
+# that wrapped can come back cut at its start. -e is never given, so no colour or other escape is asked for.
+#
+# The capture is held whole and its exit status read before anything is printed, so a failure never leaves a
+# partial copy on stdout. The size limit, 32 MB, is a placeholder until a fetch over a slow link has been measured;
+# MACMOSH_HISTORY_CAP lowers it for tests.
+MM_HISTORY_CAP=33554432
+
+cmd_history() {
+    local name wid lines=2000 all=0 sid line pane active alt hsize out status size cap
+    case $# in
+        2) ;;
+        3) [ "$3" = --all ] || mm_usage_error history "usage: history <desk> <window id> [--lines N | --all]"
+            all=1 ;;
+        4) [ "$3" = --lines ] || mm_usage_error history "usage: history <desk> <window id> [--lines N | --all]"
+            # Digits with no leading zero, at most seven of them: 1 to 9999999.
+            case "$4" in
+                '' | *[!0-9]* | 0* | ????????*) mm_usage_error history "--lines takes a whole number from 1 to 9999999" ;;
+            esac
+            lines="$4" ;;
+        *) mm_usage_error history "usage: history <desk> <window id> [--lines N | --all]" ;;
+    esac
+    name="$1"
+    wid="$2"
+    # tmux writes a window id with no leading zero, so @03 is never one.
+    case "$wid" in
+        @[0-9]*)
+            case "${wid#@}" in
+                *[!0-9]* | 0?*) mm_usage_error history "the window must be given by its id, such as @3" ;;
+            esac
+            ;;
+        *) mm_usage_error history "the window must be given by its id, such as @3" ;;
+    esac
+    # No mm_require_server here, as in window-name: with no desk server there is no window to read.
+    # The argument goes into the log only once it is a desk name.
+    if ! mm_valid_desk_name "$name"; then
+        echo "macmosh-host: no such desk: $name" >&2
+        mm_log history "no such desk"
+        return 4
+    fi
+    sid=$(mm_session_id "$name")
+    if [ -z "$sid" ]; then
+        echo "macmosh-host: no such desk: $name" >&2
+        mm_log history "no such desk: $name"
+        return 4
+    fi
+    if ! mm_session_has_window "$sid" "$wid"; then
+        echo "That window has closed." >&2
+        mm_log history "$name: window $wid has closed"
+        return 4
+    fi
+    # The window's active pane. A line that is not what tmux writes counts as a closed window, so capture-pane
+    # only ever gets a checked %n target.
+    line=$(mm_tmux list-panes -t "$sid:$wid" -F '#{pane_id}|#{pane_active}|#{alternate_on}|#{history_size}' 2>/dev/null |
+        awk -F '|' '$2 == "1" { print; exit }')
+    IFS='|' read -r pane active alt hsize <<EOF
+$line
+EOF
+    case "$pane" in
+        %[0-9]*) case "${pane#%}" in *[!0-9]*) pane="" ;; esac ;;
+        *) pane="" ;;
+    esac
+    case "$hsize" in
+        '' | *[!0-9]*) pane="" ;;
+    esac
+    if [ -z "$pane" ] || [ "$active" != 1 ]; then
+        echo "That window has closed." >&2
+        mm_log history "$name: window $wid has closed"
+        return 4
+    fi
+    # A full-screen program's screen is not history, and tmux adds nothing to the history while it runs (tmux
+    # screen.c: "the history is not updated"). Seen with tmux 3.8 in HistoryTests: the history from before the
+    # program stays readable, and the screen that showed when it started is kept aside, not in the history.
+    if [ "$alt" = 1 ] && [ "$hsize" = 0 ]; then
+        echo "That window shows a full-screen program and has no earlier history." >&2
+        mm_log history "$name: window $wid shows a full-screen program"
+        return 10
+    fi
+    if [ "$all" = 1 ]; then lines=-; else lines="-$lines"; fi
+    if [ "$alt" = 1 ]; then
+        out=$(mm_tmux capture-pane -p -J -t "$pane" -S "$lines" -E -1 2>/dev/null)
+    else
+        out=$(mm_tmux capture-pane -p -J -t "$pane" -S "$lines" 2>/dev/null)
+    fi
+    status=$?
+    if [ "$status" != 0 ]; then
+        if ! mm_session_has_window "$sid" "$wid"; then
+            echo "That window has closed." >&2
+            mm_log history "$name: window $wid has closed"
+            return 4
+        fi
+        echo "The remote Mac couldn't read that window's history." >&2
+        mm_log history "$name: capture failed"
+        return 1
+    fi
+    # The size in bytes: under LC_ALL=C, ${#out} counts bytes, not characters (pinned in HistoryTests).
+    size=$(LC_ALL=C; printf '%s' "${#out}")
+    cap="${MACMOSH_HISTORY_CAP:-$MM_HISTORY_CAP}"
+    case "$cap" in '' | *[!0-9]*) cap="$MM_HISTORY_CAP" ;; esac
+    if [ "$size" -gt "$cap" ]; then
+        echo "That window's history is too large to fetch at once. Fetch fewer lines with --lines." >&2
+        mm_log history "$name: too large: $size bytes"
+        return 1
+    fi
+    if [ -n "$out" ]; then printf '%s\n' "$out"; fi
+    mm_log history "$name: $size bytes"
     return 0
 }
 
@@ -2571,6 +2687,7 @@ usage: macmosh-host <subcommand>
             names one window of the desk, given by its id (such as @3): 1 to 32 letters,
             digits, spaces, -, _ and full stops; with --auto it is named after its
             program again
+  history <desk> <window id> [--lines N | --all]
   folders <folder>
   install-agent
   restart-server --yes
@@ -2618,6 +2735,10 @@ main() {
         window-name)
             shift
             cmd_window_name "$@"
+            ;;
+        history)
+            shift
+            cmd_history "$@"
             ;;
         keep)
             shift
