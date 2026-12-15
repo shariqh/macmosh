@@ -1,6 +1,6 @@
 # Setting up without Homebrew: MacMosh gets tmux, then mosh, itself (#261): design
 
-Draft written on 14 December 2026 for the owner's review. Nothing here is approved.
+Written on 14 December 2026. Answered on 15 December 2026: 1 (b) tmux and mosh ship together, 2 (a), 3 (a), 4 (a), 5 (b) MacMosh's CI builds mosh and publishes it with its source. The parts that rest on 1 (a) and 5 (a) are not yet amended.
 
 Written against `main` at 03ee659. Three approaches were compared (see Approaches). This draft recommends C
 and takes parts from the others. Each pull request built from it says "Part of #261".
