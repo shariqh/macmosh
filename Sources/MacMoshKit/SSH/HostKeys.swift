@@ -6,6 +6,8 @@ public enum HostKeyError: Error, Equatable {
     case noKey(address: String)
     /// Something answered, but not with an ed25519 key MacMosh can read.
     case malformed
+    /// The user's ssh settings reach the address through another host (ProxyJump or ProxyCommand).
+    case throughAnotherHost(address: String)
 }
 
 /// Reading a workhorse's host key and showing its fingerprint.
@@ -19,6 +21,15 @@ public enum HostKeyError: Error, Equatable {
 public enum HostKeys {
     /// What the person runs at the workhorse to see its fingerprint.
     public static let compareCommand = "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
+
+    public struct Route: Equatable, Sendable {
+        public let host: String
+        public let port: Int?
+    }
+
+    public static func route(user: String, address: String, runner: CommandRunner) async throws -> Route {
+        Route(host: address, port: nil)
+    }
 
     /// `ssh-keyscan` waits up to 5 seconds itself; this is the outer limit.
     static let scanTimeLimit: Duration = .seconds(10)
