@@ -104,6 +104,9 @@ public final class UpdateController: ObservableObject {
     private var waitingForCheck: [CheckedContinuation<Void, Never>] = []
     /// When the last Check Now that ran started.
     private var lastCheckNow: Date?
+    /// When the last check that got an answer ended, kept here as well as in the state file, so a file that cannot be
+    /// written does not make the automatic check run every hour.
+    private var lastAnswered: Date?
     /// The download and its staging while they run; `cancelDownload` cancels it.
     private var work: Task<StagedUpdate, Error>?
     private var cancelRequested = false
@@ -145,7 +148,7 @@ public final class UpdateController: ObservableObject {
     /// is later than now (the clock moved back), or it is at least `due` old. The phase stays as it is while it runs.
     public func checkIfDue() async {
         guard !checking, phaseAllowsCheck, parts.automatic() else { return }
-        if let last = parts.state.load().lastCheck {
+        if let last = [parts.state.load().lastCheck, lastAnswered].compactMap({ $0 }).max() {
             let now = parts.now()
             guard last > now || now.timeIntervalSince(last) >= Self.due else { return }
         }
@@ -190,6 +193,7 @@ public final class UpdateController: ObservableObject {
             if answersCheckNow { phase = .failed(.couldntCheck, nil) }
         case .answered(let offer):
             let now = parts.now()
+            lastAnswered = now
             write { $0.lastCheck = now }
             parts.log(UpdateLog.answered(offer?.version))
             if let offer {

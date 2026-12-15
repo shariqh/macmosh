@@ -128,6 +128,27 @@ import Testing
         #expect(r.checker.calls.count == 2)
     }
 
+    /// The time of an answered check is kept in memory as well, so a state file that cannot be written still gives
+    /// one automatic check a day, not one every hour.
+    @Test func anAnsweredCheckIsRememberedWhenTheStateFileCantBeWritten() async throws {
+        let r = try rig(FakeChecker([.answered(nil)]))
+        // The support folder becomes a plain file, so the check's time cannot be saved.
+        let support = r.state.paths.supportDir
+        try FileManager.default.moveItem(at: support, to: support.appendingPathExtension("moved"))
+        try Data("not a folder".utf8).write(to: support)
+        await r.controller.checkIfDue()
+        #expect(r.checker.calls.count == 1)
+        #expect(r.lines.value.contains(UpdateLog.stateNotWritten))
+        r.clock.advance(3_600)
+        await r.controller.checkIfDue()
+        r.clock.advance(86_400 - 3_600 - 1)
+        await r.controller.checkIfDue()
+        #expect(r.checker.calls.count == 1)
+        r.clock.advance(1)
+        await r.controller.checkIfDue()
+        #expect(r.checker.calls.count == 2)
+    }
+
     @Test func anAnsweredCheckRecordsItsTime() async throws {
         let r = try rig(FakeChecker([.answered(nil), .answered(Self.offer())]))
         await r.controller.checkNow()
