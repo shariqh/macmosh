@@ -49,7 +49,7 @@ In Apple's Terminal, each tab opens as a window. Use Mosh unless you have a reas
 ## What you need
 
 - **Two Macs**: the daily Mac and the remote Mac.
-- **The daily Mac**: macOS 15 or later.
+- **The daily Mac**: macOS 15 or later on Apple silicon.
 - **The remote Mac**: macOS 15 or later on Apple silicon. Unlocking its disk over ssh after a restart also needs macOS 26 or later; on an older macOS, MacMosh says so and you unlock it at the Mac.
 - **[Homebrew](https://brew.sh)**, the package manager mosh and tmux come from. MacMosh uses it to install mosh on both Macs and tmux on the remote Mac. On the daily Mac you install Homebrew yourself; for the remote Mac, the checklist names a command that runs Homebrew's installer.
 - **A terminal**: [iTerm2](https://iterm2.com) is optional; Apple's Terminal works.
