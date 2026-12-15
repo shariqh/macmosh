@@ -4,7 +4,7 @@
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.3
+MACMOSH_HOST_VERSION=0.14.4
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -2073,10 +2073,13 @@ cmd_restart_server() {
 
 # Removes every line of authorized_keys that has the key as a whole field. The file is rewritten
 # through a temporary file in its own folder and mv, keeps its mode, and is left alone when no
-# line matches or when anything fails.
+# line matches or when anything fails. On success it prints how many lines it removed (issue #286).
 mm_remove_authorized_key() {
     local key="$1" file="$HOME/.ssh/authorized_keys" dir tmp mode removed
-    [ -f "$file" ] || return 0
+    if [ ! -f "$file" ]; then
+        echo 0
+        return 0
+    fi
     dir=$(dirname "$file")
     tmp=$(mktemp "$dir/authorized_keys.XXXXXX") || return 1
     removed=$(LC_ALL=C awk -v key="$key" -v out="$tmp" '
@@ -2090,6 +2093,7 @@ mm_remove_authorized_key() {
     }
     if [ "$removed" = 0 ]; then
         rm -f "$tmp"
+        echo 0
         return 0
     fi
     mode=$(/usr/bin/stat -f %Lp "$file" 2>/dev/null)
@@ -2100,11 +2104,16 @@ mm_remove_authorized_key() {
         rm -f "$tmp"
         return 1
     fi
+    echo "$removed"
     return 0
 }
 
+# uninstall --key <base64 key> | --keep-key. --keep-key (0.14.4, issue #286) is what the app asks
+# when it signs in with a key that isn't MacMosh's own: authorized_keys is not touched at all.
+# With --key it prints "key-lines-removed<TAB><n>" on stdout, so the app can say when no line held
+# the key; an older app reads only the exit code and stderr, so the line changes nothing for it.
 cmd_uninstall() {
-    local key="" have_key=0
+    local key="" have_key=0 keep_key=0 removed=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --key)
@@ -2113,20 +2122,26 @@ cmd_uninstall() {
                 have_key=1
                 shift
                 ;;
-            *) mm_usage_error uninstall "usage: uninstall --key <base64 key>" ;;
+            --keep-key) keep_key=1 ;;
+            *) mm_usage_error uninstall "usage: uninstall --key <base64 key> | --keep-key" ;;
         esac
         shift
     done
-    if [ "$have_key" = 0 ] || [ "${#key}" -lt 60 ]; then
-        echo "macmosh-host: uninstall needs --key with MacMosh's whole public key (at least 60 characters)" >&2
-        return 2
+    if [ "$keep_key" = 1 ] && [ "$have_key" = 1 ]; then
+        mm_usage_error uninstall "uninstall takes --key or --keep-key, not both"
     fi
-    case "$key" in
-        *[!A-Za-z0-9+/=]*)
-            echo "macmosh-host: the key isn't base64" >&2
+    if [ "$keep_key" = 0 ]; then
+        if [ "$have_key" = 0 ] || [ "${#key}" -lt 60 ]; then
+            echo "macmosh-host: uninstall needs --key with MacMosh's whole public key (at least 60 characters)" >&2
             return 2
-            ;;
-    esac
+        fi
+        case "$key" in
+            *[!A-Za-z0-9+/=]*)
+                echo "macmosh-host: the key isn't base64" >&2
+                return 2
+                ;;
+        esac
+    fi
     # Never delete a folder that could hold more than MacMosh's own files.
     case "$MACMOSH_HOME" in
         '' | / | "$HOME" | "$HOME/")
@@ -2136,7 +2151,7 @@ cmd_uninstall() {
     esac
 
     # The key first: if that fails, nothing else has been touched.
-    if ! mm_remove_authorized_key "$key"; then
+    if [ "$keep_key" = 0 ] && ! removed=$(mm_remove_authorized_key "$key"); then
         echo "macmosh-host: could not update ~/.ssh/authorized_keys; nothing was removed" >&2
         return 1
     fi
@@ -2155,6 +2170,7 @@ cmd_uninstall() {
     if [ -e "$MACMOSH_HOME" ] && ! rmdir "$MACMOSH_HOME" 2>/dev/null; then
         echo "macmosh-host: kept $MACMOSH_HOME because it holds files MacMosh didn't put there" >&2
     fi
+    [ "$keep_key" = 1 ] || printf 'key-lines-removed\t%s\n' "$removed"
     return 0
 }
 
@@ -2574,7 +2590,7 @@ usage: macmosh-host <subcommand>
   folders <folder>
   install-agent
   restart-server --yes
-  uninstall --key <base64 key>
+  uninstall --key <base64 key> | --keep-key
 EOF
 }
 
