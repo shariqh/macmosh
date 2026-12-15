@@ -229,6 +229,54 @@ private final class Saved: @unchecked Sendable {
         #expect(pauses.all == [.seconds(5), .seconds(5)])
     }
 
+    // MARK: each remote Mac has its own misses (issue #299)
+
+    /// Says, gather by gather, which workhorses are out of reach; after the last step, the last again.
+    private final class MissingByGather: @unchecked Sendable {
+        private let lock = NSLock()
+        private var steps: [Set<String>]
+        init(_ steps: [Set<String>]) { self.steps = steps }
+        func next() -> Set<String> { lock.withLock { steps.count > 1 ? steps.removeFirst() : steps.first ?? [] } }
+    }
+
+    /// Attic and Den; `steps` says which of them each gather, in order, finds out of reach.
+    private func twoMacs(_ steps: [Set<String>], pauses: Waits? = nil) -> MenuRefresher {
+        let script = MissingByGather(steps)
+        return MenuRefresher(
+            load: { [.sample(id: "attic", name: "Attic"), .sample(id: "den", name: "Den")] },
+            gather: { list in
+                let missing = script.next()
+                return list.map { w in
+                    missing.contains(w.id) ? .checked(.sample(.cantReach(.noNetwork), workhorse: w))
+                                           : .checked(.sampleReady(id: w.id, name: w.name))
+                }
+            },
+            save: { _ in },
+            pause: { pauses?.record($0) })
+    }
+
+    @Test func aMacThatIsAlwaysOffLeavesTheOthersTheirSecondLook() async {
+        let pauses = Waits(limit: .max)
+        let r = twoMacs([["den"], ["den"],              // Den is off: its first miss gets its second look
+                         ["attic", "den"], ["den"]],    // Attic misses once, as after a wake, then answers
+                        pauses: pauses)
+        await r.refresh()
+        await r.refresh()
+        #expect(r.latest["attic"]?.state == .ready(signIns: true))
+        #expect(pauses.all == [.seconds(5), .seconds(5)])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMacThatHasJustStoppedAnsweringIsCheckedAgainSoon() async {
+        let waits = Waits(limit: 6)
+        // Den is off from the start. Attic stops answering in the fifth round; each first miss takes two gathers.
+        let r = twoMacs([["den"], ["den"], ["den"], ["den"], ["den"],
+                         ["attic", "den"], ["attic", "den"], ["attic", "den"]])
+        let task = Task { await r.runInBackground(sleep: { waits.record($0) }) }
+        await task.value
+        // Den alone: the wait grows to the cap. Attic's first miss starts the waits again, as it would on its own.
+        #expect(waits.all == [.seconds(30), .seconds(60), .seconds(120), .seconds(300), .seconds(30), .seconds(60)])
+    }
+
     @Test(.timeLimit(.minutes(1))) func theBackgroundLoopStopsWhenCancelled() async {
         let r = refresher(missing: [])
         let task = Task { await r.runInBackground(sleep: { _ in try? await Task.sleep(for: .seconds(3600)) }) }
