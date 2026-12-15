@@ -29,13 +29,14 @@ extension DeskResult {
 struct DeskCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "desk",
-        abstract: "Make, rename, remove, add a window to or name a window of a desk on a remote Mac.",
+        abstract: "Make, rename or remove a desk on a remote Mac, add or name a window, or print a window's history.",
         subcommands: [
             New.self,
             Rename.self,
             Remove.self,
             Window.self,
             NameWindow.self,
+            History.self,
         ]
     )
 
@@ -217,6 +218,84 @@ struct DeskCommand: AsyncParsableCommand {
             // The form that asks runs in a tab from the menu: it stays open until a key is pressed.
             outcome.code = ui.finishTab(outcome.code, reason: outcome.reason)
             if outcome.code != 0 { throw ExitCode(outcome.code) }
+        }
+    }
+
+    /// Reading one window's history (issue #184): fetched in one call, then printed whole on standard output, and
+    /// nothing else goes there. Every failure goes to standard error, with a non-zero exit code.
+    struct History: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(
+            commandName: "history",
+            abstract: "Print the recent history of one window of a desk, as plain text.",
+            discussion: """
+                The last 2000 lines of the window's history, then its screen, or all of it with --all. The window is \
+                given by its number, as name-window lists it, or by its id, such as @3. Needs the MacMosh script \
+                0.15.0 or newer.
+                """
+        )
+
+        @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
+        var workhorse: String
+
+        @Argument(help: "The desk's name.")
+        var desk: String
+
+        @Option(help: "The window, by its number or its id, such as 3 or @3. Needed when the desk has more than one window.")
+        var window: String?
+
+        @Option(help: "How many lines of history to print, counted as the window shows them, from 1 to 9999999. 2000 when left out.")
+        var lines: Int?
+
+        @Flag(help: "Print all of the window's history.")
+        var all = false
+
+        func run() async throws {
+            let amount: HistoryAmount
+            do {
+                amount = try HistoryAmount.chosen(lines: lines, all: all)
+            } catch let usage as HistoryUsageError {
+                throw ValidationError(usage.description)
+            }
+            let check: CheckResult
+            switch await checkedForDesk(workhorse) {
+            case .failure(let failed): return try failed.finishPlainly()
+            case .success(let found): check = found
+            }
+            let desk = desk, window = window
+            guard let fetched = await Self.stoppedByCtrlC({
+                await deskFlow().history(check, desk: desk, window: window, amount: amount)
+            }) else {
+                // 128 + SIGINT, as a shell reports a command that Ctrl-C stopped (bash(1), EXIT STATUS).
+                throw ExitCode(130)
+            }
+            if let text = fetched.text, !text.isEmpty {
+                FileHandle.standardOutput.write(Data(text.utf8))
+            }
+            try fetched.result.finishPlainly()
+        }
+
+        /// Runs `fetch` with Ctrl-C caught, and gives nil when Ctrl-C stopped it. A fetch may take minutes, and ssh runs
+        /// in a process group of its own (`ProcessRunner.run`), so Ctrl-C's default action would end this program and
+        /// leave ssh running until it next writes. Here Ctrl-C cancels the fetch instead, and `ProcessRunner` then stops
+        /// ssh's whole group.
+        ///
+        /// man dispatch_source_create (DISPATCH_SOURCE_TYPE_SIGNAL): "a dispatch source does not install a signal handler
+        /// or otherwise alter the behavior of signal delivery. Therefore, applications must ignore or at least catch any
+        /// signal that terminates a process by default." man 2 kqueue (EVFILT_SIGNAL): "The filter will record all
+        /// attempts to deliver a signal to a process, even if the signal has been marked as SIG_IGN".
+        ///
+        /// Ctrl-C is ignored before ssh can start, so it never ends this program with ssh left behind; one pressed in
+        /// the moment before the source is listening is lost, and a second press stops the fetch.
+        static func stoppedByCtrlC<T: Sendable>(_ fetch: @escaping @Sendable () async -> T) async -> T? {
+            let previous = signal(SIGINT, SIG_IGN)
+            defer { signal(SIGINT, previous) }
+            let task = Task { await fetch() }
+            let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+            source.setEventHandler { task.cancel() }
+            source.resume()
+            defer { source.cancel() }
+            let value = await task.value
+            return task.isCancelled ? nil : value
         }
     }
 

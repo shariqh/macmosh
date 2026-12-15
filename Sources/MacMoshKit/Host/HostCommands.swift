@@ -45,6 +45,30 @@ public enum HistoryAmount: Sendable, Equatable {
 
     /// What a fetch reads when nothing is said: 2,000 lines (design question 4, the recommended answer).
     public static let standard = HistoryAmount.lines(2000)
+    /// The most `--lines` takes: seven digits, as the script checks.
+    public static let maxLines = 9_999_999
+
+    /// The amount from `--lines` and `--all` as typed, checked before any check or ssh.
+    public static func chosen(lines: Int?, all: Bool) throws -> HistoryAmount {
+        if lines != nil && all { throw HistoryUsageError.linesAndAll }
+        if all { return .all }
+        guard let lines else { return .standard }
+        guard (1...maxLines).contains(lines) else { throw HistoryUsageError.linesOutOfRange }
+        return .lines(lines)
+    }
+}
+
+/// A mistake in how `macmosh desk history` was typed. The text says what to type instead.
+public enum HistoryUsageError: Error, Equatable, CustomStringConvertible {
+    case linesAndAll
+    case linesOutOfRange
+
+    public var description: String {
+        switch self {
+        case .linesAndAll: return "Give --lines or --all, not both."
+        case .linesOutOfRange: return "--lines takes a whole number from 1 to \(HistoryAmount.maxLines)."
+        }
+    }
 }
 
 /// Why reading a window's history didn't work, besides `HostCommandError` and `WindowNameError.windowClosed`.

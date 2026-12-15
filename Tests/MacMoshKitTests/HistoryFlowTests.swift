@@ -159,3 +159,28 @@ private func remote(_ runner: FakeRunner, _ index: Int = 0) -> String? {
         #expect(got.text == "")
     }
 }
+
+/// How much `macmosh desk history` reads, from its `--lines` and `--all`, checked before any check or ssh.
+@Suite struct HistoryAmountChoiceTests {
+    @Test func neitherIsTheStandardAmount() throws {
+        #expect(try HistoryAmount.chosen(lines: nil, all: false) == .lines(2000))
+    }
+
+    @Test func linesOrAllAreTakenAsGiven() throws {
+        #expect(try HistoryAmount.chosen(lines: 1, all: false) == .lines(1))
+        #expect(try HistoryAmount.chosen(lines: 9_999_999, all: false) == .lines(9_999_999))
+        #expect(try HistoryAmount.chosen(lines: nil, all: true) == .all)
+    }
+
+    @Test func bothAreRefused() {
+        #expect(throws: HistoryUsageError.linesAndAll) { try HistoryAmount.chosen(lines: 10, all: true) }
+        #expect(HistoryUsageError.linesAndAll.description == "Give --lines or --all, not both.")
+    }
+
+    @Test func linesOutsideTheRangeAreRefused() {
+        for n in [0, -1, 10_000_000, Int.max] {
+            #expect(throws: HistoryUsageError.linesOutOfRange, "\(n)") { try HistoryAmount.chosen(lines: n, all: false) }
+        }
+        #expect(HistoryUsageError.linesOutOfRange.description == "--lines takes a whole number from 1 to 9999999.")
+    }
+}
