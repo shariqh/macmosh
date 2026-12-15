@@ -155,8 +155,8 @@ import Testing
 
     // MARK: The sweep
 
-    /// Everything above, run one after another on one set of stand-ins, and a status check with the script there:
-    /// no argument list starts ssh or mosh.
+    /// Everything above, run one after another on one set of stand-ins, with a status check and every desk command
+    /// while the script is there: no argument list starts ssh or mosh.
     @Test func nothingForThisMacStartsSSHOrMosh() async throws {
         let s = try Sweep(answers: Array(repeating: "yes", count: 4) + ["remove", "restart", "restart"])
         let home = try #require(s.paths.hostHome)
@@ -164,6 +164,18 @@ import Testing
         try Data("#!/bin/bash\n".utf8).write(to: home.appendingPathComponent("macmosh-host"))
         _ = await s.statusChecker.check(.thisMac)
         #expect(s.runner.calls.map { $0.argv.first } == ["/bin/bash"])
+        let commands = HostCommands(runner: s.runner, paths: s.paths)
+        let den = DeskName("Den")!
+        var withProjects = Workhorse.thisMac
+        withProjects.projectsFolder = "~/Projects"
+        try? await commands.newDesk(on: .thisMac, address: "", name: den, folder: "/a", reopen: true, keep: false,
+                                    permanent: false, command: nil, clone: "git@example.com:alex/den.git")
+        try? await commands.removeDesk(on: .thisMac, address: "", name: den, kill: true)
+        try? await commands.renameDesk(on: .thisMac, address: "", from: den, to: DeskName("Loft")!)
+        try? await commands.newWindow(on: .thisMac, address: "", desk: den)
+        try? await commands.nameWindow(on: .thisMac, address: "", desk: den, window: "@3", to: .afterItsProgram)
+        _ = try? await commands.folders(on: withProjects, address: "")
+        #expect(s.runner.calls.count == 7, "every desk command ran: \(s.runner.calls.map(\.argv))")
         _ = try? await s.removal.remove(.thisMac, forgetOnly: false, skipQuestion: true, ui: s.ui)
         for setting in PowerSetting.allCases { _ = await s.power.power(.thisMac, setting: setting, ui: s.ui) }
         _ = try? await s.pairing.add(target: ThisMac.id, name: nil)

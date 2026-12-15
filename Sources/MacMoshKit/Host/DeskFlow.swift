@@ -339,7 +339,7 @@ public struct DeskFlow: Sendable {
                 id = window
             } else {
                 guard let windows else { throw HostCommandError.noSuchDesk }
-                id = try askWindow(of: name, windows, ui)
+                id = try askWindow(of: name, on: w, windows, ui)
             }
             let shown = windows?.first { $0.id == id }
             let label = shown.map { "window \($0.index)" } ?? "window \(id)"
@@ -356,8 +356,8 @@ public struct DeskFlow: Sendable {
     static let whichWindow = "Which window? Type its number: "
 
     /// The desk's windows numbered, and which one, up to three tries. An empty answer stops with nothing changed.
-    private func askWindow(of desk: DeskName, _ windows: [HostStatus.Window], _ ui: Interaction) throws -> String {
-        guard !windows.isEmpty else { throw DeskResult.failure(DeskFormat.noWindowIDs(desk)) }
+    private func askWindow(of desk: DeskName, on w: Workhorse, _ windows: [HostStatus.Window], _ ui: Interaction) throws -> String {
+        guard !windows.isEmpty else { throw DeskResult.failure(DeskFormat.noWindowIDs(desk, on: w)) }
         if windows.count == 1, let only = windows[0].id { return only }
         ui.say("The windows of \(desk.value):")
         DeskFormat.numberedWindows(windows).forEach(ui.say)

@@ -38,6 +38,7 @@ public enum DeskFormat {
 
     public static func message(_ error: HostCommandError, workhorse w: Workhorse, for wording: Wording = .terminal) -> String {
         guard wording == .window else { return terminalMessage(error, workhorse: w) }
+        if let words = thisMacMessage(error, workhorse: w) { return words }
         switch error {
         case .alreadyExists:
             return "\(w.name) already has a desk with that name. Pick another name."
@@ -79,7 +80,18 @@ public enum DeskFormat {
         return sentences
     }
 
+    /// This Mac's words where a remote Mac's would point at the checklist or `prepare`, which answer "not found" for it
+    /// (issue #136, design part 6). Nil for every other error, whose words are the same for both.
+    private static func thisMacMessage(_ error: HostCommandError, workhorse w: Workhorse) -> String? {
+        guard w.isThisMac else { return nil }
+        switch error {
+        case .serverDidNotStart: return "The desk server on \(w.name) didn't start."
+        default: return nil
+        }
+    }
+
     private static func terminalMessage(_ error: HostCommandError, workhorse w: Workhorse) -> String {
+        if let words = thisMacMessage(error, workhorse: w) { return words }
         switch error {
         case .badInput:
             return "\(w.name) didn't accept that. A desk name uses letters, digits, - and _ only; a folder must exist on \(w.name) and be a full path or start with ~; a startup command can't contain a tab or a new line."
@@ -114,6 +126,8 @@ public enum DeskFormat {
     public static func cloneNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
         let has = version.isEmpty ? "an older one" : version
         let first = "Making a desk from a repository needs the MacMosh script \(DeskFlow.cloneNeeds) or newer, and \(w.name) has \(has)."
+        // This Mac's script is updated by the app itself, so there is nothing to tell the person to run.
+        if w.isThisMac { return first }
         return wording == .window
             ? first + " Run the checklist… on its page to see how to update it."
             : first + " Update it with: macmosh prepare \(w.id) --fix"
@@ -231,7 +245,7 @@ public enum DeskFormat {
     public static func nameWindowNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
         let has = version.isEmpty ? "an older one" : version
         let first = "Naming a window needs the MacMosh script \(DeskFlow.nameWindowNeeds) or newer, and \(w.name) has \(has)."
-        return wording == .window ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
+        return wording == .window || w.isThisMac ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
     }
 
     /// A script older than 0.12.0 has no `desk-new --window-name` (issue 163). The terminal's words say how to update
@@ -239,7 +253,7 @@ public enum DeskFormat {
     public static func firstWindowNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
         let has = version.isEmpty ? "an older one" : version
         let first = "Naming a new desk's first window needs the MacMosh script \(DeskFlow.firstWindowNameNeeds) or newer, and \(w.name) has \(has)."
-        return wording == .window ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
+        return wording == .window || w.isThisMac ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
     }
 
     public static let windowByID = "A window is given by its id, such as @3."
@@ -247,8 +261,8 @@ public enum DeskFormat {
     public static let windowClosed = WindowNameError.closedLine
     public static let nothingChanged = "Nothing changed."
 
-    static func noWindowIDs(_ desk: DeskName) -> String {
-        "The remote Mac's report doesn't say which windows \(desk.value) has, so MacMosh can't ask which one."
+    static func noWindowIDs(_ desk: DeskName, on w: Workhorse) -> String {
+        "\(w.isThisMac ? w.name : "The remote Mac")'s report doesn't say which windows \(desk.value) has, so MacMosh can't ask which one."
     }
 
     /// "  0  claude": the number tmux gives the window, then its name, or `(no name)`.
