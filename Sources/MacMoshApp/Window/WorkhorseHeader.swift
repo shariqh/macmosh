@@ -2,8 +2,8 @@ import MacMoshKit
 import SwiftUI
 
 /// The top of a workhorse's page (look design 6.3): the name and its state pill as one headline, "Checking…" in a
-/// place of its own so Check now never moves, the time and Check now; under them the hint, the summary, and the
-/// result slot, which is always two lines high so the list under it never moves.
+/// place of its own so Check now never moves, the time and Check now; under them the hint, the summary, the glance
+/// when there is one, and the result slot, which is always two lines high so the list under it never moves.
 struct WorkhorseHeader: View {
     let page: WorkhorsePage
     let notice: String?
@@ -46,6 +46,12 @@ struct WorkhorseHeader: View {
             }
             if let summary = page.summary {
                 Text(verbatim: summary)
+                    .foregroundStyle(LookColor.text(.secondary, on: .ground))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // Load, memory and free disk (issue #135), in the summary's style, only when the report has a glance.
+            if let glance = page.glance {
+                Text(verbatim: glance)
                     .foregroundStyle(LookColor.text(.secondary, on: .ground))
                     .fixedSize(horizontal: false, vertical: true)
             }
