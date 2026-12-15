@@ -460,8 +460,13 @@ struct MacMoshApp: App {
     /// Apple does not document that `currentAppleEvent` is the open-application event during this call ([S15] covers
     /// handlers registered with `setEventHandler`), nor that a start through `SMAppService.mainApp` carries 'lgit'
     /// (risk 3); step 9 of the sitting settles both.
+    ///
+    /// A check that finds no start at login writes `LoginStart.missLine`'s line first (issue #325), so a sitting whose
+    /// login start did not hide the app tells from the log whether there was no event or which event came.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        if LoginStart.wasLoginStart(NSAppleEventManager.shared().currentAppleEvent) {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        if let miss = LoginStart.missLine(event) { MenuLog.write(miss) }
+        if LoginStart.wasLoginStart(event) {
             MenuLog.write(MenuLog.startedAtLogin)
             NSApp.hide(nil)
         }

@@ -77,4 +77,31 @@ import Testing
         #expect(!LoginStart.wasLoginStart(openApplication()))
         #expect(!LoginStart.wasLoginStart(nil))
     }
+
+    /// Issue #325: every check that finds no start at login has a line, so the log tells no event from an event
+    /// without the keyword, and names what the event held. A start at login has none: it writes `started at login`.
+    @Test func aMissIsToldByItsLine() {
+        #expect(LoginStart.missLine(nil) == "login check: no event")
+        #expect(LoginStart.missLine(openApplication()) == "login check: not at login (event aevt/oapp, keys none)")
+
+        let other = openApplication()
+        other.setParam(NSAppleEventDescriptor(enumCode: 0x7365_7276), forKeyword: 0x7072_6474)
+        #expect(LoginStart.missLine(other) == "login check: not at login (event aevt/oapp, keys prdt)")
+
+        // Two parameters: the keys in the order of their codes.
+        let two = openApplication()
+        two.setParam(NSAppleEventDescriptor(string: "login"), forKeyword: 0x7072_6474)
+        two.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: 0x2D2D_2D2D)
+        #expect(LoginStart.missLine(two) == "login check: not at login (event aevt/oapp, keys ---- prdt)")
+
+        // A descriptor that is not an Apple event has no class, no ID and no keys.
+        #expect(LoginStart.missLine(NSAppleEventDescriptor(string: "lgit"))
+                == "login check: not at login (event 0x00000000/0x00000000, keys none)")
+
+        let own = openApplication()
+        own.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: 0x6C67_6974)
+        let inProp = openApplication()
+        inProp.setParam(NSAppleEventDescriptor(enumCode: 0x6C67_6974), forKeyword: 0x7072_6474)
+        #expect(LoginStart.missLine(own) == nil && LoginStart.missLine(inProp) == nil)
+    }
 }

@@ -58,6 +58,20 @@ public enum MenuLog {
     public static let showNoActivate = "show MacMosh: no activation request (sample)"
     /// The open-application event said the app was started at login (regular-app design [S16]); the delegate then hides the app.
     public static let startedAtLogin = "started at login"
+    /// The login check found no current Apple event (issue #325). Never the words CI searches for, `started at login`.
+    public static let loginCheckNoEvent = "login check: no event"
+    /// `login check: not at login (event aevt/oapp, keys prdt)`: the login check found an event without the login
+    /// keyword, and names the event's class, ID and parameter keywords, as four-character codes (issue #325). They are
+    /// codes, not values, so no name or path goes in. A code that is not four printable characters is in hexadecimal.
+    public static func loginCheckNotAtLogin(eventClass: UInt32, eventID: UInt32, keys: [UInt32]) -> String {
+        let named = keys.isEmpty ? "none" : keys.map(code).joined(separator: " ")
+        return "login check: not at login (event \(code(eventClass))/\(code(eventID)), keys \(named))"
+    }
+    private static func code(_ value: UInt32) -> String {
+        let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: value >> $0) }
+        guard bytes.allSatisfy({ (0x20...0x7E).contains($0) }) else { return String(format: "0x%08X", value) }
+        return String(decoding: bytes, as: UTF8.self)
+    }
     /// `login item: on ok`, `login item: off ok`; `login item: failed` whenever `ok` is false (regular-app design rule 12).
     public static func loginItem(on: Bool, ok: Bool) -> String {
         ok ? "login item: \(on ? "on" : "off") ok" : "login item: failed"

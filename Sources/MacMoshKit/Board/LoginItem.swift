@@ -90,4 +90,14 @@ public enum LoginStart {
         if let data = event.paramDescriptor(forKeyword: propertyData), data.enumCodeValue == launchedAsLogInItem { return true }
         return false
     }
+
+    /// The log line for a check that finds no start at login, or nil for a start at login, which writes
+    /// `started at login` instead (issue #325). It tells no event from an event without the keyword, and names that
+    /// event's class, ID and parameter keywords in the order of their codes, so a sitting's log says which it was.
+    public static func missLine(_ event: NSAppleEventDescriptor?) -> String? {
+        guard let event else { return MenuLog.loginCheckNoEvent }
+        if wasLoginStart(event) { return nil }
+        let keys = event.numberOfItems > 0 ? (1...event.numberOfItems).map { event.keywordForDescriptor(at: $0) } : []
+        return MenuLog.loginCheckNotAtLogin(eventClass: event.eventClass, eventID: event.eventID, keys: keys.sorted())
+    }
 }
