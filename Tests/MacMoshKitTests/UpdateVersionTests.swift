@@ -36,6 +36,27 @@ import Testing
         #expect(UpdateLog.answered(UpdateVersion(1, 1, 0)) == "update: answered, offer 1.1.0")
     }
 
+    /// spctl may name the app by a spelling other than the one it was given: the `/private` form of `/tmp` or `/var`,
+    /// or the path a link leads to (#232). Whether it does is unverified; none of those folder names may reach the log.
+    @Test(arguments: [
+        ("/tmp/Attic/.MacMosh-update-0123456789abcdef/MacMosh.app",
+         "/private/tmp/Attic/.MacMosh-update-0123456789abcdef/MacMosh.app: rejected\nsource=Unnotarized Developer ID\n"),
+        ("/private/var/folders/alex/T/Den/.MacMosh-update-0123456789abcdef/MacMosh.app",
+         "/var/folders/alex/T/Den/.MacMosh-update-0123456789abcdef/MacMosh.app: rejected\nsource=Unnotarized Developer ID\n"),
+        ("/Users/alex/Applications/.MacMosh-update-0123456789abcdef/MacMosh.app",
+         "/Volumes/Loft Disk/Apps/.MacMosh-update-0123456789abcdef/MacMosh.app: rejected\nsource=Unnotarized Developer ID\n"),
+        ("/Users/alex/Applications/.MacMosh-update-0123456789abcdef/MacMosh.app",
+         "/Users/alex/Applications/.MacMosh-update-0123456789abcdef/MacMosh.app/: rejected\r\nsource=Unnotarized Developer ID\r\n"),
+    ])
+    func theGatekeeperLineHoldsNoOtherSpellingOfThePath(_ app: String, _ output: String) {
+        let line = UpdateLog.gatekeeper(exit: 3, output: output, app: app)
+        #expect(line.hasPrefix("update: gatekeeper exit 3: MacMosh.app"))
+        #expect(line.hasSuffix(": rejected | source=Unnotarized Developer ID"))
+        for word in ["private", "tmp", "var", "Users", "alex", "Attic", "Den", "Loft", "Volumes", "0123456789abcdef"] {
+            #expect(!line.contains(word), "\(word) reached the log: \(line)")
+        }
+    }
+
     @Test func theOtherLogLinesAreFixed() {
         #expect(UpdateLog.checkStarted(manual: true) == "update: check (manual)")
         #expect(UpdateLog.checkStarted(manual: false) == "update: check (automatic)")
