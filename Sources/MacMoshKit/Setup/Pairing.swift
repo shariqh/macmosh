@@ -55,7 +55,10 @@ public struct Pairing: Sendable {
     /// when it isn't. It never replaces a pinned key.
     public func add(target: String, name: String?) async throws -> Workhorse {
         let (user, address) = try Self.parse(target)
-        let hostKey = try await HostKeys.scan(address: address, runner: runner)
+        // Scanned where ssh would really connect; the typed address is what gets saved, so every
+        // later ssh call reads the same settings.
+        let route = try await HostKeys.route(user: user, address: address, runner: runner)
+        let hostKey = try await HostKeys.scan(address: route.host, port: route.port, runner: runner)
         let list = try store.load()
         let known = list.filter { Self.isSaved(address, in: $0) }
         if known.contains(where: { HostKeys.normalized($0.hostKey) != HostKeys.normalized(hostKey) }) {
@@ -210,6 +213,9 @@ public struct Pairing: Sendable {
                 + "Check the address, and that Remote Login is on at the remote Mac (System Settings > General > Sharing)."
         case HostKeyError.malformed:
             return "Tried ssh-keyscan, and the answer wasn't an ed25519 key MacMosh can read. Check that the address is the remote Mac's."
+        case HostKeyError.throughAnotherHost(let address):
+            return "Your ssh settings reach \(address) through another host (ProxyJump or ProxyCommand), so MacMosh can't read its host key. "
+                + "Check the address, or pair the remote Mac at an address ssh reaches directly."
         case StoreError.notFound(let name):
             return "No remote Mac called \"\(name)\". Run: macmosh list"
         default:

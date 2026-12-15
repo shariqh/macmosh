@@ -45,7 +45,8 @@ enum PairingSamples {
 }
 
 /// A `Pairing` over a fresh temporary folder with no key in it. `ssh-keyscan` answers with
-/// `scannedKey`, the key-works check (`ssh`) answers with `probe`, and `ssh-copy-id` exits with
+/// `scannedKey`, `ssh -G` answers with `sshConfig` (by default the address as typed, on port 22),
+/// the key-works check (`ssh`) answers with `probe`, and `ssh-copy-id` exits with
 /// `copyExitCodes` (0 once they run out). Only `ssh-keygen` runs for real, in the temporary folder.
 struct PairingFixture {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -60,6 +61,7 @@ struct PairingFixture {
 
     init(answers: [String], scannedKey: String = PairingSamples.hostKey, copyExitCodes: [Int32] = [],
          probe: CommandResult = FakeRunner.ok(PairingSamples.computerName + "\n"),
+         sshConfig: CommandResult? = nil,
          onCopy: (@Sendable ([String]) -> Void)? = nil) throws {
         paths = try temporaryPathsWithoutKey()
         store = WorkhorseStore(paths: paths)
@@ -67,6 +69,9 @@ struct PairingFixture {
             switch argv.first ?? "" {
             case "ssh-keyscan":
                 return FakeRunner.ok("# \(argv.last ?? ""):22 SSH-2.0-OpenSSH_10.5\n\(argv.last ?? "") \(scannedKey)\n")
+            case "ssh" where argv.dropFirst().first == "-G":
+                let host = (argv.last ?? "").split(separator: "@").last.map(String.init) ?? ""
+                return sshConfig ?? FakeRunner.ok("user alex\nhostname \(host)\nport 22\n")
             case "ssh":
                 return probe
             default:
@@ -80,6 +85,9 @@ struct PairingFixture {
                           now: { PairingFixture.now })
     }
 
-    /// The `ssh` calls made so far (the key-works check).
-    var sshCalls: [[String]] { runner.calls.map(\.argv).filter { $0.first == "ssh" } }
+    /// The `ssh` calls made so far (the key-works check), not counting `ssh -G`.
+    var sshCalls: [[String]] { runner.calls.map(\.argv).filter { $0.first == "ssh" && $0.dropFirst().first != "-G" } }
+
+    /// The `ssh-keyscan` calls made so far.
+    var scans: [[String]] { runner.calls.map(\.argv).filter { $0.first == "ssh-keyscan" } }
 }
