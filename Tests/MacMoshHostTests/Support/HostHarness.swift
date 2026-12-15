@@ -162,7 +162,8 @@ final class HostHarness {
 
     // MARK: - Process plumbing
 
-    private func execute(_ executable: String, _ arguments: [String], stdin: String?) -> Output {
+    /// Every call goes through here. `limit` is in seconds; a test of the limit itself passes a short one.
+    func execute(_ executable: String, _ arguments: [String], stdin: String?, limit: TimeInterval = 60) -> Output {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -196,7 +197,7 @@ final class HostHarness {
         }
         try? inPipe.fileHandleForWriting.close()
 
-        let deadline = Date().addingTimeInterval(60)
+        let deadline = Date().addingTimeInterval(limit)
         while process.isRunning {
             if Date() > deadline {
                 process.terminate()
