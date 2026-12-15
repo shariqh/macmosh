@@ -179,4 +179,25 @@ import Testing
         for try await _ in try await UpdateFetch.follow(none.start, network: none.net, headers: [:], timeout: .seconds(15)) {}
         #expect(none.net.byteLimits == [nil, nil])
     }
+
+    /// A test's network that wraps the fake and has only the three-argument `get`, as other test branches write it.
+    struct WrappedNetwork: UpdateNetwork {
+        let fake: FakeNetwork
+
+        func get(_ url: URL, headers: [String: String], timeout: Duration) async throws -> UpdateHTTPResponse {
+            try await fake.get(url, headers: headers, timeout: timeout)
+        }
+    }
+
+    /// Such a network still conforms and still serves a request with a limit, unapplied; the fake records a nil limit
+    /// for each call it gets, so its two lists stay the same length.
+    @Test func aNetworkWithoutTheLimitStillServes() async throws {
+        let one = chain(1)
+        var bytes = Data()
+        for try await piece in try await UpdateFetch.follow(one.start, network: WrappedNetwork(fake: one.net), headers: [:],
+                                                            timeout: .seconds(15), byteLimit: 1) { bytes.append(piece) }
+        #expect(bytes == Data("zip".utf8))
+        #expect(one.net.requests.count == 2)
+        #expect(one.net.byteLimits == [nil, nil])
+    }
 }

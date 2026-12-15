@@ -196,7 +196,8 @@ final class StandInProtocol: URLProtocol, @unchecked Sendable {
 
     /// Issue #232: bytes that arrive faster than they are read must not pile up past the reader's limit. Nobody reads
     /// this body until the transfer has stopped, so only the network can have stopped it, and what was buffered by then
-    /// is exactly the five pieces under the limit.
+    /// is whole pieces under the limit. Whether the session hands each 1,000-byte piece over in a call of its own is
+    /// unverified, so the test asks only for what the limit promises.
     @Test func aBodyOverTheLimitThatNobodyReadsIsStopped() async throws {
         book.serve("over", .answer(status: 200, headers: [:], pieces: long))
         let response = try await net.get(url("over"), headers: [:], timeout: .seconds(15), byteLimit: 5_500)
@@ -206,7 +207,7 @@ final class StandInProtocol: URLProtocol, @unchecked Sendable {
         await #expect(throws: FetchProblem.tooLong) {
             for try await piece in response.body { bytes += piece.count }
         }
-        #expect(bytes == 5_000)
+        #expect(bytes > 0 && bytes <= 5_500 && bytes % 1_000 == 0)
     }
 
     @Test func aBodyOfExactlyTheLimitArrivesWhole() async throws {

@@ -24,16 +24,22 @@ public struct UpdateHTTPResponse: Sendable {
 public protocol UpdateNetwork: Sendable {
     /// One GET, never following a redirect, with no cookies, no credentials and no cache. `timeout` is the longest
     /// silence allowed. Throws on a transport error; the body stream throws if the transfer breaks. Dropping the body,
-    /// or cancelling the task reading it, ends the transfer. With a `byteLimit`, the body stream throws
-    /// `FetchProblem.tooLong` and the transfer ends as soon as the bytes delivered would pass it, whether or not
-    /// anyone is reading, so no more than `byteLimit` bytes ever wait to be read; nil is no limit.
+    /// or cancelling the task reading it, ends the transfer.
+    func get(_ url: URL, headers: [String: String], timeout: Duration) async throws -> UpdateHTTPResponse
+
+    /// The same GET with a `byteLimit`; nil is no limit. Past the limit the body stream throws `FetchProblem.tooLong`
+    /// and the transfer is cancelled, whether or not anyone is reading, so no more than `byteLimit` bytes ever wait
+    /// to be read. That the cancel stops a real HTTPS transfer is unverified: it was shown only through a
+    /// `URLProtocol` stand-in (`URLSessionUpdateNetworkTests.aBodyOverTheLimitThatNobodyReadsIsStopped`).
     func get(_ url: URL, headers: [String: String], timeout: Duration, byteLimit: Int64?) async throws -> UpdateHTTPResponse
 }
 
 extension UpdateNetwork {
-    /// The same GET with no byte limit.
-    public func get(_ url: URL, headers: [String: String], timeout: Duration) async throws -> UpdateHTTPResponse {
-        try await get(url, headers: headers, timeout: timeout, byteLimit: nil)
+    /// A network with no limit of its own, such as a test's wrapper, answers as with none; the readers still refuse
+    /// a longer body. Only this requirement has a default, so a network that implements neither does not compile.
+    public func get(_ url: URL, headers: [String: String], timeout: Duration,
+                    byteLimit: Int64?) async throws -> UpdateHTTPResponse {
+        try await get(url, headers: headers, timeout: timeout)
     }
 }
 
@@ -115,6 +121,10 @@ public final class URLSessionUpdateNetwork: UpdateNetwork, @unchecked Sendable {
             configuration.protocolClasses = protocolClasses + (configuration.protocolClasses ?? [])
         }
         self.configuration = configuration
+    }
+
+    public func get(_ url: URL, headers: [String: String], timeout: Duration) async throws -> UpdateHTTPResponse {
+        try await get(url, headers: headers, timeout: timeout, byteLimit: nil)
     }
 
     public func get(_ url: URL, headers: [String: String], timeout: Duration,
@@ -251,8 +261,11 @@ private final class RequestDelegate: NSObject, URLSessionDataDelegate, Sendable 
         completionHandler(isRedirect ? .cancel : .allow)
     }
 
-    /// The stream buffers whatever is not read yet, without a limit of its own, so the byte limit is applied here,
-    /// before a piece goes in: the piece that would pass it is never handed over, and the transfer ends.
+    /// The stream buffers whatever is not read yet, without a limit of its own (`makeStream()`'s default policy is
+    /// `.unbounded`: https://developer.apple.com/documentation/swift/asyncthrowingstream/makestream(of:throwing:bufferingpolicy:),
+    /// read 2026-12-15), so the byte limit is applied here, before a piece goes in: the piece that would pass it is
+    /// never handed over, and the transfer is cancelled. A piece yielded after `finish` is not stored (Swift 6.0
+    /// `stdlib/public/Concurrency/AsyncStreamBuffer.swift:441-443`, read 2026-12-15).
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         let fits = delivered.withLock { total in
             guard let byteLimit else { return true }
