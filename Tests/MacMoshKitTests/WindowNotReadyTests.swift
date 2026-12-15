@@ -46,7 +46,8 @@ private func notReadyChecks() -> [CheckResult] {
         }
     }
 
-    /// Each state's sentence in the window: the headline, then the hint's sentences that name no command.
+    /// Each state's sentence in the window: the headline, then the hint's sentences that name no command. Where the
+    /// hint is only a command, the page's button that fixes it instead (issue #155).
     @Test(arguments: [
         (WorkhorseState.waitingForLogin, "Attic · Waiting for login. It is on and unlocked, but nobody has logged in."),
         (.locked, "Attic · Locked after a restart. The disk is locked until someone types the Mac's password."),
@@ -56,12 +57,12 @@ private func notReadyChecks() -> [CheckResult] {
         (.cantReach(.otherVPN), "Attic · Can't reach it. Another VPN is running on this Mac."),
         (.cantReach(.awayAndOffline), "Attic · Can't reach it. Tailscale says it is offline and you are away from home. It may have restarted: its home address is out of reach from here."),
         (.cantReach(.nothingAnswers), "Attic · Can't reach it. Nothing answers at either address: it is off, asleep or disconnected. If it just restarted, its home address may have changed."),
-        (.notSetUp(.notPaired), "Attic · Not paired."),
+        (.notSetUp(.notPaired), "Attic · Not paired. Use Pair… on its page."),
         (.notSetUp(.identityUnusable), "Attic · Your ssh key is locked. MacMosh can't use ~/.ssh/macmosh_ed25519."),
-        (.notSetUp(.hostScriptMissing), "Attic · Needs setting up."),
-        (.notSetUp(.hostScriptOutdated), "Attic · Needs setting up."),
+        (.notSetUp(.hostScriptMissing), "Attic · Needs setting up. Use Finish setting up… on its page."),
+        (.notSetUp(.hostScriptOutdated), "Attic · Needs setting up. Use Finish setting up… on its page."),
         (.notSetUp(.unreadableReport), "Attic · Couldn't read its status. It answered, but its status report was incomplete. MacMosh will try again."),
-        (.notSetUp(.deskServerDown), "Attic · Desk server is off."),
+        (.notSetUp(.deskServerDown), "Attic · Desk server is off. Use Finish setting up… on its page."),
     ])
     func eachStatesSentenceInTheWindow(state: WorkhorseState, sentence: String) {
         #expect(DeskFormat.notReady(.sample(state, workhorse: attic), for: .window, now: formatNow, timeZone: formatZone)
@@ -93,11 +94,11 @@ private func notReadyChecks() -> [CheckResult] {
         let window = DeskFlow(commands: HostCommands(runner: runner, paths: .test), wording: .window)
         let check = CheckResult.sample(.notSetUp(.deskServerDown), workhorse: attic)
         let made = await window.newDesk(check, request: NewDeskRequest(name: "web", folder: "/x"), ui: QuietInteraction())
-        #expect(made.reason == "Attic · Desk server is off.")
+        #expect(made.reason == "Attic · Desk server is off. Use Finish setting up… on its page.")
         let renamed = await window.renameDesk(check, from: "web", to: "notes", ui: QuietInteraction())
-        #expect(renamed.reason == "Attic · Desk server is off.")
+        #expect(renamed.reason == "Attic · Desk server is off. Use Finish setting up… on its page.")
         let folders = await window.folders(check)
-        #expect(folders.reason == "Attic · Desk server is off.")
+        #expect(folders.reason == "Attic · Desk server is off. Use Finish setting up… on its page.")
         let terminal = DeskFlow(commands: HostCommands(runner: runner, paths: .test))
         let typed = await terminal.newWindow(check, desk: "web", ui: ScriptedInteraction())
         #expect(typed.reason == "Attic · Desk server is off\nRun: macmosh prepare attic --fix")
