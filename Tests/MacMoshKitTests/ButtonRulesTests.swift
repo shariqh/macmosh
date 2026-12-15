@@ -180,6 +180,48 @@ import Testing
         }
     }
 
+    /// Issue #91: a hot Ready Mac's summary starts with "Running hot", which is not one of its facts.
+    @Test func aHotReadyBlockSaysRunningHotFirstInItsSummary() {
+        var status = HostStatus.sampleWithDesk
+        status.heat = HostStatus.Heat(pressure: 1)
+        let r = CheckResult.sample(.ready(signIns: true), status: status, homeReachable: true)
+        let block = WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+        #expect(block.hotFact == "Running hot")
+        #expect(block.summaryFacts == StatusFormat.summaryFacts(.sampleWithDesk))
+        #expect(block.summary == "Running hot · " + StatusFormat.summaryLine(.sampleWithDesk))
+        #expect(block.summary == StatusFormat.summaryLine(status))
+    }
+
+    /// Not hot, or no heat record: no hot fact, and the summary as it was.
+    @Test func aReadyBlockThatIsNotHotHasNoHotFact() {
+        for pressure in [nil, 0, 5, 20] as [Int?] {
+            var status = HostStatus.sampleWithDesk
+            status.heat = HostStatus.Heat(pressure: pressure)
+            let r = CheckResult.sample(.ready(signIns: true), status: status, homeReachable: true)
+            let block = WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+            #expect(block.hotFact == nil && block.summary == StatusFormat.summaryLine(.sampleWithDesk))
+        }
+        let none = WorkhorseBlock.of(.sample(.ready(signIns: true), status: .sampleWithDesk), waitingForDeskServer: [],
+                                     now: formatNow, timeZone: formatZone)
+        #expect(none.hotFact == nil)
+    }
+
+    /// Heat is for a Ready Mac only, as the summary is.
+    @Test func aBlockThatIsNotReadyHasNoHotFact() {
+        var status = HostStatus.sampleWithDesk
+        status.heat = HostStatus.Heat(pressure: 2)
+        let able = Workhorse.sample(osVersion: "27.3", arch: "arm64")
+        let locked = CheckResult.sample(.locked, workhorse: able, status: status, homeReachable: true)
+        let down = CheckResult.sample(.notSetUp(.deskServerDown), status: status)
+        let blocks = [WorkhorseBlock.of(locked, waitingForDeskServer: [], now: formatNow, timeZone: formatZone),
+                      WorkhorseBlock.of(down, waitingForDeskServer: [], now: formatNow, timeZone: formatZone),
+                      WorkhorseBlock.of(down, waitingForDeskServer: ["mbp"], now: formatNow, timeZone: formatZone),
+                      WorkhorseBlock.stillChecking(.sample(id: "attic", name: "Attic"))]
+        for block in blocks {
+            #expect(block.hotFact == nil && block.summary == nil, "\(block.headline)")
+        }
+    }
+
     /// The glance is for a Ready Mac only, as the summary is.
     @Test func aBlockThatIsNotReadyHasNoGlance() {
         var status = HostStatus.sampleWithDesk
@@ -305,8 +347,11 @@ import Testing
                 // the id without its number.
                 let base = "wh:\(w.id)"
                 #expect(!block.children.contains { unnumbered($0.id) == "\(base):hint" }, "case \(i)")
-                // The menu draws the summary one fact per line (issue #124); the board keeps the joined line.
-                let facts = block.submenu.filter { unnumbered($0.id).hasPrefix("\(base):summary:") }.map(\.title)
+                // The menu draws the summary one fact per line (issue #124); the board keeps the joined line. When hot,
+                // "Running hot" is the menu's `:hot` line and the first part of the board's (issue #91).
+                let facts = block.submenu.filter {
+                    unnumbered($0.id) == "\(base):hot" || unnumbered($0.id).hasPrefix("\(base):summary:")
+                }.map(\.title)
                 #expect((facts.isEmpty ? nil : facts.joined(separator: " · ")) == w.summary, "case \(i)")
                 #expect(block.submenu.first { unnumbered($0.id) == "\(base):home" }?.title
                         == w.homeReachable.map(WorkhorseBlock.homeLine), "case \(i)")

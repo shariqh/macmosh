@@ -204,6 +204,17 @@ private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title)
         #expect(try #require(board([result(.locked, status: locked)]).workhorses.first).glance == nil)
     }
 
+    /// Issue #91: the window's summary is the block's, so a hot Mac's starts with "Running hot".
+    @Test func aHotReadyWorkhorsesSummaryStartsWithRunningHot() throws {
+        var status = try boardReport()
+        status.heat = HostStatus.Heat(pressure: 1)
+        let w = try #require(board([result(.ready(signIns: true), status: status)]).workhorses.first)
+        #expect(w.summary == "Running hot · Sign-ins working · Awake on power · Lid-closed mode on · On power, 100%")
+        status.heat = HostStatus.Heat(pressure: 0)
+        let cool = try #require(board([result(.ready(signIns: true), status: status)]).workhorses.first)
+        #expect(cool.summary == "Sign-ins working · Awake on power · Lid-closed mode on · On power, 100%")
+    }
+
     @Test func readyWithSignInsOffHasTheHintAndFixFirst() throws {
         let status = try boardReport { $0.replacingOccurrences(of: "signins\tok", with: "signins\toff") }
         let r = result(.ready(signIns: false), status: status)

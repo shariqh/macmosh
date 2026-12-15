@@ -565,15 +565,58 @@ private func versionLine(in text: String) -> String {
 
     // MARK: the heat record (script 0.16.0, issue #91)
 
-    /// An app that does not know the `heat` record reads a report that carries it exactly as one without it: the
-    /// record is a new type, the protocol stays 1, and every other field is unchanged.
-    @Test func anAppThatDoesNotKnowTheHeatRecordReadsTheReportAsBefore() throws {
+    /// The heat record leaves every other field as it was: the record is a new type, the protocol stays 1. That an
+    /// older app skips it rests on `unknownRecordsAreIgnored`.
+    @Test func theHeatRecordChangesNoOtherField() throws {
         let text = try fullReport()
         let before = try HostStatus.parse(text)
         for heat in ["heat\tpressure=0", "heat\tpressure=2", "heat\tpressure=20", "heat\tpressure=-", "heat"] {
             let withHeat = text.replacingOccurrences(of: "\nend\n", with: "\n" + heat + "\nend\n")
             #expect(withHeat != text)
-            #expect(try HostStatus.parse(withHeat) == before, "\(heat)")
+            var s = try HostStatus.parse(withHeat)
+            #expect(s.heat != nil, "\(heat)")
+            s.heat = nil
+            #expect(s == before, "\(heat)")
         }
+    }
+
+    /// The records the script prints from the built fixtures (`Tests/MacMoshHostTests/HeatRecordTests.swift`).
+    @Test func theHeatRecordIsRead() throws {
+        for (value, pressure) in [("0", 0), ("2", 2)] {
+            let s = try HostStatus.parse(report([["heat", "pressure=\(value)"]]))
+            #expect(s.heat == HostStatus.Heat(pressure: pressure), "\(value)")
+        }
+    }
+
+    /// The raw number is kept whatever its range, so a value of the header's other numbering (0 to 50 in steps of 10)
+    /// can still be read in the parsed report. Judging it is `StatusFormat.isHot`'s job.
+    @Test func aPressureOutsideZeroToFourIsKeptAsItIs() throws {
+        for pressure in [5, 10, 20, 50, 255] {
+            let s = try HostStatus.parse(report([["heat", "pressure=\(pressure)"]]))
+            #expect(s.heat?.pressure == pressure)
+        }
+    }
+
+    /// An older script sends no heat record, and nothing new is made up.
+    @Test func aReportWithoutTheHeatRecordHasNoHeat() throws {
+        #expect(try HostStatus.parse(fullReport()).heat == nil)
+    }
+
+    /// What the script prints when notifyutil gave nothing usable: "-". The record is there, its value is not.
+    @Test func aHeatDashOrMissingFieldIsNil() throws {
+        for record in [["heat", "pressure=-"], ["heat"], ["heat", "pressure"], ["heat", "pressure="], ["heat", "=1"],
+                       ["heat", "level=2"]] {
+            let s = try HostStatus.parse(report([record]))
+            #expect(s.heat == HostStatus.Heat(), "\(record)")
+        }
+    }
+
+    /// A pressure is a whole number in the script's mm_number pattern; anything else is nil, a fraction included.
+    @Test(arguments: ["", "-", "2.", ".5", "-1", "+1", "-0", "nan", "NaN", "inf", "infinity", "1e999", "1e3", "0x10",
+                      "1,5", " 1", "1 ", "1.2.3", "\u{0663}", "\u{FF11}", "1\u{0301}", "1_000", "two", "1.0", "2.5",
+                      "9223372036854775808", "99999999999999999999"])
+    func aPressureThatIsNotAPlainWholeNumberIsNil(_ value: String) throws {
+        let s = try HostStatus.parse(report([["heat", "pressure=\(value)"]]))
+        #expect(s.heat == HostStatus.Heat())
     }
 }

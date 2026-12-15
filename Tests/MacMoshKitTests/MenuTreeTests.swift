@@ -211,6 +211,54 @@ private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "sp
         #expect(!allIDs(m.entries).contains { $0.contains(":glance:") })
     }
 
+    /// Issue #91: when hot, "Running hot" is the first text line, with the fixed id `<id>:hot`, so the summary's ids
+    /// and words are the same with heat and without.
+    @Test func aHotMacsSubmenuSaysRunningHotFirstWithAFixedID() {
+        var status = HostStatus.sampleWithDesk
+        status.glance = .sample
+        let cool = CheckResult.sample(.ready(signIns: true), workhorse: .sample(id: "mbp", name: "MacBook Pro"),
+                                      status: status, homeReachable: true)
+        status.heat = HostStatus.Heat(pressure: 2)
+        let hot = CheckResult.sample(.ready(signIns: true), workhorse: .sample(id: "mbp", name: "MacBook Pro"),
+                                     status: status, homeReachable: true)
+        let withHeat = MenuModel.build([.checked(hot)]).entries[0]
+        let without = MenuModel.build([.checked(cool)]).entries[0]
+        #expect(withHeat.submenu.map(\.id) == [
+            "wh:mbp:share", "wh:mbp:lid", "wh:mbp:restart", "wh:mbp:sep1", "wh:mbp:hot", "wh:mbp:summary:1",
+            "wh:mbp:summary:2", "wh:mbp:summary:3", "wh:mbp:summary:4", "wh:mbp:glance:1", "wh:mbp:glance:2",
+            "wh:mbp:glance:3", "wh:mbp:home", "wh:mbp:sep2", "wh:mbp:checklist",
+        ])
+        let line = withHeat.submenu.first { $0.id == "wh:mbp:hot" }
+        #expect(line?.title == "Running hot")
+        #expect(line?.action == MenuAction.none && line?.submenu.isEmpty == true)
+        #expect(withHeat.submenu.filter { $0.id != "wh:mbp:hot" } == without.submenu)
+        #expect(!allIDs(without.submenu).contains { $0.hasSuffix(":hot") })
+    }
+
+    /// A heat record that is not hot (Nominal, no value, or a value above 4) adds no line.
+    @Test func aMacThatIsNotHotHasNoHotLine() {
+        for pressure in [nil, 0, 5, 20] as [Int?] {
+            var status = HostStatus.sampleWithDesk
+            status.heat = HostStatus.Heat(pressure: pressure)
+            let r = CheckResult.sample(.ready(signIns: true), workhorse: .sample(id: "mbp", name: "MacBook Pro"),
+                                       status: status, homeReachable: true)
+            let m = MenuModel.build([.checked(r)])
+            #expect(!allIDs(m.entries).contains { $0.hasSuffix(":hot") }, "\(String(describing: pressure))")
+            #expect(!m.entries.flatMap(\.submenu).contains { $0.title == "Running hot" })
+        }
+    }
+
+    /// A Mac that is not Ready has no submenu, so its heat shows nowhere in the menu, and its line is the same.
+    @Test func aMacThatIsNotReadyShowsNoHeat() {
+        var status = HostStatus.sampleWithDesk
+        let spare = Workhorse.sample(id: "spare", name: "Spare", osVersion: "27.3", arch: "arm64")
+        let cool = MenuModel.build([.checked(.sample(.locked, workhorse: spare, status: status, homeReachable: true))])
+        status.heat = HostStatus.Heat(pressure: 2)
+        let hot = MenuModel.build([.checked(.sample(.locked, workhorse: spare, status: status, homeReachable: true))])
+        #expect(!allIDs(hot.entries).contains { $0.hasSuffix(":hot") })
+        #expect(hot == cool)
+    }
+
     /// Changed on purpose for issue #107: a desk's actions are in its submenu, which starts with Open.
     @Test func aDeskIsOneRowThatOpensItWithItsActionsInItsSubmenu() {
         let m = MenuModel.build([.checked(.sampleReady(id: "mbp"))])

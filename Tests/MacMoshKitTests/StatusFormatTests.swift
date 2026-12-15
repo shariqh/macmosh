@@ -349,7 +349,92 @@ private func report(replacing target: String? = nil, with new: String = "") thro
         #expect(StatusFormat.glanceLine(onlyLoad) == "Load 12.8 on 8 cores")
     }
 
+    // MARK: heat (issue #91)
+
+    /// The design's question 3, answer (a): Moderate (1) or more, up to Sleeping (4), the macOS levels in the SDK header
+    /// libkern/OSThermalNotification.h. No record, no value, Nominal (0) and anything above 4 are "not hot". Above 4
+    /// is the header's other numbering (0 to 50 in steps of 10) or a value nobody documents, and is not guessed at.
+    @Test(arguments: [(nil, false), (0, false), (1, true), (2, true), (3, true), (4, true), (5, false), (10, false),
+                      (20, false), (255, false)] as [(Int?, Bool)])
+    func isHotIsModerateToSleepingOnly(_ pressure: Int?, _ hot: Bool) {
+        #expect(StatusFormat.isHot(HostStatus.Heat(pressure: pressure)) == hot, "\(String(describing: pressure))")
+    }
+
+    @Test func noHeatRecordIsNotHot() {
+        #expect(!StatusFormat.isHot(nil))
+    }
+
+    @Test func theHotFactIsRunningHotOnlyWhenHot() throws {
+        var s = try report()
+        #expect(StatusFormat.hotFact(s) == nil)
+        for pressure in [1, 2, 3, 4] {
+            s.heat = HostStatus.Heat(pressure: pressure)
+            #expect(StatusFormat.hotFact(s) == "Running hot", "\(pressure)")
+        }
+        for pressure in [nil, 0, 5, 20] as [Int?] {
+            s.heat = HostStatus.Heat(pressure: pressure)
+            #expect(StatusFormat.hotFact(s) == nil, "\(String(describing: pressure))")
+        }
+    }
+
+    /// Question 3, answer (a): any remote Mac, the same rule for a laptop and a desktop.
+    @Test func aDesktopRunsHotByTheSameRule() throws {
+        var s = try report()
+        s.battery = .init(present: false, onAC: nil, percent: nil)
+        #expect(!s.isLaptop)
+        s.heat = HostStatus.Heat(pressure: 1)
+        #expect(StatusFormat.hotFact(s) == "Running hot")
+        #expect(StatusFormat.summaryLine(s) == "Running hot · Sign-ins working · Awake on power · On power")
+    }
+
+    /// "Running hot" comes first in the summary line when hot, and is not one of `summaryFacts`, so the facts the menu
+    /// numbers stay as they are.
+    @Test func theSummaryLineStartsWithRunningHotOnlyWhenHot() throws {
+        var s = try report()
+        let facts = ["Sign-ins working", "Awake on power", "Lid-closed mode off", "On power, 82%"]
+        #expect(StatusFormat.summaryLine(s) == "Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%")
+        s.heat = HostStatus.Heat(pressure: 2)
+        #expect(StatusFormat.summaryLine(s)
+                == "Running hot · Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%")
+        #expect(StatusFormat.summaryFacts(s) == facts)
+        for pressure in [nil, 0, 20] as [Int?] {
+            s.heat = HostStatus.Heat(pressure: pressure)
+            #expect(StatusFormat.summaryLine(s) == "Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%")
+            #expect(StatusFormat.summaryFacts(s) == facts)
+        }
+    }
+
     // MARK: the whole text
+
+    /// Issue #91: "Running hot" first in the summary line of `macmosh status` when hot.
+    @Test func readyAndHotPrintsRunningHotFirstInTheSummary() throws {
+        var status = try report()
+        status.heat = HostStatus.Heat(pressure: 1)
+        status.glance = .sample
+        let r = CheckResult.sample(.ready(signIns: true), workhorse: .sample(name: "MacBook Pro"), status: status)
+        let text = StatusFormat.text([r], now: formatNow, timeZone: formatZone)
+        #expect(text == """
+        MacBook Pro · Ready
+          website  2 windows  1 tab attached
+          Running hot · Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%
+          Load 12.8 on 8 cores · Memory 10 of 16 GB · 739 GB free
+
+        """)
+    }
+
+    /// A heat record that is not hot prints nothing new.
+    @Test func readyAndNotHotPrintsTheSummaryAsBefore() throws {
+        var status = try report()
+        status.heat = HostStatus.Heat(pressure: 0)
+        let r = CheckResult.sample(.ready(signIns: true), workhorse: .sample(name: "MacBook Pro"), status: status)
+        let text = StatusFormat.text([r], now: formatNow, timeZone: formatZone)
+        #expect(text == """
+        MacBook Pro · Ready
+          website  2 windows  1 tab attached
+          Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%
+
+        """)
+    }
 
     @Test func readyShowsItsDesksAndTheSummary() throws {
         let status = try report()
