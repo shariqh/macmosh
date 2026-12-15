@@ -240,6 +240,19 @@ private func ok() -> FakeRunner { FakeRunner { _ in FakeRunner.ok() } }
         #expect(rig.ended == ["blog", "garden"])
     }
 
+    /// It hadn't worked: the check after the call finds recipes still closed. The entry stays, and the note that
+    /// waited for that check goes (issue 156, item 1).
+    @Test func aTimeoutThenACheckWithTheDeskStillClosedTakesTheNoteAway() async throws {
+        let ssh = FakeRunner { _ in CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true) }
+        let rig = try await Rig(ssh: ssh)
+        let unsure = "MacMosh didn't hear back from Attic about recipes within 15 seconds. The next check shows whether it was started."
+        #expect(await rig.runner.startAgain("attic", desk: "recipes", keepIt: false) == .failed(unsure))
+        #expect(rig.refresher.ended["attic"]?.first { $0.name == "recipes" }?.problem == unsure)
+        await rig.runner.idle()
+        #expect(rig.ended.contains("recipes"))
+        #expect(rig.refresher.ended["attic"]?.first { $0.name == "recipes" }?.problem == nil)
+    }
+
     /// Taken again by the script's rule (here a permanent desk of that name, closed): nothing is sent.
     @Test func aTakenNameSendsNothing() async throws {
         let ssh = ok()

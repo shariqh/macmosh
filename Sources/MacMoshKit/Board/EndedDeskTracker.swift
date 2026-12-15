@@ -61,6 +61,9 @@ public struct EndedDeskTracker: Sendable, Equatable {
     /// By workhorse id: the desks Start again made, with what it sent and when the call returned, until a Ready
     /// check that started after then has been compared.
     private var made: [String: [String: Made]] = [:]
+    /// By workhorse id: the entries whose note is the unsure one after a Start again that timed out, with when that
+    /// call returned. The first Ready check that started after then has answered, so the note goes (issue 156, item 1).
+    private var unsure: [String: [String: Date]] = [:]
 
     private struct Made: Sendable, Equatable {
         var definition: HostStatus.Definition
@@ -81,6 +84,7 @@ public struct EndedDeskTracker: Sendable, Equatable {
         expected = expected.filter { ids.contains($0.key) }
         releasing = releasing.filter { ids.contains($0.key) }
         made = made.filter { ids.contains($0.key) }
+        unsure = unsure.filter { ids.contains($0.key) }
     }
 
     private mutating func take(_ r: CheckResult, waitingForDeskServer waiting: Bool) {
@@ -95,6 +99,14 @@ public struct EndedDeskTracker: Sendable, Equatable {
             list.removeAll { open.contains($0.name) }
             ended[id] = list.isEmpty ? nil : list
         }
+
+        // A check that started after a timed-out Start again and still finds the desk closed has answered: the note
+        // that waits for it goes, and the entry stays. A check already under way then doesn't count.
+        for (name, at) in unsure[id] ?? [:] where r.checkedAt > at {
+            unsure[id]?[name] = nil
+            if let i = ended[id]?.firstIndex(where: { $0.name == name }) { ended[id]?[i].problem = nil }
+        }
+        if unsure[id]?.isEmpty == true { unsure[id] = nil }
 
         // A desk Start again made counts as open in the check compared with, from when the call returned, unless that
         // check had it already. It counts for this one check only: from here on, this check's own finding holds.
@@ -160,6 +172,7 @@ public struct EndedDeskTracker: Sendable, Equatable {
 
     /// Takes that ended desk off the list: Forget, or Start again worked.
     public mutating func forget(workhorse id: String, desk: String) {
+        unsure[id]?[desk] = nil
         guard var list = ended[id] else { return }
         list.removeAll { $0.name == desk }
         ended[id] = list.isEmpty ? nil : list
@@ -171,9 +184,12 @@ public struct EndedDeskTracker: Sendable, Equatable {
         made[id, default: [:]][desk] = Made(definition: definition, at: at)
     }
 
-    /// Start again didn't work: the entry stays, with why, in one line.
-    public mutating func failed(workhorse id: String, desk: String, reason: String) {
+    /// Start again didn't work: the entry stays, with why, in one line. `unsureSince`, when the call timed out: when
+    /// it returned, so the first Ready check that started after then takes the unsure note away.
+    public mutating func failed(workhorse id: String, desk: String, reason: String, unsureSince: Date? = nil) {
         guard let i = ended[id]?.firstIndex(where: { $0.name == desk }) else { return }
         ended[id]?[i].problem = reason
+        unsure[id, default: [:]][desk] = unsureSince
+        if unsure[id]?.isEmpty == true { unsure[id] = nil }
     }
 }

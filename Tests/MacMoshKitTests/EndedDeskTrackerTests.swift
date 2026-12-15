@@ -451,6 +451,49 @@ private func api(open: Bool = true) -> D { D(name: "api", open: open, folder: "/
         #expect(t.ended.isEmpty)
     }
 
+    // MARK: the note after a Start again that timed out (issue 156, item 1)
+
+    private static let unsure =
+        "MacMosh didn't hear back from Attic about recipes within 15 seconds. The next check shows whether it was started."
+
+    /// The timed-out call returned at minute 5. A check that started at minute 4 can't tell, nor can one in another
+    /// state; the first Ready check that started after the call and still finds the desk closed has answered, so the
+    /// note that waits for it goes. The entry stays.
+    @Test func aReadyCheckAfterATimeoutTakesTheUnsureNoteAway() throws {
+        var t = EndedDeskTracker()
+        t.feed(try ready([api(), recipes()], at: 0))
+        t.feed(try ready([api()], at: 1))
+        t.failed(workhorse: "attic", desk: "recipes", reason: Self.unsure, unsureSince: utcDate(2027, 1, 15, 15, 5))
+        #expect(t.ended["attic"]?.first?.problem == Self.unsure)
+        t.feed(try ready([api()], at: 4))
+        #expect(t.ended["attic"]?.first?.problem == Self.unsure)
+        t.feed(other(.locked, at: 6))
+        #expect(t.ended["attic"]?.first?.problem == Self.unsure)
+        t.feed(try ready([api()], at: 7))
+        #expect(t.names() == ["recipes"])
+        #expect(t.ended["attic"]?.first?.problem == nil)
+    }
+
+    @Test func aPlainFailureKeepsItsNoteThroughLaterChecks() throws {
+        var t = EndedDeskTracker()
+        t.feed(try ready([api(), recipes()], at: 0))
+        t.feed(try ready([api()], at: 1))
+        t.failed(workhorse: "attic", desk: "recipes", reason: "Attic already has a desk called recipes.")
+        t.feed(try ready([api()], at: 7))
+        #expect(t.ended["attic"]?.first?.problem == "Attic already has a desk called recipes.")
+    }
+
+    /// A later try that failed for a plain reason replaces the unsure note, and a check keeps it.
+    @Test func aPlainFailureAfterATimeoutKeepsItsNote() throws {
+        var t = EndedDeskTracker()
+        t.feed(try ready([api(), recipes()], at: 0))
+        t.feed(try ready([api()], at: 1))
+        t.failed(workhorse: "attic", desk: "recipes", reason: Self.unsure, unsureSince: utcDate(2027, 1, 15, 15, 5))
+        t.failed(workhorse: "attic", desk: "recipes", reason: "The folder must exist on Attic.")
+        t.feed(try ready([api()], at: 7))
+        #expect(t.ended["attic"]?.first?.problem == "The folder must exist on Attic.")
+    }
+
     @Test func aWorkhorseOffTheListIsForgotten() throws {
         var t = EndedDeskTracker()
         t.feed(try ready([api()], spare, at: 0))
