@@ -28,6 +28,15 @@ struct ToolsStayAsTodayTests {
         .init(name: "mosh-server", path: "/Users/alex/.macmosh/tools/bin/mosh-server", version: nil),
     ]
 
+    /// A newer tmux waiting at `tmux.next` (task 12): none, as in every report before it, then one that matches tmux's
+    /// pin, one that does not, and one that does not run.
+    static let tmuxNexts: [HostStatus.Tool?] = [
+        nil,
+        .init(name: "tmux-next", path: "/Users/alex/.macmosh/tools/bin/tmux.next", version: "3.8a"),
+        .init(name: "tmux-next", path: "/Users/alex/.macmosh/tools/bin/tmux.next", version: "3.7"),
+        .init(name: "tmux-next", path: "/Users/alex/.macmosh/tools/bin/tmux.next", version: nil),
+    ]
+
     /// Where the remote Mac is and which script it runs: one that fits MacMosh's programs and some that don't.
     struct Place: Sendable, CustomTestStringConvertible {
         var arch: String
@@ -40,20 +49,33 @@ struct ToolsStayAsTodayTests {
         [HostScript.version, "0.14.3"].map { Place(arch: place.0, os: place.1, script: $0) }
     }
 
-    /// Every report of one place: each Homebrew, tmux and mosh-server above, together.
+    /// Every report of one place: each Homebrew, tmux and mosh-server above, together, without and with each
+    /// `tmux-next` line.
     static func reports(_ place: Place) -> [HostStatus] {
         brews.flatMap { brew in
             tmuxes.flatMap { tmux in
-                moshServers.map { mosh in
-                    var s = HostStatus.everythingRight
-                    s.tools = [brew, mosh, tmux]
-                    s.arch = place.arch
-                    s.osVersion = place.os
-                    s.scriptVersion = place.script
-                    return s
+                moshServers.flatMap { mosh in
+                    tmuxNexts.map { next in
+                        var s = HostStatus.everythingRight
+                        s.tools = [brew, mosh, tmux] + (next.map { [$0] } ?? [])
+                        s.arch = place.arch
+                        s.osVersion = place.os
+                        s.scriptVersion = place.script
+                        return s
+                    }
                 }
             }
         }
+    }
+
+    /// The reports carry each `tmux-next` line, so the tests below cover it too.
+    @Test func theReportsCarryTheTmuxNextLines() {
+        let reports = Self.reports(Self.places[0])
+        #expect(reports.count == Self.brews.count * Self.tmuxes.count * Self.moshServers.count * Self.tmuxNexts.count)
+        for next in Self.tmuxNexts.compactMap({ $0 }) {
+            #expect(reports.contains { $0.tools.contains(next) })
+        }
+        #expect(reports.contains { !$0.tools.contains { $0.name == "tmux-next" } })
     }
 
     /// Today's rule, written out (`WorkhorseChecks.tools` on main at f2d92b1): any tool with a path counts, Homebrew
