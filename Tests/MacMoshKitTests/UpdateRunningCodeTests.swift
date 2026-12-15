@@ -14,8 +14,8 @@ import Testing
         func add() { lock.withLock { asked += 1 } }
     }
 
-    /// Where the test process's own code lies on disk: the one file sure to meet the running code's designated
-    /// requirement, so a "no" from the checker below can only come from the validity check.
+    /// Where the test process's own code lies on disk. The test process is the test runner, not MacMosh, so whether
+    /// that file meets the runner's own designated requirement depends on the machine: on one CI image it does not.
     func runningCodeOnDisk() throws -> URL {
         var me: SecCode?
         try #require(SecCodeCopySelf([], &me) == errSecSuccess)
@@ -26,8 +26,16 @@ import Testing
         return (try #require(path)) as URL
     }
 
-    @Test func validRunningCodeAcceptsItsOwnFile() throws {
-        #expect(CodeSignatureChecker().satisfiesRunningApp(try runningCodeOnDisk()))
+    /// The validity check only ever adds a "no": the answer is the old answer when the running code is valid, and "no"
+    /// when it is not, on any machine.
+    @Test func theValidityCheckOnlyAddsARefusal() throws {
+        var me: SecCode?
+        try #require(SecCodeCopySelf([], &me) == errSecSuccess)
+        let runningCodeIsValid = SecCodeCheckValidity(try #require(me), [], nil) == errSecSuccess
+        let file = try runningCodeOnDisk()
+        let withoutTheValidityCheck = CodeSignatureChecker(requirement: .runningApp, runningCodeIsValid: { _ in true })
+        #expect(CodeSignatureChecker().satisfiesRunningApp(file)
+            == (runningCodeIsValid && withoutTheValidityCheck.satisfiesRunningApp(file)))
     }
 
     @Test func runningCodeThatFailsValidationRefusesEvenItsOwnFile() throws {
