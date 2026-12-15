@@ -226,7 +226,7 @@ public enum MenuModel {
             texts.append(MenuEntry(id: "\(id):home", title: WorkhorseBlock.homeLine(reachable)))
         }
         let groups = [block.rareButtons.map { MenuEntry.button($0, under: id) }, texts,
-                      [.button(block.checklist, under: id)]]
+                      block.checklist.map { [MenuEntry.button($0, under: id)] } ?? []]
         return joined(groups.filter { !$0.isEmpty }, under: id)
     }
 

@@ -36,12 +36,13 @@ public struct WorkhorseBlock: Sendable, Equatable {
     public var summary: String? { summaryFacts.isEmpty ? nil : summaryFacts.joined(separator: " · ") }
     /// Ready only, when a home address is known: whether this Mac can reach it (`homeLine` words it).
     public var homeReachable: Bool?
-    /// Every workhorse has the checklist, last.
-    public var checklist: ActionButton
+    /// Every remote Mac has the checklist, last. This Mac has none (issue #136): the checklist runs `prepare`, which
+    /// answers "not found" for it.
+    public var checklist: ActionButton?
 
     /// Every button but the desks', in the order both faces show them.
     public var buttons: [ActionButton] {
-        stateButtons + (newDesk.map { [$0] } ?? []) + rareButtons + [checklist]
+        stateButtons + (newDesk.map { [$0] } ?? []) + rareButtons + (checklist.map { [$0] } ?? [])
     }
 
     /// The headline's words after the name while it waits for its desk server, and the window's pill for it.
@@ -67,7 +68,7 @@ public struct WorkhorseBlock: Sendable, Equatable {
     /// `tabs`, which only the menu gives, adds each desk's line per window (`ButtonRules.desks`).
     public static func of(_ r: CheckResult, waitingForDeskServer: Set<String>, now: Date,
                           timeZone: TimeZone, tabs: TabsOnThisMac? = nil) -> WorkhorseBlock {
-        let checklist = ButtonRules.checklist(r.workhorse.id)
+        let checklist = Self.checklist(for: r.workhorse)
         if isWaitingForDeskServer(r, waitingForDeskServer) {
             // No "Finish setting up…": the login agent is about to do it.
             return WorkhorseBlock(kind: .waitingForDeskServer,
@@ -93,6 +94,10 @@ public struct WorkhorseBlock: Sendable, Equatable {
     public static func stillChecking(_ w: Workhorse) -> WorkhorseBlock {
         WorkhorseBlock(kind: .stillChecking, headline: "\(w.name) · \(stillCheckingTitle)", hint: nil, stateButtons: [],
                        desks: [], newDesk: nil, rareButtons: [], summaryFacts: [], homeReachable: nil,
-                       checklist: ButtonRules.checklist(w.id))
+                       checklist: Self.checklist(for: w))
+    }
+
+    private static func checklist(for w: Workhorse) -> ActionButton? {
+        w.isThisMac ? nil : ButtonRules.checklist(w.id)
     }
 }

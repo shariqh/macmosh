@@ -22,8 +22,11 @@ public struct ActionButton: Sendable, Equatable {
 public enum ButtonRules {
     /// The button right under a workhorse's hint, if its state has one: Fix… when sign-ins are off,
     /// Log in…, Unlock disk… (only on a Mac that can be unlocked over ssh), Pair… or Finish setting up….
+    /// None for This Mac (issue #136, design part 10): each runs `prepare`, `screen`, `unlock` or `pair`, which answer
+    /// "not found" for it.
     public static func forState(_ r: CheckResult) -> [ActionButton] {
         let id = r.workhorse.id
+        if r.workhorse.isThisMac { return [] }
         switch r.state {
         case .ready(let signIns):
             return signIns ? [] : [ActionButton(key: "fix", title: "Fix…",
@@ -58,9 +61,10 @@ public enum ButtonRules {
     }
 
     /// The buttons in a Ready workhorse's own submenu (issue #107): Share screen, on a laptop the
-    /// lid-closed switch, and Restart…. None in any other state.
+    /// lid-closed switch, and Restart…. None in any other state, and none for This Mac (issue #136), which has no
+    /// Screen Sharing, lid switch or restart.
     public static func forHeadline(_ r: CheckResult) -> [ActionButton] {
-        guard case .ready = r.state else { return [] }
+        guard case .ready = r.state, !r.workhorse.isThisMac else { return [] }
         let id = r.workhorse.id
         return [share(id)] + (lid(r).map { [$0] } ?? []) + [restart(id)]
     }
@@ -152,7 +156,7 @@ public enum ButtonRules {
     /// The key of a desk's Name a window… button.
     public static let nameWindowKey = "nameWindow"
 
-    /// Every workhorse's last button, in every state.
+    /// Every remote Mac's last button, in every state; This Mac has none (`WorkhorseBlock.checklist`).
     public static func checklist(_ id: String) -> ActionButton {
         ActionButton(key: "checklist", title: "Run the checklist…", action: .tab(["prepare", id, "--pause"]))
     }

@@ -120,8 +120,11 @@ public struct WorkhorsePage: Sendable, Equatable {
     /// Under the name of a Ready remote Mac whose script the app could not replace: "Couldn't update MacMosh's script
     /// on <name>." (issue #253, Ruling 10); nil otherwise.
     public var updateLine: String?
-    /// Finish setting up…, drawn under `updateLine` while that is set; nil otherwise. The checklist stays in `foot`.
+    /// Finish setting up…, drawn under `updateLine` while that is set; nil otherwise, and nil for This Mac, where it
+    /// would run `prepare`. The checklist stays in `foot`.
     public var updateButton: BoardButton?
+    /// This Mac only (issue #136): why its script or agent could not be set up, drawn under its state; nil otherwise.
+    public var thisMacProblem: String?
     /// "Home address reachable from here: yes", the menu's line.
     public var home: String?
     /// What the last action on it said (set from step 4 on).
@@ -165,6 +168,11 @@ public struct WorkhorsePage: Sendable, Equatable {
             underHint = Array(buttons[..<first])
             deskButtons = Array(buttons[first...last])
             foot = Array(buttons[(last + 1)...])
+        } else if Workhorse.isThisMac(w.id) {
+            // This Mac has no checklist (`WorkhorseBlock.checklist`).
+            underHint = buttons
+            deskButtons = []
+            foot = []
         } else {
             // Not Ready: the checklist is always the last button (`WorkhorseBlock.buttons`).
             underHint = Array(buttons.dropLast())
@@ -175,7 +183,7 @@ public struct WorkhorsePage: Sendable, Equatable {
         if case .ready? = w.state { isReady = true }
         if w.updateFailed, isReady {
             updateLine = ScriptUpdateWords.couldntUpdate(w.name)
-            updateButton = BoardButton(ButtonRules.finish(w.id))
+            updateButton = Workhorse.isThisMac(w.id) ? nil : BoardButton(ButtonRules.finish(w.id))
         } else {
             updateLine = nil
             updateButton = nil
@@ -197,6 +205,7 @@ public struct WorkhorsePage: Sendable, Equatable {
         home = w.homeReachable.map(WorkhorseBlock.homeLine)
         result = w.result
         resultKind = w.resultKind
+        thisMacProblem = w.thisMacProblem
     }
 
     /// The foot's buttons at the left, in order: every foot button but Restart… (design 6.4).

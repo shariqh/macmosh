@@ -21,10 +21,13 @@ public enum BoardModel {
     ///   (`MenuRefresher.resultKinds`).
     /// - `scripts`: the script versions the checks read and the remote Macs whose update failed
     ///   (`MenuRefresher.scripts`, issue #253).
+    /// - `thisMacProblem`: This Mac's setup that failed (`MenuRefresher.thisMacProblem`, issue #136), given to This Mac
+    ///   only.
     public static func build(latest: [String: CheckResult], lastReady: [String: CheckResult], checking: Set<String>,
                              order: [Workhorse], waitingForDeskServer: Set<String>, tabs: TabsSeen? = nil,
                              ended: [String: [EndedDesk]] = [:], results: [String: String] = [:],
-                             resultKinds: [String: ResultKind] = [:], scripts: ScriptsSeen = ScriptsSeen(), now: Date,
+                             resultKinds: [String: ResultKind] = [:], scripts: ScriptsSeen = ScriptsSeen(),
+                             thisMacProblem: String? = nil, now: Date,
                              timeZone: TimeZone) -> Board {
         if order.isEmpty { return Board(workhorses: [], symbol: MenuModel.noWorkhorsesSymbol) }
         var seen: Set<String> = []
@@ -74,7 +77,8 @@ public enum BoardModel {
                 buttons: buttons(block, desks: lines, workhorse: id), result: results[id],
                 scriptVersion: r?.status?.scriptVersion, pill: StatePill.of(block, state: r?.state),
                 resultKind: results[id] == nil ? nil : resultKinds[id],
-                updateFailed: scripts.failed.contains(id), lastScriptVersion: scripts.versions[id]))
+                updateFailed: scripts.failed.contains(id), lastScriptVersion: scripts.versions[id],
+                thisMacProblem: saved.isThisMac ? thisMacProblem : nil))
         }
         return Board(workhorses: workhorses, symbol: MenuModel.symbol(forAll: states))
     }
