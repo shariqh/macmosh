@@ -433,10 +433,7 @@ public final class WindowActionRunner: ObservableObject {
             return .failed(unsure)
         }
         if let marked { refresher.stopExpecting(id: id, desk: marked) }
-        // The sheet names the page's button that fixes it; the result line and the notice sit beside it (issue #155).
-        refresher.finishWindowAction(id: id, result: DeskFormat.windowFailed(kind, desk: desk,
-                                                                             reason: DeskFormat.withoutPagePointer(why)),
-                                     kind: .failed)
+        refresher.finishWindowAction(id: id, result: DeskFormat.windowFailed(kind, desk: desk, reason: why), kind: .failed)
         follow(id, marking: nil, line: nil)
         return .failed(why)
     }

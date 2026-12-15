@@ -11,9 +11,7 @@ public enum DeskFormat {
     ///
     /// For a terminal tab, the headline and the hint on two lines; the hint can be "Run: macmosh prepare
     /// attic --fix". For the window, one line with no `macmosh` command (issue #147): the headline as a
-    /// sentence, then the hint's sentences that don't name one. Where the hint is only a command, the page's
-    /// button that fixes it takes its place (issue #155): "Attic · Desk server is off. Use Finish setting up…
-    /// on its page."
+    /// sentence, then the hint's sentences that don't name one ("Attic · Desk server is off.").
     public static func notReady(_ r: CheckResult, for wording: Wording = .terminal, now: Date = Date(),
                                 timeZone: TimeZone = .current) -> String {
         let hint = StatusFormat.hint(r, now: now, timeZone: timeZone)
@@ -22,27 +20,8 @@ public enum DeskFormat {
         }
         // A command reads "macmosh " with a space, as in `withoutCommand`; the key file's name does not.
         let kept = hint.map(sentences)?.filter { !$0.contains("macmosh ") } ?? []
-        return ([StatusFormat.headline(r) + "."] + kept + (pagePointer(r).map { [$0] } ?? [])).joined(separator: " ")
+        return ([StatusFormat.headline(r) + "."] + kept).joined(separator: " ")
             .replacingOccurrences(of: "\n", with: " ")
-    }
-
-    /// The page's button for a state whose hint is only a command (issue #155), by the button's own title so
-    /// the two can't drift apart.
-    static func pagePointer(_ r: CheckResult) -> String? {
-        guard case .notSetUp(let problem) = r.state,
-              [.notPaired, .hostScriptMissing, .hostScriptOutdated, .deskServerDown].contains(problem),
-              let button = ButtonRules.forState(r).first else { return nil }
-        return "Use \(button.title) on its page."
-    }
-
-    /// `reason` without a last sentence from `pagePointer`, for the page's result line and the menu's notice,
-    /// which sit beside that button already.
-    static func withoutPagePointer(_ reason: String) -> String {
-        let all = sentences(reason)
-        guard all.count > 1, let last = all.last, last.hasPrefix("Use "), last.hasSuffix(" on its page.") else {
-            return reason
-        }
-        return all.dropLast().joined(separator: " ")
     }
 
     /// Who reads a sentence: a terminal tab, where a `macmosh` command can be typed, or the MacMosh
