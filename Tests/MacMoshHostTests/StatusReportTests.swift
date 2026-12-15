@@ -472,7 +472,9 @@ extension HostScriptTests {
         "mm_tool_record tmux ",       // the name of a report line, not a command
         "Your own tmux settings",     // the comment line written into tmux.conf
         // Uninstall's file names for the tmux MacMosh got (issue #261), the whole line, so no call can hide in it.
-        #""$MACMOSH_HOME/tools/bin/tmux" "$MACMOSH_HOME"/tools/bin/tmux.new-* \"#,
+        #""$MACMOSH_HOME/tools/bin/tmux" "$MACMOSH_HOME/tools/bin/tmux.next" "$MACMOSH_HOME"/tools/bin/tmux.new-* \"#,
+        // start's move of a newer tmux into place (issue #261, "Later: new pins"), the whole line.
+        #"mv -f "$next" "$MACMOSH_HOME/tools/bin/tmux" 2>/dev/null || :"#,
     ]
 
     /// The lines of a script that run tmux outside the allowed forms, so outside `mm_tmux`.

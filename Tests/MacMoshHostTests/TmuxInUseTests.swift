@@ -173,5 +173,69 @@ extension HostScriptTests {
             try (h.home.path + "\n").write(to: file(h, "tmux-in-use"), atomically: true, encoding: .utf8)
             #expect(toolLine(h.run(["status"]).stdout)?.hasPrefix("tool\ttmux\t\(real)\t") == true)
         }
+
+        // MARK: A newer tmux from a later MacMosh release (issue #261, "Later: new pins")
+
+        /// MacMosh's tmux and a newer one waiting beside it at `tmux.next`, as the tools fix leaves them. Both are
+        /// stand-ins that only answer `-V`: the tmux on the harness's `PATH` comes first, so neither starts a server.
+        private func ownTmuxAndNext(_ h: HostHarness, next: String = "#!/bin/sh\necho 'tmux 3.9'\n") throws
+            -> (tmux: URL, next: URL) {
+            let bin = h.home.appendingPathComponent(".macmosh/tools/bin")
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            let tmux = bin.appendingPathComponent("tmux")
+            let waiting = bin.appendingPathComponent("tmux.next")
+            try "#!/bin/sh\necho 'tmux 3.8a'\n".write(to: tmux, atomically: true, encoding: .utf8)
+            try next.write(to: waiting, atomically: true, encoding: .utf8)
+            for url in [tmux, waiting] {
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+            }
+            return (tmux, waiting)
+        }
+
+        private func nextLine(_ status: String) -> String? {
+            status.split(separator: "\n").map(String.init).first { $0.hasPrefix("tool\ttmux-next\t") }
+        }
+
+        @Test func startMovesTheWaitingTmuxIntoPlaceWhenTheServerIsDown() throws {
+            let h = try HostHarness(); defer { h.cleanUp() }
+            let real = tmuxOnPath(h)
+            try #require(real.hasPrefix("/"))
+            let own = try ownTmuxAndNext(h)
+
+            #expect(h.run(["start"]).exitCode == 0)
+            #expect(text(own.tmux) == "#!/bin/sh\necho 'tmux 3.9'\n")
+            #expect(!FileManager.default.fileExists(atPath: own.next.path))
+            #expect(FileManager.default.isExecutableFile(atPath: own.tmux.path))
+            #expect(text(file(h, "tmux-in-use")) == real + "\n")
+            let status = h.run(["status"]).stdout
+            #expect(status.contains("\nserver\tup\n"))
+            #expect(nextLine(status) == nil)
+        }
+
+        /// A desk server that is up keeps the tmux it started with; the newer one waits for the next start.
+        @Test func theWaitingTmuxStaysWhileTheServerIsUpAndIsReported() throws {
+            let h = try HostHarness(); defer { h.cleanUp() }
+            #expect(h.run(["start"]).exitCode == 0)
+            let own = try ownTmuxAndNext(h)
+
+            #expect(h.run(["start"]).exitCode == 0)
+            #expect(text(own.tmux) == "#!/bin/sh\necho 'tmux 3.8a'\n")
+            #expect(text(own.next) == "#!/bin/sh\necho 'tmux 3.9'\n")
+            #expect(nextLine(h.run(["status"]).stdout) == "tool\ttmux-next\t\(own.next.path)\t3.9")
+        }
+
+        @Test func aWaitingTmuxThatDoesNotRunIsReportedWithoutAVersion() throws {
+            let h = try HostHarness(); defer { h.cleanUp() }
+            #expect(h.run(["start"]).exitCode == 0)
+            let own = try ownTmuxAndNext(h, next: "#!/bin/sh\nexit 1\n")
+            #expect(nextLine(h.run(["status"]).stdout) == "tool\ttmux-next\t\(own.next.path)\t-")
+        }
+
+        /// No line at all without a waiting tmux, so the report reads as before.
+        @Test func noTmuxNextLineWithoutOne() throws {
+            let h = try HostHarness(); defer { h.cleanUp() }
+            #expect(h.run(["start"]).exitCode == 0)
+            #expect(nextLine(h.run(["status"]).stdout) == nil)
+        }
     }
 }
