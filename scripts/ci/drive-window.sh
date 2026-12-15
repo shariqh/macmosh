@@ -177,7 +177,7 @@ applog() {
 wait_log() {
     local deadline=$((SECONDS + $3))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        applog "$1" | grep -qF "$2" && return 0
+        grep -qF "$2" <<<"$(applog "$1")" && return 0
         sleep 1
     done
     say "the app's log has no [$2] within $3 s"
@@ -285,7 +285,7 @@ start_app() {
     sleep 2
     result PASS "the app starts" "pid $app_pid"
     n=$(windows)
-    if applog "$since" | grep -qF "window opened" || [ "${n:-0}" -ne 0 ]; then
+    if grep -qF "window opened" <<<"$(applog "$since")" || [ "${n:-0}" -ne 0 ]; then
         result FAIL "the window does not open at launch" "windows=${n:-?}; log: $(applog "$since" | grep -cF "window opened") 'window opened' line(s)"
     else
         result PASS "the window does not open at launch" "no MacMosh window, no 'window opened' line"
@@ -404,7 +404,7 @@ six_desks() {
     if click_id "desk.website"; then
         sleep 1
         t=$(wax text "Starts with" | grep '^text' | tail -n 1)
-        if [ -n "$t" ] && wax find "desk.website.strip" | grep -q '^found'; then
+        if [ -n "$t" ] && grep -q '^found' <<<"$(wax find "desk.website.strip")"; then
             result PASS "a click on a desk's row opens its detail strip" "website's strip is there, with Starts with"
         else
             result FAIL "a click on a desk's row opens its detail strip" "no strip found for website"
@@ -790,7 +790,7 @@ long_folder() {
     long_folder_smallest
     if click_id "desk.notes"; then
         sleep 1
-        if wax find "desk.notes.strip" | grep -q '^found'; then
+        if grep -q '^found' <<<"$(wax find "desk.notes.strip")"; then
             result PASS "a click on a hand-made desk's row opens its strip" "notes' strip is there"
         else
             result FAIL "a click on a hand-made desk's row opens its strip" "no strip found for notes"
@@ -966,7 +966,7 @@ windows_sample() {
                 r=$(wax find "desk.website.$part.$id" | grep '^found' | tail -n 1 | awk '{ print $NF }')
                 [ "$r" = AXStaticText ] || missing="$missing [$part $id role: ${r:-none}]"
             done
-            wax find "desk.website.win.$id" | grep -q '^found' || missing="$missing [button $id]"
+            grep -q '^found' <<<"$(wax find "desk.website.win.$id")" || missing="$missing [button $id]"
         done
         if [ -z "$missing" ]; then
             result PASS "a desk's details list its windows" "website: claude in a tab, zsh open in another tab, vim not in a tab, each with a button"
@@ -1047,7 +1047,7 @@ windows_sample() {
 unreadable_list() {
     start_app unreadable-list || return
     if ! open_window; then stop_app; return; fi
-    if wax find "page.listProblem" | grep -q '^found' && ! wax find "page.addMac" | grep -q '^found'; then
+    if grep -q '^found' <<<"$(wax find "page.listProblem")" && ! grep -q '^found' <<<"$(wax find "page.addMac")"; then
         result PASS "an unreadable list shows the menu's sentence, not Add a Mac" "page.listProblem found"
     else
         result DIFFERS "an unreadable list shows the menu's sentence, not Add a Mac" "page.listProblem not found, or page.addMac found"
@@ -1077,7 +1077,7 @@ unreadable_list() {
 no_workhorses() {
     start_app no-workhorses || return
     if ! open_window; then stop_app; return; fi
-    if wax find "page.addMac" | grep -q '^found'; then
+    if grep -q '^found' <<<"$(wax find "page.addMac")"; then
         result PASS "with no workhorse the Add a Mac page is shown" "page.addMac found"
     else
         result DIFFERS "with no workhorse the Add a Mac page is shown" "page.addMac not found"
@@ -1127,7 +1127,7 @@ no_workhorses() {
 wait_id() {
     local deadline=$((SECONDS + $2))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        wax find "$1" | grep -q '^found' && return 0
+        grep -q '^found' <<<"$(wax find "$1")" && return 0
         sleep 0.5
     done
     return 1
@@ -1137,7 +1137,7 @@ wait_id() {
 gone_id() {
     local deadline=$((SECONDS + $2))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        wax find "$1" | grep -q '^found' || return 0
+        grep -q '^found' <<<"$(wax find "$1")" || return 0
         sleep 0.5
     done
     return 1
@@ -1271,7 +1271,7 @@ expect_line() {
     wait_log "$2" " desk-new " 10 > /dev/null
     sleep 1
     lines=$(applog "$2" | grep -F "sample ssh: " | grep -F " desk-new " | sed 's/.*sample ssh: /sample ssh: /')
-    if printf '%s\n' "$lines" | grep -qxF -- "$3"; then
+    if grep -qxF -- "$3" <<<"$lines"; then
         result PASS "$1" "the log has exactly: $3"
     else
         result FAIL "$1" "expected exactly: $3; desk-new lines: $(printf '%s' "$lines" | tr '\n' '|')"
@@ -1368,7 +1368,7 @@ forms_sample() {
     # The first window's line (issue 163): at script 0.12.0 its box is there and ticked at first, with no field.
     v=$(checked "form.sameAsDesk")
     result "$([ "$v" = "checked 1" ] && echo PASS || echo FAIL)" "the first window's box is there and ticked at first" "${v:-no answer}"
-    if wax find "form.firstWindowName" | grep -q '^found'; then
+    if grep -q '^found' <<<"$(wax find "form.firstWindowName")"; then
         result FAIL "ticked, the form has no field for the window's own name" "form.firstWindowName is there"
     else
         result PASS "ticked, the form has no field for the window's own name" "no form.firstWindowName"
@@ -1517,7 +1517,7 @@ forms_sample() {
     tool chord w cmd > /dev/null
     sleep 1.5
     n=$(windows)
-    if [ "${n:-0}" -eq 1 ] && wax find "form.newDesk" | grep -q '^found'; then
+    if [ "${n:-0}" -eq 1 ] && grep -q '^found' <<<"$(wax find "form.newDesk")"; then
         result PASS "Command-W with the form open closes nothing" "windows=1, form.newDesk still there (read with: Command-W closes the window)"
     else
         result FAIL "Command-W with the form open closes nothing" "windows=${n:-?}; form.newDesk: $(wax find "form.newDesk" | head -n 1)"
@@ -1776,7 +1776,7 @@ forms_older_script() {
     tool type "~/Development/shop" > /dev/null
     expect_value "a typed path names the desk" "form.name" "shop" 3
     v=$(checked "form.sameAsDesk")
-    if [ "$v" = "notfound" ] && ! wax find "form.firstWindowName" | grep -q '^found'; then
+    if [ "$v" = "notfound" ] && ! grep -q '^found' <<<"$(wax find "form.firstWindowName")"; then
         result PASS "with an older script the form has no first-window line" "no form.sameAsDesk, no form.firstWindowName"
     else
         result FAIL "with an older script the form has no first-window line" "form.sameAsDesk: ${v:-no answer}"
@@ -2179,7 +2179,7 @@ window_names_sample() {
     # blog has one window, so no list: its strip has Name its window….
     click_id "desk.blog" > /dev/null
     sleep 1
-    if wax find "desk.blog.name.@3" | grep -q '^found'; then
+    if grep -q '^found' <<<"$(wax find "desk.blog.name.@3")"; then
         result FAIL "a desk with one window lists no window" "desk.blog.name.@3 is there"
     else
         result PASS "a desk with one window lists no window" "no desk.blog.name.@3"
@@ -2194,7 +2194,7 @@ window_names_sample() {
         snap one-window-sheet
         since=$(moment)
         click_id "form.cancel"
-        if gone_id "form.nameWindow" 4 && ! applog "$since" | grep -qF "window-name"; then
+        if gone_id "form.nameWindow" 4 && ! grep -qF "window-name" <<<"$(applog "$since")"; then
             result PASS "Cancel closes the sheet and sends nothing" "form.nameWindow gone; no window-name in the log"
         else
             result FAIL "Cancel closes the sheet and sends nothing" "the sheet is there, or a window-name call was sent"
@@ -2222,7 +2222,7 @@ ended_sample() {
     sleep 2
 
     # MacMosh started with nothing listed: every desk is open, and there is no Ended group.
-    if wax find "ended.heading" | grep -q '^found'; then
+    if grep -q '^found' <<<"$(wax find "ended.heading")"; then
         result FAIL "nothing is listed as ended at first" "the Ended group is there before any desk ended"
     else
         result PASS "nothing is listed as ended at first" "no ended.heading"
@@ -2235,7 +2235,7 @@ ended_sample() {
     since=$(moment)
     click_id "button.checkNow" > /dev/null
     if wait_id "ended.garden" 10; then
-        if wax find "ended.recipes" | grep -q '^found'; then
+        if grep -q '^found' <<<"$(wax find "ended.recipes")"; then
             result DIFFERS "a desk with reopen waits one more check" "ended.recipes already there (a background check may have landed)"
         else
             result PASS "a desk with reopen waits one more check" "ended.garden there, no ended.recipes yet"
@@ -2256,7 +2256,7 @@ ended_sample() {
     sleep 1
     missing=""
     for v in blog garden recipes shop; do
-        wax find "ended.$v" | grep -q '^found' || missing="$missing $v"
+        grep -q '^found' <<<"$(wax find "ended.$v")" || missing="$missing $v"
     done
     v=$(val "ended.heading")
     if [ -z "$missing" ] && [ "$v" = "Ended" ]; then
@@ -2266,7 +2266,7 @@ ended_sample() {
     fi
     # website is permanent: it stays among the desks as closed, and is not under Ended.
     v=$(val "desk.website")
-    if [[ "$v" == *"Closed"* ]] && ! wax find "ended.website" | grep -q '^found'; then
+    if [[ "$v" == *"Closed"* ]] && ! grep -q '^found' <<<"$(wax find "ended.website")"; then
         result PASS "a permanent desk that closed stays among the desks" "desk.website reads: $v; no ended.website"
     else
         result FAIL "a permanent desk that closed stays among the desks" "desk.website reads: ${v:-nothing}"
@@ -2664,7 +2664,7 @@ settings_sample() {
         "Saved. New desk has no folders to list until it is set." 3
 
     # Advanced, closed at first, holds the ssh key file.
-    if wax find "settings.attic.keyFile" | grep -q '^found'; then
+    if grep -q '^found' <<<"$(wax find "settings.attic.keyFile")"; then
         result FAIL "Advanced is closed at first" "settings.attic.keyFile is there"
     else
         result PASS "Advanced is closed at first" "no settings.attic.keyFile"
@@ -3110,7 +3110,7 @@ updates_elsewhere_sample() {
     since=$(moment)
     click_id "settings.about.update.button" > /dev/null
     expect_log "Download where the app can't update itself opens the release's page" "$since" "sample update opened: v$n"
-    if wax find "settings.about.update.progress" | grep -q '^found'; then
+    if grep -q '^found' <<<"$(wax find "settings.about.update.progress")"; then
         result FAIL "Download where the app can't update itself downloads nothing" "settings.about.update.progress is there"
     else
         result PASS "Download where the app can't update itself downloads nothing" "no settings.about.update.progress"
