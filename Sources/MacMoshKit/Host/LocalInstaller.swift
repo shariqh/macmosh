@@ -22,7 +22,8 @@ public struct LocalInstaller: Sendable {
         case nothing
         /// There is no script and no tmux, so nothing was written; the check says "Needs tmux".
         case needsTmux
-        /// A step was due and failed lately; it is tried again later (`LocalSetupRetry`).
+        /// A step was due and failed lately; it is tried again later (`LocalSetupRetry`). Also the agent after a failed
+        /// load while This Mac is neither Ready nor in the state that runs it (step 4 of `ensure`).
         case waiting(Step)
         case done(Step)
         /// The step failed; `problem` is the sentence for This Mac's page.
@@ -70,6 +71,10 @@ public struct LocalInstaller: Sendable {
     /// 3. The last report said the login agent is missing: `install-agent`. It never runs otherwise: it unloads a running
     ///    agent before loading it (`host/macmosh-host`, `cmd_install_agent`), and whether that ends running desks is
     ///    unverified.
+    /// 4. The last load of the agent failed (`retry.agentFailed`). `install-agent` writes its plist before
+    ///    `launchctl bootstrap`, and the report's agent record only checks that the file is there, so after a failed
+    ///    load the report says "installed" and step 3 never comes. While the last check says the desk server is off,
+    ///    `install-agent` again; a Ready check ends it; any other state leaves it waiting.
     /// A step that failed lately waits as `retry` says, and runs nothing.
     public func ensure(last: CheckResult?, retry: LocalSetupRetry = LocalSetupRetry(), now: Date = Date()) async -> Outcome {
         guard let home = paths.hostHome else { return .nothing }
@@ -78,10 +83,16 @@ public struct LocalInstaller: Sendable {
         if !files.exists(script) {
             guard findTool("tmux") != nil else { return .needsTmux }
             step = .install
-        } else if last?.state == .notSetUp(.hostScriptOutdated), decision(script) == .replace {
+        } else if last?.state == .notSetUp(.hostScriptOutdated), [.install, .replace].contains(decision(script)) {
             step = .update
         } else if let report = last?.status, !report.agentInstalled {
             step = .agent
+        } else if retry.agentFailed {
+            switch last?.state {
+            case .ready?: return .nothing
+            case .notSetUp(.deskServerDown)?: step = .agent
+            default: return .waiting(.agent)
+            }
         } else {
             return .nothing
         }
@@ -112,7 +123,8 @@ public struct LocalInstaller: Sendable {
     }
 
     /// `HostInstaller.decide` for the script at `script`, read from its `MACMOSH_HOST_VERSION=` line. A script with
-    /// no such line counts as having no version, so it is replaced.
+    /// no such line counts as having no version, and `decide` gives `.install`; `ensure` and `update` replace it as
+    /// they replace an older one.
     private func decision(_ script: URL) -> HostInstaller.Decision {
         HostInstaller.decide(installed: files.read(script).map(HostScript.version(in:)), builtIn: HostScript.version)
     }
@@ -129,7 +141,7 @@ public struct LocalInstaller: Sendable {
     /// goes to this call's own `macmosh-host.new-<token>`, its size is read back, its mode set to 755, and it is renamed
     /// over `macmosh-host`: `man 2 rename` says "The rename() system call guarantees that an instance of new will
     /// always exist, even if the system should crash in the middle of the operation." A failed step removes only this
-    /// call's own file, and only once this call has written it, so another call's file is never touched.
+    /// call's own file: a write refused because the file is already there leaves it, since it is another call's.
     private func write(in home: URL, replacing: Bool) -> Bool {
         let script = home.appendingPathComponent(Self.scriptName)
         if replacing {
@@ -143,12 +155,29 @@ public struct LocalInstaller: Sendable {
         }
         let new = home.appendingPathComponent("\(Self.scriptName).new-\(token())")
         let data = Data(HostScript.source.utf8)
-        do { try files.writeNew(data, new) } catch { return false }
+        do { try files.writeNew(data, new) } catch {
+            // Any other failure (a full disk, say) may have left this call's own partial file.
+            if !Self.isAlreadyThere(error) { files.remove(new) }
+            return false
+        }
         guard files.size(new) == data.count, (try? files.makeExecutable(new)) != nil, files.rename(new, script) else {
             files.remove(new)
             return false
         }
         return true
+    }
+
+    /// Whether a write failed because its file was already there. The code `Data.write` with `.withoutOverwriting`
+    /// gives for it is shown by `ThisMacInstallerTests.anotherCallsFileIsNeitherWrittenOverNorRemoved`; the POSIX
+    /// code is checked too, directly and as the underlying error.
+    static func isAlreadyThere(_ error: Error) -> Bool {
+        if (error as? CocoaError)?.code == .fileWriteFileExists { return true }
+        let ns = error as NSError
+        if ns.domain == NSPOSIXErrorDomain, ns.code == Int(EEXIST) { return true }
+        if let under = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            return under.domain == NSPOSIXErrorDomain && under.code == Int(EEXIST)
+        }
+        return false
     }
 }
 
@@ -161,6 +190,11 @@ public struct LocalSetupRetry: Sendable, Equatable {
     private var since: Date?
 
     public init() {}
+
+    /// Whether the last step that failed loaded the agent: `.agent`, or the first install, whose script is written
+    /// before the agent is loaded. `ensure` asks only once the script is there, so a first install that failed then
+    /// failed at the agent.
+    public var agentFailed: Bool { step == .agent || step == .install }
 
     public func mayTry(_ step: LocalInstaller.Step, now: Date) -> Bool {
         guard step == self.step, failures >= 2, let since else { return true }

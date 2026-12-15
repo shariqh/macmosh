@@ -197,6 +197,11 @@ import Testing
         _ = await s.checklist.installHomebrew(for: .thisMac, interactive: s.interactive, ui: s.ui)
         _ = try? await s.installer.install(on: .thisMac, address: "")
         _ = await s.installer.replaceScript(on: .thisMac, address: "")
+        let local = LocalInstaller(runner: s.runner, paths: s.paths, findTool: { _ in "/opt/homebrew/bin/tmux" })
+        var agentMissing = HostStatus.recoveryReady()
+        agentMissing.agentInstalled = false
+        _ = await local.ensure(last: .sample(.notSetUp(.deskServerDown), workhorse: .thisMac, status: agentMissing))
+        _ = await local.update()
 
         let remote = s.argvs.filter(Self.startsSSHOrMosh)
         #expect(remote.isEmpty, "ssh or mosh for This Mac: \(remote)")

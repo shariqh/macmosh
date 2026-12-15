@@ -127,6 +127,26 @@ import Testing
         #expect(runner.calls.isEmpty)
     }
 
+    /// A write that fails partway leaves this call's own partial file, which is removed.
+    @Test func aWriteThatFailsPartwayLeavesNoTemporaryFile() async throws {
+        for already in [false, true] {
+            let (paths, home) = already ? try Self.pathsWithScript(version: "0.1.0") : try Self.freshPaths()
+            var files = ScriptFiles.standard
+            struct DiskFull: Error {}
+            files.writeNew = { data, url in
+                try data.prefix(10).write(to: url, options: .withoutOverwriting)
+                throw DiskFull()
+            }
+            let i = Self.installer(paths, files: files)
+            if already {
+                #expect(await i.update() == .failed(exitCode: 1))
+            } else {
+                #expect(await i.ensure(last: nil) == .failed(.install, problem: LocalInstaller.setUpFailed))
+            }
+            #expect(!Self.names(home).contains { $0.hasPrefix("macmosh-host.new") }, "\(Self.names(home))")
+        }
+    }
+
     @Test func anAgentThatDoesntLoadIsASetUpProblemWithTheScriptInPlace() async throws {
         let (paths, home) = try Self.freshPaths()
         let runner = FakeRunner { _ in FakeRunner.failed(1, stderr: "Bootstrap failed\n") }
@@ -177,6 +197,16 @@ import Testing
         }
     }
 
+    /// `HostInstaller.decide` gives `.install` for a script with no `MACMOSH_HOST_VERSION=` line; the update replaces it.
+    @Test func aScriptWithNoVersionLineIsReplaced() async throws {
+        let (paths, home) = try Self.freshPaths()
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data("#!/bin/bash\n".utf8).write(to: home.appendingPathComponent("macmosh-host"))
+        #expect(await Self.installer(paths).update() == .ok)
+        #expect(Self.text(home.appendingPathComponent("macmosh-host")) == HostScript.source)
+        #expect(Self.text(home.appendingPathComponent("macmosh-host.previous")) == "#!/bin/bash\n")
+    }
+
     @Test func aScriptGoneMeanwhileIsNotPutBackByTheUpdate() async throws {
         let (paths, home) = try Self.freshPaths()
         #expect(await Self.installer(paths).update() == .failed(exitCode: 1))
@@ -198,6 +228,17 @@ import Testing
         let runner = FakeRunner { _ in FakeRunner.ok() }
         let outcome = await Self.installer(paths, runner: runner)
             .ensure(last: Self.last(.notSetUp(.hostScriptOutdated), version: "0.1.0"))
+        #expect(outcome == .done(.update))
+        #expect(Self.text(home.appendingPathComponent("macmosh-host")) == HostScript.source)
+        #expect(runner.calls.isEmpty)
+    }
+
+    @Test func ensureReplacesAScriptWithNoVersionLineWhenTheLastCheckSaidItSpeaksAnotherProtocol() async throws {
+        let (paths, home) = try Self.freshPaths()
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data("#!/bin/bash\n".utf8).write(to: home.appendingPathComponent("macmosh-host"))
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        let outcome = await Self.installer(paths, runner: runner).ensure(last: Self.last(.notSetUp(.hostScriptOutdated)))
         #expect(outcome == .done(.update))
         #expect(Self.text(home.appendingPathComponent("macmosh-host")) == HostScript.source)
         #expect(runner.calls.isEmpty)
@@ -291,6 +332,33 @@ import Testing
         #expect(runner.calls.isEmpty)
     }
 
+    /// `install-agent` writes its plist before `launchctl bootstrap` (`host/macmosh-host`, `cmd_install_agent`), and
+    /// the report's agent record only checks that the file is there, so after a failed load the report says the agent
+    /// is installed. The failure the retry remembers keeps the step due while the desk server is off.
+    @Test func aFailedAgentLoadIsTriedAgainWhileTheDeskServerIsOff() async throws {
+        let (paths, _) = try Self.pathsWithScript(version: HostScript.version)
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        let i = Self.installer(paths, runner: runner)
+        let off = Self.last(.notSetUp(.deskServerDown), agent: true)
+        // With no failure remembered, an installed agent is left alone.
+        #expect(await i.ensure(last: off, retry: LocalSetupRetry(), now: Self.t0) == .nothing)
+        for failed in [LocalInstaller.Step.install, .agent] {
+            var retry = LocalSetupRetry()
+            retry.took(.failed(failed, problem: LocalInstaller.setUpFailed), now: Self.t0)
+            #expect(await i.ensure(last: off, retry: retry, now: Self.t0) == .done(.agent), "\(failed)")
+            // A Ready check ends it.
+            #expect(await i.ensure(last: Self.last(.ready(signIns: true)), retry: retry, now: Self.t0) == .nothing)
+            // Any other state leaves it waiting, with the failure kept.
+            #expect(await i.ensure(last: Self.last(.waitingForLogin), retry: retry, now: Self.t0) == .waiting(.agent))
+            #expect(await i.ensure(last: nil, retry: retry, now: Self.t0) == .waiting(.agent))
+        }
+        // A failed update is not the agent's.
+        var retry = LocalSetupRetry()
+        retry.took(.failed(.update, problem: ScriptUpdateWords.couldntUpdate(ThisMac.name)), now: Self.t0)
+        #expect(await i.ensure(last: off, retry: retry, now: Self.t0) == .nothing)
+        #expect(runner.calls.count == 2)
+    }
+
     // MARK: The tracker orders This Mac's copy
 
     @Test func thisMacWithAnOlderScriptIsOrderedOneCopyWithNoAddress() {
@@ -345,11 +413,11 @@ import Testing
 
     @MainActor
     private func refresher(_ list: [Workhorse], rounds: Rounds, installer: LocalInstaller?,
-                           copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)? = nil) -> MenuRefresher {
-        let t0 = Self.t0
-        return MenuRefresher(load: { list }, gather: { _ in rounds.next() }, save: { _ in }, log: { _ in },
-                             pause: { _ in }, now: { t0 }, copyScript: copyScript, appScriptVersion: HostScript.version,
-                             localInstaller: installer)
+                           copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)? = nil,
+                           now: @escaping @Sendable () -> Date = { ThisMacInstallerTests.t0 }) -> MenuRefresher {
+        MenuRefresher(load: { list }, gather: { _ in rounds.next() }, save: { _ in }, log: { _ in },
+                      pause: { _ in }, now: now, copyScript: copyScript, appScriptVersion: HostScript.version,
+                      localInstaller: installer)
     }
 
     @MainActor
@@ -376,6 +444,42 @@ import Testing
         await r.refresh()
         #expect(r.thisMacProblem == nil)
         #expect(runner.calls.map { $0.argv.last } == ["install-agent", "install-agent"])
+    }
+
+    /// The real script's report after a failed `install-agent`: the agent "installed" (its plist is written) and the
+    /// desk server off. The refresher keeps trying the agent on the retry's schedule, and keeps the sentence while a
+    /// step waits, until one works.
+    @MainActor
+    @Test func anAgentThatFailedToLoadIsTriedAgainOnTheRetrysSchedule() async throws {
+        let (paths, _) = try Self.freshPaths()
+        let agentWorks = Box(false), clock = Box(Self.t0)
+        let runner = FakeRunner { _ in agentWorks.value ? FakeRunner.ok() : FakeRunner.failed(1) }
+        let rounds = Rounds([[.checked(Self.last(.notSetUp(.deskServerDown), agent: true))]])
+        let r = refresher([.thisMac], rounds: rounds, installer: Self.installer(paths, runner: runner),
+                          now: { clock.value })
+        // Round 1, the first install: the script is written and the agent fails. Round 2 tries the agent at once, and
+        // round 3 once more, as for any step.
+        for expected in 1...3 {
+            await r.refresh()
+            #expect(runner.calls.count == expected)
+            #expect(r.thisMacProblem == LocalInstaller.setUpFailed)
+        }
+        // The same step failed twice: it waits, runs nothing, and the sentence stays.
+        await r.refresh()
+        clock.value = Self.t0.addingTimeInterval(599)
+        await r.refresh()
+        #expect(runner.calls.count == 3)
+        #expect(r.thisMacProblem == LocalInstaller.setUpFailed)
+        // Ten minutes on, it runs again; this time it works.
+        agentWorks.value = true
+        clock.value = Self.t0.addingTimeInterval(600)
+        await r.refresh()
+        #expect(runner.calls.count == 4)
+        #expect(runner.calls.allSatisfy { $0.argv.last == "install-agent" })
+        #expect(r.thisMacProblem == nil)
+        // Nothing failed now, so the same report is left alone.
+        await r.refresh()
+        #expect(runner.calls.count == 4)
     }
 
     @MainActor

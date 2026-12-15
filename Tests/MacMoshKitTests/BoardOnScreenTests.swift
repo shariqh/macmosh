@@ -212,6 +212,28 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
         #expect(w?.lastReadyDesks?.isEmpty == false)
     }
 
+    /// This Mac's setup that failed (issue #136) reaches its page through the refresher's `thisMacProblem`, and leaves
+    /// it once a step works.
+    @Test func thisMacsSetUpProblemReachesItsPage() async throws {
+        let paths = try temporaryPathsWithoutKey()
+        let agentWorks = Box(false)
+        let runner = FakeRunner { _ in agentWorks.value ? FakeRunner.ok() : FakeRunner.failed(1) }
+        let installer = LocalInstaller(runner: runner, paths: paths, findTool: { _ in "/opt/homebrew/bin/tmux" })
+        let script = Script([[.checked(.sample(.notSetUp(.deskServerDown), workhorse: .thisMac, checkedAt: checkedAt))]])
+        let refresher = MenuRefresher(load: { [.thisMac] }, gather: { _ in script.next() }, save: { _ in },
+                                      log: { _ in }, pause: { _ in }, localInstaller: installer)
+        let screen = BoardOnScreen(refresher: refresher, load: { [.thisMac] }, log: { _ in },
+                                   now: { formatNow }, timeZone: formatZone)
+        func problem() -> String? { screen.board.workhorses.first { $0.id == ThisMac.id }?.thisMacProblem }
+        await screen.reloadList()
+        await refresher.refresh()
+        #expect(problem() == LocalInstaller.setUpFailed)
+        agentWorks.value = true
+        await refresher.refresh()
+        #expect(problem() == nil)
+        #expect(runner.calls.count == 2)
+    }
+
     /// A copier that answers each call with the next outcome, the last again once they run out.
     private final class Outcomes: @unchecked Sendable {
         private let lock = NSLock()
