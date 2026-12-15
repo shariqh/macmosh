@@ -168,19 +168,35 @@ private let timeLimitWithRoom: Duration = .seconds(15)
         }
 
         @Test func ctrlCDuringAnAttachedChildLeavesTheParentRunning() async throws {
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("macmosh-test-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let release = dir.appendingPathComponent("release").path
+
             let before = sigintDisposition()
             let runner = self.runner
-            let task = Task { await runner.runAttached(["/bin/sleep", "1"], environment: [:]) }
+            // The child lives until this test lets it go, so the parent keeps ignoring Ctrl-C from the
+            // moment the test sees that until after the signal is sent, however late a busy machine
+            // runs the test (issue #305). A child that only slept could end in between, and the signal
+            // would then stop the whole test run. It also ends once this test process is gone, so it is
+            // never left behind. /bin/sh runs bash, dash or zsh (sh(1), DESCRIPTION), and each sets
+            // $PPID to the shell's parent (bash(1), Shell Variables; dash(1), ENVIRONMENT; zshparam(1));
+            // `kill -0` only checks that the process is there (kill(2), DESCRIPTION).
+            let script = "while [ ! -e \(ShellQuote.posix(release)) ] && kill -0 $PPID 2>/dev/null; do /bin/sleep 0.05; done"
+            let task = Task { await runner.runAttached(["/bin/sh", "-c", script], environment: [:]) }
 
             // Send the signal only once the parent is ignoring it. If that never happens the test
-            // fails without sending anything, instead of killing the test process.
+            // fails without sending anything, instead of killing the test process. Nothing between
+            // here and the release can throw, so the child is always let go.
             var ignoring = false
-            for _ in 0..<300 where !ignoring {
+            for _ in 0..<500 where !ignoring {
                 if sigintDisposition() == Self.ignored { ignoring = true }
-                else { try await Task.sleep(for: .milliseconds(10)) }
+                else { try? await Task.sleep(for: .milliseconds(10)) }
             }
             #expect(ignoring, "the parent never started ignoring Ctrl-C")
             if ignoring { kill(getpid(), SIGINT) }
+            #expect(FileManager.default.createFile(atPath: release, contents: nil), "the child could not be let go")
 
             let code = await task.value
             #expect(code == 0)
