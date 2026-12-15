@@ -327,6 +327,13 @@ public final class MenuRefresher: ObservableObject {
         publishEnded()
     }
 
+    /// Start again made that ended desk again from `definition`; the call returned at `at`. The entry leaves the list,
+    /// and the desk counts as seen open then (`EndedDeskTracker.startedAgain`).
+    public func startedAgain(id: String, desk: String, definition: HostStatus.Definition, at: Date) {
+        endedTracker.startedAgain(workhorse: id, desk: desk, definition: definition, at: at)
+        publishEnded()
+    }
+
     /// Start again on that ended desk didn't work: it stays listed, with `reason`.
     public func endedFailed(id: String, desk: String, reason: String) {
         endedTracker.failed(workhorse: id, desk: desk, reason: reason)

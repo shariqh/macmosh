@@ -324,22 +324,27 @@ public final class WindowActionRunner: ObservableObject {
     /// When it worked, it does what New desk does after making a desk: the entry leaves the list, the new row is
     /// marked arriving until the check after it lands, a tab opens on it, and the result line says so. When it
     /// failed, the entry stays with the reason in one line; after a timeout the reason is the unsure one, and the
-    /// entry stays until a check shows the desk open.
+    /// entry stays until a check shows the desk open. A click refused before anything is sent says why on the
+    /// result line too, so it never looks dead (issue 156, item 4).
     public func startAgain(_ id: String, desk: String, keepIt: Bool) async -> WindowActionResult {
-        if let refused = startRefused(id, desk) { return refused }
-        guard let check = refresher.latest[id] else { return .failed(Self.noCheck(refresher.lastReady[id]?.workhorse.name ?? id)) }
+        if let refused = startRefused(id, desk) { return refusedClick(.startAgain, id: id, desk: desk, refused) }
+        guard let check = refresher.latest[id] else {
+            return refusedClick(.startAgain, id: id, desk: desk,
+                                .failed(Self.noCheck(refresher.lastReady[id]?.workhorse.name ?? id)))
+        }
         let w = check.workhorse
         guard let entry = refresher.ended[id]?.first(where: { $0.name == desk }), let name = DeskName(desk) else {
-            return .failed("\(desk) is no longer among the ended desks of \(w.name).")
+            return refusedClick(.startAgain, id: id, desk: desk, .failed("\(desk) is no longer among the ended desks of \(w.name)."))
         }
         let taken = DeskNameRule.taken(check)
         if taken.contains(desk), let why = DeskNameRule.problem(desk, taken: taken, workhorse: w.name) {
-            return .failed(why)
+            return refusedClick(.startAgain, id: id, desk: desk, .failed(why))
         }
         let version = check.status?.scriptVersion ?? ""
         if keepIt, case .ready = check.state, !HostInstaller.isAtLeast(version, WorkhorsePage.keepClosedNeeds) {
-            return .failed("Start again and keep it needs the MacMosh script \(WorkhorsePage.keepClosedNeeds) or newer, "
-                           + "and \(w.name) has \(version.isEmpty ? "an older one" : version).")
+            return refusedClick(.startAgain, id: id, desk: desk,
+                                .failed("Start again and keep it needs the MacMosh script \(WorkhorsePage.keepClosedNeeds) or newer, "
+                                        + "and \(w.name) has \(version.isEmpty ? "an older one" : version)."))
         }
         busy[id, default: [:]][desk] = .startAgain
         let request = NewDeskRequest(name: desk, folder: entry.folder, reopen: entry.reopen, keep: entry.keep,
@@ -357,7 +362,13 @@ public final class WindowActionRunner: ObservableObject {
             if case .failed(let line) = outcome { refresher.endedFailed(id: id, desk: desk, reason: line) }
             return outcome
         }
-        refresher.forgetEnded(id: id, desk: desk)
+        // Seen open from when the call returned, so it is listed again if it ends before a check finds it open. A
+        // check that started earlier may not have seen it made, and doesn't count (issue 156, item 6).
+        refresher.startedAgain(id: id, desk: desk,
+                               definition: HostStatus.Definition(name: name, reopen: entry.reopen, keep: entry.keep,
+                                                                 folder: entry.folder, command: entry.command ?? "",
+                                                                 permanent: keepIt),
+                               at: Date())
         var line = DeskFormat.windowDone(.startAgain, desk: name, to: nil, on: w)
         if keepIt { line += " " + DeskFormat.keptWhenItExits }
         follow(id, marking: desk, isNew: true, line: line, open: ButtonRules.connect(workhorse: id, desk: desk),
@@ -365,9 +376,13 @@ public final class WindowActionRunner: ObservableObject {
         return .done(line)
     }
 
-    /// Forget: takes the ended desk off the list. Nothing is sent. Not while an action for that name runs.
+    /// Forget: takes the ended desk off the list. Nothing is sent. Not while an action for that name runs; then the
+    /// result line says why (issue 156, item 4).
     public func forget(_ id: String, desk: String) {
-        guard startRefused(id, desk) == nil else { return }
+        if let refused = startRefused(id, desk) {
+            _ = refusedClick(.forget, id: id, desk: desk, refused)
+            return
+        }
         refresher.forgetEnded(id: id, desk: desk)
         log(MenuLog.windowAction(.forget, ok: true))
     }
@@ -376,6 +391,16 @@ public final class WindowActionRunner: ObservableObject {
 
     private func startRefused(_ id: String, _ desk: String) -> WindowActionResult? {
         busy[id]?[desk] == nil ? nil : .failed("Wait for the action on \(desk) to finish.")
+    }
+
+    /// A click refused before anything was sent: the result line says what did not happen and why, as after a failed
+    /// call, so the click never looks dead. No check follows, as nothing changed. Returns `refusal` as it is.
+    private func refusedClick(_ kind: WindowActionKind, id: String, desk: String,
+                              _ refusal: WindowActionResult) -> WindowActionResult {
+        if case .failed(let why) = refusal {
+            refresher.finishWindowAction(id: id, result: DeskFormat.windowFailed(kind, desk: desk, reason: why), kind: .failed)
+        }
+        return refusal
     }
 
     /// A failed action: its result line and the menu's notice say what did not happen and why, and a check
