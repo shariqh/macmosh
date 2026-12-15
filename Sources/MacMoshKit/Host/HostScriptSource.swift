@@ -10,7 +10,7 @@ enum HostScriptSource {
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.15.0
+MACMOSH_HOST_VERSION=0.16.0
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -2363,6 +2363,24 @@ mm_glance_record() {
         "$load" "$cpus" "$memsize" "$pagesize" "$active" "$wired" "$compressed" "$diskfree" "$disksize"
 }
 
+# The heat record (issue #91): the thermal pressure level, for the app to judge. The script passes any whole number
+# through, so a value of either numbering in the SDK header libkern/OSThermalNotification.h (0 to 4 on macOS, 0 to 50
+# in steps of 10 otherwise) can be read in the report. The key is OSThermalPressureLevelName in Apple's Libc source
+# (sys/OSThermalNotification.c). notifyutil(1): "-g key Get state value for key" prints the key, a space and the value
+# ("foo.bar 0"), and it prints 0 for a key nobody serves; only -w and -# wait. The output must be exactly that one
+# line; anything else, or a failing tool, gives "-", never a stop (set -u). Whether notifyutil answers over a
+# non-interactive ssh session is unverified (#91).
+mm_heat_record() {
+    local key="com.apple.system.thermalpressurelevel" text="" pressure=""
+
+    text=$(LC_ALL=C notifyutil -g "$key" 2>/dev/null) || text=""
+    pressure=$(printf '%s\n' "$text" | LC_ALL=C awk -v key="$key " '
+        NR == 1 && index($0, key) == 1 { v = substr($0, length(key) + 1) } END { if (NR == 1) print v }')
+    pressure=$(mm_number "$pressure")
+
+    printf 'heat\tpressure=%s\n' "$pressure"
+}
+
 mm_tool_record() {
     # $1 name, $2 path or empty, $3 version or empty
     printf 'tool\t%s\t%s\t%s\n' "$1" "${2:--}" "${3:--}"
@@ -2595,6 +2613,8 @@ cmd_status() {
         mm_battery_record
         # A record type older apps skip (protocol 1 stays), new in 0.15.0.
         mm_glance_record
+        # A record type older apps skip (protocol 1 stays), new in 0.16.0.
+        mm_heat_record
         mm_home_record
         printf 'firewall\t%s\n' "$firewall"
         printf 'screensharing\t%s\n' "$sharing"
