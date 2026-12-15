@@ -84,8 +84,56 @@ extension HostScriptTests {
             let h = try harness(); defer { h.cleanUp() }
             let out = h.run(["--app", app, "--entitlements", entitlements, "--identity", "Other Signer (TEAM111111)"], script: "sign-app.sh")
             #expect(out.exitCode == 1, "\(out.stderr)")
-            #expect(out.stderr.split(separator: "\n").last == "sign-app.sh: FAILED: codesign could not sign Contents/Helpers/macmosh; its output is above.")
+            #expect(out.stderr == "sign-app.sh: FAILED: codesign could not sign Contents/Helpers/macmosh (exit 97, 0 line(s) of output not shown: they can name the certificate).\n", "\(out.stderr)")
             #expect(steps(h).count == 1) }
+
+        /// With a certificate, nothing codesign writes is printed (issue #264): its words about two certificates with one
+        /// name hold the owner's name and team. Only the phrase `ambiguous (matches` and the exit status are, and the app is
+        /// not signed after the command was refused.
+        @Test func neverPrintsWhatCodesignSaysOfAnAmbiguousIdentity() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let keychain = h.runnerTemp.appendingPathComponent("k.keychain-db").path
+            FileManager.default.createFile(atPath: keychain, contents: Data())
+            let said = h.standIn("codesign", ["--force", "--timestamp", "--keychain", keychain, "--sign", hash, "\(app)/Contents/Helpers/macmosh"],
+                                 fault: "app-sign-ambiguous")
+            #expect(said.exitCode == 1 && said.stderr.contains("Alex Example (EXAMPLE123)") && said.stderr.contains("\""), "\(said.stderr)")
+            let before = steps(h).count
+            let out = h.run(["--app", app, "--entitlements", entitlements, "--identity", hash, "--keychain", keychain], script: "sign-app.sh",
+                            fault: "app-sign-ambiguous")
+            #expect(out.exitCode == 1)
+            #expect(out.stderr == "sign-app.sh: codesign said: ambiguous (matches\n"
+                    + "sign-app.sh: FAILED: codesign could not sign Contents/Helpers/macmosh (exit 1, 1 line(s) of output not shown: they can name the certificate).\n", "\(out.stderr)")
+            #expect(out.stdout.isEmpty, "\(out.stdout)")
+            let all = out.stdout + out.stderr
+            for forbidden in ["Alex Example", "EXAMPLE123", "\"", hash, hash.lowercased(), keychain] {
+                #expect(!all.contains(forbidden), "\(forbidden): \(all)")
+            }
+            #expect(steps(h).count == before + 1, "\(steps(h))") }
+
+        /// On success nothing codesign writes is printed either, with a hash and a keychain or with a name: the one line only.
+        @Test func printsOnlyItsOwnLineWhenCodesignSaysSomething() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let keychain = h.runnerTemp.appendingPathComponent("k.keychain-db").path
+            FileManager.default.createFile(atPath: keychain, contents: Data())
+            let said = h.standIn("codesign", ["--force", "--timestamp", "--keychain", keychain, "--sign", hash, app], fault: "app-sign-says")
+            #expect(said.exitCode == 0 && said.stderr.contains("Using identity \"\(ReleaseHarness.sampleCertificateName)\""), "\(said.stderr)")
+            for identity in [["--identity", hash, "--keychain", keychain], ["--identity", "Stand-in Signer (TEAM000000)"]] {
+                let out = h.run(["--app", app, "--entitlements", entitlements] + identity, script: "sign-app.sh", fault: "app-sign-says")
+                #expect(out.exitCode == 0, "\(out.stderr)")
+                #expect(out.stdout == "sign-app.sh: signed Contents/Helpers/macmosh, then MacMosh.app (Developer ID)\n" && out.stderr.isEmpty,
+                        "\(identity): \(out.stdout)\(out.stderr)")
+            } }
+
+        /// Ad hoc signing uses no certificate, so what codesign writes stays in view: it helps when a local build fails.
+        @Test func adHocKeepsWhatCodesignSays() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["--app", app, "--entitlements", entitlements, "--adhoc"], script: "sign-app.sh", fault: "app-sign-ambiguous")
+            #expect(out.exitCode == 1)
+            #expect(out.stderr.hasPrefix("-: ambiguous (matches \""), "\(out.stderr)")
+            #expect(out.stderr.hasSuffix("\nsign-app.sh: FAILED: codesign could not sign Contents/Helpers/macmosh; its output is above.\n"), "\(out.stderr)")
+            #expect(steps(h).count == 1)
+            let says = h.run(["--app", app, "--entitlements", entitlements, "--adhoc"], script: "sign-app.sh", fault: "app-sign-says")
+            #expect(says.exitCode == 0 && says.stderr.contains("Using identity \""), "\(says.stderr)") }
 
         @Test func theBuildScriptSignsThroughSignApp() throws {
             let script = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
