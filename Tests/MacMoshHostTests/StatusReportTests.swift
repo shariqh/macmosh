@@ -490,7 +490,8 @@ extension HostScriptTests {
         // Only `start` starts the desk server (issue #225). tmux's start-server appears on two lines: the plain
         // start in mm_start_server_process, a remote Mac's and a Linux server's fallback, and the start through
         // systemd-run in mm_linux_start_server. Each names the socket, and cmd_start is the only caller of the
-        // helper. (The subcommand `restart-server` ends in the same letters, so it is not counted.)
+        // helper. (The subcommand `restart-server` ends in the same letters, so it is not counted.) The systemd-run
+        // line runs tmux as "$tmux_file", which the allowed-forms check above never sees; this check guards it.
         let startServer = try Regex(#"(^|[^A-Za-z0-9_-])start-server"#)
         let code = text.split(separator: "\n", omittingEmptySubsequences: false)
             .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }

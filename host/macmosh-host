@@ -98,7 +98,8 @@ mm_default_shell() {
 }
 
 # Whether Apple's placeholder git at /usr/bin/git may be used: only when xcode-select -p succeeds and prints a folder
-# that exists (see mm_find_git). On Linux, /usr/bin/git is the system's own git, so it always counts.
+# that exists (see mm_find_git). On Linux it always counts: /usr/bin/git there is taken to be the system's own git,
+# not a placeholder (unverified).
 mm_git_placeholder_ok() {
     local dev
     if [ "$MM_OS" = Linux ]; then
@@ -120,9 +121,10 @@ mm_start_server_process() {
 # ---------------------------------------------------------------- Linux only
 
 # Whether lingering is on for this user: yes, no or unknown. With lingering, "a user manager is spawned for the user
-# at boot and kept around after logouts", and show-user with no user shows "properties of the manager itself"
-# (https://www.freedesktop.org/software/systemd/man/latest/loginctl.html, read 2026-12-14, the design's source 16),
-# so the user is named. What it prints for Linger is unverified; anything but yes or no, or a failure, is unknown.
+# at boot and kept around after logouts", and for show-user, "If no argument is specified, properties of the manager
+# will be shown." (https://www.freedesktop.org/software/systemd/man/latest/loginctl.html, read 2026-12-14, the
+# design's source 16), so the user is named. What it prints for Linger is unverified; anything but yes or no, or a
+# failure, is unknown.
 mm_linger() {
     local user value
     user=$(id -un 2>/dev/null)
@@ -720,9 +722,9 @@ mm_release_lock() {
 # If the desk server is down: with nobody logged in at the screen, exit 3. Otherwise ask macOS to
 # run the login agent, wait up to 5 seconds, and exit 5 if the server is still down.
 # This is the only way these subcommands get a server. On a Mac they never start one themselves, because a
-# tmux server started from an ssh login can't read the keychain. Linux has no login agent and no login keychain to
-# wait for, so there this runs start (cmd_start, which also reopens the desks marked to reopen) and exits 5 if the
-# server is still down.
+# tmux server started from an ssh login can't read the keychain. On Linux, MacMosh installs no login agent, and a
+# login keychain to wait for is taken to be absent (unverified), so there this runs start (cmd_start, which also
+# reopens the desks marked to reopen) and exits 5 if the server is still down.
 mm_require_server() {
     # $1 the subcommand, for the log
     local who n=0
@@ -2337,9 +2339,11 @@ cmd_uninstall() {
         echo "macmosh-host: kept $MACMOSH_HOME because it holds files MacMosh didn't put there" >&2
     fi
     # Last, in this same call, because the key is already gone and no later ssh call could sign in: lingering, when
-    # MacMosh turned it on. "users can enable lingering for themselves" (the design's source 15), so no sudo. A
-    # failure still ends in exit 0, since MacMosh is off this server; the line "linger on" tells the app to say so.
-    # A Mac has no loginctl, so there the option changes nothing.
+    # MacMosh turned it on. It runs without sudo. The design's source 15 says only that "users can enable lingering
+    # for themselves"; whether a user may also disable it without sudo is unverified, and the host-linux runner job
+    # and the sitting check it. A failure still ends in exit 0, since MacMosh is off this server; the line
+    # "linger on" tells the app to say so. On a Mac the option changes nothing: only the Linux branch runs loginctl
+    # (on macOS 27.3, `which loginctl` printed "loginctl not found", 2026-12-15).
     if [ "$MM_OS" = Linux ] && [ "$disable_linger" = 1 ]; then
         if ! loginctl disable-linger >/dev/null 2>&1; then
             printf 'linger on\n'

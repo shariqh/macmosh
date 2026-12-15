@@ -157,7 +157,8 @@ extension HostScriptTests {
         var report = h.run(["status"]).stdout
         #expect(record(report, "os") == "os\t\tx86_64")
         #expect(record(report, "system") == "system\tlinux\t")
-        // There is no /usr/lib/os-release on a Mac either, so a missing file leaves both fields empty.
+        // The script falls back to /usr/lib/os-release, a fixed path. This half depends on the machine: it holds
+        // only where that file is missing, as on the Macs this ran on, where a missing file leaves both fields empty.
         h.setEnvironment("MACMOSH_OS_RELEASE", h.home.appendingPathComponent("no-such-file").path)
         report = h.run(["status"]).stdout
         #expect(record(report, "os") == "os\t\tx86_64")
@@ -250,6 +251,16 @@ extension HostScriptTests {
         #expect(h.standInCalls("systemd-run").count == 1)
     }
 
+    @Test func aSystemdRunThatSucceedsWithNoServerFallsBackToAPlainStart() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.stub("systemd-run", script: "echo \"$*\" >> \"$HOME/systemd-run.log\"; exit 0")
+        try h.setStandIn("linger", "yes\n")
+        #expect(!serverUp(h))
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(serverUp(h))
+        #expect(h.standInCalls("systemd-run").count == 1)
+    }
+
     @Test func withoutLingerOrSystemdRunTheStartIsPlain() throws {
         let off = try linuxHarness(); defer { off.cleanUp() }
         try off.stubSystemdRun()
@@ -257,7 +268,8 @@ extension HostScriptTests {
         #expect(serverUp(off))
         #expect(off.standInCalls("systemd-run") == [])
 
-        // Lingering on, but no systemd-run on PATH (this Mac has none).
+        // Lingering on, but no systemd-run on PATH (this Mac has none). This half asserts only the plain start's
+        // result; on the base branch it passes too.
         let missing = try linuxHarness(); defer { missing.cleanUp() }
         try missing.setStandIn("linger", "yes\n")
         #expect(missing.run(["start"]).exitCode == 0)
@@ -323,6 +335,8 @@ extension HostScriptTests {
         try waitFor(seconds: 30) { h.clients().count == 1 }
         try waitFor(seconds: 10) { FileManager.default.fileExists(atPath: proof.path) }
         #expect(FileManager.default.fileExists(atPath: proof.path))
+        // The hook's job reached the terminal check, so the "?" answer was read.
+        #expect(h.standInCalls("ps").contains { $0.hasPrefix("-o tty= -p ") })
         #expect(h.standInCalls("ps").contains("-A -o pid=,ppid="))
         #expect(!h.standInCalls("ps").contains("-axo pid=,ppid="))
     }
@@ -404,7 +418,8 @@ extension HostScriptTests {
     @Test func aRefusedUninstallLeavesLingerAlone() throws {
         let h = try linuxHarness(); defer { h.cleanUp() }
         #expect(h.run(["uninstall", "--key", "AAAA", "--disable-linger"]).exitCode == 2)
-        // A key that can't be removed: the folder of authorized_keys takes no new file.
+        // A key that can't be removed: the folder of authorized_keys takes no new file. This relies on the
+        // folder's mode, so it does not hold when the tests run as root.
         let file = try writeAuthorizedKeys(h, "ssh-ed25519 \(keys[1]) second\n")
         let dir = file.deletingLastPathComponent()
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
