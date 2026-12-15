@@ -101,6 +101,28 @@ import Testing
             "Opening \"website\" on MacBook Pro over plain ssh. If the connection drops, this tab ends; your work keeps running.")
     }
 
+    /// mosh keeps the server address it started with: "At session start, it will select a single IPv4 or IPv6
+    /// server address to connect to for the lifetime of the session." (man mosh, DESCRIPTION; the page on this
+    /// Mac, dated April 2013, read 14 December 2026). A mosh tab started at the home address or the local name,
+    /// because the main address didn't answer (Tailscale not back yet after a wake), can't follow this Mac away
+    /// from home, so its intro doesn't promise that it can (issue 300).
+    @Test func aMoshTabAwayFromTheMainAddressSaysItStaysOnTheHomeNetwork() {
+        let w = Workhorse.recoverySample()
+        let atHome = "Opening \"website\" on MacBook Pro over mosh on the home network. If the network drops, this tab picks up by itself only there."
+        for address in ["192.168.1.20", "workhorse.local"] {
+            let p = ConnectPlanner.plan(workhorse: w, desk: DeskName("website")!, mode: .mosh, address: address,
+                                        paths: .test, moshPath: "/opt/homebrew/bin/mosh",
+                                        localeEnvironment: ["LANG": "en_GB.UTF-8"])
+            #expect(p.intro == atHome, "\(address)")
+            #expect(p.argv.contains("alex@\(address)"), "\(address)")
+        }
+        // At the main address the intro is the usual one.
+        let main = ConnectPlanner.plan(workhorse: w, desk: DeskName("website")!, mode: .mosh, address: "workhorse",
+                                       paths: .test, moshPath: "/opt/homebrew/bin/mosh",
+                                       localeEnvironment: ["LANG": "en_GB.UTF-8"])
+        #expect(main.intro == "Opening \"website\" on MacBook Pro over mosh. If the network drops, this tab picks up by itself.")
+    }
+
     @Test func aUTF8LocaleIsSuppliedOnlyWhenMissing() {
         #expect(plan(mode: .mosh, locale: [:]).environment["LANG"] == "en_US.UTF-8")
         #expect(plan(mode: .mosh, locale: ["LANG": "C"]).environment["LANG"] == "en_US.UTF-8")
@@ -289,6 +311,16 @@ import Testing
         let interactive = FakeInteractive()
         _ = await connect(check(.ready(signIns: true), answeredAt: "192.168.1.20"), mode: .ssh, interactive: interactive)
         #expect(interactive.calls.first?.contains("alex@192.168.1.20") == true)
+    }
+
+    /// Just after a wake the main address may not answer yet and the home address does: the mosh tab starts
+    /// there and says so first (issue 300).
+    @Test func aMoshTabOpenedAtTheHomeAddressSaysSo() async {
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        _ = await connect(check(.ready(signIns: true), answeredAt: "192.168.1.20"), mode: .mosh,
+                          interactive: interactive, ui: ui)
+        #expect(interactive.calls.first?.contains("alex@192.168.1.20") == true)
+        #expect(ui.said.first == "Opening \"website\" on MacBook Pro over mosh on the home network. If the network drops, this tab picks up by itself only there.")
     }
 
     @Test func connectUsesTheWorkhorsesModeUnlessAskedOtherwise() async {
