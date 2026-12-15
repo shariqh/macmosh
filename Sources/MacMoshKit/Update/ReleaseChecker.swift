@@ -20,13 +20,35 @@ public protocol UpdateChecking: Sendable {
 public struct ReleaseChecker: UpdateChecking {
     private let network: UpdateNetwork
     private let appVersion: String
+    /// Waits out `ReleaseFeed.checkDeadline`; tests pass their own, so no test waits on a real clock.
+    private let sleep: @Sendable (Duration) async -> Void
 
-    public init(network: UpdateNetwork, appVersion: String) {
+    /// With no `sleep` the real wait is used. It is made here, in the body, and not as a default argument: an async
+    /// closure as the default argument of a public initialiser is the shape issue #180 takes out of MacMoshKit.
+    public init(network: UpdateNetwork, appVersion: String,
+                sleep: (@Sendable (Duration) async -> Void)? = nil) {
         self.network = network
         self.appVersion = appVersion
+        self.sleep = sleep ?? { try? await Task.sleep(for: $0) }
     }
 
+    /// `checkTimeout` limits only silence, so an answer that trickles in could keep the check, and with it Download and
+    /// Check Now, waiting with no end. The whole check races `checkDeadline`: when the limit comes first, the request's
+    /// task is cancelled, which ends the transfer (`UpdateNetwork.get`), and the check has no answer.
     public func check(running: UpdateVersion, highestVerified: UpdateVersion?) async -> UpdateCheckOutcome {
+        await withTaskGroup(of: UpdateCheckOutcome?.self) { group in
+            group.addTask { await ask(running: running, highestVerified: highestVerified) }
+            group.addTask {
+                await sleep(ReleaseFeed.checkDeadline)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? .failed
+        }
+    }
+
+    private func ask(running: UpdateVersion, highestVerified: UpdateVersion?) async -> UpdateCheckOutcome {
         guard let response = try? await network.get(ReleaseFeed.latestAddress,
                                                      headers: ReleaseFeed.headers(appVersion: appVersion),
                                                      timeout: ReleaseFeed.checkTimeout),
