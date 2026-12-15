@@ -151,6 +151,15 @@ private func versionLine(in text: String) -> String {
         #expect(none.consoleUser == nil)
     }
 
+    @Test func theConsoleLineSaysWhenTheScreenIsAnotherAccounts() throws {
+        let other = try HostStatus.parse(report([["console", "alex", "other"]]))
+        #expect(other.consoleUser == "alex")
+        #expect(other.consoleIsAnotherAccount)
+        #expect(try !HostStatus.parse(report([["console", "alex", "self"]])).consoleIsAnotherAccount)
+        // A script before 0.14.4 gives no third field.
+        #expect(try !HostStatus.parse(report([["console", "alex"]])).consoleIsAnotherAccount)
+    }
+
     @Test func aStartupCommandMayContainSpacesButIsTheLastField() throws {
         let s = try HostStatus.parse(report([
             ["def", "a", "0", "1", "/Users/alex/My Project", "npm run dev -- --port 3000"],

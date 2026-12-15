@@ -428,6 +428,14 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(o.action == .steps(["Log in at the Mac or with Log in…"]))
     }
 
+    @Test func aStoppedServerWithAnotherAccountAtTheScreenSaysLogIn() {
+        let o = check(.deskServerAndSignIns, answered(with { $0.serverUp = false; $0.consoleIsAnotherAccount = true },
+                                                      state: .waitingForLogin))
+        #expect(o.passed == false)
+        #expect(o.fix == .atWorkhorse)
+        #expect(o.action == .steps(["Log in at the Mac or with Log in…"]))
+    }
+
     @Test func signInsOffOpensTheRestartTab() {
         let o = check(.deskServerAndSignIns, answered(with { $0.signIns = .no }, state: .ready(signIns: false)))
         #expect(o.passed == false)
