@@ -86,7 +86,7 @@ extension HostScriptTests {
     @Test func theDefinitionIsSavedBeforeTheDeskIsCreated() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         try h.stub("tmux", script: """
-            if [ "$3" = "new-session" ]; then
+            if [ "$4" = "new-session" ]; then
                 if grep -q "^kept$(printf '\\t')" "$HOME/.macmosh/desks.tsv" 2>/dev/null; then
                     echo saved >> "$HOME/order.log"
                 else
@@ -106,7 +106,7 @@ extension HostScriptTests {
         let h = try HostHarness(); defer { h.cleanUp() }
         _ = h.run(["start"])
         try h.stub("tmux", script: """
-            if [ "$3" = "new-session" ]; then exit 1; fi
+            if [ "$4" = "new-session" ]; then exit 1; fi
             exec /usr/bin/env PATH="${PATH#*:}" tmux "$@"
             """)
         #expect(h.run(["desk-new", "kept", h.home.path, "--keep", "--command", "exit 1"]).exitCode == 1)

@@ -83,7 +83,7 @@ struct AddMacPageView: View {
     }
 }
 
-/// The icon's M (look design 8.1) in a desk-sized tile: 5 by 5 cells, lit in ember where `IconArt` says, clay elsewhere.
+/// The icon's M (look design 8.1) in a desk-sized tile: 5 by 5 cells, lit in the accent where `IconArt` says, in the cell colour elsewhere.
 /// Decoration, hidden from VoiceOver.
 struct MTile: View {
     var body: some View {
@@ -92,7 +92,7 @@ struct MTile: View {
                 HStack(spacing: LookSize.mCellGap) {
                     ForEach(0..<IconArt.gridSize, id: \.self) { column in
                         RoundedRectangle(cornerRadius: LookSize.mCellRadius, style: .continuous)
-                            .fill(LookColor.mark(IconArt.isLit(IconCell(row: row, column: column)) ? .ember : .clayCell))
+                            .fill(LookColor.mark(IconArt.isLit(IconCell(row: row, column: column)) ? .accent : .cell))
                             .frame(width: LookSize.mCell, height: LookSize.mCell)
                     }
                 }
@@ -105,7 +105,7 @@ struct MTile: View {
 }
 
 /// The dotted mountain (look design 6.10), drawn from `MountainArt`'s table of dots at `LookSize.mountainScale`: one
-/// filled path per strength, each in the clay art colour at that strength's opacity. Decoration, hidden from VoiceOver.
+/// filled path per strength, each in the art colour at that strength's opacity. Decoration, hidden from VoiceOver.
 ///
 /// Apple, Canvas (macOS 12.0, https://developer.apple.com/documentation/swiftui/canvas): "A view type that supports
 /// immediate mode drawing." and "A canvas doesn't offer interactivity or accessibility for individual elements".
@@ -125,7 +125,7 @@ struct MountainArtView: View {
                     path.addEllipse(in: CGRect(x: x, y: y, width: 2 * r, height: 2 * r))
                 }
                 let opacity: Double = MountainArt.strengths[strength]
-                context.fill(path, with: .color(LookColor.mark(.clayArt).opacity(opacity)))
+                context.fill(path, with: .color(LookColor.mark(.art).opacity(opacity)))
             }
         }
         .frame(width: MountainArt.width * scale, height: MountainArt.height * scale)

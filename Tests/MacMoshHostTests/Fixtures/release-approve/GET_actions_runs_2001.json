@@ -1,0 +1,12 @@
+{
+  "path": ".github/workflows/macos-release.yml",
+  "event": "push",
+  "head_branch": "v0.1.0",
+  "head_sha": "{{COMMIT}}",
+  "conclusion": "success",
+  "run_attempt": 1,
+  "status": "completed",
+  "head_repository": {
+    "full_name": "sample/macmosh"
+  }
+}

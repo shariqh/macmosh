@@ -156,6 +156,8 @@ public enum MenuLog {
         case .focus(_, let orOpen): return (["focus"] + orOpen.prefix(1)).joined(separator: " ")
         case .run(let arguments): return (["run"] + arguments.prefix(1)).joined(separator: " ")
         case .refresh: return "refresh"
+        // Never the Mac's id, as a tab's label is never logged.
+        case .showPage: return "page"
         case .none: return "none"
         }
     }

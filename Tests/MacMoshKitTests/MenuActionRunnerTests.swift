@@ -10,6 +10,14 @@ import Testing
         MenuActionRunner(macmoshPath: path, tabs: tabs, runner: fake, records: scratchTabRecords())
     }
 
+    /// Look step 7 (issue 200): showing a page opens no tab and runs no command.
+    @Test func showingAPageRunsNothing() async {
+        let tabs = RecordingTabs(), fake = FakeRunner { _ in FakeRunner.ok() }
+        #expect(await runner(tabs: tabs, fake: fake).outcome(of: .showPage(workhorse: "spare"), title: "Locked after a restart")
+                == ActionOutcome(summary: "nothing to run", notice: nil))
+        #expect(tabs.opened.isEmpty && fake.calls.isEmpty)
+    }
+
     @Test func aTabActionOpensATabRunningTheBundledCommand() async throws {
         let tabs = RecordingTabs()
         let runner = MenuActionRunner(macmoshPath: "/Applications/MacMosh.app/Contents/Helpers/macmosh",

@@ -19,10 +19,13 @@ public enum BoardModel {
     /// - `ended`: the ended desks by workhorse id (`MenuRefresher.ended`, from `EndedDeskTracker`).
     /// - `results`: the last action's sentence by workhorse id; `resultKinds`, whether it worked
     ///   (`MenuRefresher.resultKinds`).
+    /// - `scripts`: the script versions the checks read and the remote Macs whose update failed
+    ///   (`MenuRefresher.scripts`, issue #253).
     public static func build(latest: [String: CheckResult], lastReady: [String: CheckResult], checking: Set<String>,
                              order: [Workhorse], waitingForDeskServer: Set<String>, tabs: TabsSeen? = nil,
                              ended: [String: [EndedDesk]] = [:], results: [String: String] = [:],
-                             resultKinds: [String: ResultKind] = [:], now: Date, timeZone: TimeZone) -> Board {
+                             resultKinds: [String: ResultKind] = [:], scripts: ScriptsSeen = ScriptsSeen(), now: Date,
+                             timeZone: TimeZone) -> Board {
         if order.isEmpty { return Board(workhorses: [], symbol: MenuModel.noWorkhorsesSymbol) }
         var seen: Set<String> = []
         var workhorses: [BoardWorkhorse] = []
@@ -70,7 +73,8 @@ public enum BoardModel {
                 lastReadyDesks: lastReadyDesks, lastReadyAt: lastReadyAt,
                 buttons: buttons(block, desks: lines, workhorse: id), result: results[id],
                 scriptVersion: r?.status?.scriptVersion, pill: StatePill.of(block, state: r?.state),
-                resultKind: results[id] == nil ? nil : resultKinds[id]))
+                resultKind: results[id] == nil ? nil : resultKinds[id],
+                updateFailed: scripts.failed.contains(id), lastScriptVersion: scripts.versions[id]))
         }
         return Board(workhorses: workhorses, symbol: MenuModel.symbol(forAll: states))
     }
@@ -87,9 +91,14 @@ public enum BoardModel {
     }
 
     /// The block's buttons as the window takes them (`BoardAction`), with "Open the N not in a tab" just
-    /// before New desk… when there is a tab to open (`notInATab`). N is the number of tabs it opens.
+    /// before New desk… when there is a tab to open (`notInATab`). N is the number of tabs it opens. New desk from a
+    /// repository… follows New desk… (issue #218), so it is on a Ready page only; the menu has no such line.
     private static func buttons(_ block: WorkhorseBlock, desks: [DeskLine], workhorse id: String) -> [BoardButton] {
         var buttons = block.buttons.map(BoardButton.init)
+        if let newDesk = block.newDesk, let at = block.buttons.firstIndex(of: newDesk) {
+            buttons.insert(BoardButton(title: RepositoryDeskForm.Words.button,
+                                       action: .window(.newDeskFromRepository(workhorse: id))), at: at + 1)
+        }
         let tabs = notInATab(desks, workhorse: id)
         if !tabs.isEmpty, let newDesk = block.newDesk, let at = block.buttons.firstIndex(of: newDesk) {
             buttons.insert(BoardButton(title: "Open the \(tabs.count) not in a tab",

@@ -7,8 +7,8 @@
 //
 // The sheet is 592 by 864 points, three rows 288 points high, from the top:
 //   1. NSWorkspace's icon for the app, drawn with the light appearance (aqua) current, on #FFFFFF;
-//   2. NSWorkspace's icon for the app, drawn with the dark appearance (darkAqua) current, on #1D1C1A;
-//   3. the app's own Contents/Resources/AppIcon.icns, read as a plain image, on #F0EFED.
+//   2. NSWorkspace's icon for the app, drawn with the dark appearance (darkAqua) current, on #1B1A1F;
+//   3. the app's own Contents/Resources/AppIcon.icns, read as a plain image, on #EFEFF2.
 // Each row holds the icon at 16, 32, 64, 128 and 256 points, left to right, 16 points apart and from the edge,
 // centred in the row. Row 2 shows whether AppKit draws a dark icon under a dark drawing appearance; the 16-point
 // icon shows whether the system took the .icns's solid M or the tiles of Assets.car.
@@ -20,17 +20,17 @@
 // is drawn alone at 256 by 256 pixels for it, and the 7 by 7 pixels at (128, 162) are averaged: the grid fills
 // about 80 percent of the icon's 1024 (the layer's 820) and the system's margin about 10 percent, which puts the
 // tile's middle at 162 of 256 and its sides 14 pixels away. The light M's unlit tiles are near white, the dark
-// M's near #34322F, so the luminance tells which M the system drew. When the sample is not opaque it missed the
+// M's near #32313A, so the luminance tells which M the system drew. When the sample is not opaque it missed the
 // icon (a margin, or nothing drawn), and the line reads "tile <light|dark> transparent <alpha>" instead.
 // It also prints "lit <light|dark> #RRGGBB <luminance>" (or "lit <light|dark> transparent <alpha>"): the 7 by 7 pixels
 // at (125, 125), the middle of the centre tile, row 2 column 2, lit in both Ms whichever way a bitmap's rows run. The
-// light M's centre is about #E2713A, the dark M's #F29343 (IconArt.lit); a grey or tinted generic icon is neither.
+// light M's centre is about #7B61DC, the dark M's #7A8DF7 (IconArt.lit); a grey generic icon is neither.
 //
 //   icontool --styles <out.png> <scale> <Default.png> <Dark.png> <ClearLight.png> <ClearDark.png> <TintedLight.png>
 //            <TintedDark.png>
 //
 // The styles sheet: Apple's ictool renders of the icon document, 864 by 576 points, each at 256 points in a cell of
-// 288. Top row on #FFFFFF: Default, ClearLight, TintedLight. Bottom row on #1D1C1A: Dark, ClearDark, TintedDark.
+// 288. Top row on #FFFFFF: Default, ClearLight, TintedLight. Bottom row on #1B1A1F: Dark, ClearDark, TintedDark.
 // It prints "styles <path> <width> <height>".
 //
 // It exits 1 when an input cannot be read or the PNG cannot be written, and 2 on a wrong call. Built by the
@@ -117,7 +117,7 @@ if args.count > 1 && args[1] == "--styles" {
     // Default, Dark, ClearLight, ClearDark, TintedLight, TintedDark: the light ones on top, the dark ones below.
     let cell: CGFloat = 288, size: CGFloat = 256
     let rep = bitmap(cell * 3, cell * 2, scale) {
-        for (row, ground) in [(0, UInt32(0xFFFFFF)), (1, UInt32(0x1D1C1A))] {
+        for (row, ground) in [(0, UInt32(0xFFFFFF)), (1, UInt32(0x1B1A1F))] {
             let bottom = cell * CGFloat(1 - row)
             color(ground).setFill()
             NSRect(x: 0, y: bottom, width: cell * 3, height: cell).fill()
@@ -173,9 +173,9 @@ let sheet = bitmap(width, height, scale) {
     }
     NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance {
         dark = NSWorkspace.shared.icon(forFile: appPath)
-        drawRow(1, ground: 0x1D1C1A, image: dark)
+        drawRow(1, ground: 0x1B1A1F, image: dark)
     }
-    drawRow(2, ground: 0xF0EFED, image: icns)
+    drawRow(2, ground: 0xEFEFF2, image: icns)
 }
 reps("light", light)
 reps("dark", dark)

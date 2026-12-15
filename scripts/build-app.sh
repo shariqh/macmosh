@@ -17,6 +17,8 @@
 #
 # The certificate's name comes only from that environment variable. It is never written to a
 # file, a log or this script's output.
+#
+# scripts/sign-app.sh signs the command, then the app; scripts/build-app.sh and the release's Sign stage both call it.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -194,16 +196,13 @@ rm -rf "$work"
 # The inner command is signed first, then the app around it.
 if [ "$adhoc" -eq 1 ]; then
     echo "build-app.sh: signing ad hoc. macOS will ask for the app's permissions again after every rebuild."
-    sign=(codesign --force --options runtime --entitlements "$entitlements" --sign -)
+    scripts/sign-app.sh --app "$app" --entitlements "$entitlements" --adhoc
     how="ad hoc"
 else
     echo "build-app.sh: signing with the Developer ID certificate"
-    sign=(codesign --force --options runtime --timestamp --entitlements "$entitlements"
-          --sign "$MACMOSH_SIGN_IDENTITY")
+    scripts/sign-app.sh --app "$app" --entitlements "$entitlements" --identity "$MACMOSH_SIGN_IDENTITY"
     how="signed"
 fi
-"${sign[@]}" "$app/Contents/Helpers/macmosh"
-"${sign[@]}" "$app"
 
 codesign --verify --deep --strict --verbose=2 "$app"
 echo "build-app.sh: built $app ($how)"

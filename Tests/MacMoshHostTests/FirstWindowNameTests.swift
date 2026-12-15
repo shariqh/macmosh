@@ -215,7 +215,7 @@ extension HostScriptTests {
         let h = try HostHarness(); defer { h.cleanUp() }
         _ = h.run(["start"])
         try h.stub("tmux", script: """
-            if [ "$3" = "rename-window" ]; then exit 1; fi
+            if [ "$4" = "rename-window" ]; then exit 1; fi
             exec /usr/bin/env PATH="${PATH#*:}" tmux "$@"
             """)
         let r = h.run(["desk-new", "website", h.home.path, "--window-name", "build logs", "--command", "echo ran >> ran.txt"])
@@ -255,7 +255,7 @@ extension HostScriptTests {
         let h = try HostHarness(); defer { h.cleanUp() }
         let r = h.run(["desk-new", "website"])
         #expect(r.exitCode == 2)
-        #expect(r.stderr == "macmosh-host: usage: desk-new <name> <folder> [--no-reopen] [--permanent] [--keep] [--command <text>] [--window-name <name>]\n")
+        #expect(r.stderr == "macmosh-host: usage: desk-new <name> <folder> [--no-reopen] [--permanent] [--keep] [--command <text>] [--window-name <name>] [--clone <address>]\n")
         let help = h.run([])
         #expect(help.stderr.contains("desk-new <name> <folder> [--no-reopen] [--permanent] [--keep] [--command <text>]\n"
             + "            [--window-name <name>]"), "\(help.stderr)")

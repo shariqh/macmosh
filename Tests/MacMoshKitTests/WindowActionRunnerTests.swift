@@ -369,6 +369,40 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(rig.runner.activity("attic") == WindowActivity())
     }
 
+    /// Install and Restart is off while this is true, so the app never quits under a running action (issue #231).
+    @Test func anyActionRunningIsTrueWhileADeskIsMade() async throws {
+        let ssh = HeldRunner()
+        let rig = try await Rig(ssh: ssh)
+        #expect(!rig.runner.anyActionRunning)
+        let form = try await rig.form()
+        let made = Task { await rig.runner.newDesk(form) }
+        #expect(await ssh.waitFor(1))
+        #expect(rig.runner.anyActionRunning)
+        ssh.release()
+        _ = await made.value
+        await rig.runner.idle()
+        #expect(!rig.runner.anyActionRunning)
+        var rename = try #require(rig.runner.renameForm("attic", desk: "api"))
+        rename.name = "api-v2"
+        let renamed = Task { await rig.runner.rename(rename) }
+        #expect(await ssh.waitFor(1))
+        #expect(rig.runner.anyActionRunning)
+        ssh.release()
+        _ = await renamed.value
+        await rig.runner.idle()
+        #expect(!rig.runner.anyActionRunning)
+    }
+
+    /// A failed action ends the flag as a finished one does.
+    @Test func anyActionRunningIsFalseAgainAfterAFailure() async throws {
+        let rig = try await Rig(ssh: FakeRunner { _ in FakeRunner.failed(4, stderr: "macmosh-host: no such desk: api\n") })
+        var rename = try #require(rig.runner.renameForm("attic", desk: "api"))
+        rename.name = "api-v2"
+        _ = await rig.runner.rename(rename)
+        await rig.runner.idle()
+        #expect(!rig.runner.anyActionRunning)
+    }
+
     // MARK: afterwards
 
     @Test func afterwardsTheLogTheResultLineTheNoticeAndACheck() async throws {

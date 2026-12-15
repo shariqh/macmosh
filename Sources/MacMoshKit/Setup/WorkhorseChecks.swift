@@ -74,11 +74,11 @@ enum WorkhorseChecks {
             default: return true
             }
         }
-        if answered { return outcome(.remoteLoginOn, true, .atWorkhorse, title, "The workhorse answers ssh.") }
+        if answered { return outcome(.remoteLoginOn, true, .atWorkhorse, title, "The remote Mac answers ssh.") }
         let hint = StatusFormat.hint(c.r) ?? "Nothing answered ssh."
         return outcome(.remoteLoginOn, false, .atWorkhorse, title,
                        "Nothing answered ssh. \(hint)",
-                       .steps(["At the workhorse, turn on System Settings > General > Sharing > Remote Login."]))
+                       .steps(["At the remote Mac, turn on System Settings > General > Sharing > Remote Login."]))
     }
 
     private static func screenSharing(_ c: Context) -> CheckOutcome {
@@ -89,8 +89,8 @@ enum WorkhorseChecks {
             return outcome(.screenSharingOn, true, .atWorkhorse, title, "Screen Sharing is on.")
         case .no:
             return outcome(.screenSharingOn, false, .atWorkhorse, title,
-                           "Screen Sharing is off, so Log in… and restart recovery can't show the workhorse's screen.",
-                           .steps(["At the workhorse, turn on System Settings > General > Sharing > Screen Sharing."]))
+                           "Screen Sharing is off, so Log in… and restart recovery can't show the remote Mac's screen.",
+                           .steps(["At the remote Mac, turn on System Settings > General > Sharing > Screen Sharing."]))
         case .unknown:
             return outcome(.screenSharingOn, nil, .atWorkhorse, title,
                            "MacMosh couldn't tell. Look in System Settings > General > Sharing.")
@@ -103,7 +103,7 @@ enum WorkhorseChecks {
         switch c.r.state {
         case .notSetUp(.notPaired):
             return outcome(.keyAccepted, false, .passwordTab, title,
-                           "The workhorse turned MacMosh's key down. Pairing installs it; you type the workhorse's password into ssh once.",
+                           "The remote Mac turned MacMosh's key down. Pairing installs it; you type the remote Mac's password into ssh once.",
                            .tab(["pair", c.id]))
         case .cantVerify:
             // Never a password tab here: something else may be answering at the address.
@@ -168,7 +168,7 @@ enum WorkhorseChecks {
         switch HostInstaller.decide(installed: version, builtIn: builtIn) {
         case .tooNew:
             return outcome(.hostScriptCurrent, false, .info, title,
-                           "This MacMosh is older than the script on the workhorse. Update MacMosh.")
+                           "This MacMosh is older than the script on the remote Mac. Update MacMosh.")
         case .install:
             return outcome(.hostScriptCurrent, false, .auto, title,
                            "The script isn't on \(c.name) yet. MacMosh installs version \(builtIn) and its login agent.",
@@ -265,7 +265,7 @@ enum WorkhorseChecks {
         let detail: String
         switch s.firewall {
         case .yes:
-            detail = "The firewall is on, so mosh may be blocked. If a desk won't open with mosh, use Plain ssh for this workhorse, or allow mosh-server in the firewall's options at the workhorse. MacMosh never changes the firewall."
+            detail = "The firewall is on, so mosh may be blocked. If a desk won't open with mosh, use Plain ssh for this remote Mac, or allow mosh-server in the firewall's options at the remote Mac. MacMosh never changes the firewall."
         case .no: detail = "The firewall is off."
         case .unknown: detail = "MacMosh couldn't tell whether the firewall is on."
         }
@@ -276,7 +276,7 @@ enum WorkhorseChecks {
         let tmux = c.report?.tools.first { $0.name == "tmux" }?.path ?? "/opt/homebrew/bin/tmux"
         return outcome(.protectedFolders, nil, .atWorkhorse, "Desks can open protected folders",
                        "Optional. If a desk can't open a folder macOS protects, give tmux Full Disk Access.",
-                       .steps(["At the workhorse, open System Settings > Privacy & Security > Full Disk Access.",
+                       .steps(["At the remote Mac, open System Settings > Privacy & Security > Full Disk Access.",
                                "Add tmux (\(tmux)) to the list and turn it on."]))
     }
 }

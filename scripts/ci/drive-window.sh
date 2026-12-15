@@ -81,7 +81,7 @@
 # middle), "with a folder chosen nothing stands beside Make desk" and "a taken name's reason is under its field only";
 # in "window-forms-0.11", "Escape closes the New desk sheet and sends nothing"; in "window-names", "the sheet's other
 # button says what it does"; in "window-ended", "Start again and keep it says what keep it means"; in
-# "window-settings", "under the heading the page says changes save themselves", "Remove MacMosh from this workhorse…
+# "window-settings", "under the heading the page says changes save themselves", "Remove MacMosh from this remote Mac…
 # has its grey line", "Remove MacMosh… is last in its panel, on a line of its own, and still a button", "with tabs in
 # iTerm2 Spare's Tabs has no Mosh line", "with tabs in Terminal Spare's Tabs says Mosh is used instead, and Mosh's
 # Attic says nothing", "the typed text reached Spare's name" and "the typed text reached Spare's projects folder".
@@ -95,6 +95,16 @@
 # below the bottom of settings.spare.remove.about), with a picture of the panel (window-settings-NN-about); in
 # "no-workhorses", "with no workhorse Settings still has About"; in "unreadable-list", "with an unreadable list Settings
 # still has About".
+# Clone Repository (issue #218) adds the "window-repository" sample; repository_sample says what fails.
+# Look step 7 (issue 200): a state line clicked in the menu shows its Mac's page. In "two-workhorses" each fails: in the
+# open window, in the window after the person closed it (two-workhorses-NN-closed-state-line-page), and in the window
+# it opens after a fresh start. In "window-settings", with Spare's name typed and not sent and Finder brought forward,
+# Attic's state line fails when the name is not saved with its log line first; whether MacMosh was inactive is told.
+# In-app updates (issue #231) adds three samples, run after window-settings, in which the About section of Settings goes
+# through the update states with stand-ins (SampleUpdates): window-updates, window-updates-current and
+# window-updates-elsewhere. updates_sample, updates_current_sample and updates_elsewhere_sample say what fails. Their
+# pictures are named updates-<state>; the version offered is the running one's next minor (offered_version).
+# Script update (issue #253) adds the "window-script-update" sample, run last; script_update_sample says what fails.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -551,9 +561,32 @@ smallest_window() {
     else
         result DIFFERS "the window's smallest size is 700 wide" "asked for 600 by 300: ${s:-no answer}; ${f:-no frame}"
     fi
+    page_fits_window "$f"
     snap minimum-size
     wax size 880 680 > /dev/null
     sleep 1
+}
+
+# page_fits_window <frame line>: at this size the sidebar's first row starts inside the window and the Desks heading
+# starts no further left than the page's headline (issue #218: three desk buttons once pushed the page wider than the
+# window, which cut the sidebar off at the left and hid the heading under it).
+page_fits_window() {
+    local wx sb hl dc
+    wx=$(awk '{ print $2 }' <<< "$1")
+    sb=$(box "sidebar.workhorse" | awk 'NF == 4 { print $1 }')
+    hl=$(box "page.headline" | awk 'NF == 4 { print $1 }')
+    # The heading has no identifier: its centre from the dump, less half the word's width (about 40 points).
+    dc=$(wax dump | grep -E '^ *AXStaticText \[Desks\] at ' | head -n 1 | awk '{ print $(NF - 1) - 20 }')
+    if [ -n "$wx" ] && [ -n "$sb" ] && [ "$sb" -ge "$wx" ]; then
+        result PASS "at the smallest window the sidebar starts inside it" "sidebar.workhorse starts at $sb, the window at $wx"
+    else
+        result FAIL "at the smallest window the sidebar starts inside it" "sidebar.workhorse starts at ${sb:-?}, the window at ${wx:-?}"
+    fi
+    if [ -n "$hl" ] && [ -n "$dc" ] && [ "$dc" -ge $((hl - 8)) ]; then
+        result PASS "at the smallest window the Desks heading lines up with the headline" "Desks starts near $dc, the headline at $hl"
+    else
+        result FAIL "at the smallest window the Desks heading lines up with the headline" "Desks starts near ${dc:-?}, the headline at ${hl:-?}"
+    fi
 }
 
 ready_then_locked() {
@@ -594,7 +627,67 @@ two_workhorses() {
     else
         result NOT-SHOWN "a click on the second workhorse shows its page" "no sidebar row for Spare"
     fi
+    # Look step 7 (issue 200): with the window open on Spare's page, a click on Workhorse's Ready line in the menu shows
+    # Workhorse's page there.
+    # After the owner's look the Ready Mac's line is its name alone, so it is found as "Workhorse".
+    menu_line_page "Workhorse" "Workhorse · Ready" "the Ready line shows its Mac's page in the open window" ready-line-page
+    # The window closed by the person, then Spare's state line: the window opens again on Spare's page, not on
+    # Workhorse's, the page it showed when it closed (Review Focus 3).
+    local cx cy check="after the window was closed, the state line opens it on its Mac's page"
+    read -r _ cx cy <<< "$(wax close | grep '^close' | tail -n 1)"
+    if [ -n "${cy:-}" ]; then
+        say "click on the close button at $cx,$cy"
+        tool click "$cx" "$cy" > /dev/null
+    fi
+    if [ -n "${cy:-}" ] && [ "$(wait_windows 0 5)" -eq 0 ]; then
+        sleep 2
+        menu_line_page "Spare" "Spare · Locked after a restart" "$check" closed-state-line-page opens
+    else
+        result NOT-SHOWN "$check" "the window did not close"
+    fi
     stop_app
+    # With the window closed, a click on Spare's state line opens it on Spare's page (its own first page would be
+    # Workhorse's, the first saved).
+    start_app two-workhorses || return
+    menu_line_page "Spare" "Spare · Locked after a restart" \
+        "the state line opens the window on its Mac's page" state-line-page opens
+    stop_app
+}
+
+# menu_line_page <line> <headline> <check> <step> [opens]: opens the menu, clicks its top-level line whose accessibility
+# name starts <line> (since look step 7 after the owner's look, a Mac's name: its line starts with it), and checks
+# that the window's page.headline then reads <headline>; with "opens", also that the click opened the window.
+menu_line_page() {
+    local since idx x y name n v
+    if ! open_menu; then
+        result FAIL "$3" "no menu window within 6 s of the click on the menu-bar item"
+        return 1
+    fi
+    read -r idx x y name <<< "$(max find top "$1" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+    if [ -z "${y:-}" ]; then
+        result FAIL "$3" "no line [$1] in the menu"
+        close_menu
+        return 1
+    fi
+    since=$(moment)
+    say "click on line $idx [$name] at $x,$y"
+    tool click "$x" "$y" > /dev/null
+    if [ "${5:-}" = opens ]; then
+        n=$(wait_windows 1 10)
+        if ! wait_log "$since" "window opened" 10 || [ "${n:-0}" -lt 1 ]; then
+            result FAIL "$3" "windows=${n:-0}; 'window opened' in the log: $(applog "$since" | grep -cF "window opened")"
+            snap "$4"
+            return 1
+        fi
+    fi
+    sleep 1.5
+    v=$(val page.headline)
+    if [ "$v" = "$2" ]; then
+        result PASS "$3" "headline: $v"
+    else
+        result FAIL "$3" "headline: ${v:-none}"
+    fi
+    snap "$4"
 }
 
 # The "window-sidebar" sample (look step 3): five Macs in five states. Each sidebar row is a button read as its name
@@ -728,6 +821,7 @@ long_folder_smallest() {
             "row ends at ${r:-?}, state starts at ${s:-?}, Open ends at ${o:-?}, window ends at ${w:-?} (${f:-no frame})"
     fi
     same_end "at the smallest window the long folder's state stands in the column" "website-redesign" "notes"
+    page_fits_window "$f"
     snap long-folder-minimum-size
     wax size 880 680 > /dev/null
     sleep 1
@@ -1017,7 +1111,7 @@ no_workhorses() {
     snap add-a-mac-minimum-size
     wax size 880 680 > /dev/null
     sleep 1
-    # Settings with no workhorse: This Mac's terminal and "No workhorses yet…" (issue 157).
+    # Settings with no workhorse: This Mac's terminal and "No remote Macs yet…" (issue 157).
     if click_id "sidebar.settings" && wait_id "settings.none" 5; then
         result PASS "Settings with no workhorse says so" "settings.none reads: $(val settings.none)"
     else
@@ -1714,6 +1808,119 @@ forms_older_script() {
     stop_app
 }
 
+# no_messages <check>: none of the form's four message lines is on the sheet (a message shows only while something is
+# wrong, under the field it is about).
+no_messages() {
+    local v
+    v=$(val "form.repository.address.message")$(val "form.repository.mac.message")$(val "form.repository.folder.message")$(val "form.repository.name.message")
+    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "$1" "the message lines read: ${v:-nothing}"
+}
+
+# Clone Repository (issue #218), the "window-repository" sample: Attic (Ready, script 0.14.0, ~/Development), Den (Ready,
+# script 0.13.0) and Spare (Locked after a restart). It fails when Attic's page has no Clone Repository… button or the
+# button does not open the form, the form does not start with Attic in the Mac pop-up or shows a message while nothing is
+# wrong, a pasted address does not fill Folder and Name, an address with a token is not refused with its short sentence
+# under Repository or leaves Clone on, a folder that is there does not show its short sentence under Folder, Clone does
+# not send exactly the clone's arguments to Attic, the form does not close, or the page does not say what happened. How a
+# picture looks never fails it. The seven pictures: page, repository-empty, repository-filled, repository-refused,
+# repository-exists, repository-made and, in smallest_window, minimum-size. The pop-up is not opened here: an opened
+# pop-up logs a menu signal and nothing in this drive can tell an open menu from a closed sheet (an Escape would close
+# the sheet), so which Macs are disabled in it, and their words, are pinned by the unit tests and not driven.
+repository_sample() {
+    local since v started
+    started=$(moment)
+    start_app window-repository || return
+    if ! open_window; then stop_app; return; fi
+    sleep 2
+    click_id "sidebar.attic" > /dev/null
+    sleep 1
+    snap page
+    if ! click_id "button.newDeskFromRepository" || ! wait_id "form.repository" 6; then
+        result FAIL "Clone Repository… opens its form" "no form.repository sheet"
+        snap no-form
+        stop_app
+        return
+    fi
+    result PASS "Clone Repository… opens its form" "form.repository found"
+    sleep 1
+    snap repository-empty
+    no_messages "an empty form shows no message"
+    v=$(val "form.repository.mac")
+    result "$([ "$v" = Attic ] && echo PASS || echo FAIL)" "the Mac pop-up starts with the page's Mac" "form.repository.mac reads: ${v:-no answer}"
+    v=$(wax enabled "form.make" | grep '^enabled' | tail -n 1)
+    result "$([ "$v" = "enabled false" ] && echo PASS || echo FAIL)" "Clone is off while the address is empty" "form.make: ${v:-no answer}"
+
+    click_id "form.repository.address" > /dev/null
+    sleep 0.4
+    tool type "git@example.com:alex/garden.git" > /dev/null
+    # shellcheck disable=SC2088 # the field's own text, a tilde and all
+    expect_value "a pasted address fills Folder" "form.repository.folder" "~/Development/garden" 3
+    expect_value "a pasted address fills Name" "form.repository.name" "garden" 3
+    no_messages "a form that can be sent shows no message"
+    snap repository-filled
+
+    clear_field "form.repository.address"
+    tool type "https://alex:token@example.com/alex/garden.git" > /dev/null
+    expect_value "an address with a token is refused with its short sentence" "form.repository.address.message" \
+        "Remove the password from the address." 3
+    v=$(wax enabled "form.make" | grep '^enabled' | tail -n 1)
+    result "$([ "$v" = "enabled false" ] && echo PASS || echo FAIL)" "Clone is off while the address is refused" "form.make: ${v:-no answer}"
+    v=$(val "form.repository.folder.message")$(val "form.repository.name.message")
+    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "a refused address leaves the folder and the name without a message" "they read: ${v:-nothing}"
+    snap repository-refused
+
+    clear_field "form.repository.address"
+    tool type "git@example.com:alex/garden.git" > /dev/null
+    # Folder deleted one key at a time stays empty under the keys and then holds exactly what is typed (the first
+    # run, when an emptied field filled again at once, sent '~/Develo~/Development/recipes').
+    clear_field "form.repository.folder"
+    expect_value "Folder deleted key by key stays empty" "form.repository.folder" "" 3
+    # shellcheck disable=SC2088 # the text typed into the field, a tilde and all
+    tool type "~/Development/recipes" > /dev/null
+    # shellcheck disable=SC2088 # the field's own text, a tilde and all
+    expect_value "Folder holds exactly what was typed after deleting" "form.repository.folder" "~/Development/recipes" 3
+    since=$(moment)
+    tool keys 36 1 100 > /dev/null
+    expect_value "a folder that is there shows its short sentence under Folder" "form.repository.folder.message" \
+        "That folder already exists." 10
+    snap repository-exists
+
+    # Cleared, Folder follows the address again at the next change of the address: the address's last letter
+    # deleted and typed again.
+    clear_field "form.repository.folder"
+    click_id "form.repository.address" > /dev/null
+    sleep 0.4
+    tool keys 124 70 5 > /dev/null
+    tool keys 51 1 100 > /dev/null
+    tool type "t" > /dev/null
+    # shellcheck disable=SC2088 # the field's own text, a tilde and all
+    expect_value "a cleared Folder follows the address again at its next change" "form.repository.folder" "~/Development/garden" 3
+    since=$(moment)
+    tool keys 36 1 100 > /dev/null
+    sleep 0.5
+    v=$(val "form.make")
+    result "$([ "$v" = "Cloning…" ] && echo PASS || echo DIFFERS)" "the Clone button says Cloning… while the desk is made" "form.make reads: ${v:-nothing}"
+    snap repository-making
+    expect_line "Clone sends the exact arguments" "$since" \
+        "sample ssh: to=alex@192.168.1.20 batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host desk-new garden '~/Development/garden' --reopen --window-name garden --clone git@example.com:alex/garden.git"
+    if gone_id "form.repository" 8; then
+        result PASS "the form closes once the desk is made" "form.repository gone"
+    else
+        result FAIL "the form closes once the desk is made" "the sheet is still there"
+    fi
+    v=$(val "desk.garden.status")
+    result "$([ "$v" = "Updating…" ] && echo PASS || echo DIFFERS)" "the new desk's row says Updating… until the check lands" "it reads: ${v:-nothing}"
+    expect_value "the page says the desk was made and the clone runs in it" "page.result" \
+        "Created the desk garden on Attic. The clone is running in it." 10
+    expect_log "Clone writes its log line" "$since" "window action: newDeskFromRepository ok"
+    # Every app line since the sample started, less the debug stand-in's "sample ssh:" lines (design section 10).
+    v=$(applog "$started" | grep -vF "sample ssh:" | grep -cF "example.com")
+    result "$([ "$v" -eq 0 ] && echo PASS || echo FAIL)" "the app's own log lines never hold the address" "$v line(s) with it"
+    sleep 1
+    snap repository-made
+    stop_app
+}
+
 # Command-W and Command-Q with the window in front, and Command-W with the menu-bar menu open (issue #147).
 # Command-W closes the window and the app keeps running with its menu; with the menu open it closes nothing.
 # Command-Q comes last: what it does is reported, and the app is stopped after it either way.
@@ -2195,14 +2402,16 @@ ended_sample() {
 }
 
 ############################################################ the Settings page (issue 157)
-# settings_file <name>: the window-settings sample's own saved file (workhorses.json or settings.json), in the
-# temporary folder named after the app's process (SampleSettings.paths); nothing, and false, when it is not there.
+# settings_file <name> [<sample>]: the window-settings sample's own saved file (workhorses.json or settings.json), in the
+# temporary folder named after the app's process (SampleSettings.paths); with a sample's name, that sample's own folder
+# (SampleSettings.paths(forSample:list:), "macmosh-sample-settings-<pid>-<sample>"); nothing, and false, when it is not
+# there.
 settings_file() {
-    local d
+    local d folder="macmosh-sample-settings-$app_pid${2:+-$2}"
     for d in "$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)" "${TMPDIR:-}"; do
         [ -n "$d" ] || continue
-        if [ -d "${d%/}/macmosh-sample-settings-$app_pid/support" ]; then
-            echo "${d%/}/macmosh-sample-settings-$app_pid/support/$1"
+        if [ -d "${d%/}/$folder/support" ]; then
+            echo "${d%/}/$folder/support/$1"
             return 0
         fi
     done
@@ -2328,7 +2537,7 @@ settings_sample() {
     # Look step 4: the saving line under the heading, and Remove apart, last in Attic's panel, with its grey line.
     expect_value "under the heading the page says changes save themselves" "settings.howSaved" \
         "Each change is saved as you make it." 3
-    expect_value "Remove MacMosh from this workhorse… has its grey line" "settings.attic.remove.about" \
+    expect_value "Remove MacMosh from this remote Mac… has its grey line" "settings.attic.remove.about" \
         "Opens a terminal tab that lists what goes and asks first." 3
     local kb rmb ab rr
     kb=$(box settings.attic.checklist); rmb=$(box settings.attic.remove); ab=$(box settings.attic.remove.about)
@@ -2505,7 +2714,7 @@ settings_sample() {
     into_view settings.attic.remove
     since=$(moment)
     click_id "settings.attic.remove" > /dev/null
-    expect_ran "Remove MacMosh from this workhorse… opens remove's tab" "$since" "tab remove attic"
+    expect_ran "Remove MacMosh from this remote Mac… opens remove's tab" "$since" "tab remove attic"
 
     # No click or key press on the page set off the menu-open signal.
     v=$(applog "$page_since" | grep -cE "menu opened|menu tracking")
@@ -2636,6 +2845,384 @@ PY
     v=$((signals + $(applog "$rest_since" | grep -cE "menu opened|menu tracking")))
     result "$([ "$v" -eq 0 ] && echo PASS || echo FAIL)" "the page sets off no menu-open signal, to its last step" \
         "$v 'menu opened' or 'menu tracking' line(s), leaving out the menu that opened the window again"
+
+    # Look step 7: text typed and not sent, MacMosh put behind another app, then a Mac's state line clicked in the
+    # menu. The field sends what it holds before the page changes, as it does for a click in the sidebar. Finder is
+    # brought forward with open, as try-select.sh does, on a GitHub runner only.
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then
+        local front
+        into_view settings.spare.name
+        clear_field "settings.spare.name" && tool type "Den" > /dev/null
+        sleep 0.5
+        lim 15 open -a Finder >> "$LOG" 2>&1
+        sleep 2
+        front=$(wax front | grep '^front' | tail -n 1)
+        result "$([[ "$front" == *"active=false"* ]] && echo PASS || echo DIFFERS)" \
+            "with Finder brought forward MacMosh is not the active app" "${front:-no answer}"
+        settings_step "a value typed and not sent is sent when a state line shows another page" workhorses.json \
+            "spare.name=Den" ok menu_line_page "Attic" "Attic · Ready" \
+            "with MacMosh behind another app, a state line shows its Mac's page" typed-then-state-line
+        lim 15 osascript -e 'tell application "Finder" to close every window' >> "$LOG" 2>&1 \
+            || say "Finder's windows were not closed"
+    else
+        result NOT-SHOWN "a value typed and not sent is sent when a state line shows another page" \
+            "not on a GitHub runner, so no other app is brought forward"
+    fi
+    stop_app
+}
+
+############################################################ in-app updates (issue #231)
+# offered_version: the version the update samples offer, the running version's next minor (1.0.0 offers 1.1.0), as
+# SampleUpdates.offered works it out. The running version is read as build-app.sh reads it.
+offered_version() {
+    local v major minor
+    v=$(sed -n 's/^ *public static let version = "\([0-9][0-9.]*\)".*/\1/p' "$root/Sources/MacMoshKit/MacMoshKit.swift")
+    IFS=. read -r major minor _ <<< "$v"
+    if [ -z "${major:-}" ] || [ -z "${minor:-}" ]; then
+        say "no version in Sources/MacMoshKit/MacMoshKit.swift"
+        return 1
+    fi
+    echo "$major.$((minor + 1)).0"
+}
+
+# updates_settings: opens Settings from the sidebar and scrolls to the About panel's last line, as settings_sample does,
+# so the version row, the lines and the box above it are in the window; false, with a failed check and a picture, when
+# the page does not open.
+updates_settings() {
+    if ! click_id "sidebar.settings" || ! wait_id "settings.heading" 6; then
+        result FAIL "Settings in the sidebar opens the page" "no settings.heading"
+        snap no-settings
+        return 1
+    fi
+    sleep 1
+    # A section still out of view fails the checks that read it, not this step.
+    into_view settings.about.credit.1
+    return 0
+}
+
+# The "window-updates" sample: Attic, Ready, whose About section goes through the update states with stand-ins
+# (SampleUpdates): Check Now offers the next minor version with Release Notes, its download takes ten steps 0.6 s apart and
+# half a second of staging, and Install and Restart fails after 6 s with the swap's line. It fails when a state's button,
+# line or box is not exactly design section 1's, the menu has no "Update to N…" line or it does not show Settings, Release
+# Notes or Download does not reach the stand-in, Install and Restart quits the app, or a click in the window sets off the
+# menu-open signal.
+updates_sample() {
+    local n page_since rest_since signals since install_since v idx x y name shown=no
+    if ! n=$(offered_version); then
+        sample=window-updates
+        result FAIL "the offered version is worked out" "no version in Sources/MacMoshKit/MacMoshKit.swift"
+        return
+    fi
+    start_app window-updates || return
+    if ! open_window; then stop_app; return; fi
+    sleep 1
+    page_since=$(moment)
+    if ! updates_settings; then stop_app; return; fi
+    expect_value "with nothing new the button is Check Now" "settings.about.update.button" "Check Now" 3
+    v=$(checked settings.about.update.automatic)
+    result "$([ "$v" = "checked 1" ] && echo PASS || echo FAIL)" "the box is ticked when nothing was saved" \
+        "settings.about.update.automatic: ${v:-no answer}"
+    rest_on_title
+    snap updates-nothing
+
+    into_view settings.about.update.button
+    click_id "settings.about.update.button" > /dev/null
+    expect_value "Check Now finds the newer version" "settings.about.update.line.0" "Version $n is available." 5
+    expect_value "a newer version's button is Download" "settings.about.update.button" "Download" 3
+    expect_value "a newer version has its Release Notes link" "settings.about.update.releaseNotes" "Release Notes" 3
+    rest_on_title
+    snap updates-available
+
+    # The menu's one line, above Open MacMosh, shows Settings: clicked while the window shows Attic's page, so it is the
+    # line that brings Settings back. The menu it opens is left out of the menu-open count. When the line is missing or
+    # does not show Settings, the sidebar does, so the checks after it still read the About section.
+    click_id "sidebar.attic" > /dev/null
+    sleep 1.5
+    signals=$(applog "$page_since" | grep -cE "menu opened|menu tracking")
+    if ! open_menu; then
+        result FAIL "the menu has the update line" "no menu window within 6 s of the click on the menu-bar item"
+    else
+        read -r idx x y name <<< "$(max find top "Update to $n" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+        if [ -z "${y:-}" ]; then
+            result FAIL "the menu has the update line" "no line starting [Update to $n] in the menu"
+            snap_screen updates-menu
+            close_menu
+        else
+            result "$([ "$name" = "Update to ${n}…" ] && echo PASS || echo FAIL)" "the menu has the update line" \
+                "line $idx reads: $name"
+            snap_screen updates-menu
+            say "click on line $idx [$name] at $x,$y"
+            tool click "$x" "$y" > /dev/null
+            if wait_id "settings.heading" 6; then
+                result PASS "the menu's update line shows Settings" "settings.heading found"
+                shown=yes
+            else
+                result FAIL "the menu's update line shows Settings" "no settings.heading; page.headline reads: $(val page.headline)"
+            fi
+        fi
+    fi
+    sleep 2.5
+    # What the click alone shows, before any into_view below: Settings scrolled so the About panel is in view.
+    if [ "$shown" = yes ]; then
+        rest_on_title
+        snap updates-from-menu
+    fi
+    if [ "$shown" != yes ]; then
+        close_menu
+        if ! updates_settings; then stop_app; return; fi
+    fi
+    rest_since=$(moment)
+    into_view settings.about.update.releaseNotes
+
+    since=$(moment)
+    click_id "settings.about.update.releaseNotes" > /dev/null
+    expect_log "Release Notes opens the release's page" "$since" "sample update opened: v$n"
+
+    # The stand-in's download ends about 6.5 s after the click (ten steps 0.6 s apart, then 0.5 s of staging), so the
+    # bar is read and pictured first, about 3 s in.
+    into_view settings.about.update.button
+    click_id "settings.about.update.button" > /dev/null
+    # No run has shown yet whether a SwiftUI ProgressView's identifier reaches the accessibility tree, so a bar not found
+    # is a finding (the picture shows it); Cancel and the states after it are the checks that fail.
+    if wait_id "settings.about.update.progress" 3; then
+        result PASS "Download shows the progress bar" "settings.about.update.progress found"
+    else
+        result DIFFERS "Download shows the progress bar" "no settings.about.update.progress within 3 s"
+    fi
+    expect_value "the download has Cancel" "settings.about.update.cancel" "Cancel" 2
+    snap updates-downloading
+    expect_value "the download ends ready" "settings.about.update.line.0" "Version $n is ready." 14
+    expect_value "a ready update's button is Install and Restart" "settings.about.update.button" "Install and Restart" 3
+    if gone_id "settings.about.update.automatic" 2; then
+        result PASS "a ready update has no box" "no settings.about.update.automatic"
+    else
+        result FAIL "a ready update has no box" "settings.about.update.automatic is there"
+    fi
+    rest_on_title
+    snap updates-ready
+
+    # The stand-in's install fails 6 s after the click, so Installing… is read and pictured first. expect_value counts
+    # whole seconds, so its 3 s wait ends between 2 and 3 s after the click, well before the failure.
+    into_view settings.about.update.button
+    install_since=$(moment)
+    click_id "settings.about.update.button" > /dev/null
+    expect_value "Install and Restart reads Installing… while it runs" "settings.about.update.button" "Installing…" 3
+    snap updates-installing
+    expect_value "a swap that failed says so" "settings.about.update.line.0" \
+        "Couldn't replace MacMosh. The old version is still here." 12
+    expect_value "after a failed swap the button is Download" "settings.about.update.button" "Download" 3
+    rest_on_title
+    snap updates-failed
+    v=$(applog "$install_since" | grep -cF "app quitting")
+    if kill -0 "$app_pid" 2>/dev/null && [ "$v" -eq 0 ]; then
+        result PASS "Install and Restart in the sample never quits" "pid $app_pid is running; no 'app quitting' line"
+    else
+        result FAIL "Install and Restart in the sample never quits" "running: $(kill -0 "$app_pid" 2>/dev/null && echo yes || echo no); $v 'app quitting' line(s)"
+    fi
+
+    v=$((signals + $(applog "$rest_since" | grep -cE "menu opened|menu tracking")))
+    result "$([ "$v" -eq 0 ] && echo PASS || echo FAIL)" "the About section's clicks set off no menu-open signal" \
+        "$v 'menu opened' or 'menu tracking' line(s), leaving out the menu that showed the update line"
+    stop_app
+}
+
+# The "window-updates-current" sample: Attic, Ready, started as if the offered version had not been installed. It fails
+# when that line is not there at first, Check Now with nothing newer does not say MacMosh is up to date (and drop the
+# line), the words stay after the page was left, or the box does not save checksForUpdates false into the sample's own
+# settings.json with the page's log line.
+updates_current_sample() {
+    local n v since file
+    if ! n=$(offered_version); then
+        sample=window-updates-current
+        result FAIL "the offered version is worked out" "no version in Sources/MacMoshKit/MacMoshKit.swift"
+        return
+    fi
+    start_app window-updates-current || return
+    if ! open_window; then stop_app; return; fi
+    sleep 1
+    if ! updates_settings; then stop_app; return; fi
+    expect_value "a version that was not installed says so" "settings.about.update.line.0" "Version $n wasn't installed." 3
+    expect_value "after a version that was not installed the button is Check Now" "settings.about.update.button" "Check Now" 3
+    rest_on_title
+    snap updates-not-installed
+
+    into_view settings.about.update.button
+    click_id "settings.about.update.button" > /dev/null
+    expect_value "Check Now with nothing newer says MacMosh is up to date" "settings.about.update.beside" \
+        "MacMosh is up to date." 5
+    if gone_id "settings.about.update.line.0" 2; then
+        result PASS "being up to date drops the not-installed line" "no settings.about.update.line.0"
+    else
+        result FAIL "being up to date drops the not-installed line" "line.0 reads: $(val settings.about.update.line.0)"
+    fi
+    rest_on_title
+    snap updates-up-to-date
+
+    click_id "sidebar.attic" > /dev/null
+    sleep 1.5
+    if ! updates_settings; then stop_app; return; fi
+    if wait_id "settings.about.update.button" 3 && gone_id "settings.about.update.beside" 2; then
+        result PASS "MacMosh is up to date goes when the page is left" "no settings.about.update.beside"
+    else
+        result FAIL "MacMosh is up to date goes when the page is left" "beside reads: $(val settings.about.update.beside)"
+    fi
+
+    into_view settings.about.update.automatic
+    since=$(moment)
+    click_id "settings.about.update.automatic" > /dev/null
+    expect_log "the box logs its save as a setting" "$since" "window action: setting ok"
+    v=""
+    if file=$(settings_file settings.json window-updates-current); then
+        v=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("checksForUpdates"))' "$file" 2>/dev/null)
+    fi
+    result "$([ "$v" = False ] && echo PASS || echo FAIL)" "the box saves into the sample's settings.json" \
+        "checksForUpdates: ${v:-nothing} in ${file:-no settings.json of the sample}"
+    v=$(checked settings.about.update.automatic)
+    result "$([ "$v" = "checked 0" ] && echo PASS || echo FAIL)" "the box shows what was saved" \
+        "settings.about.update.automatic: ${v:-no answer}"
+    stop_app
+}
+
+# The "window-updates-elsewhere" sample: Attic, Ready, offered a version this copy can't install (as from a disk image).
+# It fails when Check Now does not show the offer with the grey line that says why, or Download does not open the
+# release's page (the stand-in's log line) or shows a progress bar.
+updates_elsewhere_sample() {
+    local n since
+    if ! n=$(offered_version); then
+        sample=window-updates-elsewhere
+        result FAIL "the offered version is worked out" "no version in Sources/MacMoshKit/MacMoshKit.swift"
+        return
+    fi
+    start_app window-updates-elsewhere || return
+    if ! open_window; then stop_app; return; fi
+    sleep 1
+    if ! updates_settings; then stop_app; return; fi
+    into_view settings.about.update.button
+    click_id "settings.about.update.button" > /dev/null
+    expect_value "Check Now finds the newer version" "settings.about.update.line.0" "Version $n is available." 5
+    expect_value "a copy outside Applications says why it can't update itself" "settings.about.update.line.1" \
+        "Move MacMosh to Applications to update from here." 3
+    expect_value "it still offers Download" "settings.about.update.button" "Download" 3
+    rest_on_title
+    snap updates-elsewhere
+
+    into_view settings.about.update.button
+    since=$(moment)
+    click_id "settings.about.update.button" > /dev/null
+    expect_log "Download where the app can't update itself opens the release's page" "$since" "sample update opened: v$n"
+    if wax find "settings.about.update.progress" | grep -q '^found'; then
+        result FAIL "Download where the app can't update itself downloads nothing" "settings.about.update.progress is there"
+    else
+        result PASS "Download where the app can't update itself downloads nothing" "no settings.about.update.progress"
+    fi
+    stop_app
+}
+
+############################################################ the script update (issue #253)
+# script_version_in_repo: the version of the remote Mac's script this build carries, MACMOSH_HOST_VERSION in
+# host/macmosh-host, the file the app embeds; false, with a line in the driver's log, when there is none.
+script_version_in_repo() {
+    local v
+    v=$(sed -n 's/^MACMOSH_HOST_VERSION=\([0-9][0-9.]*\)$/\1/p' "$root/host/macmosh-host" | head -n 1)
+    if [ -z "$v" ]; then
+        say "no MACMOSH_HOST_VERSION in host/macmosh-host"
+        return 1
+    fi
+    echo "$v"
+}
+
+# The "window-script-update" sample: Attic, Ready with the app's own script, and Spare, Ready with script 0.13.1, whose
+# copy the stand-in copier fails at once (SampleScriptUpdate); the stand-in sends nothing and writes the fixed line
+# "sample script copy". It fails when Spare's page does not say the update failed with Finish setting up… under the
+# line and Run the checklist… still on the page, a click in the window sets off the menu-open signal, Spare's menu line
+# is not "Spare · Needs an update" or Attic's is not its name alone, an About line does not read its Mac's script
+# version, the triangle is not on Spare's About line or is on Attic's, or the app's log does not hold exactly one
+# stand-in copy with the copy's and its failure's lines.
+script_update_sample() {
+    local v since clicks_since n name ly lh fy fh cy
+    if ! v=$(script_version_in_repo); then
+        sample=window-script-update
+        result FAIL "the script's version is read" "no MACMOSH_HOST_VERSION in host/macmosh-host"
+        return
+    fi
+    # The copy is ordered in the app's first round, which start_app already waits for, so a moment taken after it would
+    # miss the stand-in's line.
+    since=$(moment)
+    start_app window-script-update || return
+    if ! open_window; then stop_app; return; fi
+    clicks_since=$(moment)
+    wait_log "$since" "sample script copy" 10 > /dev/null
+    click_id sidebar.spare > /dev/null
+    expect_value "Spare's page is Ready" "page.headline" "Spare · Ready" 5
+    # The failure shows from the round after the copy: a second or two later in a sample.
+    expect_value "Spare's page says its script update failed" "page.updateLine" "Couldn't update MacMosh's script on Spare." 10
+    expect_value "Finish setting up… is on Spare's page" "button.menu.prepare.spare.--fix.--pause" "Finish setting up…" 3
+    # The boxes are read together, with the page scrolled as it is, so the checklist at the foot is brought into view
+    # first (it may sit below the window) and the page is taken back to its top before the picture. y grows downward,
+    # as in details_beside_and_under: a box starts at its y and ends at y plus its height.
+    into_view button.menu.prepare.spare.--pause
+    read -r _ ly _ lh <<< "$(box page.updateLine)"
+    read -r _ fy _ fh <<< "$(box button.menu.prepare.spare.--fix.--pause)"
+    read -r _ cy _ _ <<< "$(box button.menu.prepare.spare.--pause)"
+    if [ -n "${ly:-}" ] && [ -n "${lh:-}" ] && [ -n "${fy:-}" ] && [ -n "${fh:-}" ] && [ -n "${cy:-}" ] && [ "$fy" -ge $((ly + lh)) ] && [ "$fy" -lt "$cy" ]; then
+        result PASS "Finish setting up… is under the line" \
+            "the line ends at $((ly + lh)), Finish setting up… starts at $fy and the checklist at $cy"
+    else
+        result FAIL "Finish setting up… is under the line" \
+            "the line is at ${ly:-?} high ${lh:-?}, Finish setting up… at ${fy:-?} high ${fh:-?}, the checklist at ${cy:-?} (it starts at or below the line's end and above the checklist)"
+    fi
+    expect_value "Run the checklist… is still on the page" "button.menu.prepare.spare.--pause" "Run the checklist…" 3
+    into_view page.updateLine
+    # The pointer leaves the page before the picture, as after the other scrolls: a help tag once showed in one.
+    rest_on_title
+    snap script-update-page
+
+    n=$(applog "$clicks_since" | grep -cE "menu opened|menu tracking")
+    result "$([ "$n" -eq 0 ] && echo PASS || echo FAIL)" "the window's clicks set off no menu-open signal" \
+        "$n 'menu opened' or 'menu tracking' line(s)"
+    if ! open_menu; then
+        result FAIL "Spare's menu line says it needs an update" "no menu window within 6 s of the click on the menu-bar item"
+        result FAIL "Attic's menu line is its name alone" "no menu window within 6 s of the click on the menu-bar item"
+    else
+        name=""
+        read -r _ _ _ name <<< "$(max find top "Spare" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+        result "$([ "$name" = "Spare · Needs an update" ] && echo PASS || echo FAIL)" \
+            "Spare's menu line says it needs an update" "Spare's line reads: ${name:-nothing}"
+        name=""
+        read -r _ _ _ name <<< "$(max find top "Attic" | grep '^found' | tail -n 1 | cut -d' ' -f2-)"
+        result "$([ "$name" = "Attic" ] && echo PASS || echo FAIL)" "Attic's menu line is its name alone" \
+            "Attic's line reads: ${name:-nothing}"
+        snap_screen script-update-menu
+    fi
+    close_menu
+
+    if ! click_id "sidebar.settings" || ! wait_id "settings.heading" 6; then
+        result FAIL "Settings in the sidebar opens the page" "no settings.heading"
+        snap no-settings
+    fi
+    sleep 1
+    # A line still out of view fails the checks that read it, not this step.
+    into_view settings.about.script.spare
+    expect_value "About has Attic's script version" "settings.about.script.attic" "Attic: script $v" 5
+    expect_value "About has Spare's script version" "settings.about.script.spare" "Spare: script 0.13.1" 3
+    if wait_id settings.about.script.spare.mark 3; then
+        result PASS "Spare's About line has the triangle" "settings.about.script.spare.mark found"
+    else
+        result FAIL "Spare's About line has the triangle" "no settings.about.script.spare.mark within 3 s"
+    fi
+    if gone_id settings.about.script.attic.mark 2; then
+        result PASS "Attic's About line has no triangle" "no settings.about.script.attic.mark"
+    else
+        result FAIL "Attic's About line has no triangle" "settings.about.script.attic.mark is there"
+    fi
+    snap script-update-about
+
+    # A failed copy is tried again only after 600 s, so the run sees one copy: Spare's. Attic's script is the app's.
+    n=$(applog "$since" | grep -cF "sample script copy")
+    result "$([ "$n" -eq 1 ] && echo PASS || echo FAIL)" "the stand-in copied once, to Spare only" \
+        "$n 'sample script copy' line(s) (expected exactly 1)"
+    expect_log "the log has the copy from 0.13.1" "$since" "script update: copy 0.13.1 to $v"
+    expect_log "the log has the copy's failure" "$since" "script update: copy failed (exit 1)"
     stop_app
 }
 
@@ -2652,6 +3239,7 @@ lim 10 "$TOOL" move 600 500 > /dev/null
 
 forms_sample
 forms_older_script
+repository_sample
 window_keys
 window_names_sample
 six_desks
@@ -2664,6 +3252,10 @@ unreadable_list
 no_workhorses
 ended_sample
 settings_sample
+updates_sample
+updates_current_sample
+updates_elsewhere_sample
+script_update_sample
 
 applog "$run_since" > "$OUT/app-log.txt"
 # Any crash report of the app from this job, the menu's step included.

@@ -201,9 +201,9 @@ private func form(_ version: String = "0.12.0", name: String = "web") -> NewDesk
             let request = NewDeskRequest(name: "web", folder: "/a", firstWindow: first)
             let terminal = await flow(runner).newDesk(checked("0.11.0"), request: request, ui: ScriptedInteraction())
             #expect(terminal.code == 1)
-            #expect(terminal.reason == "Naming a new desk's first window needs the workhorse script 0.12.0 or newer, and Attic has 0.11.0. Update it with: macmosh prepare attic --fix")
+            #expect(terminal.reason == "Naming a new desk's first window needs the MacMosh script 0.12.0 or newer, and Attic has 0.11.0. Update it with: macmosh prepare attic --fix")
             let window = await flow(runner, .window).newDesk(checked("0.11.0"), request: request, ui: QuietInteraction())
-            #expect(window.reason == "Naming a new desk's first window needs the workhorse script 0.12.0 or newer, and Attic has 0.11.0.")
+            #expect(window.reason == "Naming a new desk's first window needs the MacMosh script 0.12.0 or newer, and Attic has 0.11.0.")
             #expect(runner.calls.isEmpty)
         }
         // Leaving it to tmux needs nothing.
@@ -356,7 +356,7 @@ private func form(_ version: String = "0.12.0", name: String = "web") -> NewDesk
                 == "First window's name (Enter: same name as the desk, website; -: named after the program running in it): ")
         #expect(NewDeskRequest.windowNameHelp == "A name for the desk's first window, or - to name it after the program running in it. "
                 + WindowName.rule + " Left out with the desk's name and folder given, the window gets the desk's name; when the "
-                + "questions run, they ask for it. With a workhorse script older than 0.12.0, only - or leaving it out works, and "
+                + "questions run, they ask for it. With a MacMosh script older than 0.12.0, only - or leaving it out works, and "
                 + "the window is named after the program running in it.")
     }
 }

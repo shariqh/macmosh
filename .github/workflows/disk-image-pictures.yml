@@ -1,0 +1,134 @@
+name: Disk image pictures
+
+# Issue #246 (design section 7.2). Makes the look of the release's disk image and shows it, on GitHub's own runners, before
+# anything is released. No secret, no variable of the release and no environment is used, and the only permission is to
+# read the repository; the signing certificate and the notary key never come near it.
+#
+# Job layout (macOS 15): when scripts/disk-image/ holds no layout.DS_Store yet, scripts/ci/disk-image-layout.sh draws the
+# window's picture and has Finder lay the window out, and the four files it makes are uploaded as disk-image-layout. To
+# make a new layout, the pull request that changes the layout's script, settings or drawing moves the committed
+# layout.DS_Store and background.tiff out of the tree (plan Ruling 1). The files are uploaded when that step failed too, so
+# the pictures it drew can be read from a failed run.
+#
+# Job pictures (macOS 15 and 26): builds the app ad hoc, takes the layout files from the layout job when it made them,
+# and runs scripts/ci/disk-image-pictures.sh: the real make-disk-image.sh, release-checks.sh image-built, the image's
+# top-level listing, two signature lines, and pictures of the window in light and in dark. The script carries on after a
+# failed part and fails at the end, so one failure does not hide the other parts' files. The uploaded folder holds
+# only pictures, listings, the signature lines and what image-built wrote, never a disk image: a run's artifacts can be
+# downloaded by anyone with read access to the repository ("Read access to the repository is required to perform these
+# steps." GitHub, "Downloading workflow artifacts"), this repository is public, and a file named like a release is
+# therefore kept out of them. The pictures job is never a required check.
+on:
+  pull_request:
+    paths:
+      - scripts/disk-image/**
+      - scripts/make-disk-image.sh
+      - scripts/release-checks.sh
+      - scripts/build-app.sh
+      - scripts/sign-app.sh
+      - scripts/ci/disk-image-*.sh
+      - .github/workflows/disk-image-pictures.yml
+      - .github/workflows/macos-release.yml
+      - .github/workflows/macos-release-protected.yml
+      - Sources/MacMoshKit/MacMoshKit.swift
+
+permissions:
+  contents: read
+
+concurrency:
+  group: disk-image-pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  layout:
+    name: layout
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      made: ${{ steps.decide.outputs.made }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+
+      # A layout is made only when none is committed (plan Ruling 1).
+      - name: Decide
+        id: decide
+        timeout-minutes: 2
+        run: |
+          if [ -f scripts/disk-image/layout.DS_Store ]; then
+            echo "made=false" >> "$GITHUB_OUTPUT"
+            echo "A layout is committed (scripts/disk-image/layout.DS_Store); none is made. Changes to layout-settings.txt, draw-background.swift or disk-image-layout.sh take effect only after layout.DS_Store and background.tiff are moved out."
+          else
+            echo "made=true" >> "$GITHUB_OUTPUT"
+            echo "No layout is committed; one is made."
+          fi
+
+      - name: Make the layout
+        if: steps.decide.outputs.made == 'true'
+        timeout-minutes: 15
+        run: scripts/ci/disk-image-layout.sh "$RUNNER_TEMP/disk-image-layout"
+
+      - name: Upload the layout
+        if: ${{ !cancelled() && steps.decide.outputs.made == 'true' }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: disk-image-layout
+          path: ${{ runner.temp }}/disk-image-layout
+          if-no-files-found: error
+          retention-days: 7
+
+  pictures:
+    name: pictures (${{ matrix.os }})
+    needs: layout
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-15
+          - macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+
+      - name: Download the layout
+        if: needs.layout.outputs.made == 'true'
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: disk-image-layout
+          path: scripts/disk-image
+
+      - name: About the runner
+        timeout-minutes: 2
+        run: |
+          sw_vers
+          xcodebuild -version | head -n 1
+          system_profiler SPDisplaysDataType | grep -E 'Resolution|UI Looks like' || true
+
+      - name: Build the app ad hoc
+        timeout-minutes: 15
+        run: scripts/build-app.sh --adhoc --into dist/pictures
+
+      - name: Make the image, check it and take its pictures
+        timeout-minutes: 15
+        env:
+          PICTURES_OUT: ${{ runner.temp }}/disk-image-pictures
+          PICTURES_OS: ${{ matrix.os }}
+        run: scripts/ci/disk-image-pictures.sh
+
+      - name: Upload the pictures and listings
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: disk-image-pictures-${{ matrix.os }}
+          path: ${{ runner.temp }}/disk-image-pictures
+          if-no-files-found: error
+          retention-days: 14

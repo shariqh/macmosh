@@ -10,7 +10,7 @@ public enum ChecklistFormat {
         for o in outcomes {
             if o.side != side {
                 if side != nil { lines.append("") }
-                lines.append(o.side == .dailyMac ? "On this Mac:" : "On the workhorse:")
+                lines.append(o.side == .dailyMac ? "On this Mac:" : "On the remote Mac:")
                 side = o.side
             }
             switch o.passed {
@@ -30,7 +30,7 @@ public enum ChecklistFormat {
         case .tab(let arguments):
             return ["   Fix: run macmosh " + ShellQuote.join(arguments)]
         case .steps(let steps):
-            let heading = kind == .atWorkhorse ? "   Fix, at the workhorse:" : "   Fix:"
+            let heading = kind == .atWorkhorse ? "   Fix, at the remote Mac:" : "   Fix:"
             return [heading] + steps.enumerated().map { "     \($0.offset + 1). \($0.element)" }
         }
     }

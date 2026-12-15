@@ -82,6 +82,34 @@ extension HostHarness {
         #expect(kill(pid, SIGHUP) == 0)
     }
 
+    /// The process id of this harness's tmux server, or nil when none runs. tmux answers this with no
+    /// session at all, and fails when there is no server (seen with tmux 3.8).
+    func serverPid() -> pid_t? {
+        let out = tmux(["display-message", "-p", "#{pid}"])
+        guard out.exitCode == 0 else { return nil }
+        return pid_t(out.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// The server's children that have a terminal: the processes of its panes, and any process tmux
+    /// started for a window it no longer has.
+    func terminalChildren(of server: pid_t) -> [pid_t] {
+        shell("ps -axo pid=,ppid=,tty=").stdout.split(separator: "\n").compactMap { line in
+            let f = line.split(separator: " ", omittingEmptySubsequences: true)
+            return f.count == 3 && pid_t(f[1]) == server && f[2] != "??" ? pid_t(f[0]) : nil
+        }
+    }
+
+    /// The server's children that have a terminal and are no pane's process, sorted. Each is a shell
+    /// tmux started for a window it then discarded, still holding that window's terminal (issue 223).
+    func shellsWithoutAPane() -> [pid_t] {
+        guard let server = serverPid() else { return [] }
+        // The children are read first, so that a pane made meanwhile is either not among them or is a pane.
+        let children = terminalChildren(of: server)
+        let panes = Set(tmux(["list-panes", "-a", "-F", "#{pane_pid}"]).stdout
+            .split(separator: "\n").compactMap { pid_t($0) })
+        return children.filter { !panes.contains($0) }.sorted()
+    }
+
     /// The name of every session, sorted.
     func sessionNames() -> [String] {
         tmux(["list-sessions", "-F", "#{session_name}"]).stdout.split(separator: "\n").map(String.init).sorted()

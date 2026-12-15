@@ -168,7 +168,7 @@ private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, s
         let sampleCheck = try #require(script.range(of: "sample_variable=MACMOSH_SAMPLE_MENU"))
         let copyCar = try #require(script.range(of: "cp App/Assets.car \"$app/Contents/Resources/\""))
         let copyIcns = try #require(script.range(of: "cp \"$work/AppIcon.icns\" \"$app/Contents/Resources/\""))
-        let firstSign = try #require(script.range(of: "\"${sign[@]}\" \"$app/Contents/Helpers/macmosh\""))
+        let firstSign = try #require(script.range(of: "scripts/sign-app.sh --app \"$app\""))
         #expect(carCheck.lowerBound < makeApp.lowerBound && pack.lowerBound < makeApp.lowerBound)
         #expect(makeApp.lowerBound < sampleCheck.lowerBound)
         for copy in [copyCar, copyIcns] {
@@ -280,7 +280,7 @@ private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, s
         #expect(check.contains("if [ \"$theme\" != RegularDark ]; then\n        result \"$check\" NOT-SHOWN"))
         #expect(check.contains("AppleIconAppearanceTheme (a guessed name, not Apple's) $(defaults read"))
         // Issue 183: the check also wants the system's icon to show a lit tile of the M, not only a dark unlit one.
-        #expect(check.contains("lit_warm light") && check.contains("lit_warm()"))
+        #expect(check.contains("lit_tinted light") && check.contains("lit_tinted()"))
         #expect(steps.filter { $0.contains("defaults write") }.count == 1)
         let root = repoRoot()
         let scripts = try #require(FileManager.default.enumerator(at: root.appendingPathComponent("scripts"),

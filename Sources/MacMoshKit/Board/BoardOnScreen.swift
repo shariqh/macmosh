@@ -25,6 +25,15 @@ public final class BoardOnScreen: ObservableObject {
     /// last read failed; nil once a read works. The board keeps the last list it read.
     @Published public private(set) var listProblem: String?
 
+    /// Each page the menu asked the window to show (look step 7, issue 200), delivered once as a value: a window
+    /// watching gets it at once; with none watching, the next one to start watching gets it first, once. Not a
+    /// `@Published` property read back: Apple, Published (https://developer.apple.com/documentation/combine/published):
+    /// "publishing occurs in the property's willSet block, meaning subscribers receive the new value before it's
+    /// actually set on the property", so a view that read it, or cleared it, in its `onReceive` would see the old
+    /// value or have its clear overwritten. A stored `let`, built once in init, so the view keeps one subscription.
+    public let pagesAsked: AnyPublisher<PageAsk, Never>
+    private let asks: PageAsks
+
     /// Checks the workhorses and does what a button asks; the same one the menu uses.
     public let refresher: MenuRefresher
 
@@ -37,6 +46,7 @@ public final class BoardOnScreen: ObservableObject {
         var results: [String: String] = [:]
         var resultKinds: [String: ResultKind] = [:]
         var ended: [String: [EndedDesk]] = [:]
+        var scripts = ScriptsSeen()
     }
 
     private let load: @Sendable () throws -> [Workhorse]
@@ -61,13 +71,16 @@ public final class BoardOnScreen: ObservableObject {
         self.log = log
         self.now = now
         self.timeZone = timeZone
+        let asks = PageAsks()
+        self.asks = asks
+        pagesAsked = asks.publisher
         inputs = Inputs(latest: refresher.latest, lastReady: refresher.lastReady, checking: refresher.checking,
                         waitingForDeskServer: refresher.waitingForDeskServer, tabs: refresher.tabsSeen,
-                        ended: refresher.ended)
+                        ended: refresher.ended, scripts: refresher.scripts)
         notice = refresher.notice
         board = BoardModel.build(latest: inputs.latest, lastReady: inputs.lastReady, checking: inputs.checking,
                                  order: [], waitingForDeskServer: inputs.waitingForDeskServer, tabs: inputs.tabs,
-                                 now: now(), timeZone: timeZone)
+                                 scripts: inputs.scripts, now: now(), timeZone: timeZone)
         // Apple, Published (https://developer.apple.com/documentation/combine/published): "publishing
         // occurs in the property's willSet block, meaning subscribers receive the new value before it's
         // actually set on the property". So the new values are read from the publishers, never from the
@@ -85,7 +98,8 @@ public final class BoardOnScreen: ObservableObject {
                     guard let self else { return }
                     self.take(Inputs(latest: latest, lastReady: lastReady, checking: checking,
                                      waitingForDeskServer: waiting, tabs: tabs, results: self.inputs.results,
-                                     resultKinds: self.inputs.resultKinds, ended: self.inputs.ended))
+                                     resultKinds: self.inputs.resultKinds, ended: self.inputs.ended,
+                                     scripts: self.inputs.scripts))
                 }
             })
         // The result line of the window's last action on each workhorse (step 4), and whether it worked. Only the
@@ -108,6 +122,16 @@ public final class BoardOnScreen: ObservableObject {
                 self.rebuild()
             }
         })
+        // The script versions the checks read and the updates that failed (issue #253). A round sets `latest` first and
+        // `scripts` after it with no wait between (Ruling 5), so the `$latest` sink above rebuilds the board with the
+        // `scripts` it holds, and this one rebuilds it in the same run of the main actor, with no hop, as `$ended` does.
+        watches.append(refresher.$scripts.sink { [weak self] scripts in
+            MainActor.assumeIsolated {
+                guard let self, self.inputs.scripts != scripts else { return }
+                self.inputs.scripts = scripts
+                self.rebuild()
+            }
+        })
         watches.append(refresher.$notice.sink { [weak self] next in
             MainActor.assumeIsolated {
                 guard let self, self.notice != next else { return }
@@ -119,6 +143,19 @@ public final class BoardOnScreen: ObservableObject {
             MainActor.assumeIsolated { self?.startReading() }
         })
         startReading()
+    }
+
+    /// Asks the window to show `page` (`pagesAsked`). A window watching gets it at once; with none watching, the next
+    /// one to start watching gets it first, once. A later ask while none watches replaces an earlier one. The page
+    /// is shown from its top.
+    public func ask(_ page: WindowSelection) {
+        asks.ask(PageAsk(page))
+    }
+
+    /// Asks the window for the Settings page at its About panel, as `ask` does: for the menu's update line, so the
+    /// update rows are in view (in-app updates design, section 1: the line "opens the window on Settings").
+    public func askAbout() {
+        asks.ask(PageAsk(.settings, atAbout: true))
     }
 
     /// The page for the workhorse with that id, laid out with the time and time zone passed in; nil when
@@ -169,7 +206,58 @@ public final class BoardOnScreen: ObservableObject {
         let next = BoardModel.build(latest: inputs.latest, lastReady: inputs.lastReady, checking: inputs.checking,
                                     order: order, waitingForDeskServer: inputs.waitingForDeskServer, tabs: inputs.tabs,
                                     ended: inputs.ended, results: inputs.results, resultKinds: inputs.resultKinds,
-                                    now: now(), timeZone: timeZone)
+                                    scripts: inputs.scripts, now: now(), timeZone: timeZone)
         if next != board { board = next }
+    }
+}
+
+/// A page asked of the window (`BoardOnScreen.pagesAsked`). `atAbout`: Settings is shown at its About panel, for the
+/// menu's update line (`BoardOnScreen.askAbout`); every other ask shows its page from the top.
+public struct PageAsk: Sendable, Equatable {
+    public var page: WindowSelection
+    public var atAbout: Bool
+
+    public init(_ page: WindowSelection, atAbout: Bool = false) {
+        self.page = page
+        self.atAbout = atAbout
+    }
+}
+
+/// The pages asked of the window, and the one held while no window watches (`BoardOnScreen.pagesAsked`).
+///
+/// Apple, PassthroughSubject (https://developer.apple.com/documentation/combine/passthroughsubject): "Unlike
+/// CurrentValueSubject, a PassthroughSubject doesn't have an initial value or a buffer of the most recently-published
+/// element. A PassthroughSubject drops values if there are no subscribers", so the page asked while nobody watches is
+/// held here, and the watchers are counted with Apple's handleEvents (https://developer.apple.com/documentation/combine/publisher/handleevents(receivesubscription:receiveoutput:receivecompletion:receivecancel:receiverequest:)):
+/// "Performs the specified closures when publisher events occur." The held page is taken when a watcher subscribes,
+/// with Apple's Deferred (https://developer.apple.com/documentation/combine/deferred): "A publisher that awaits
+/// subscription before running the supplied closure to create a publisher for the new subscriber", and sent first with
+/// prepend(_:) (https://developer.apple.com/documentation/combine/publisher/prepend(_:)-v9sb): "Prefixes a publisher's
+/// output with the specified sequence." Every watcher subscribes on the main actor, as the window's views do: no Apple
+/// page says so for onReceive, but the runners show it (runs 46184337363 and 46191175925, no crash, the pages arrived);
+/// `MainActor.assumeIsolated` "will crash" if that is ever not so.
+@MainActor
+private final class PageAsks {
+    private let subject = PassthroughSubject<PageAsk, Never>()
+    private var held: PageAsk?
+    private var watchers = 0
+
+    func ask(_ page: PageAsk) {
+        if watchers > 0 { subject.send(page) } else { held = page }
+    }
+
+    /// A new watcher takes the held page, if any, first; then every ask as it comes.
+    var publisher: AnyPublisher<PageAsk, Never> {
+        let subject = subject
+        return Deferred { [weak self] in
+            let first = MainActor.assumeIsolated { () -> PageAsk? in
+                defer { self?.held = nil }
+                return self?.held
+            }
+            return subject.prepend(first.map { [$0] } ?? [])
+        }
+        .handleEvents(receiveSubscription: { [weak self] _ in MainActor.assumeIsolated { self?.watchers += 1 } },
+                      receiveCancel: { [weak self] in MainActor.assumeIsolated { self?.watchers -= 1 } })
+        .eraseToAnyPublisher()
     }
 }

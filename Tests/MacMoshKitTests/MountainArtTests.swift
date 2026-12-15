@@ -6,7 +6,7 @@ import Testing
 /// `docs/superpowers/specs/look-2026-11-25/dotted-mountain.svg`. `scripts/check.sh` runs the script's `--check`, so the
 /// table is the drawing; these tests pin what the drawing holds.
 @Suite struct MountainArtTests {
-    /// Design 6.10: dotted-mountain.svg, 560 by 420 points, 1,506 dots in three strengths of clay.
+    /// Design 6.10: dotted-mountain.svg, 560 by 420 points, 1,506 dots in three strengths of the art colour.
     @Test func theTableIsTheDrawing() {
         #expect(MountainArt.width == 560 && MountainArt.height == 420 && MountainArt.strengths == [0.42, 0.55, 0.95])
         #expect(MountainArt.table.count == 4 * 1506 && MountainArt.dots.count == 1506)

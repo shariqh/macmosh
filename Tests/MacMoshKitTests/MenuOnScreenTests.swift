@@ -104,9 +104,9 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         let (r, screen) = make([[ready()], [locked()]])
         await r.refresh()
         #expect(screen.shown.menu == r.menu)
-        #expect(screen.shown.menu.items.first?.title == "MacBook Pro · Ready")
+        #expect(headlines(screen.shown.menu).first == "MacBook Pro · Ready")
         await r.refresh()
-        #expect(screen.shown.menu.items.first?.title == "MacBook Pro · Locked after a restart")
+        #expect(headlines(screen.shown.menu).first == "MacBook Pro · Locked after a restart")
     }
 
     /// `latest`, `checking` and `isRefreshing` change on every check; the menu's object does not.
@@ -133,7 +133,7 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         let first = screen.shown
         screen.menuBegan()
         await r.menuOpened()   // the check that runs when the menu opens still runs
-        #expect(r.menu.items.first?.title == "Renamed · Ready")
+        #expect(headlines(r.menu).first == "Renamed · Ready")
         #expect(screen.shown == first)
         screen.menuEnded()
         #expect(screen.shown == first)   // not in the close notice
@@ -141,7 +141,7 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         moments.end(0)
         await screen.closing?.value
         #expect(moments.durations == [.milliseconds(300)])
-        #expect(screen.shown.menu.items.first?.title == "Renamed · Ready")
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
         #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
     }
 
@@ -158,11 +158,11 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         #expect(log.all == ["menu held a change: closing with a submenu"])
         moments.end(0)
         await screen.closing?.value
-        #expect(screen.shown.menu.items.first?.title == "Renamed · Ready")
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
         #expect(log.all.last == "menu showed the held change: closed")
         // The moment has passed: the menu is closed, and changes go through at once again.
         await r.refresh()
-        #expect(screen.shown.menu.items.first?.title == "Again · Ready")
+        #expect(headlines(screen.shown.menu).first == "Again · Ready")
         #expect(log.all.count == 2)
     }
 
@@ -186,7 +186,7 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         #expect(log.all.isEmpty)
         watch.cancel()
         await r.refresh()
-        #expect(screen.shown.menu.items.first?.title == "Renamed · Ready")
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
     }
 
     /// The menu opens again before the moment after its close has passed: what waits is shown at once,
@@ -203,12 +203,12 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         screen.menuBegan()
         #expect(late?.isCancelled == true)
         #expect(screen.closing == nil)
-        #expect(screen.shown.menu.items.first?.title == "Renamed · Ready")
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
         #expect(log.all.last == "menu showed the held change: opened")
         await r.refresh()   // open with a submenu again: it waits
         moments.end(0)
         await late?.value
-        #expect(screen.shown.menu.items.first?.title == "Renamed · Ready")
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
         #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: opened",
                             "menu held a change: open with a submenu"])
     }
@@ -233,7 +233,7 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         moments.end(1)
         await later?.value
         #expect(moments.durations == [.milliseconds(300), .milliseconds(300)])
-        #expect(screen.shown.menu.items.first?.title == "Renamed · Ready")
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
         #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
     }
 
@@ -244,7 +244,7 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         screen.menuBegan()
         await r.refresh()
         screen.menuBegan()   // no close was heard
-        #expect(screen.shown.menu.items.first?.title == "Renamed · Ready")
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
         #expect(log.all.last == "menu showed the held change: opened")
     }
 
@@ -255,7 +255,7 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         screen.menuBegan()
         await r.refresh()
         await r.refresh()
-        #expect(screen.shown.menu.items.first?.title == "MacBook Pro · Ready")
+        #expect(headlines(screen.shown.menu).first == "MacBook Pro · Ready")
         #expect(log.all.isEmpty)
     }
 
@@ -275,5 +275,53 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         moments.end(0)
         await screen.closing?.value
         #expect(screen.shown.notice == "no screen sharing")
+    }
+
+    @Test func theUpdateLineIsShownWhileTheMenuIsClosed() async {
+        let (r, screen) = make([[ready()]])
+        await r.refresh()
+        let offers = PassthroughSubject<UpdateVersion?, Never>()
+        screen.follow(updateOffers: offers)
+        #expect(screen.shown.update == nil)
+        offers.send(UpdateVersion(1, 1, 0))
+        #expect(screen.shown.update == "Update to 1.1.0…")
+        #expect(screen.shown.menu == r.menu)
+        offers.send(nil)
+        #expect(screen.shown.update == nil)
+    }
+
+    /// The update line is one more part of what the menu shows, so it waits like a new menu (issue #107);
+    /// and a menu held at the same time is kept, not dropped by the line.
+    @Test func theUpdateLineIsHeldWhileASubmenuIsOpen() async {
+        let log = Lines()
+        let moments = Moments()
+        let (r, screen) = make([[ready()], [ready("Renamed")]], log: log, moments: moments)
+        await r.refresh()
+        let offers = PassthroughSubject<UpdateVersion?, Never>()
+        screen.follow(updateOffers: offers)
+        let first = screen.shown
+        screen.menuBegan()
+        await r.menuOpened()
+        offers.send(UpdateVersion(1, 1, 0))
+        #expect(screen.shown == first)
+        screen.menuEnded()
+        #expect(screen.shown == first)   // not in the close notice
+        #expect(log.all == ["menu held a change: open with a submenu"])
+        moments.end(0)
+        await screen.closing?.value
+        #expect(screen.shown.update == "Update to 1.1.0…")
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
+        #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
+    }
+
+    @Test func aNewMenuKeepsTheUpdateLine() async {
+        let (r, screen) = make([[ready()], [locked()]])
+        await r.refresh()
+        let offers = PassthroughSubject<UpdateVersion?, Never>()
+        screen.follow(updateOffers: offers)
+        offers.send(UpdateVersion(1, 1, 0))
+        await r.refresh()
+        #expect(headlines(screen.shown.menu).first == "MacBook Pro · Locked after a restart")
+        #expect(screen.shown.update == "Update to 1.1.0…")
     }
 }

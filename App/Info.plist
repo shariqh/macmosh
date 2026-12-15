@@ -29,7 +29,7 @@
     <key>NSAppleEventsUsageDescription</key>
     <string>MacMosh opens terminal tabs for your desks.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>MacMosh checks on your workhorse over your home network.</string>
+    <string>MacMosh checks on your remote Mac over your home network.</string>
     <key>NSHumanReadableCopyright</key>
     <string>MIT licence. Mac and macOS are trademarks of Apple Inc.</string>
 </dict>

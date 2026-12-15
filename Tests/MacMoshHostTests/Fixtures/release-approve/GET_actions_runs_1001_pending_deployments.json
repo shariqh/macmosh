@@ -1,0 +1,18 @@
+[
+  {
+    "_from": "written from the field list of GitHub's REST page on workflow runs (pending deployments); no run waited when the other replies were recorded",
+    "environment": {
+      "id": 3001,
+      "name": "macos-release"
+    },
+    "current_user_can_approve": true,
+    "reviewers": [
+      {
+        "type": "User",
+        "reviewer": {
+          "login": "alex"
+        }
+      }
+    ]
+  }
+]

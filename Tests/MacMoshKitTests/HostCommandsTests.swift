@@ -39,6 +39,21 @@ private func desksListing(_ names: [String]) -> FakeRunner {
 @Suite struct HostCommandsTests {
     // MARK: the one remote string
 
+    @Test func cloneGoesLastAndIsQuotedOnce() async throws {   // issue #218
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        try await commands(runner).newDesk(on: .sample(), address: "workhorse", name: DeskName("garden")!,
+            folder: "~/Development/garden", reopen: true, keep: false, permanent: false, command: nil,
+            windowName: "garden", clone: "git@example.com:alex/garden.git")
+        #expect(remote(runner) == "~/.macmosh/macmosh-host desk-new garden '~/Development/garden' --reopen --window-name garden --clone git@example.com:alex/garden.git")
+    }
+
+    @Test func exitEightAndNineBecomeTheirErrors() async {   // issue #218
+        for (code, error) in [(Int32(8), HostCommandError.folderExists), (9, .gitMissing)] {
+            await #expect(throws: error) { try await commands(scriptEnds(code)).newDesk(on: .sample(), address: "w",
+                name: web, folder: "/a", reopen: true, keep: false, permanent: false, command: nil, clone: "file:///x") }
+        }
+    }
+
     @Test func newDeskSendsOneQuotedRemoteString() async throws {
         let runner = FakeRunner { _ in FakeRunner.ok() }
         try await HostCommands(runner: runner, paths: .test).newDesk(

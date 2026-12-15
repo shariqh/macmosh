@@ -132,7 +132,7 @@ private func passwordOnly() throws -> CommandResult {
         let code = await f.recovery.unlock(.recoverySample(osVersion: "15.6"), ui: f.ui)
         #expect(code == 1)
         #expect(f.interactive.calls.isEmpty)
-        let sentence = "This Mac can't be unlocked over the network: that needs Apple silicon and macOS 26 or later. Unlock it at the Mac."
+        let sentence = "The remote Mac can't be unlocked over the network: that needs Apple silicon and macOS 26 or later. Unlock it at the Mac."
         #expect(f.ui.said.contains(sentence))
         #expect(!f.ui.said.contains(warnPassword))
     }

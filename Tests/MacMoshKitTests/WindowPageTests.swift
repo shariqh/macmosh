@@ -50,6 +50,47 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
 }
 
 @Suite struct WindowPageTests {
+    // MARK: The remote Mac's script update failed (issue #253, Ruling 10)
+
+    /// Attic's page with `scripts` seen by the checks.
+    private func scriptPage(_ state: WorkhorseState, status: HostStatus?, scripts: ScriptsSeen) throws -> WorkhorsePage {
+        let r = result(state, status: status)
+        let board = BoardModel.build(latest: [r.workhorse.id: r], lastReady: [:], checking: [], order: [attic],
+                                     waitingForDeskServer: [], scripts: scripts, now: formatNow, timeZone: formatZone)
+        return WorkhorsePage(try #require(board.workhorses.first), now: formatNow, timeZone: formatZone)
+    }
+
+    @Test func aReadyMacWhoseUpdateFailedSaysSoUnderItsName() throws {
+        let p = try scriptPage(.ready(signIns: true), status: try report(),
+                               scripts: ScriptsSeen(versions: ["attic": "0.13.1"], failed: ["attic"]))
+        #expect(p.updateLine == "Couldn't update MacMosh's script on Attic.")
+        #expect(p.updateButton?.title == "Finish setting up…")
+        #expect(p.updateButton?.action == .menu(.tab(["prepare", "attic", "--fix", "--pause"])))
+        #expect(p.foot.last?.title == "Run the checklist…")
+        #expect(p.foot.last?.action == .menu(.tab(["prepare", "attic", "--pause"])))
+        let deskButtons = p.deskButtons + p.desks.flatMap { ($0.open.map { [$0] } ?? []) + $0.detailButtons }
+        #expect(!titles(p.foot).contains("Finish setting up…"))
+        #expect(!titles(p.underHint).contains("Finish setting up…"))
+        #expect(!titles(deskButtons).contains("Finish setting up…"))
+        #expect(p.headline == "Attic · Ready")
+        #expect(p.pill.word == "Ready")
+    }
+
+    @Test func aMacThatIsNotReadyKeepsItsPage() throws {
+        let p = try scriptPage(.locked, status: nil, scripts: ScriptsSeen(versions: ["attic": "0.13.1"], failed: ["attic"]))
+        #expect(p.updateLine == nil)
+        #expect(p.updateButton == nil)
+        #expect(titles(p.foot).last == "Run the checklist…")
+    }
+
+    @Test func withoutAFailureThePageIsAsBefore() throws {
+        let p = try scriptPage(.ready(signIns: true), status: try report(),
+                               scripts: ScriptsSeen(versions: ["attic": "0.13.1"]))
+        #expect(p.updateLine == nil)
+        #expect(p.updateButton == nil)
+        #expect(titles(p.foot) == ["Share screen", "Turn off lid-closed mode…", "Restart…", "Run the checklist…"])
+    }
+
     // MARK: The words the window shows and the menu doesn't
 
     @Test func theWindowsNameAndTheMenuLine() {
@@ -94,12 +135,36 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
         #expect(p.checkNow == BoardButton(title: "Check now", action: .menu(.refresh)))
         #expect(p.underHint.isEmpty)
         #expect(p.desksHeading == "Desks")
-        #expect(titles(p.deskButtons) == ["Open the 2 not in a tab", "New desk…"])
+        #expect(titles(p.deskButtons) == ["Open the 2 not in a tab", "New desk…", "Clone Repository…"])
         #expect(titles(p.foot) == ["Share screen", "Turn off lid-closed mode…", "Restart…", "Run the checklist…"])
         #expect(p.home == "Home address reachable from here: yes")
         #expect(p.desks.map(\.name) == ["api", "blog", "garden", "notes", "recipes", "website"])
         #expect(p.noDesks == nil && p.stale == nil && p.result == nil)
         #expect(p.name == "Attic" && p.pill == StatePill(word: "Ready", tone: .ready))
+    }
+
+    // MARK: Clone Repository (issue #218)
+
+    @Test func aReadyPageOffersTheRepositoryButtonAsASecondaryOne() throws {
+        let p = try page(result(.ready(signIns: false), status: try report()))
+        let button = try #require(p.deskButtons.first { $0.title == "Clone Repository…" })
+        #expect(button.action == .window(.newDeskFromRepository(workhorse: "attic")))
+        #expect(ButtonKind.of(button.action) == .secondary && button.isEnabled)
+        #expect((p.underHint + p.deskButtons + p.foot).filter { ButtonKind.of($0.action) == .primary }.count == 1)
+    }
+
+    @Test func whileADeskIsMadeBothNewDeskButtonsAreOff() throws {
+        let p = WorkhorsePage(try boardWorkhorse(result(.ready(signIns: true), status: try report())), now: formatNow,
+                              timeZone: formatZone, activity: WindowActivity(making: true))
+        let newDesk = try #require(p.deskButtons.first { $0.action == .window(.newDesk(workhorse: "attic")) })
+        #expect(newDesk.title == "Making…" && !newDesk.isEnabled)
+        let repository = try #require(p.deskButtons.first { $0.action == .window(.newDeskFromRepository(workhorse: "attic")) })
+        #expect(repository.title == "Clone Repository…" && !repository.isEnabled)
+    }
+
+    @Test func aPageThatIsNotReadyHasNoRepositoryButton() throws {
+        let p = try page(result(.locked, status: nil))
+        #expect(!(p.underHint + p.deskButtons + p.foot).contains { $0.title == "Clone Repository…" })
     }
 
     /// Design 6.4: the foot keeps its buttons at the left in order, and Restart… alone at the right; one primary
@@ -152,7 +217,7 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
         let p = try page(result(.ready(signIns: true), status: empty))
         #expect(p.desks.isEmpty)
         #expect(p.noDesks == "No desks yet.")
-        #expect(titles(p.deskButtons) == ["New desk…"])
+        #expect(titles(p.deskButtons) == ["New desk…", "Clone Repository…"])
     }
 
     // MARK: The desk rows
@@ -713,10 +778,10 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
         let p = AddMacPage.standard
         #expect(p.heading == "Add a Mac")
         #expect(p.lines == [
-            "At the other Mac, turn on these two in System Settings > General > Sharing:",
+            "At the remote Mac, turn on these two in System Settings > General > Sharing:",
             "Remote Login, so MacMosh can reach it.",
             "Screen Sharing, so you can log in to it after a restart.",
-            "The button below opens a terminal tab, where the first connection asks for the other Mac's password. MacMosh never sees it.",
+            "The button below opens a terminal tab, where the first connection asks for the remote Mac's password. MacMosh never sees it.",
         ])
         #expect(p.button == BoardButton(title: "Add a Mac…", action: .menu(.tab(["pair"]))))
         #expect(p.button.title == ButtonRules.addAMac.title)
@@ -729,8 +794,8 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
                             AddMacStep(number: 2, name: "Screen Sharing", rest: ", so you can log in to it after a restart.")])
         #expect(p.steps.map(\.sentence) == ["Remote Login, so MacMosh can reach it.",
                                             "Screen Sharing, so you can log in to it after a restart."])
-        #expect(p.intro == "At the other Mac, turn on these two in System Settings > General > Sharing:")
-        #expect(p.closing == "The button below opens a terminal tab, where the first connection asks for the other Mac's password. MacMosh never sees it.")
+        #expect(p.intro == "At the remote Mac, turn on these two in System Settings > General > Sharing:")
+        #expect(p.closing == "The button below opens a terminal tab, where the first connection asks for the remote Mac's password. MacMosh never sees it.")
         #expect(p.lines == [p.intro] + p.steps.map(\.sentence) + [p.closing])
     }
 

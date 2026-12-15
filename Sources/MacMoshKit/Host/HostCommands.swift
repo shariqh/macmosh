@@ -15,6 +15,10 @@ public enum HostCommandError: Error, Equatable {
     case nobodyLoggedIn
     /// Exit code 5: the desk server didn't start.
     case serverDidNotStart
+    /// Exit code 8 (script 0.14.0, issue #218): the folder to clone into is already there.
+    case folderExists
+    /// Exit code 9 (script 0.14.0, issue #218): git isn't installed on the remote Mac.
+    case gitMissing
     /// Anything else, in plain words. `exitCode` is the script's, or 255 when ssh itself didn't get through.
     case failed(exitCode: Int32, message: String)
 }
@@ -54,24 +58,27 @@ public struct HostCommands: Sendable {
     /// the two, so the result never rests on the script's own default; then `--keep`, `--permanent`,
     /// `--window-name <name>` (script 0.12.0, issue 163) and `--command <text>`, each only when asked for. An empty
     /// command is no command. `SSHInvocation.hostCommand` quotes each one once for the remote shell, so the
-    /// folder, the window's name and the command arrive exactly as given.
+    /// folder, the window's name and the command arrive exactly as given. A repository's address (script 0.14.0,
+    /// issue #218) goes last, as `--clone <address>`.
     public static func newDeskArguments(name: DeskName, folder: String, reopen: Bool, keep: Bool,
-                                        permanent: Bool, command: String?, windowName: String? = nil) -> [String] {
+                                        permanent: Bool, command: String?, windowName: String? = nil,
+                                        clone: String? = nil) -> [String] {
         var args = ["desk-new", name.value, folder]
         args.append(reopen ? "--reopen" : "--no-reopen")
         if keep { args.append("--keep") }
         if permanent { args.append("--permanent") }
         if let windowName { args += ["--window-name", windowName] }
         if let command, !command.isEmpty { args += ["--command", command] }
+        if let clone { args += ["--clone", clone] }
         return args
     }
 
     public func newDesk(on w: Workhorse, address: String, name: DeskName, folder: String,
                         reopen: Bool, keep: Bool, permanent: Bool, command: String?,
-                        windowName: String? = nil) async throws {
+                        windowName: String? = nil, clone: String? = nil) async throws {
         _ = try await run(w, address, Self.newDeskArguments(name: name, folder: folder, reopen: reopen,
                                                             keep: keep, permanent: permanent, command: command,
-                                                            windowName: windowName))
+                                                            windowName: windowName, clone: clone))
     }
 
     /// Removes the desk's definition. Its open session is closed only with `kill`.
@@ -143,7 +150,7 @@ public struct HostCommands: Sendable {
 
     /// Why a call failed when it passed `timeLimit`: ssh here was stopped, which may be after the script there
     /// did its work (`DeskFormat.windowUnsure`).
-    public static let noAnswer = "The workhorse didn't answer within \(Int(timeLimit.components.seconds)) seconds."
+    public static let noAnswer = "The remote Mac didn't answer within \(Int(timeLimit.components.seconds)) seconds."
 
     private static func error(for outcome: ProbeOutcome) -> HostCommandError {
         func failed(_ message: String) -> HostCommandError { .failed(exitCode: 255, message: message) }
@@ -157,22 +164,24 @@ public struct HostCommands: Sendable {
             case 5: return .serverDidNotStart
             case 6: return .badInput
             case 7: return .alreadyExists
+            case 8: return .folderExists
+            case 9: return .gitMissing
             default: return .failed(exitCode: code, message: scriptMessage(code, stderr))
             }
         case .authDenied:
-            return failed("The workhorse turned MacMosh's key down. Check it with: macmosh status")
+            return failed("The remote Mac turned MacMosh's key down. Check it with: macmosh status")
         case .hostKeyChanged:
-            return failed("The workhorse's host key is different from the one MacMosh saved. Stop, and check at the Mac.")
+            return failed("The remote Mac's host key is different from the one MacMosh saved. Stop, and check at the Mac.")
         case .hostKeyUnknown:
-            return failed("MacMosh has no saved host key for this workhorse. Pair it again with: macmosh pair")
+            return failed("MacMosh has no saved host key for this remote Mac. Pair it again with: macmosh pair")
         case .timedOut:
             return failed(noAnswer)
         case .refused:
-            return failed("The workhorse refused the connection. Is Remote Login on?")
+            return failed("The remote Mac refused the connection. Is Remote Login on?")
         case .unresolved:
-            return failed("MacMosh couldn't find the workhorse's address.")
+            return failed("MacMosh couldn't find the remote Mac's address.")
         case .unreachable(let detail):
-            return failed(detail.isEmpty ? "ssh couldn't connect to the workhorse." : "ssh couldn't connect: \(detail)")
+            return failed(detail.isEmpty ? "ssh couldn't connect to the remote Mac." : "ssh couldn't connect: \(detail)")
         case .identityUnusable(let detail):
             return failed("MacMosh can't use its ssh key: \(detail)")
         }
@@ -184,7 +193,7 @@ public struct HostCommands: Sendable {
             .trimmingCharacters(in: .whitespaces) ?? ""
         let prefix = "macmosh-host: "
         let text = last.hasPrefix(prefix) ? String(last.dropFirst(prefix.count)) : last
-        if text.isEmpty { return "The script on the workhorse stopped with exit code \(code)." }
+        if text.isEmpty { return "The script on the remote Mac stopped with exit code \(code)." }
         return text.prefix(1).uppercased() + text.dropFirst() + (text.hasSuffix(".") ? "" : ".")
     }
 }

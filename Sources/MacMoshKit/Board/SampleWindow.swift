@@ -36,12 +36,31 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     /// still checking. Look step 4 adds Workhorse-in-the-attic-by-the-window, a name too long for its row, Ready with
     /// one desk, and Shed, Ready with sign-ins off.
     case sidebar = "window-sidebar"
+    /// Issue #218: Attic (Ready, script 0.14.0), Den (Ready, script 0.13.0) and Spare (Locked after a restart), for the
+    /// New desk from a repository form; its Make desk goes to a stand-in ssh (`SampleRepository`).
+    case repository = "window-repository"
+    /// Issue #231: Attic, Ready, for the About section of Settings in each update state (`SampleUpdates`): Check Now
+    /// offers the running version's next minor with Release Notes, Download runs and stages it, and Install and Restart
+    /// fails with the swap's line, without a swap or a quit.
+    case updates = "window-updates"
+    /// Issue #231: Attic, Ready, started as if the offered version had not been installed; Check Now finds nothing newer,
+    /// and the box saves into the sample's own settings.json.
+    case updatesCurrent = "window-updates-current"
+    /// Issue #231: Attic, Ready, offered a version this copy can't install, as from a disk image: Download opens the
+    /// release's page, which in a sample is a log line.
+    case updatesElsewhere = "window-updates-elsewhere"
+    /// Issue #253: Attic, Ready with the app's own script, and Spare, Ready with script 0.13.1, whose copy fails in the
+    /// stand-in, so the menu, Spare's page and Settings > About show a failed script update (`SampleScriptUpdate`).
+    case scriptUpdate = "window-script-update"
 
     var workhorses: [Workhorse] {
         switch self {
         case .unreadableList: return []
         case .forms, .formsOlderScript, .ended: return [SampleForms.attic]
         case .settings: return [SampleSettings.attic, SampleSettings.spare]
+        case .updates, .updatesCurrent, .updatesElsewhere: return [SampleSettings.attic]
+        case .scriptUpdate: return SampleScriptUpdate.remoteMacs
+        case .repository: return SampleRepository.workhorses
         case .sidebar: return [SampleMenu.main, Self.attic, SampleMenu.spare, Self.den, Self.loft, Self.annex, Self.shed]
         default: return [SampleMenu.main]
         }
@@ -53,6 +72,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         if self == .unreadableList { throw StoreError.unreadable("workhorses.json: not JSON") }
         if self == .forms || self == .formsOlderScript { return try WorkhorseStore(paths: SampleForms.paths).load() }
         if self == .settings { return try WorkhorseStore(paths: SampleSettings.paths).load() }
+        if self == .repository { return try WorkhorseStore(paths: SampleRepository.paths).load() }
         return workhorses
     }
 
@@ -76,8 +96,10 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             return [.checked(SampleForms.result(SampleForms.attic, desks: SampleForms.olderDesks))]
         case .ended:
             return [.checked(SampleEnded.result(SampleForms.attic))]
-        case .settings:
+        case .settings, .updates, .updatesCurrent, .updatesElsewhere, .scriptUpdate:
             return workhorses.map { .checked(SampleForms.result($0)) }
+        case .repository:
+            return SampleRepository.gathered(workhorses)
         case .sidebar:
             // Loft has no entry, so it never answers.
             return [.checked(SampleMenu.result(SampleMenu.main, .ready(signIns: true), report: SampleMenu.report(change: nil),
@@ -133,6 +155,8 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         if self == .formsOlderScript { return SampleForms.refresher(desks: SampleForms.olderDesks) }
         if self == .ended { return SampleEnded.refresher() }
         if self == .settings { return SampleSettings.refresher() }
+        if self == .repository { return SampleRepository.refresher() }
+        if self == .scriptUpdate { return SampleScriptUpdate.refresher() }
         let sample = self
         let checks = OSAllocatedUnfairLock(initialState: 0)
         return MenuRefresher(
@@ -166,27 +190,41 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     /// stand-in, the forms sample's saved list for that sample, or for any other a folder of its own with the
     /// sample's workhorses (`SampleSettings.paths(forSample:list:)`). Never the person's.
     public let settingsPaths: Paths
+    /// What the About section of Settings shows about updates (issue #231): the update samples' own stand-ins, or for any
+    /// other sample one that finds nothing newer (`SampleUpdates`). Its state file is in `settingsPaths`.
+    public let updates: UpdateController
+    /// What start-up found, as `UpdateStartup.run()` says it; a sample never runs that, so this is made up with the rest.
+    public let updateStartup: StartupResult
 
     /// The sample with that name, or nil when there is none.
     public static func named(_ name: String) -> SampleRun? {
         if let menu = SampleMenu(rawValue: name) {
             let list = menu.workhorses
+            let settingsPaths = SampleSettings.paths(forSample: menu.rawValue, list: list)
             return SampleRun(startedLine: menu.startedLine, workhorses: list, load: { list },
                              refresher: menu.refresher(), actions: SampleMenu.actions, ssh: SampleNoCommands(),
-                             paths: SampleForms.paths,
-                             settingsPaths: SampleSettings.paths(forSample: menu.rawValue, list: list))
+                             paths: SampleForms.paths, settingsPaths: settingsPaths,
+                             updates: SampleUpdates.quiet(paths: settingsPaths), updateStartup: .carryOn)
         }
         if let window = SampleWindow(rawValue: name) {
-            let paths = window == .settings ? SampleSettings.paths : SampleForms.paths
+            let paths: Paths
+            switch window {
+            case .settings: paths = SampleSettings.paths
+            case .repository: paths = SampleRepository.paths
+            default: paths = SampleForms.paths
+            }
             let settingsPaths: Paths
             switch window {
-            case .settings, .forms, .formsOlderScript: settingsPaths = paths
+            case .settings, .forms, .formsOlderScript, .repository: settingsPaths = paths
             case .unreadableList: settingsPaths = SampleSettings.paths(forSample: window.rawValue, list: nil)
             default: settingsPaths = SampleSettings.paths(forSample: window.rawValue, list: window.workhorses)
             }
+            let stand = SampleUpdates.stand(window)
             return SampleRun(startedLine: "sample menu: \(window.rawValue)", workhorses: window.workhorses,
                              load: { try window.load() }, refresher: window.refresher(), actions: SampleMenu.actions,
-                             ssh: Self.ssh(window), paths: paths, settingsPaths: settingsPaths)
+                             ssh: Self.ssh(window), paths: paths, settingsPaths: settingsPaths,
+                             updates: SampleUpdates.controller(stand, paths: settingsPaths),
+                             updateStartup: SampleUpdates.startup(stand))
         }
         return nil
     }
@@ -197,6 +235,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         case .forms: return SampleSSH()
         case .formsOlderScript: return SampleSSH(desks: SampleForms.olderDesks)
         case .ended: return SampleSSH(desks: SampleEnded.desks)
+        case .repository: return SampleRepository.ssh
         default: return SampleNoCommands()
         }
     }
@@ -218,6 +257,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         case .focus: kind = "focus"
         case .run: kind = "run"
         case .refresh: kind = "refresh"
+        case .showPage: kind = "page"
         case .none: kind = "none"
         }
         return (["sample window ran:", kind] + action.words).joined(separator: " ")

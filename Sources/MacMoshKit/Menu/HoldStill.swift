@@ -1,13 +1,18 @@
 import Foundation
 
-/// What the menu shows: its lines and the notice line above them (what the last action said).
+/// What the menu shows: its lines, the notice line above them (what the last action said), and the
+/// update line (`UpdateWords.menuLine`) while an update waits. The update line is not one of `MenuLines`'
+/// lines, so the stored menu copies and the logged line count never carry it; it is held here so that it
+/// reaches the screen through `HoldStill` like any other change (issue #107).
 public struct MenuShown: Sendable, Equatable {
     public var menu: MenuLines
     public var notice: String?
+    public var update: String?
 
-    public init(menu: MenuLines, notice: String?) {
+    public init(menu: MenuLines, notice: String?, update: String? = nil) {
         self.menu = menu
         self.notice = notice
+        self.update = update
     }
 }
 
@@ -17,8 +22,8 @@ public struct MenuShown: Sendable, Equatable {
 /// closed an open submenu; it came back only while the pointer rested on its parent row, and a click
 /// where it had been closed the whole menu and ran nothing (`trial-submenus` branch, question 5). So:
 /// - a menu equal to the one on screen is never published again;
-/// - while the menu is open and the menu on screen has at least one submenu, a different menu, or a
-///   different notice, waits; a newer one replaces what waits;
+/// - while the menu is open and the menu on screen has at least one submenu, a different menu, a
+///   different notice or a different update line waits; a newer one replaces what waits;
 /// - when the menu closes, changes keep waiting in the same way for a short moment (`closingWait` in
 ///   `MenuOnScreen`, 300 milliseconds); when that moment has passed and the menu has not begun to
 ///   open again, what waits is shown and changes go through at once again. On the same runners AppKit
@@ -66,7 +71,7 @@ public struct HoldStill: Sendable, Equatable {
         onScreen = first
     }
 
-    /// A new menu or notice from the refresher.
+    /// A new menu, notice or update line: always the whole of what should be shown, the latest of each.
     public mutating func offer(_ next: MenuShown) -> MenuShown? {
         if next == onScreen {
             waiting = nil   // what waited is older than this, which is already on screen

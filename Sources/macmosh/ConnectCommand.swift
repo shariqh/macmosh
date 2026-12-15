@@ -27,16 +27,16 @@ func connectToDesk(_ workhorseName: String, desk: DeskName, mode: ConnectionMode
 struct ConnectCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "connect",
-        abstract: "Open a desk on a workhorse in this terminal tab: over mosh, as iTerm2 tabs or over plain ssh."
+        abstract: "Open a desk on a remote Mac in this terminal tab: over mosh, as iTerm2 tabs or over plain ssh."
     )
 
-    @Argument(help: "The workhorse's id or name.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
     var workhorse: String
 
     @Argument(help: "The desk's name.")
     var desk: String
 
-    @Option(help: "How to connect: mosh, tabs or ssh. Leave it out to use the workhorse's setting.")
+    @Option(help: "How to connect: mosh, tabs or ssh. Leave it out to use the remote Mac's setting.")
     var mode: String?
 
     @Option(help: ArgumentHelp("Show this window of the desk in this tab, by its id.", valueName: "@id"))

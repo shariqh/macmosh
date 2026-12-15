@@ -1,0 +1,7 @@
+{
+  "ref": "refs/tags/v0.1.0",
+  "object": {
+    "type": "tag",
+    "sha": "{{TAG_OBJECT}}"
+  }
+}

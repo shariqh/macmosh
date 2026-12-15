@@ -1,0 +1,6 @@
+icon_size=128
+content_width=640
+content_height=400
+window_origin=200,120
+app_position=160,200
+applications_position=480,200

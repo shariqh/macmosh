@@ -8,7 +8,7 @@ This document adds to the v1 design (`docs/superpowers/specs/2026-11-18-macmosh-
 
 ### What changes on your screen
 
-- **The MacMosh window turns warm and soft.** The page sits on a warm light grey; buttons, Macs and desks sit on small white tiles with a faint shadow. In dark mode the same layout turns charcoal. Today's window (CI's picture on macOS 26) is first, then the new one in light, with a desk opened, and in dark:
+- **The MacMosh window turns soft.** The page sits on a cool light grey; buttons, Macs and desks sit on small white tiles with a faint shadow. In dark mode the same layout turns graphite. Today's window (CI's picture on macOS 26) is first, then the new one in light, with a desk opened, and in dark:
 
   ![Today's window: grey buttons, state in grey words](look-2026-11-25/today-window.png)
   ![Look B in light: tiles, a state cell per desk, a black New desk button](look-2026-11-25/look-b-light.png)
@@ -22,7 +22,7 @@ This document adds to the v1 design (`docs/superpowers/specs/2026-11-18-macmosh-
 
   ![Add a Mac with numbered steps and dotted art](look-2026-11-25/look-b-add-a-mac.png)
 
-- **MacMosh gets an icon:** the letter M drawn by lit tiles, warm on white for light mode and lit on charcoal for dark mode. It shows in Finder, in the About section and on the Remove confirmation, where macOS 15 shows a blank placeholder today:
+- **MacMosh gets an icon:** the letter M drawn by lit tiles, violet on white for light mode and aurora green to violet on graphite for dark mode. It shows in Finder, in the About section and on the Remove confirmation, where macOS 15 shows a blank placeholder today:
 
   ![The Remove confirmation on macOS 15 today, with the blank placeholder icon (CI's picture)](look-2026-11-25/today-remove-dialog-macos15.png)
   ![The M icon, light and dark, at 64, 32 and 16 pixels](look-2026-11-25/icon-m-light-and-dark.png)
@@ -87,12 +87,12 @@ Still open with him: the words (section 7), the one behaviour change (section 7)
 
 ## 3. Constraints that bind
 
-**The allowed controls.** The window design (section 7.2) allows "Button, Text, TextField, Toggle, radio-group or segmented `Picker`, and `List`. **Not allowed** until the menu-tracking signal can be told apart: pop-up pickers, `contextMenu`, SwiftUI `Menu` and `.toolbar`". The reason, in the same design: "because the menu-tracking signal can't yet tell the menu-bar menu from a menu in the window, the window must not contain one". CI fails when a click or key press in the window logs `menu opened` or `menu tracking`. Layout views (stacks, `Grid`, backgrounds, rounded rectangles) and custom button styles are not controls. `ProgressView`, `Form` and `DisclosureGroup` are not on the list and are not used.
+**The allowed controls.** The window design (section 7.2) allows "Button, Text, TextField, Toggle, radio-group or segmented `Picker`, and `List`. **Not allowed** until the menu-tracking signal can be told apart: pop-up pickers (amended 2026-12-01: a pop-up `Picker` is allowed where a person picks one of several things, because the owner asked for "what we see as standard in today's apps"; see the main window design, section 7.2), `contextMenu`, SwiftUI `Menu` and `.toolbar`". The reason, in the same design: "because the menu-tracking signal can't yet tell the menu-bar menu from a menu in the window, the window must not contain one". CI fails when a click or key press in the window logs `menu opened` or `menu tracking`. Layout views (stacks, `Grid`, backgrounds, rounded rectangles) and custom button styles are not controls. `Form` and `DisclosureGroup` are not on the list and are not used; a determinate linear `ProgressView` is allowed for a download's progress (amended 2026-12-03: it opens no menu, and the owner asked for "what we see as standard in today's apps").
 
 **What CI needs.** CI's pictures job (the GitHub job that drives the debug app on macOS 15 and 26 and photographs it) finds elements by **accessibility identifier**, a fixed name such as `desk.website.open` that the app attaches to each element, and clicks the element's centre. So:
 
 - every identifier listed in `WindowMarks`, `FormMarks` and `SettingsMarks` stays on the element a click lands on, and no element grows to cover another's centre;
-- `page.headline` reads exactly the menu's headline, "name · state" (the driver checks "Attic · Ready" and "Spare · Locked after a restart"), and `page.addMac` stays on the Add a Mac page's title, which the driver reads to know that page is shown;
+- `page.headline` reads "name · state" (the driver checks "Attic · Ready" and "Spare · Locked after a restart"). Until look step 7 that was exactly the menu's headline; from step 7 the menu shows the Mac's name as a title and the state on the line under it, and `page.headline` is the two joined with " · " (amended 2026-11-28). `page.addMac` stays on the Add a Mac page's title, which the driver reads to know that page is shown;
 - a desk row stays one button (role AXButton) whose spoken label starts "name, window names, " (today `recipes, build logs, ~/Development/recipes`);
 - the static texts CI reads keep their words ("Starts with", "Desks before the restart", "This removes the desk website", "Name a window of", "Name for window"), and the window's title stays "MacMosh";
 - the radio groups stay real radio buttons and "Same name as the desk" a real checkbox, because the CI tool reads their role and value.
@@ -129,7 +129,9 @@ Five ideas were drawn: **lit windows**, **night shift** (charcoal ground, dark t
 
 Two marks: the **3 by 3 cell mark** drawn first, and the **M mark** drawn after the icon was chosen. He picked the M mark ("Yes: this icon, and the M in the menu bar"), so the menu bar and the icon are one picture. The pictures that show the 3 by 3 cell mark (the Add a Mac title tile and the menu picture of section 10) were drawn before the icon was chosen.
 
-## 5. The look, "Ember"
+## 5. The look, "Borealis"
+
+*Changed 2026-12-01: the colour is Borealis, no longer Ember.* The owner wrote: "right now it's very obviously AI colors with the ember". He was shown a comparison and chose "Borealis purple". The colour tokens, the icon in both appearances and the landing page's colours changed; the look's shapes, sizes, words and rules did not, and green, amber and red did not. The tokens lost their colour names (`ember` is `accent`, `ember-text` is `accent-text`, and the three `clay` tokens are `cell`, `cell-outline` and `art`), so the next change of colour is one table. The pictures in this document were drawn in Ember and are kept as the history of the layout. The contrast tests moved ink-3 in light increased and accent-text in both increased tables; `Sources/MacMoshKit/Look/LookTokens.swift` states each move.
 
 ### 5.1 Tokens
 
@@ -137,21 +139,23 @@ A **token** is a named colour or size the views use instead of a raw value, so l
 
 | Token | Used for | Light | Dark | Increased contrast |
 |---|---|---|---|---|
-| ink | Names, headings, body text | #1D1C1A | #F3F1EE | as light / dark |
-| ink-2 | Window names, summary line, second-rank words | #55524E | #B9B5AE | ink |
-| ink-3 | "Checked 19:49", second lines, hints, chevrons | #6B6762 | #9D9992 | ink-2 |
-| ground | The page and the sidebar | #F0EFED | #1B1A19 | as light / dark |
-| surface | Tiles, secondary buttons, the chosen Mac's card | #FFFFFF | #2A2928 | as light / dark |
-| surface-2 | Opened details, small sidebar tiles | #F7F6F4 | #222120 | as light / dark |
-| hairline | Row lines, borders of tiles in dark, the set-apart outline | #E0DEDA | #3A3836 | ink-3 |
-| ember | Lit cells and art; never small text | #E4572E | #FF7A4D | as light / dark |
-| ember-text | Warm words, if any | #B93F12 | #FF7A4D (proposed) | builder computes |
-| glow | The top of the dark icon's lit tiles | #F7C948 | #F7C948 | not text |
-| clay | Unlit cells; the dotted art | cells #D5D2CD, outline of a closed cell #A9A49D, art #D4846F | cells #4A4744, outline #8A867F, art proposed | not text |
+| ink | Names, headings, body text | #1B1A1F | #F1F0F5 | as light / dark |
+| ink-2 | Window names, summary line, second-rank words | #535159 | #B5B3BD | ink |
+| ink-3 | "Checked 19:49", second lines, hints, chevrons | #68666F | #99979F | ink-2 |
+| ground | The page and the sidebar | #EFEFF2 | #18181C | as light / dark |
+| surface | Tiles, secondary buttons, the chosen Mac's card | #FFFFFF | #28272E | as light / dark |
+| surface-2 | Opened details, small sidebar tiles | #F6F6F9 | #201F25 | as light / dark |
+| hairline | Row lines, borders of tiles in dark, the set-apart outline | #DDDCE3 | #38373F | ink-3 |
+| accent | Lit cells and art; never small text | #6D4FD6 | #A994FF | as light / dark |
+| accent-text | Accent words, if any | #5438B8 | #B7A6FF | builder computes |
+| glow | The top of the dark icon's lit tiles | #86F3C4 | #86F3C4 | not text |
+| cell | Unlit cells | #D2D1DA | #46454F | as light / dark |
+| cell-outline | The outline of a closed desk's hollow cell | #A6A4AE | #8A8792 | as light / dark |
+| art | The dotted art | #9D90D1 | #635597 | as light / dark |
 | green | Ready, "In 1 tab", "Saved." tick | #2A7230 | #7BC67E | builder computes |
 | amber | States that need the person | proposed #8A5300 | proposed #F0B44C | builder computes |
 | red | Remove…, Forget, refusals | #B3261E | proposed #FF8A7A | builder computes |
-| primary button | One per page | background ink, words #FFFFFF | background ink, words #1B1A19 | as light / dark |
+| primary button | One per page | background ink, words #FFFFFF | background ink, words #18181C | as light / dark |
 
 Sizes: tiles have a corner radius of 10 points at 40 points (desk tiles), 8 at 28 (sidebar tiles and buttons) and 12 for panels; in light a tile has a shadow of 1 point down, 2 points of blur, black at 8 per cent, plus a 1-point ring of black at 4 per cent; in dark no shadow, only a 1-point ring in hairline. A cell is 6 by 6 points, 3 apart, corners 1.5. A desk row is 52 points high; the sidebar is 200 points wide.
 
@@ -196,7 +200,7 @@ On the right, as today and as the window design says: "Checking…" while a chec
 
 Four custom button styles, following the pictures (agent's call). Apple documents the type: `ButtonStyle` is "A type that applies standard interaction behavior and a custom appearance to all buttons within a view hierarchy.", and its configuration's `isPressed` is "A Boolean that indicates whether the user is currently pressing the button." [7].
 
-- **Primary**: ink background, words white in light and near-black (#1B1A19) in dark. One per page: **New desk…** on a workhorse page, with a small leading glyph; **Make desk**, **Rename** and **Name** in their sheets; **Add a Mac…** on its page.
+- **Primary**: ink background, words white in light and near-black (#18181C) in dark. One per page: **New desk…** on a workhorse page, with a small leading glyph; **Make desk**, **Rename** and **Name** in their sheets; **Add a Mac…** on its page.
 - **Secondary**: a surface tile with the tile shadow, words in ink. Everything else, including Open, Go to and Check now.
 - **Set-apart**: an outline in hairline with a small leading glyph, words in ink, no fill: **Restart…**, which sits alone at the right of the foot.
 - **Destructive**: red words, no fill or a surface tile with red words, set apart from other buttons: **Remove…**, **Forget**, **Remove MacMosh from this workhorse…**.
@@ -215,7 +219,7 @@ From left to right: a chevron (ink-3), a 40-point tile with cells, the name in i
 
 - **Second line**: the folder and "Kept when it exits" or "Doesn't come back after a restart" when they apply, in ink-3, or the tag "Made by hand" for a desk with no saved definition (section 7). It never loses its facts (agent's call): when it is too long for one line, the folder is shortened in the middle with "…", and "Kept when it exits" or "Doesn't come back after a restart" always stay; the whole line is the help tag. Today the line wraps for the same reason: "Wraps rather than cutting: the facts after the folder are what the line is for." (`WorkhorsePageView.swift`).
 - **State cell**, 92 points wide: a filled green circle with a tick and "In 2 tabs" in green; a hollow circle and "No tab" in ink-2; a circle with a dash and "Closed" in ink-2, where today the windows column says "(closed)" and the right side is empty; "Updating…", "Renaming…" or "Naming…" in ink-2 while an action runs. Identifier `desk.<name>.status` stays on it.
-- **Cells** (agent's call): one cell per window, lit (ember) when that window is in a tab, unlit (clay) when not; one hollow cell for a closed desk. Up to six cells in two rows of three; with more than six windows, five cells and a small plus. Today a row holds only the desk's tab count and window names, so the desk row's model gains, per window, how many tabs show it, worked out from the same data the menu uses (`DeskTabs` and `BoardWindow.tabs`). Where that is not known (an older workhorse script, or the Tabs connection), the tile lights as many cells as the desk has tabs open, at most one per window, starting from the first: the cells then say how many windows are in a tab, not which. The cells are decoration; the state words are what counts, and the tile is hidden from VoiceOver.
+- **Cells** (agent's call): one cell per window, lit (accent) when that window is in a tab, unlit (cell) when not; one hollow cell for a closed desk. Up to six cells in two rows of three; with more than six windows, five cells and a small plus. Today a row holds only the desk's tab count and window names, so the desk row's model gains, per window, how many tabs show it, worked out from the same data the menu uses (`DeskTabs` and `BoardWindow.tabs`). Where that is not known (an older workhorse script, or the Tabs connection), the tile lights as many cells as the desk has tabs open, at most one per window, starting from the first: the cells then say how many windows are in a tab, not which. The cells are decoration; the state words are what counts, and the tile is hidden from VoiceOver.
 - **Accessibility**: the row stays one button (`desk.<name>`, role AXButton) whose label starts with the name and the window names; the second line and then the state words come after them. Open or Go to keep their own identifiers and help tags (the menu's full words).
 - **Names never wrap**: the name keeps its full width up to 200 points and is cut with "…" beyond, with the whole name as its help tag. Today the name column is a fixed 110 points (`WorkhorsePageView.swift`), which is what makes a long name wrap.
 
@@ -240,11 +244,13 @@ New desk, Rename and Name a window stay the system's sheets, with our button sty
 
 One soft panel (surface, corners 12) per Mac and one for This Mac, each with its name as the panel's heading. "Saved." gets a small green tick before it. **Run the checklist…** stays secondary; **Remove MacMosh from this workhorse…** goes last in its panel, on its own line, in red words, with one grey line under it (section 7). Then an **About** section at the end of the page: the M icon, "MacMosh" and the version, the licence, and the two credit lines the v1 design fixes, word for word: "Mac and macOS are trademarks of Apple Inc., registered in the U.S. and other countries and regions." and "MacMosh is an independent project, not affiliated with Apple or with the mosh project." No new window and no menu item for About. The words live in MacMoshKit with a test that they are exact.
 
+Note (2026-12-03, issue #231): About gains the update rows of docs/superpowers/specs/2026-12-03-in-app-updates-design.md section 1: a secondary button beside the version, a line under it, and the system checkbox "Check for updates automatically". The download's bar is the system's determinate linear ProgressView, tinted with the accent, and Release Notes is a plain button in accent-text on the surface (no Link), which moves that pair from the reserved pairs to the pairs.
+
 ### 6.10 Add a Mac
 
 The title "Add a Mac", which keeps `page.addMac` as today, with a 40-point tile holding a small M (the picture still shows the 3 by 3 cells, section 4); the first line; the two settings as a numbered card (two rows, a number tile each, the setting's name in semibold); the closing paragraph in ink-2; the primary **Add a Mac…** button, which keeps the identifier `WindowMarks.button` gives it. The words are today's (`AddMacPage.standard`). The page model holds each setting as a name and the rest of its sentence ("Remote Login" and ", so MacMosh can reach it."), and a test proves that name plus rest gives today's two sentences word for word (agent's call). The **dotted mountain** sits at the lower right as decoration, hidden from VoiceOver, and never behind text: when the window is too small for both, the art is clipped first.
 
-The art is drawn in SwiftUI from a table of dots. Its source is `dotted-mountain.svg` in the pictures folder, the art exactly as the mockup shows it: 560 by 420 points, one circle per dot, 1,506 dots on a 5-point grid in three strengths of clay. A small script in `scripts/` reads that file and writes the table into a generated Swift file, the way `scripts/embed-host-script.sh` writes the host script into `HostScriptSource.swift`, with a `--check` mode that `scripts/check.sh` runs; the script must reproduce those dots. The dots are tinted by the clay token, so they work in dark. No image file ships in the app.
+The art is drawn in SwiftUI from a table of dots. Its source is `dotted-mountain.svg` in the pictures folder, the art exactly as the mockup shows it: 560 by 420 points, one circle per dot, 1,506 dots on a 5-point grid in three strengths of the art colour. A small script in `scripts/` reads that file and writes the table into a generated Swift file, the way `scripts/embed-host-script.sh` writes the host script into `HostScriptSource.swift`, with a `--check` mode that `scripts/check.sh` runs; the script must reproduce those dots. The dots are tinted by the art token, so they work in dark. No image file ships in the app.
 
 ### 6.11 Motion
 
@@ -284,9 +290,9 @@ Issue #166 asked: "Should the one-line command default to the desk's name too?" 
 
 ### 8.1 The picture
 
-- **Light**: a rounded square of warm white, lighter at the top (#FCFAF7 to #ECE5DD), holding a 5 by 5 grid of soft tiles. Thirteen tiles are ember and draw the M: column 0 and column 4 in full, plus row 1 column 1, row 1 column 3 and row 2 column 2 (rows and columns counted from 0 at the top left). Their colour runs from #F29A55 at the top to #D2481F at the bottom. The other twelve are frosted warm white (#FFFFFF to #F4EEE7).
-- **Dark**: a charcoal square (#2A2928 to #1D1C1A) with dark tiles (#3B3835 to #2F2D2A); the M's tiles are lit, glow yellow at the top (#FAD566, #F7C948) through #F29343 to ember (#E4572E) at the bottom.
-- **At 16 pixels**: a solid M with no gaps (light: #E2552C on #F3EEE8; dark: lit cells on #24221F), because tiles would blur.
+- **Light**: a rounded square of cool white, lighter at the top (#FAF9FD to #E7E5EF), holding a 5 by 5 grid of soft tiles. Thirteen tiles are violet and draw the M: column 0 and column 4 in full, plus row 1 column 1, row 1 column 3 and row 2 column 2 (rows and columns counted from 0 at the top left). Their colour runs from #9A84F2 at the top to #5B3EC6 at the bottom. The other twelve are frosted white (#FFFFFF to #EFEDF6).
+- **Dark**: a graphite square (#28272E to #1A191F) with dark tiles (#37363F to #2B2A32); the M's tiles are lit, aurora green at the top (#86F3C4) through #55D6C2 and #7A8DF7 to violet (#8B5CF6) at the bottom.
+- **At 16 pixels**: a solid M with no gaps (light: #6B4DD5 on #F1F0F6; dark: lit cells on #222127), because tiles would blur.
 
 The pictures are drawn by a small script in the repository, so they can be regenerated (agent's call): a Swift script using CoreGraphics (Apple's drawing library, part of macOS), in `scripts/`, that writes the layer pictures into the icon document. No drawing app and no third-party tool. The pictures it writes are committed; nothing compares their bytes.
 
@@ -357,9 +363,19 @@ The menu picture in section 10 still shows the 3 by 3 cell mark; it was drawn be
 | Section titles with each Mac's name | A trial showed "A `Section` header is a small grey caption that is never highlighted" | New lines in every stored copy; line counts CI checks may change |
 | A mark in front of each desk line (in a tab, no tab, closed) | Rows differ today only by their last words | Every desk line in the stored copies |
 
+*Amended 2026-11-30, after the owner looked at step 7a's pictures.* He wrote: "it's kinda too wordy and uses too many lines. we should give the user some grace and not have to be uber specific on everything with words. pictures and less words is what i'm getting at." and asked for an indication only for an error state, on the same line, with "a yellowish warning triangle on the bottom right of the M logo". He approved a sketch ("Build it as sketched"). The menu since then, which replaces the table's second and third rows and settles the fourth:
+
+- A remote Mac that is plainly Ready is one line, its name alone. It keeps its submenu of rarely used lines, and a click on it opens that Mac's page in the window. Its desks and "New desk…" follow under it.
+- A remote Mac in any other state is one line: a yellow warning triangle, then "<name> · <state>" in the window's words ("Ready, sign-ins off" reads "Sign-ins off"). A click opens its page, where its explanation, its own buttons and the checklist are; they are no longer in the menu. A Mac still being checked, or waiting for its desk server, is one line in the same words with no triangle. The Macs that need the person come first, as in 7a. No title lines, and no divider between two Macs.
+- A desk's line is its name: a small green dot in front while it is open in at least one tab (the count the old "open in N tabs" words gave), the dot's room otherwise, and the name grey while the desk is closed. What the line said in brackets is the first line of its submenu, which does nothing, then a divider.
+- The menu-bar picture is today's until a line shows the triangle; then it is the M with a yellow triangle at its bottom right.
+- The menu-bar item tells VoiceOver "A Mac needs attention". A menu line tells it its words only: on CI's macOS 15 and 26 runners a line's accessibility is its title, and nothing tried gave it more, so "website, open in a tab" and "garden, closed" are written in MacMoshKit but not yet heard; the desk's submenu's first line says the same.
+
+The marks are pictures drawn in code that are not template images, so macOS draws their own green and yellow; the step 7 plan's section "After the owner's look, 30 November" says what CI's pictures showed on macOS 15 and 26.
+
 Every change edits `every-sample-menu.txt` and `windows-menu.txt` on purpose, and the two history tests (`everyGatedOffMenuIsMainsCopyWithTheSummaryOneFactPerLine` and `onlyTheReadyBlocksChangedSinceStep1`) fail and must be rewritten or retired, because they exist to prove the menu did not change. CI's menu driver finds rows by their three-space indent and their words, so it changes with them.
 
-**Marks in front of lines are not promised.** Apple's menu guidance says "provide icons for all menu items in a group, or none of them" [20], and the macOS 27 release notes say: "In macOS 27.0, menu bar and context menus present a reduced set of menu item images, similar to the behavior prior to macOS 26.0. By default, `NSMenu` hides all menu item symbol images — non-symbol images remain visible." [16]. Whether a SwiftUI `Label` with an image shows in this menu on macOS 15 and 26 was not checked either. So marks are tried on macOS 15, 26 and 27 before they are promised, and this step waits for that trial and the owner's yes.
+**Marks in front of lines are not promised.** Apple's menu guidance says "provide icons for all menu items in a group, or none of them" [20], and the macOS 27 release notes say: "In macOS 27.0, menu bar and context menus present a reduced set of menu item images, similar to the behavior prior to macOS 26.0. By default, `NSMenu` hides all menu item symbol images — non-symbol images remain visible." [16]. *Amended 2026-11-28, when the step was planned:* the same notes say more. Under AppKit's resolved issues: "For applications linked on the macOS 27 SDK, both symbol and non-symbol menu item images are now automatically hidden. For applications linked on earlier SDKs, non-symbol images remain automatically visible, preserving compatibility with existing application behavior." Under SwiftUI's new features: "By default, SwiftUI now hides all menu item symbol images in most contexts, while non-symbol images remain visible." and "Use the `labelStyle(_:)` view modifier with the `.titleAndIcon` style to indicate that a menu item `Label`’s icon should always be shown — such as when the menu item represents an object or a concept rather than an action." [16]. So a picture drawn in code is not safe by being a non-symbol image: what macOS 27 shows depends on the SDK the app was linked on, and the marks are drawn as a `Label` with `.titleAndIcon`. Whether a SwiftUI `Label` with an image shows in this menu on macOS 15 and 26 was not checked either. So marks are tried on macOS 15, 26 and 27 before they are promised, on macOS 27 with a build linked on the macOS 27 SDK and with one linked on an earlier SDK, and this step waits for that trial and the owner's yes.
 
 ## 11. Marketing kit, a later step
 
@@ -451,7 +467,7 @@ Apple's pages were read on 2026-11-25 through the data endpoint behind each page
 13. Creating your app icon using Icon Composer: https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer ; Icon Composer: https://developer.apple.com/icon-composer/
 14. Xcode 26 release notes: https://developer.apple.com/documentation/xcode-release-notes/xcode-26-release-notes
 15. macOS 26 release notes: https://developer.apple.com/documentation/macos-release-notes/macos-26-release-notes
-16. macOS 27 release notes: https://developer.apple.com/documentation/macos-release-notes/macos-27-release-notes
+16. macOS 27 release notes: https://developer.apple.com/documentation/macos-release-notes/macos-27-release-notes (read again on 2026-11-28 for section 10's amendment: AppKit, New Features and Resolved Issues; SwiftUI, New Features)
 17. HIG, The menu bar: https://developer.apple.com/design/human-interface-guidelines/the-menu-bar
 18. NSImage `isTemplate`: https://developer.apple.com/documentation/appkit/nsimage/istemplate ; `Image(nsImage:)`: https://developer.apple.com/documentation/swiftui/image/init(nsimage:) ; `Image.renderingMode(_:)`: https://developer.apple.com/documentation/swiftui/image/renderingmode(_:)
 19. MenuBarExtra `init(isInserted:content:label:)`: https://developer.apple.com/documentation/swiftui/menubarextra/init(isinserted:content:label:)

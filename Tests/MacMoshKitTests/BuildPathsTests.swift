@@ -15,7 +15,7 @@ import Testing
         let script = try buildScript()
         let strip = try #require(script.range(of: "strip -S -no_code_signature_warning \"$file\""))
         let lastCompare = try #require(script.range(of: "cmp -s \"$bin/macmosh\" \"$app/Contents/Helpers/macmosh\""))
-        let firstSign = try #require(script.range(of: "\"${sign[@]}\" \"$app/Contents/Helpers/macmosh\""))
+        let firstSign = try #require(script.range(of: "scripts/sign-app.sh --app \"$app\""))
         #expect(lastCompare.lowerBound < strip.lowerBound && strip.lowerBound < firstSign.lowerBound)
 
         let before = script[..<strip.lowerBound]
@@ -31,7 +31,7 @@ import Testing
         let script = try buildScript()
         let strip = try #require(script.range(of: "strip -S -no_code_signature_warning \"$file\""))
         let search = try #require(script.range(of: "LC_ALL=C grep -qaF \"$needle\" \"$file\""))
-        let firstSign = try #require(script.range(of: "\"${sign[@]}\" \"$app/Contents/Helpers/macmosh\""))
+        let firstSign = try #require(script.range(of: "scripts/sign-app.sh --app \"$app\""))
         #expect(strip.lowerBound < search.lowerBound && search.lowerBound < firstSign.lowerBound)
         #expect(script.contains("for needle in \"/Users/\" \"$root\"; do"))
         #expect(script.contains("still holds a folder path from the Mac that built it"))

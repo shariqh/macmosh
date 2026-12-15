@@ -136,9 +136,9 @@ private let closed = "That window has closed.\n"
         }
         #expect(runner.calls.isEmpty)
         #expect(DeskFormat.nameWindowNeedsNewerScript(attic, version: "0.10.0", for: .terminal)
-                == "Naming a window needs the workhorse script 0.11.0 or newer, and Attic has 0.10.0. Update it with: macmosh prepare attic --fix")
+                == "Naming a window needs the MacMosh script 0.11.0 or newer, and Attic has 0.10.0. Update it with: macmosh prepare attic --fix")
         #expect(DeskFormat.nameWindowNeedsNewerScript(attic, version: "", for: .window)
-                == "Naming a window needs the workhorse script 0.11.0 or newer, and Attic has an older one.")
+                == "Naming a window needs the MacMosh script 0.11.0 or newer, and Attic has an older one.")
     }
 
     @Test func aWorkhorseThatIsNotReadyStopsBeforeSSH() async {

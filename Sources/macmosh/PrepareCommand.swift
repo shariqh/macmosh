@@ -5,10 +5,10 @@ import MacMoshKit
 struct PrepareCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "prepare",
-        abstract: "Run the setup checklist for a workhorse: what is ready on this Mac and on the workhorse, and how to fix the rest."
+        abstract: "Run the setup checklist for a remote Mac: what is ready on this Mac and on the remote Mac, and how to fix the rest."
     )
 
-    @Argument(help: "The workhorse's id or name.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
     var workhorse: String
 
     @Flag(help: "Do the automatic fixes, saying each one first. Never runs sudo or changes a power or security setting.")
@@ -25,7 +25,7 @@ struct PrepareCommand: AsyncParsableCommand {
     var restartDeskServer = false
 
     @Flag(name: .customLong("install-homebrew"),
-          help: "Install Homebrew on the workhorse. It shows Homebrew's own command and asks first; you type the Mac's password into ssh.")
+          help: "Install Homebrew on the remote Mac. It shows Homebrew's own command and asks first; you type the Mac's password into ssh.")
     var installHomebrew = false
 
     func validate() throws {

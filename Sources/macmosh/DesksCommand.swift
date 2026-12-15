@@ -5,10 +5,10 @@ import MacMoshKit
 struct DesksCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "desks",
-        abstract: "List a workhorse's desks: name, windows and attached tabs."
+        abstract: "List a remote Mac's desks: name, windows and attached tabs."
     )
 
-    @Argument(help: "The workhorse's id or name.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
     var workhorse: String
 
     @Flag(help: "Print JSON for programs instead of words for a person.")

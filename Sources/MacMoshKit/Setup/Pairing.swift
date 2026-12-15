@@ -96,13 +96,13 @@ public struct Pairing: Sendable {
         let fingerprint = try HostKeys.fingerprint(of: w.hostKey)
         ui.say("This installs MacMosh's own ssh key on \(w.user)@\(w.mainAddress), so MacMosh can check on that Mac without a password.")
         ui.say("Its key fingerprint is: \(fingerprint)")
-        ui.say("At the workhorse, run this and compare: \(HostKeys.compareCommand)")
+        ui.say("At the remote Mac, run this and compare: \(HostKeys.compareCommand)")
         if confirmedFingerprint != fingerprint {
             let answer = ui.ask("Type yes if they match: ").trimmingCharacters(in: .whitespacesAndNewlines)
             guard answer.lowercased() == "yes" else { throw PairingError.declined }
         }
 
-        ui.say("Next, ssh asks for the workhorse's password. You are typing into ssh; MacMosh can't see it.")
+        ui.say("Next, ssh asks for the remote Mac's password. You are typing into ssh; MacMosh can't see it.")
         let code = await interactive.runAttached(copyIDArgv(for: w), environment: [:])
         guard code == 0 else { throw PairingError.copyFailed(code) }
 
@@ -153,7 +153,7 @@ public struct Pairing: Sendable {
                 ui.say("  \(i + 1). \(label)\(mac.online ? "" : ", offline")")
             }
         }
-        let answer = ui.ask(macs.isEmpty ? "Workhorse address: " : "Pick a number, or type an address: ")
+        let answer = ui.ask(macs.isEmpty ? "Remote Mac address: " : "Pick a number, or type an address: ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !answer.isEmpty else { return nil }
         let address: String
@@ -165,7 +165,7 @@ public struct Pairing: Sendable {
         } else {
             address = answer
         }
-        let user = ui.ask("User name on the workhorse [\(currentUser)]: ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = ui.ask("User name on the remote Mac [\(currentUser)]: ").trimmingCharacters(in: .whitespacesAndNewlines)
         return "\(user.isEmpty ? currentUser : user)@\(address)"
     }
 
@@ -184,18 +184,18 @@ public struct Pairing: Sendable {
     public static func explain(_ error: Error, target: String) -> String {
         switch error {
         case PairingError.badTarget(let t):
-            return "\"\(t)\" isn't a user name and an address. Check it and give both, like this: alex@workhorse"
+            return "\"\(t)\" isn't a user name and an address. Check it and give both, like this: alex@attic"
         case PairingError.keyDiffers:
             return "MacMosh already has a different key pinned for that address, so something else may be answering there. "
-                + "Stop. Don't type a password. Check at the workhorse with: \(HostKeys.compareCommand)"
+                + "Stop. Don't type a password. Check at the remote Mac with: \(HostKeys.compareCommand)"
         case PairingError.declined:
             return "Nothing was installed. Check that you are pairing the right Mac, then run: macmosh pair \(target)"
         case PairingError.copyFailed(let code):
             return "ssh-copy-id stopped with code \(code), so MacMosh's key may not be installed. "
-                + "Check the user name and that Remote Login is on at the workhorse, then run: macmosh pair \(target)"
+                + "Check the user name and that Remote Login is on at the remote Mac, then run: macmosh pair \(target)"
         case PairingError.keyNotAccepted:
             return "The key was copied, but signing in with it didn't work. "
-                + "Check that Remote Login is on at the workhorse, then run: macmosh pair \(target)"
+                + "Check that Remote Login is on at the remote Mac, then run: macmosh pair \(target)"
         case PairingError.identityUnusable(let path):
             return "Your ssh key is locked. MacMosh can't use \(path). "
                 + "Check that it and its .pub file are there, that only you can read it, and that it has no passphrase."
@@ -205,11 +205,11 @@ public struct Pairing: Sendable {
             return "Your ssh key is locked. MacMosh can't read \(path). Check that the .pub file next to the key is there."
         case HostKeyError.noKey(let address):
             return "Tried ssh-keyscan at \(address), and no ed25519 key came back. "
-                + "Check the address, and that Remote Login is on at the workhorse (System Settings > General > Sharing)."
+                + "Check the address, and that Remote Login is on at the remote Mac (System Settings > General > Sharing)."
         case HostKeyError.malformed:
-            return "Tried ssh-keyscan, and the answer wasn't an ed25519 key MacMosh can read. Check that the address is the workhorse."
+            return "Tried ssh-keyscan, and the answer wasn't an ed25519 key MacMosh can read. Check that the address is the remote Mac's."
         case StoreError.notFound(let name):
-            return "No workhorse called \"\(name)\". Run: macmosh list"
+            return "No remote Mac called \"\(name)\". Run: macmosh list"
         default:
             return "Pairing stopped: \(error). Run: macmosh pair \(target)"
         }
@@ -263,14 +263,14 @@ public struct Pairing: Sendable {
     /// One sentence about what ssh answered.
     private static func describe(_ result: CommandResult) -> String {
         switch SSHProbe.classify(result) {
-        case .authDenied: return "The workhorse turned the key down."
-        case .hostKeyChanged: return "The workhorse answered with a different host key."
+        case .authDenied: return "The remote Mac turned the key down."
+        case .hostKeyChanged: return "The remote Mac answered with a different host key."
         case .hostKeyUnknown: return "No host key is pinned for it."
         case .timedOut: return "Nothing answered in time."
         case .refused: return "The connection was refused."
         case .unresolved: return "The address couldn't be found."
         case .identityUnusable(let detail), .unreachable(let detail): return "ssh said: \(detail)"
-        case .remoteFailed(let code, _): return "The command on the workhorse exited with code \(code)."
+        case .remoteFailed(let code, _): return "The command on the remote Mac exited with code \(code)."
         case .ok: return "It worked."
         }
     }

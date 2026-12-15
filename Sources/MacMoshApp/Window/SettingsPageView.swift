@@ -12,70 +12,136 @@ import SwiftUI
 /// options as a group of radio buttons." Apple, horizontalRadioGroupLayout() (macOS 10.15,
 /// https://developer.apple.com/documentation/swiftui/view/horizontalradiogrouplayout()): "Sets the style for radio
 /// group style pickers within this view to be horizontally positioned with the radio buttons inside the layout."
-/// Advanced opens with a plain button, not a menu.
+/// Advanced opens with a plain button, not a menu. The About panel adds a checkbox `Toggle` and, while an update
+/// downloads, the system's linear `ProgressView` (in-app updates, issue #231); neither is a menu.
 ///
 /// Look step 4 (look design 6.9): on the ground, one soft panel per Mac and one for This Mac, each with its name as
 /// the panel's heading; "Each change is saved as you make it." under the page's heading; a green tick before
-/// "Saved."; Run the checklist… secondary, and Remove MacMosh from this workhorse… last in its panel in red words with
+/// "Saved."; Run the checklist… secondary, and Remove MacMosh from this remote Mac… last in its panel in red words with
 /// its grey line. Apple, AccessibilityTraits.isHeader (macOS 10.15,
 /// https://developer.apple.com/documentation/swiftui/accessibilitytraits/isheader): "The accessibility element is a
 /// header that divides content into sections, like the title of a navigation bar."
 struct SettingsPageView: View {
     @ObservedObject var settings: SettingsRunner
+    /// The in-app updates' phase, which the About panel's rows follow (issue #231).
+    @ObservedObject var updates: UpdateController
+    /// True while the window runs an action of its own: Install and Restart is off meanwhile (`UpdateRows`).
+    let windowBusy: Bool
+    /// True when the page is to be shown at its About panel (the menu's update line, `PageAsk.atAbout`). The page
+    /// scrolls there and sets it back: once it has read what is saved when it appears, or at once when it is on screen.
+    @Binding var atAbout: Bool
+    /// One line per remote Mac whose script a check has read, which the About panel draws (issue #253).
+    let scripts: [ScriptLine]
     /// Runs a tab button the way the menu runs its line (`MainWindow.run`).
     let run: (BoardButton) -> Void
     /// The workhorses whose Advanced part is open. Closed by default, and again when the window opens.
     @State private var advanced: Set<String> = []
 
+    /// The About panel's identity in the scroll view, for `showAbout`.
+    private static let aboutPanel = "settings.aboutPanel"
+
     var body: some View {
         let page = settings.page
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: page.heading)
-                        .font(.system(size: LookSize.titleFont, weight: .semibold))
-                        .foregroundStyle(LookColor.text(.primary, on: .ground))
-                        .accessibilityIdentifier(SettingsMarks.heading)
-                    Text(verbatim: page.howSaved)
-                        .font(.system(size: LookSize.secondFont))
-                        .foregroundStyle(LookColor.text(.tertiary, on: .ground))
-                        .accessibilityIdentifier(SettingsMarks.howSaved)
+        // Apple, ScrollViewReader (macOS 11.0, https://developer.apple.com/documentation/swiftui/scrollviewreader): "A
+        // view that provides programmatic scrolling, by working with a proxy to scroll to known child views."
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: page.heading)
+                            .font(.system(size: LookSize.titleFont, weight: .semibold))
+                            .foregroundStyle(LookColor.text(.primary, on: .ground))
+                            .accessibilityIdentifier(SettingsMarks.heading)
+                        Text(verbatim: page.howSaved)
+                            .font(.system(size: LookSize.secondFont))
+                            .foregroundStyle(LookColor.text(.tertiary, on: .ground))
+                            .accessibilityIdentifier(SettingsMarks.howSaved)
+                    }
+                    ForEach(Array(page.notices.enumerated()), id: \.offset) { _, notice in
+                        Text(verbatim: notice).foregroundStyle(LookColor.text(.cannot, on: .ground))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier(SettingsMarks.notice)
+                    }
+                    thisMac(page.thisMac)
+                    if let none = page.none {
+                        Text(verbatim: none).foregroundStyle(LookColor.text(.secondary, on: .ground))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier(SettingsMarks.none)
+                    }
+                    ForEach(page.workhorses) { section in
+                        WorkhorseSettingsView(settings: settings, section: section,
+                                              advancedOpen: advanced.contains(section.id),
+                                              toggleAdvanced: { toggle(section.id) }, run: run)
+                    }
+                    // Last on the page, also with no workhorse or an unreadable list (look step 5b).
+                    AboutPanel(about: page.about,
+                               rows: UpdateRows.build(updates.phase, automatic: settings.checksAutomatically,
+                                                      windowBusy: windowBusy),
+                               run: runUpdate, scripts: scripts, setAutomatic: setAutomatic)
+                    .id(Self.aboutPanel)
                 }
-                ForEach(Array(page.notices.enumerated()), id: \.offset) { _, notice in
-                    Text(verbatim: notice).foregroundStyle(LookColor.text(.cannot, on: .ground))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier(SettingsMarks.notice)
-                }
-                thisMac(page.thisMac)
-                if let none = page.none {
-                    Text(verbatim: none).foregroundStyle(LookColor.text(.secondary, on: .ground))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier(SettingsMarks.none)
-                }
-                ForEach(page.workhorses) { section in
-                    WorkhorseSettingsView(settings: settings, section: section, advancedOpen: advanced.contains(section.id),
-                                          toggleAdvanced: { toggle(section.id) }, run: run)
-                }
-                // Last on the page, also with no workhorse or an unreadable list (look step 5b).
-                AboutPanel(about: page.about)
+                .font(.system(size: LookSize.bodyFont))
+                .padding(LookSize.pagePadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .font(.system(size: LookSize.bodyFont))
-            .padding(LookSize.pagePadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // The ground behind the page shows through, as on a workhorse's page. Apple, scrollContentBackground(_:)
+            // (macOS 13.0, https://developer.apple.com/documentation/swiftui/view/scrollcontentbackground(_:)): "Specifies
+            // the visibility of the background for scrollable views within this view."
+            .scrollContentBackground(.hidden)
+            // Each opening shows what is saved now. The "Saved." lines of earlier changes go; a refusal stays under
+            // its field, and a refused key file opens Advanced so its sentence is seen
+            // (`WorkhorseSettings.opensAdvanced`).
+            .onAppear {
+                // Also here, not only when the page is left: a window closed on Settings may never have said so.
+                updates.pageLeft()
+                let settings = settings
+                Task {
+                    await settings.reload(clearingLines: true)
+                    advanced.formUnion(settings.page.workhorses.filter(\.opensAdvanced).map(\.id))
+                    // After the reload, so panels it adds or opens above About do not push it back out of view.
+                    showAbout(proxy)
+                }
+            }
+            // Already on Settings when the menu's update line asks again.
+            .onChange(of: atAbout) { _, asked in
+                if asked { showAbout(proxy) }
+            }
+            // "MacMosh is up to date." stands until the page is left (in-app updates design, section 1), so it is
+            // never there unasked on a later visit.
+            .onDisappear { updates.pageLeft() }
         }
-        // The ground behind the page shows through, as on a workhorse's page. Apple, scrollContentBackground(_:) (macOS
-        // 13.0, https://developer.apple.com/documentation/swiftui/view/scrollcontentbackground(_:)): "Specifies the
-        // visibility of the background for scrollable views within this view."
-        .scrollContentBackground(.hidden)
-        // Each opening shows what is saved now. The "Saved." lines of earlier changes go; a refusal stays under its
-        // field, and a refused key file opens Advanced so its sentence is seen (`WorkhorseSettings.opensAdvanced`).
-        .onAppear {
-            let settings = settings
-            Task {
-                await settings.reload(clearingLines: true)
-                advanced.formUnion(settings.page.workhorses.filter(\.opensAdvanced).map(\.id))
+    }
+
+    /// Scrolls the About panel to the top of the page when it was asked for, with the scroll view's own behaviour and
+    /// no animation, and clears the ask. Apple, ScrollViewProxy.scrollTo(_:anchor:)
+    /// (https://developer.apple.com/documentation/swiftui/scrollviewproxy/scrollto(_:anchor:)): "If anchor is non-nil,
+    /// it defines the points in the identified view and the scroll view to align. For example, setting anchor to top
+    /// aligns the top of the identified view to the top of the scroll view." The panel is last on the page, so a short
+    /// page stops at its end, with About at the bottom.
+    private func showAbout(_ proxy: ScrollViewProxy) {
+        guard atAbout else { return }
+        atAbout = false
+        proxy.scrollTo(Self.aboutPanel, anchor: .top)
+    }
+
+    /// Runs an About panel button on the updater, in a task of its own: a download or an install goes on after the page
+    /// is left.
+    private func runUpdate(_ action: UpdateRows.Action) {
+        let updates = updates
+        Task {
+            switch action {
+            case .checkNow: await updates.checkNow()
+            case .download: await updates.download()
+            case .cancel: updates.cancelDownload()
+            case .install: await updates.install()
+            case .releaseNotes: updates.openReleaseNotes()
             }
         }
+    }
+
+    private func setAutomatic(_ on: Bool) {
+        let settings = settings
+        Task { await settings.setChecksForUpdates(on) }
     }
 
     private func thisMac(_ section: ThisMacSettings) -> some View {
@@ -391,7 +457,7 @@ enum SettingsMarks {
     static func remove(_ id: String) -> String { "settings.\(id).remove" }
     /// The line under Connection while tabs open in Terminal: `settings.spare.connection.inTerminal` (look step 4).
     static func inTerminal(_ id: String) -> String { "settings.\(id).connection.inTerminal" }
-    /// The grey line under Remove MacMosh from this workhorse…: `settings.attic.remove.about` (look step 4).
+    /// The grey line under Remove MacMosh from this remote Mac…: `settings.attic.remove.about` (look step 4).
     static func removeAbout(_ id: String) -> String { "settings.\(id).remove.about" }
     /// The About panel at the end of the page (look step 5b).
     static let aboutHeading = "settings.about.heading"
@@ -400,4 +466,18 @@ enum SettingsMarks {
     static let aboutLicence = "settings.about.licence"
     /// A credit line: `settings.about.credit.0`, `settings.about.credit.1`.
     static func aboutCredit(_ index: Int) -> String { "settings.about.credit.\(index)" }
+    /// The About panel's update rows (issue #231): the one button (Check Now, Download, Install and Restart,
+    /// Installing…), Cancel and the bar while downloading, "MacMosh is up to date." beside the button, a line under the
+    /// version (`settings.about.update.line.0`), its Release Notes link, and the checkbox.
+    static let updateButton = "settings.about.update.button"
+    static let updateCancel = "settings.about.update.cancel"
+    static let updateProgress = "settings.about.update.progress"
+    static let updateBeside = "settings.about.update.beside"
+    static func updateLine(_ i: Int) -> String { "settings.about.update.line.\(i)" }
+    static let releaseNotes = "settings.about.update.releaseNotes"
+    static let updateAutomatic = "settings.about.update.automatic"
+    /// A remote Mac's script line, and its triangle when the update failed: `settings.about.script.<id>`,
+    /// `settings.about.script.<id>.mark` (issue #253).
+    static func aboutScript(_ id: String) -> String { "settings.about.script.\(id)" }
+    static func aboutScriptMark(_ id: String) -> String { "settings.about.script.\(id).mark" }
 }

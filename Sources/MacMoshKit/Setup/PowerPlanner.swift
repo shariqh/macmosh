@@ -42,9 +42,9 @@ public enum PowerUsageError: Error, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .lidNeedsOnOrOff:
-            return "Say whether to turn lid-closed mode on or off: macmosh power <workhorse> lid on, or macmosh power <workhorse> lid off."
+            return "Say whether to turn lid-closed mode on or off: macmosh power <mac> lid on, or macmosh power <mac> lid off."
         case .onOffOnlyForLid(let setting):
-            return "\(setting.rawValue) takes no on or off. Only lid does: macmosh power <workhorse> lid on."
+            return "\(setting.rawValue) takes no on or off. Only lid does: macmosh power <mac> lid on."
         }
     }
 }
@@ -96,7 +96,7 @@ public enum PowerPlanner {
                              explanation: "Starts the Mac again by itself after a power cut.")
         case .lid:
             if !status.isLaptop {
-                throw PowerError.notApplicable("This setting is for laptops. This Mac has no battery, so it has no lid to close.")
+                throw PowerError.notApplicable("This setting is for laptops. The remote Mac has no battery, so it has no lid to close.")
             }
             return turnOn
                 ? PowerPlan(command: lidOnCommand, explanation: lidOnWords)

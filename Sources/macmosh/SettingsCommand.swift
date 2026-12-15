@@ -5,7 +5,7 @@ import MacMoshKit
 struct SettingsCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "settings",
-        abstract: "Change a setting that belongs to MacMosh itself, not to a workhorse.",
+        abstract: "Change a setting that belongs to MacMosh itself, not to a remote Mac.",
         subcommands: [Terminal.self]
     )
 

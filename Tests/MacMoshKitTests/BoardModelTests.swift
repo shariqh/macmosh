@@ -33,6 +33,46 @@ private func board(_ latest: [CheckResult], lastReady: [CheckResult] = [], check
 private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title) }
 
 @Suite struct BoardModelTests {
+    @Test func aMacWithScriptsSeenCarriesThem() throws {
+        let r = result(.ready(signIns: true), status: try boardReport())
+        func atticOnBoard(_ scripts: ScriptsSeen?) -> BoardWorkhorse? {
+            let latest = [r.workhorse.id: r]
+            let b = scripts.map {
+                BoardModel.build(latest: latest, lastReady: [:], checking: [], order: [attic],
+                                 waitingForDeskServer: [], scripts: $0, now: formatNow, timeZone: formatZone)
+            } ?? BoardModel.build(latest: latest, lastReady: [:], checking: [], order: [attic],
+                                  waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+            return b.workhorses.first
+        }
+        let seen = atticOnBoard(ScriptsSeen(versions: ["attic": "0.13.1"], failed: ["attic"]))
+        #expect(seen?.updateFailed == true)
+        #expect(seen?.lastScriptVersion == "0.13.1")
+        let none = atticOnBoard(nil)
+        #expect(none?.updateFailed == false)
+        #expect(none?.lastScriptVersion == nil)
+    }
+
+    /// Look step 7 (issue 200), Review Focus 3, a guard on today's behaviour: a page asked before the board has read
+    /// the saved list resolves to Add a Mac, and to that Mac's page once the board has it (MainWindow resolves its
+    /// choice on each render).
+    @Test func anAskedPageWaitsForTheBoardThenShows() {
+        #expect(WindowSelection.resolve(.workhorse("spare"), board: Board(workhorses: [], symbol: "ellipsis.circle")) == .addMac)
+        let b = board([.sampleReady(id: "workhorse", name: "Workhorse"),
+                       .sample(.locked, workhorse: .sample(id: "spare", name: "Spare"))])
+        #expect(WindowSelection.resolve(.workhorse("spare"), board: b) == .workhorse("spare"))
+    }
+
+    /// Look step 7 (issue 200): the menu puts the Mac that needs you first; the window's sidebar keeps the saved order.
+    @Test func theSidebarKeepsTheSavedOrderWhileTheMenuPutsTheLockedMacFirst() {
+        let ready = CheckResult.sampleReady(id: "workhorse", name: "Workhorse")
+        let locked = CheckResult.sample(.locked, workhorse: .sample(id: "spare", name: "Spare"))
+        #expect(headlines(MenuModel.build([.checked(ready), .checked(locked)]))
+                == ["Spare · Locked after a restart", "Workhorse · Ready"])
+        let b = board([ready, locked])
+        #expect(SidebarItem.list(b).map(\.title) == ["Workhorse", "Spare", "Add a Mac…", "Settings"])
+        #expect(WindowSelection.resolve(nil, board: b) == .workhorse("workhorse"))
+    }
+
     // MARK: Ready, from the recorded report
 
     @Test func theFixtureGivesSixDesksInNameOrderAndNotTheLeftover() throws {
@@ -58,11 +98,12 @@ private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title)
         #expect(w.summary == "Sign-ins working · Awake on power · Lid-closed mode on · On power, 100%")
         #expect(w.homeReachable == true)
         #expect(w.checkedAt == checkedAt && !w.isChecking && !w.isWaitingForDeskServer)
-        #expect(titles(w.buttons) == ["Open the 2 not in a tab", "New desk…", "Share screen",
+        #expect(titles(w.buttons) == ["Open the 2 not in a tab", "New desk…", "Clone Repository…", "Share screen",
                                       "Turn off lid-closed mode…", "Restart…", "Run the checklist…"])
         #expect(w.buttons.map(\.action) == [
             .window(.openAllWithoutTab(workhorse: "attic", tabs: [["connect", "attic", "garden"], ["connect", "attic", "recipes"]])),
             .window(.newDesk(workhorse: "attic")),
+            .window(.newDeskFromRepository(workhorse: "attic")),
             .menu(.run(["screen", "attic"])),
             .menu(.tab(["power", "attic", "lid", "off"])),
             .menu(.tab(["restart", "attic"])),
@@ -156,7 +197,7 @@ private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title)
         #expect(w.hint == "Tools that keep logins in the keychain look signed out here.")
         #expect(w.symbol == "exclamationmark.circle" && b.symbol == "exclamationmark.circle")
         #expect(w.summary?.hasPrefix("Sign-ins off") == true)
-        #expect(titles(w.buttons) == ["Fix…", "Open the 2 not in a tab", "New desk…", "Share screen",
+        #expect(titles(w.buttons) == ["Fix…", "Open the 2 not in a tab", "New desk…", "Clone Repository…", "Share screen",
                                       "Turn off lid-closed mode…", "Restart…", "Run the checklist…"])
         #expect(w.desks.count == 6)
     }

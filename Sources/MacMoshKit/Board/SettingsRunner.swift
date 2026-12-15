@@ -84,6 +84,19 @@ public struct SettingsWriter: Sendable {
             return refused(StatusFormat.storeMessage(error))
         }
     }
+
+    /// The "Check for updates automatically" box (in-app updates design, section 7): only its key changes, so the
+    /// terminal choice stays. False when nothing was saved, for a file that can't be read as much as a failed write.
+    public func saveChecksForUpdates(_ on: Bool) -> Bool {
+        do {
+            var settings = try store.loadSettings()
+            settings.checksForUpdates = on
+            try store.saveSettings(settings)
+            return true
+        } catch {
+            return false
+        }
+    }
 }
 
 /// Runs the Settings page's saves (main window design, section 7.1 F, issue 157): one call per change, each a
@@ -221,6 +234,18 @@ public final class SettingsRunner: ObservableObject {
         let outcome = await Task.detached { writer.saveTerminal(value) }.value
         await finish(outcome, section: SettingsPage.thisMacID, field: .terminal)
         return outcome
+    }
+
+    /// Whether the app looks for updates by itself, as last read.
+    public var checksAutomatically: Bool { settings?.checksAutomatically ?? true }
+
+    /// Saves the "Check for updates automatically" box. It is logged like any setting but has no line under it and
+    /// asks for no check or list read: the page shows the box from the settings read here.
+    public func setChecksForUpdates(_ on: Bool) async {
+        let writer = self.writer
+        let ok = await Task.detached { writer.saveChecksForUpdates(on) }.value
+        log(MenuLog.windowSetting(ok: ok))
+        await reload()
     }
 
     private func finish(_ outcome: SettingOutcome, section: String, field: SettingField) async {

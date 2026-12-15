@@ -21,10 +21,10 @@ func findForRecovery(_ name: String, paths: Paths, ui: Interaction) throws -> Wo
 struct UnlockCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "unlock",
-        abstract: "Unlock a workhorse's disk after a restart. You type the Mac's password into ssh."
+        abstract: "Unlock a remote Mac's disk after a restart. You type the Mac's password into ssh."
     )
 
-    @Argument(help: "The workhorse's id or name.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
     var workhorse: String
 
     func run() async throws {

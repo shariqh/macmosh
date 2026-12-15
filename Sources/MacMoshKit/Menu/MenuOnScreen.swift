@@ -1,8 +1,8 @@
 import Combine
 import Foundation
 
-/// The one object the menu's view observes: the menu on screen and its notice line, nothing else
-/// (issue #107).
+/// The one object the menu's view observes: the menu on screen, its notice line and its update line,
+/// nothing else (issue #107).
 ///
 /// `MenuRefresher` also publishes what the checks found, for the main window (`latest`, `lastReady`,
 /// `checking`, `isRefreshing`, `waitingForDeskServer`), and each change to any of them would make every
@@ -33,9 +33,14 @@ public final class MenuOnScreen: ObservableObject {
     private(set) var closing: Task<Void, Never>?
 
     private var hold: HoldStill
+    /// The latest of each part from its source, whether shown or held: the refresher's menu and notice,
+    /// and the update line. Each change to one part is offered to `HoldStill` as this whole, so a new
+    /// menu never drops the update line and a new update line never drops a held menu.
+    private var latest: MenuShown
     private let log: @Sendable (String) -> Void
     private let sleep: @Sendable (Duration) async -> Void
     private var watch: AnyCancellable?
+    private var updates: AnyCancellable?
 
     /// Follows `refresher`'s menu and notice from now on. `log` takes the lines of `MenuLog`; `sleep`
     /// is how the moment after a close is waited out, and tests pass a stand-in that doesn't wait.
@@ -44,6 +49,7 @@ public final class MenuOnScreen: ObservableObject {
         let first = MenuShown(menu: refresher.menu, notice: refresher.notice)
         shown = first
         hold = HoldStill(first)
+        latest = first
         self.refresher = refresher
         self.log = log
         self.sleep = sleep
@@ -55,8 +61,18 @@ public final class MenuOnScreen: ObservableObject {
         // (https://developer.apple.com/documentation/swift/mainactor/assumeisolated(_:file:line:)).
         watch = refresher.$menu.combineLatest(refresher.$notice)
             .sink { [weak self] menu, notice in
-                MainActor.assumeIsolated { self?.offer(MenuShown(menu: menu, notice: notice)) }
+                MainActor.assumeIsolated { self?.offer(menu: menu, notice: notice) }
             }
+    }
+
+    /// From now on, the menu's update line is `UpdateWords.menuLine(v)` for each version `offers` sends,
+    /// none for nil. It reaches `shown` through `HoldStill` like a new menu (issue #107), so it never
+    /// changes an open menu with a submenu. The updater publishes on the main actor, as the refresher
+    /// does, so this runs there too; `MainActor.assumeIsolated` traps if that is ever not so.
+    public func follow(updateOffers offers: some Publisher<UpdateVersion?, Never>) {
+        updates = offers.sink { [weak self] version in
+            MainActor.assumeIsolated { self?.offer(update: version.map(UpdateWords.menuLine)) }
+        }
     }
 
     /// AppKit says the menu began tracking: the person is opening it. What was held is shown now, in
@@ -91,6 +107,17 @@ public final class MenuOnScreen: ObservableObject {
     private func cancelClosing() {
         closing?.cancel()
         closing = nil
+    }
+
+    private func offer(menu: MenuLines, notice: String?) {
+        latest.menu = menu
+        latest.notice = notice
+        offer(latest)
+    }
+
+    private func offer(update: String?) {
+        latest.update = update
+        offer(latest)
     }
 
     private func offer(_ next: MenuShown) {

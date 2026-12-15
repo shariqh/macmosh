@@ -5,10 +5,10 @@ import MacMoshKit
 struct StatusCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "status",
-        abstract: "Check a workhorse, or all of them, and say how each is."
+        abstract: "Check a remote Mac, or all of them, and say how each is."
     )
 
-    @Argument(help: "The workhorse's id or name. Leave it out to check every workhorse.")
+    @Argument(help: ArgumentHelp("The remote Mac's id or name. Leave it out to check every remote Mac.", valueName: "mac"))
     var workhorse: String?
 
     @Flag(help: "Print JSON for programs instead of words for a person.")

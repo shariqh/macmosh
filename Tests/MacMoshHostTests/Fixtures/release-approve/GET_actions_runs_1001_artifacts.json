@@ -1,0 +1,10 @@
+{
+  "total_count": 5,
+  "artifacts": [
+    { "name": "evidence-authorize", "expired": false },
+    { "name": "protected-handoff", "expired": false },
+    { "name": "evidence-sign", "expired": false },
+    { "name": "evidence-notarize", "expired": false },
+    { "name": "verified-publish-handoff", "expired": false }
+  ]
+}

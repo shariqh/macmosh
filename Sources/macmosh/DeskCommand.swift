@@ -29,7 +29,7 @@ extension DeskResult {
 struct DeskCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "desk",
-        abstract: "Make, rename, remove, add a window to or name a window of a desk on a workhorse.",
+        abstract: "Make, rename, remove, add a window to or name a window of a desk on a remote Mac.",
         subcommands: [
             New.self,
             Rename.self,
@@ -42,28 +42,28 @@ struct DeskCommand: AsyncParsableCommand {
     struct New: AsyncParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "new",
-            abstract: "Make a desk. With no desk name or folder it asks for them, its first window's name and a command to start.",
+            abstract: "Make a desk. With no desk name or folder it asks for them, its first window's name and a command to start. With --clone, it clones a repository into a new folder.",
             discussion: """
-                A new desk opens again by itself after the workhorse restarts, unless you say --no-reopen. \
+                A new desk opens again by itself after the remote Mac restarts, unless you say --no-reopen. \
                 When you close its last window (typing exit, for example), the desk is removed and its name \
                 is free again, unless you say --permanent: a permanent desk stays in the menu, marked closed, \
                 and opens again with one click.
                 """
         )
 
-        @Argument(help: "The workhorse's id or name.")
+        @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
         var workhorse: String
 
         @Argument(help: "The desk's name: letters, digits, - and _ only. Leave it out to be asked.")
         var desk: String?
 
-        @Option(help: "The folder on the workhorse, a full path or one starting with ~. Leave it out to pick from the projects folder.")
+        @Option(help: "The folder on the remote Mac, a full path or one starting with ~. Leave it out to pick from the projects folder.")
         var folder: String?
 
-        @Flag(help: "Open the desk again after the workhorse restarts. This is what happens anyway, unless you say --no-reopen.")
+        @Flag(help: "Open the desk again after the remote Mac restarts. This is what happens anyway, unless you say --no-reopen.")
         var reopen = false
 
-        @Flag(name: .customLong("no-reopen"), help: "Don't open the desk again after the workhorse restarts.")
+        @Flag(name: .customLong("no-reopen"), help: "Don't open the desk again after the remote Mac restarts.")
         var noReopen = false
 
         @Flag(help: "Keep the desk when its last window is closed, so it can be opened again from the menu. Without this, closing its last window removes the desk.")
@@ -78,12 +78,15 @@ struct DeskCommand: AsyncParsableCommand {
         @Option(name: .customLong("window-name"), help: ArgumentHelp(NewDeskRequest.windowNameHelp))
         var windowName: String?
 
+        @Option(name: .customLong("clone"), help: ArgumentHelp(NewDeskRequest.cloneHelp, valueName: "address"))
+        var clone: String?
+
         func run() async throws {
             let request: NewDeskRequest
             do {
                 request = try NewDeskRequest.fromFlags(name: desk, folder: folder, reopen: reopen, noReopen: noReopen,
                                                        keep: keep, permanent: permanent, command: command,
-                                                       windowName: windowName)
+                                                       windowName: windowName, clone: clone)
             } catch let mistake as DeskUsageError {
                 throw ValidationError(mistake.description)
             }
@@ -111,7 +114,7 @@ struct DeskCommand: AsyncParsableCommand {
             abstract: "Remove a desk. What is running in it keeps running unless you say --kill."
         )
 
-        @Argument(help: "The workhorse's id or name.")
+        @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
         var workhorse: String
 
         @Argument(help: "The desk's name.")
@@ -150,7 +153,7 @@ struct DeskCommand: AsyncParsableCommand {
                 """
         )
 
-        @Argument(help: "The workhorse's id or name.")
+        @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
         var workhorse: String
 
         @Argument(help: "The desk's name now.")
@@ -181,11 +184,11 @@ struct DeskCommand: AsyncParsableCommand {
                 The window is given by its id, such as @3, never by its number or its name. With no window it lists the \
                 desk's windows and asks which; with no name it asks for one, and Enter alone lets the window \
                 follow its program's name again, as --auto does. \(WindowName.rule) Names are not kept across a \
-                restart of the workhorse. Needs the workhorse script 0.11.0 or newer.
+                restart of the remote Mac. Needs the MacMosh script 0.11.0 or newer.
                 """
         )
 
-        @Argument(help: "The workhorse's id or name.")
+        @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
         var workhorse: String
 
         @Argument(help: "The desk's name.")
@@ -223,7 +226,7 @@ struct DeskCommand: AsyncParsableCommand {
             abstract: "Add a window to an open desk."
         )
 
-        @Argument(help: "The workhorse's id or name.")
+        @Argument(help: ArgumentHelp("The remote Mac's id or name.", valueName: "mac"))
         var workhorse: String
 
         @Argument(help: "The desk's name.")

@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "kind": "release",
+  "tag": "v0.1.0",
+  "version": "0.1.0",
+  "commit": "{{COMMIT}}",
+  "tag_object": "{{TAG_OBJECT}}",
+  "zip_sha256": "{{ZIP_SHA256}}"
+}

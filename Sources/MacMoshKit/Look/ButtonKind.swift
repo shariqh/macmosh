@@ -8,7 +8,7 @@ public enum ButtonKind: Sendable, Equatable {
     case secondary
     /// An outline, no fill: Restart…, alone at the right of the foot.
     case setApart
-    /// Red words: Remove…, Forget, Remove MacMosh from this workhorse….
+    /// Red words: Remove…, Forget, Remove MacMosh from this remote Mac….
     case destructive
 
     public static func of(_ action: BoardAction) -> ButtonKind {
@@ -18,7 +18,7 @@ public enum ButtonKind: Sendable, Equatable {
         // Restart… is `restart <id>` in a tab (`ButtonRules`).
         case .menu(.tab(let args)) where args.count == 2 && args[0] == "restart": return .setApart
         case .window(.remove), .window(.forget): return .destructive
-        // Remove MacMosh from this workhorse… is `remove <id>` in a tab (`ButtonRules.removeMacMosh`).
+        // Remove MacMosh from this remote Mac… is `remove <id>` in a tab (`ButtonRules.removeMacMosh`).
         case .menu(.tab(let args)) where args.count == 2 && args[0] == "remove": return .destructive
         default: return .secondary
         }

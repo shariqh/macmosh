@@ -239,7 +239,7 @@ import Testing
         let plan = ConnectPlan(argv: ["ssh"], environment: [:], retryOnDrop: true, intro: "x")
         let code = await runner(interactive, state: .ready(signIns: true)).run(plan, title: "website", ui: ui)
         #expect(code == 4)
-        #expect(ui.said.last == "ssh ended with exit code 4. The workhorse has no desk named website now. If it was renamed or removed, open it again from the menu.")
+        #expect(ui.said.last == "ssh ended with exit code 4. The remote Mac has no desk named website now. If it was renamed or removed, open it again from the menu.")
         #expect(ui.waits == 1)
     }
 

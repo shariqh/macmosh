@@ -3,7 +3,7 @@ import Foundation
 /// The words and the JSON `macmosh status`, `list` and `desks` print. The wording is the design's
 /// (5.1, 5.2, 7.4). "Now" and the time zone are parameters, so a test fixes them.
 public enum StatusFormat {
-    public static let noWorkhorses = "No workhorses yet. Run: macmosh pair <user@address>"
+    public static let noWorkhorses = "No remote Macs yet. Run: macmosh pair <user@address>"
 
     // MARK: States
 
@@ -286,8 +286,8 @@ public enum StatusFormat {
         switch error {
         case StoreError.unreadable(let why): return "Can't read MacMosh's saved settings: \(why)"
         case StoreError.newerVersion(let v): return "MacMosh's saved settings are from a newer version (\(v)). Update MacMosh."
-        case StoreError.ambiguous(let x): return "More than one workhorse is called \"\(x)\". Use its id: macmosh list"
-        case StoreError.notFound(let x): return "No workhorse called \"\(x)\". Run: macmosh list"
+        case StoreError.ambiguous(let x): return "More than one remote Mac is called \"\(x)\". Use its id: macmosh list"
+        case StoreError.notFound(let x): return "No remote Mac called \"\(x)\". Run: macmosh list"
         default: return "\(error)"
         }
     }

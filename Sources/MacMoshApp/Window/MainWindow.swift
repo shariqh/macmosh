@@ -7,7 +7,8 @@ import SwiftUI
 /// comes from the board and the page models in MacMoshKit (`WorkhorsePage`, `SidebarItem`,
 /// `WindowSelection`, `AddMacPage`), where they are tested; this only lays them out.
 ///
-/// The controls are only Button, Text, TextField and radio-group Pickers: no pop-up, context menu, `Menu` or toolbar,
+/// The controls are only Button, Text, TextField, Toggle, radio-group Pickers and, since 1 December 2026, a pop-up Picker
+/// where a person picks one of several things (the Clone Repository sheet's Mac): no context menu, `Menu` or toolbar,
 /// because the app can't yet tell the window's menus from the menu-bar menu (design, section 7.2). It is a plain
 /// split of two views, not a `NavigationSplitView`, which brings a sidebar button of its own; the sidebar is a column
 /// of buttons (look design 6.2), 200 points wide, that cannot be hidden or resized.
@@ -19,11 +20,18 @@ struct MainWindow: View {
     @ObservedObject var forms: WindowActionRunner
     /// The Settings page's saves (issue 157). The app's, like `forms`.
     let settings: SettingsRunner
+    /// The in-app updates, which the Settings page's About panel draws (issue #231). The app's, like `forms`.
+    let updates: UpdateController
     /// What the person chose in the sidebar. A choice that is no longer on the board falls back as
     /// `WindowSelection.resolve` says. Lost when the window closes, which is harmless.
     @State private var chosen: WindowSelection?
+    /// The menu's update line asked for Settings at its About panel (`PageAsk.atAbout`). The Settings page scrolls
+    /// there and sets this back; every other choice of a page sets it false, so that page shows from its top.
+    @State private var aboutAsked = false
     /// The open New desk or Rename form, and the Remove confirmation; an open one is lost with the window.
     @State private var newDesk: NewDeskForm?
+    /// The open New desk from a repository form (issue #218).
+    @State private var repositoryDesk: RepositoryDeskForm?
     @State private var renaming: RenameForm?
     @State private var removing: RemoveConfirmation?
     /// The open sheet that names a window (issue 144).
@@ -33,15 +41,7 @@ struct MainWindow: View {
     var body: some View {
         let selection = WindowSelection.resolve(chosen, board: screen.board, listUnreadable: screen.listProblem != nil)
         HStack(spacing: 0) {
-            Sidebar(items: SidebarItem.list(screen.board), selection: selection) { next in
-                // A Settings field being typed in ends its editing first, so it sends what it holds while it is still
-                // on screen (`endTextEditing`); the page changes one turn later. Otherwise the change is at once.
-                if endTextEditing() {
-                    Task { chosen = next }
-                } else {
-                    chosen = next
-                }
-            }
+            Sidebar(items: SidebarItem.list(screen.board), selection: selection) { next in choose(next) }
             .frame(width: LookSize.sidebarWidth)
             Rectangle()
                 .fill(LookColor.mark(.hairline))
@@ -64,7 +64,9 @@ struct MainWindow: View {
                     // "Adds an action to perform when this view detects data emitted by the given publisher." Apple,
                     // Publisher filter(_:) (https://developer.apple.com/documentation/combine/publisher/filter(_:)):
                     // "Republishes all elements that match a provided closure."
-                    SettingsPageView(settings: settings, run: run)
+                    // `forms` is observed here, so Install and Restart follows an action that starts or ends.
+                    SettingsPageView(settings: settings, updates: updates, windowBusy: forms.anyActionRunning,
+                                     atAbout: $aboutAsked, scripts: ScriptLine.list(screen.board), run: run)
                         .onReceive(screen.refresher.$isRefreshing.filter { $0 }) { _ in
                             let settings = settings
                             Task { await settings.reload() }
@@ -75,7 +77,7 @@ struct MainWindow: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        // The sidebar and the page share the look's warm ground, with a one-point hairline between them (look design
+        // The sidebar and the page share the look's ground, with a one-point hairline between them (look design
         // 6.1).
         .background(LookColor.background(.ground))
         .frame(minWidth: 700, minHeight: 440)
@@ -84,6 +86,14 @@ struct MainWindow: View {
         // sheet using the given item as a data source for the sheet's content."
         .sheet(item: $newDesk) { form in
             NewDeskSheet(forms: forms, form: form) { newDesk = nil }
+        }
+        // After Make desk the window shows the chosen Mac's page, so its result line and the new row are in view
+        // (design section 13, point 3).
+        .sheet(item: $repositoryDesk) { form in
+            RepositoryDeskSheet(forms: forms, form: form) { made in
+                repositoryDesk = nil
+                if let made { chosen = .workhorse(made) }
+            }
         }
         .sheet(item: $renaming) { form in
             RenameSheet(forms: forms, form: form) { renaming = nil }
@@ -103,6 +113,12 @@ struct MainWindow: View {
         } message: { confirmation in
             Text(verbatim: confirmation.message)
         }
+        // Look step 7 (issue 200): a page the menu asks for (a state line's click) is chosen as a sidebar click is, from
+        // the value delivered alone (`BoardOnScreen.pagesAsked`); the update line's Settings, at its About panel (issue
+        // #231). Apple, onReceive(_:perform:) (macOS 10.15,
+        // https://developer.apple.com/documentation/swiftui/view/onreceive(_:perform:)): "Adds an action to perform when
+        // this view detects data emitted by the given publisher."
+        .onReceive(screen.pagesAsked) { ask in choose(ask.page, atAbout: ask.atAbout) }
         // The one check the window adds, when it opens (design 7.2). Started as a task of its own rather
         // than with `.task`, which Apple says is cancelled "If the task doesn't finish before SwiftUI
         // removes the view" (https://developer.apple.com/documentation/swiftui/view/task(name:priority:file:line:_:)):
@@ -119,10 +135,30 @@ struct MainWindow: View {
         }
     }
 
+    /// Shows `next`, as a click in the sidebar does; at the Settings page's About panel when `atAbout`. A Settings
+    /// field being typed in ends its editing first, so it sends what it holds while it is still on screen
+    /// (`endTextEditing`); the page changes one turn later. Otherwise the change is at once.
+    private func choose(_ next: WindowSelection, atAbout: Bool = false) {
+        if endTextEditing() {
+            Task {
+                chosen = next
+                aboutAsked = atAbout
+            }
+        } else {
+            chosen = next
+            aboutAsked = atAbout
+        }
+    }
+
+    /// True while Install and Restart replaces the app (issue #231). Install and Restart waits for a window action to
+    /// end, but an action started after its click would have the app quit under it, so the window starts none: a click
+    /// does nothing, a second or two before the app quits.
+    private var installing: Bool { updates.phase.isInstalling }
+
     /// Opens the form a button names (`WindowRun.form`), or runs its action the way the menu runs its line:
-    /// the refresher's `perform` with the app's `MenuActionRunner`, then a check.
+    /// the refresher's `perform` with the app's `MenuActionRunner`, then a check. Nothing while `installing`.
     private func run(_ button: BoardButton) {
-        guard button.isEnabled else { return }
+        guard button.isEnabled, !installing else { return }
         if let form = WindowRun.form(for: button.action) {
             open(form)
             return
@@ -147,11 +183,21 @@ struct MainWindow: View {
         Task { await refresher.perform(action, title: title, from: .window, using: actions) }
     }
 
+    /// Opens a form. One that is read first does not open if Install and Restart was clicked meanwhile.
     private func open(_ form: WindowForm) {
         switch form {
         case .newDesk(let id):
             let forms = forms
-            Task { newDesk = await forms.newDeskForm(id) }
+            Task {
+                let read = await forms.newDeskForm(id)
+                if !installing { newDesk = read }
+            }
+        case .newDeskFromRepository(let id):
+            let forms = forms
+            Task {
+                let read = await forms.repositoryDeskForm(id)
+                if !installing { repositoryDesk = read }
+            }
         case .rename(let id, let desk):
             renaming = forms.renameForm(id, desk: desk)
         case .remove(let id, let desk):
@@ -162,9 +208,11 @@ struct MainWindow: View {
         }
     }
 
-    /// The explicit yes the typed `yes` was: removes the desk the confirmation named, in a task of its own.
+    /// The explicit yes the typed `yes` was: removes the desk the confirmation named, in a task of its own; nothing
+    /// while `installing`.
     private func remove(_ confirmation: RemoveConfirmation) {
         removing = nil
+        guard !installing else { return }
         let forms = forms
         Task { _ = await forms.remove(confirmation) }
     }
@@ -200,6 +248,7 @@ enum WindowMarks {
     static func button(_ b: BoardButton) -> String {
         switch b.action {
         case .window(.newDesk): return "button.newDesk"
+        case .window(.newDeskFromRepository): return "button.newDeskFromRepository"
         case .window(.rename): return "button.rename"
         case .window(.remove): return "button.remove"
         case .window(.nameWindow): return "button.nameWindow"
@@ -218,6 +267,8 @@ enum WindowMarks {
     static let endedHeading = "ended.heading"
     static let result = "page.result"
     static let headline = "page.headline"
+    /// The failure line under a remote Mac's name when its script could not be updated (issue #253).
+    static let updateLine = "page.updateLine"
     static let addMac = "page.addMac"
     /// A setting's sentence on the Add a Mac page, one static text: `page.addMac.step.1` (look step 3).
     static func addMacStep(_ number: Int) -> String { "page.addMac.step.\(number)" }
@@ -238,9 +289,14 @@ enum WindowMarks {
 /// NSWindow.fieldEditor(_:for:) (https://developer.apple.com/documentation/appkit/nswindow/fieldeditor(_:for:)): "The
 /// field editor is a single NSTextView object that is shared among all the controls in a window". Apple,
 /// NSApplication.keyWindow (https://developer.apple.com/documentation/appkit/nsapplication/keywindow): "The window that
-/// currently receives keyboard events."
+/// currently receives keyboard events." and "The property might be nil because the app's storyboard file has not yet
+/// finished loading or when the receiver is not active." A state line clicked in the menu (look step 7) asks for a page
+/// while MacMosh may be behind another app, so with no key window the field is looked for in every window. Apple,
+/// NSApplication.windows (https://developer.apple.com/documentation/appkit/nsapplication/windows): "The array includes
+/// all onscreen and offscreen windows, whether or not they are visible on any space."
 @MainActor private func endTextEditing() -> Bool {
-    guard let window = NSApp.keyWindow, window.firstResponder is NSTextView else { return false }
+    guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.firstResponder is NSTextView }),
+          window.firstResponder is NSTextView else { return false }
     return window.makeFirstResponder(nil)
 }
 

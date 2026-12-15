@@ -72,11 +72,11 @@ public enum SettingsWords {
     public static let projectsFolder = "Projects folder"
     public static let advanced = "Advanced"
     public static let keyFile = "ssh key file"
-    public static let removeMacMosh = "Remove MacMosh from this workhorse…"
-    public static let noWorkhorses = "No workhorses yet. Add a Mac… in the sidebar adds one."
+    public static let removeMacMosh = "Remove MacMosh from this remote Mac…"
+    public static let noWorkhorses = "No remote Macs yet. Add a Mac… in the sidebar adds one."
     /// Under the heading (issue 160 item 3, look design 7).
     public static let howSaved = "Each change is saved as you make it."
-    /// The grey line under Remove MacMosh from this workhorse… (issue 160 item 1, look design 7).
+    /// The grey line under Remove MacMosh from this remote Mac… (issue 160 item 1, look design 7).
     public static let removeMacMoshHelp = "Opens a terminal tab that lists what goes and asks first."
     /// Under Connection while a workhorse is on Tabs and this Mac opens tabs in Terminal (issue 160 item 2): the tab
     /// itself says "Tabs mode needs iTerm2, and this isn't iTerm2. Opening over mosh instead." (`ConnectRunner`).
@@ -128,10 +128,10 @@ public enum SettingsWords {
         switch p {
         case .adaptive: what = "Adaptive shows it on slow links and through network glitches."
         case .always: what = "Always shows it on fast links too, once mosh is confident."
-        case .never: what = "With Never, you see what you type only after the workhorse answers."
+        case .never: what = "With Never, you see what you type only after the remote Mac answers."
         case .experimental: what = "Experimental shows it even when it may be wrong."
         }
-        return "Mosh can show what you type before the workhorse answers. \(what) Only Mosh uses this."
+        return "Mosh can show what you type before the remote Mac answers. \(what) Only Mosh uses this."
     }
 
     public static let projectsFolderNotSet = "Not set. New desk has no folders to list until it is."
@@ -293,7 +293,7 @@ public struct SettingsPage: Sendable, Equatable {
     public var howSaved = SettingsWords.howSaved
     public var thisMac: ThisMacSettings
     public var workhorses: [WorkhorseSettings]
-    /// With no workhorse: "No workhorses yet…", or the store's sentence when the list can't be read.
+    /// With no workhorse: "No remote Macs yet…", or the store's sentence when the list can't be read.
     public var none: String?
     /// Lines for workhorses no longer on the list, shown at the top: "Den is no longer on MacMosh's list…".
     public var notices: [String]
@@ -369,7 +369,7 @@ public struct WorkhorseSettings: Sendable, Equatable, Identifiable {
     public var keyFileHelp = SettingsWords.keyFileHelp
     /// Run the checklist…: the menu's own button, `prepare <id> --pause`.
     public var checklist: BoardButton
-    /// Remove MacMosh from this workhorse…: the tab `remove <id>`, which lists what goes and asks first.
+    /// Remove MacMosh from this remote Mac…: the tab `remove <id>`, which lists what goes and asks first.
     public var remove: BoardButton
     /// The grey line under Remove: what it opens.
     public var removeHelp = SettingsWords.removeMacMoshHelp

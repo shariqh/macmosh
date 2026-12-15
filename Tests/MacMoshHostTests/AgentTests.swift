@@ -174,6 +174,8 @@ extension HostScriptTests {
         try "x".write(to: folder.appendingPathComponent("desks.tsv.123.tmp"), atomically: true, encoding: .utf8)
         try "x".write(to: folder.appendingPathComponent("host.log.456.tmp"), atomically: true, encoding: .utf8)
         try "x".write(to: folder.appendingPathComponent("macmosh-host.new"), atomically: true, encoding: .utf8)
+        try "x".write(to: folder.appendingPathComponent("macmosh-host.previous"), atomically: true, encoding: .utf8)
+        try "x".write(to: folder.appendingPathComponent("macmosh-host.new-0123456789abcdef"), atomically: true, encoding: .utf8)
 
         let r = h.run(["uninstall", "--key", keys[1]])
         #expect(r.exitCode == 0)
@@ -182,6 +184,40 @@ extension HostScriptTests {
         let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         #expect(left == ["notes.txt"])
         #expect(!FileManager.default.fileExists(atPath: plistURL(h).path))
+    }
+
+    @Test func uninstallRemovesTheScriptUpdatesFiles() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try succeedingLaunchctl(h)
+        _ = h.run(["start"])
+        #expect(h.run(["install-agent"]).exitCode == 0)
+        let folder = h.home.appendingPathComponent(".macmosh")
+        for name in ["macmosh-host.previous", "macmosh-host.new-0123456789abcdef", "macmosh-host.new-fedcba9876543210"] {
+            try "x".write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0)
+        #expect(!r.stderr.contains("kept"))
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func uninstallKeepsANameThatOnlyLooksLikeTheUpdates() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try succeedingLaunchctl(h)
+        _ = h.run(["start"])
+        #expect(h.run(["install-agent"]).exitCode == 0)
+        let folder = h.home.appendingPathComponent(".macmosh")
+        let names = ["macmosh-host.newer", "macmosh-host.previous.txt"]
+        for name in names {
+            try "x".write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0)
+        #expect(r.stderr.contains("kept"))
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(left.sorted() == names.sorted())
     }
 }
 }

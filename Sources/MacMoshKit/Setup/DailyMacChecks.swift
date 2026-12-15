@@ -60,7 +60,7 @@ enum DailyMacChecks {
         case .missing:
             // A key the person named is theirs: MacMosh never makes or replaces it.
             return outcome(.identityExists, false, .info, title,
-                           "The key named in this workhorse's settings, \(f.identityPath), isn't there.",
+                           "The key named in this remote Mac's settings, \(f.identityPath), isn't there.",
                            .steps(["Put the key back at \(f.identityPath), or clear the setting so MacMosh uses its own key."]))
         case .badPermissions:
             // Never overwritten: a file at the key's path may be somebody's key.
@@ -77,7 +77,7 @@ enum DailyMacChecks {
 
     private static func homeNetwork() -> CheckOutcome {
         outcome(.reachesHomeNetwork, nil, .info, "MacMosh may reach the home network",
-                "macOS asks once, the first time MacMosh reaches the workhorse on your home network. Choose Allow.")
+                "macOS asks once, the first time MacMosh reaches the remote Mac on your home network. Choose Allow.")
     }
 
     private static func tailscale(_ f: DailyMacFacts) -> CheckOutcome {
@@ -87,10 +87,10 @@ enum DailyMacChecks {
             return outcome(.tailscaleConnected, true, .info, title, "Tailscale is on.")
         case false?:
             return outcome(.tailscaleConnected, false, .info, title,
-                           "Tailscale is installed but not connected. Optional: it lets you reach the workhorse away from home.")
+                           "Tailscale is installed but not connected. Optional: it lets you reach the remote Mac away from home.")
         case nil:
             return outcome(.tailscaleConnected, nil, .info, title,
-                           "Tailscale isn't installed. Optional: it lets you reach the workhorse away from home. \(tailscaleLink)")
+                           "Tailscale isn't installed. Optional: it lets you reach the remote Mac away from home. \(tailscaleLink)")
         }
     }
 }

@@ -117,6 +117,11 @@ public struct WorkhorsePage: Sendable, Equatable {
     /// The desks of the last Ready check, for a workhorse that is not Ready now.
     public var stale: StaleDesks?
     public var foot: [BoardButton]
+    /// Under the name of a Ready remote Mac whose script the app could not replace: "Couldn't update MacMosh's script
+    /// on <name>." (issue #253, Ruling 10); nil otherwise.
+    public var updateLine: String?
+    /// Finish setting up…, drawn under `updateLine` while that is set; nil otherwise. The checklist stays in `foot`.
+    public var updateButton: BoardButton?
     /// "Home address reachable from here: yes", the menu's line.
     public var home: String?
     /// What the last action on it said (set from step 4 on).
@@ -140,13 +145,20 @@ public struct WorkhorsePage: Sendable, Equatable {
         checkNow = BoardButton(ButtonRules.checkNow)
         let isDeskButton: (BoardButton) -> Bool = {
             switch $0.action {
-            case .window(.newDesk), .window(.openAllWithoutTab): return true
+            case .window(.newDesk), .window(.newDeskFromRepository), .window(.openAllWithoutTab): return true
             default: return false
             }
         }
         let buttons = w.buttons.map { b -> BoardButton in
-            guard activity.making, case .window(.newDesk) = b.action else { return b }
-            return BoardButton(title: WindowActionKind.newDesk.progress, note: b.note, action: b.action, isEnabled: false)
+            guard activity.making else { return b }
+            switch b.action {
+            case .window(.newDesk):
+                return BoardButton(title: WindowActionKind.newDesk.progress, note: b.note, action: b.action, isEnabled: false)
+            case .window(.newDeskFromRepository):
+                return BoardButton(title: b.title, note: b.note, action: b.action, isEnabled: false)
+            default:
+                return b
+            }
         }
         if let first = buttons.firstIndex(where: isDeskButton) {
             let last = buttons.lastIndex(where: isDeskButton) ?? first
@@ -161,6 +173,13 @@ public struct WorkhorsePage: Sendable, Equatable {
         }
         var isReady = false
         if case .ready? = w.state { isReady = true }
+        if w.updateFailed, isReady {
+            updateLine = ScriptUpdateWords.couldntUpdate(w.name)
+            updateButton = BoardButton(ButtonRules.finish(w.id))
+        } else {
+            updateLine = nil
+            updateButton = nil
+        }
         desksHeading = isReady ? WindowWords.desks : nil
         let version = w.scriptVersion ?? ""
         let canRename = HostInstaller.isAtLeast(version, Self.renameNeeds)
@@ -472,7 +491,7 @@ public enum WindowSelection: Sendable, Hashable {
     /// The chosen page while it is still there; otherwise the first workhorse, or Add a Mac when there
     /// is none (main window design, section 7.1 A). When the list can't be read and none was read
     /// before, the store's sentence in place of either. Settings, once chosen, stays chosen in every case: with no
-    /// workhorse it shows This Mac's terminal and "No workhorses yet…", and with a list that can't be read, the
+    /// workhorse it shows This Mac's terminal and "No remote Macs yet…", and with a list that can't be read, the
     /// terminal and the store's sentence (`SettingsPage.none`).
     public static func resolve(_ chosen: WindowSelection?, board: Board, listUnreadable: Bool = false) -> WindowSelection {
         if chosen == .settings { return .settings }
@@ -570,11 +589,11 @@ public struct AddMacPage: Sendable, Equatable {
 
     public static let standard = AddMacPage(
         heading: "Add a Mac",
-        intro: "At the other Mac, turn on these two in System Settings > General > Sharing:",
+        intro: "At the remote Mac, turn on these two in System Settings > General > Sharing:",
         steps: [
             AddMacStep(number: 1, name: "Remote Login", rest: ", so MacMosh can reach it."),
             AddMacStep(number: 2, name: "Screen Sharing", rest: ", so you can log in to it after a restart."),
         ],
-        closing: "The button below opens a terminal tab, where the first connection asks for the other Mac's password. MacMosh never sees it.",
+        closing: "The button below opens a terminal tab, where the first connection asks for the remote Mac's password. MacMosh never sees it.",
         button: BoardButton(ButtonRules.addAMac))
 }

@@ -114,3 +114,37 @@ func everySampleInput() -> [SampleMenuInput] {
     inputs.append(SampleMenuInput(gathered: results.map(Gathered.checked)))
     return inputs
 }
+
+/// The id of the Mac one gathered entry is about: the checked workhorse's, or the one still being checked.
+func macID(_ g: Gathered) -> String {
+    switch g {
+    case .checked(let r): return r.workhorse.id
+    case .stillChecking(let w): return w.id
+    }
+}
+
+/// The name of the Mac one gathered entry is about.
+func macName(_ g: Gathered) -> String {
+    switch g {
+    case .checked(let r): return r.workhorse.name
+    case .stillChecking(let w): return w.name
+    }
+}
+
+/// Each Mac's headline in menu order, as the window words it (`StatusFormat.headline`), from the Mac's line: since
+/// look step 7 after the owner's look (issue 200) a plainly Ready Mac's line is its name alone and stands for
+/// "<name> · Ready", and a Ready Mac's "<name> · Sign-ins off" stands for "<name> · Ready, sign-ins off"; every other
+/// line is the headline's words. A Ready line is the one that opens a submenu.
+func headlines(_ menu: MenuLines) -> [String] {
+    menu.entries.filter { $0.id.hasPrefix("wh:") }.map { e in
+        guard e.opensSubmenu else { return e.title }
+        if e.mark == nil { return "\(e.title) · Ready" }
+        let off = " · " + MenuModel.signInsOffWords
+        return e.title.hasSuffix(off) ? String(e.title.dropLast(off.count)) + " · Ready, sign-ins off" : e.title
+    }
+}
+
+/// The titles of the Macs' lines, in menu order: what the menu itself says for each.
+func macLines(_ menu: MenuLines) -> [String] {
+    menu.entries.filter { $0.id.hasPrefix("wh:") }.map(\.title)
+}

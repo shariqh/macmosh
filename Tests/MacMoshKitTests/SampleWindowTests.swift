@@ -132,6 +132,131 @@ import Testing
         }
     }
 
+    // MARK: the update samples (issue #231)
+
+    /// What drive-window.sh's three update samples rely on: the offer is the running version's next minor, Check Now
+    /// answers as each sample's drive expects, the not-installed sample starts with its line, and the elsewhere sample's
+    /// Download opens the release's page (a log line in the app) and downloads nothing.
+    @Test func theUpdateSamplesAnswerAsTheDrivesExpect() async throws {
+        let running = try #require(UpdateVersion(MacMoshInfo.version))
+        let offered = SampleUpdates.offered
+        #expect(offered > running)
+        #expect(offered == UpdateVersion(running.major, running.minor + 1, 0))
+
+        let updates = try #require(SampleRun.named("window-updates"))
+        #expect(updates.updateStartup == .carryOn && updates.updates.phase == .idle)
+        await updates.updates.checkNow()
+        guard case .available(let offer) = updates.updates.phase else {
+            Issue.record("window-updates: \(updates.updates.phase)"); return
+        }
+        #expect(offer.version == offered && offer.showsReleaseNotes)
+
+        let current = try #require(SampleRun.named("window-updates-current"))
+        #expect(current.updateStartup == .showNotInstalled(offered))
+        #expect(current.updates.phase == .failed(.notInstalled(offered), nil))
+        await current.updates.checkNow()
+        #expect(current.updates.phase == .upToDate)
+
+        // The controller asks the installer whether this copy can update itself when the answer comes, so the offer
+        // shows as one that can't be installed here, with the available line first.
+        let elsewhere = try #require(SampleRun.named("window-updates-elsewhere"))
+        await elsewhere.updates.checkNow()
+        guard case .cannotUpdateHere(let there, .moveToApplications) = elsewhere.updates.phase else {
+            Issue.record("window-updates-elsewhere: \(elsewhere.updates.phase)"); return
+        }
+        #expect(there.version == offered)
+        #expect(UpdateRows.build(elsewhere.updates.phase, automatic: true, windowBusy: false).lines.map(\.words)
+                == ["Version \(offered) is available.", "Move MacMosh to Applications to update from here."])
+
+        let calls = StandInCalls()
+        let paths = try temporaryPaths()
+        let standIn = SampleUpdates.controller(.elsewhere, paths: paths, open: { calls.opened.append($0) })
+        await standIn.checkNow()
+        await standIn.download()
+        #expect(calls.opened.map(\.absoluteString) == ["https://github.com/shariqh/macmosh/releases/tag/v\(offered)"])
+        #expect(standIn.phase == .cannotUpdateHere(there, .moveToApplications))
+        #expect(SampleUpdates.openedLine(ReleaseFeed.releasePage(offered)) == "sample update opened: v\(offered)")
+
+        // Every other sample offers nothing, starts as usual and never checks by itself.
+        let quiet = try #require(SampleRun.named("window-settings"))
+        #expect(quiet.updateStartup == .carryOn && quiet.updates.phase == .idle)
+        await quiet.updates.checkNow()
+        #expect(quiet.updates.phase == .upToDate)
+        #expect(SampleRun.named("six-desks")?.updateStartup == .carryOn)
+    }
+
+    /// The `window-updates` sample's walk, at a faster pace: the download's ten steps end ready, Install and Restart
+    /// fails without a swap or a quit, and every file it writes is in the sample's own folder.
+    @Test func theUpdatesSampleDownloadsThenFailsToInstallWithoutQuitting() async throws {
+        let paths = try temporaryPaths()
+        let calls = StandInCalls()
+        let fast = SampleUpdates.Pace(step: .milliseconds(5), staging: .milliseconds(5), install: 0.01)
+        let c = SampleUpdates.controller(.offers, paths: paths, pace: fast, open: { _ in },
+                                         quit: { calls.quits += 1 })
+        await c.checkNow()
+        guard case .available(let offer) = c.phase else { Issue.record("\(c.phase)"); return }
+        await c.download()
+        guard case .ready(offer, let staged) = c.phase else { Issue.record("\(c.phase)"); return }
+        #expect(staged.folder.path.hasPrefix(paths.supportDir.path))
+        await c.install()
+        #expect(c.phase == .failed(.swapFailed, offer))
+        #expect(calls.quits == 0)
+        #expect(!FileManager.default.fileExists(atPath: staged.folder.path))
+        let written = try FileManager.default.contentsOfDirectory(atPath: paths.supportDir.path)
+        #expect(written == ["updates.json"])
+    }
+
+    // MARK: the script update sample (issue #253)
+
+    /// What drive-window.sh's script update sample relies on: Spare's copy fails in the stand-in, so from the round
+    /// after it the menu says so on Spare's line, and Attic, whose script is the app's, stays its name alone.
+    @Test func theScriptUpdateSampleShowsAFailedUpdateBesideACurrentOne() async throws {
+        let run = try #require(SampleRun.named("window-script-update"))
+        let r = run.refresher
+        await r.refresh()
+        await r.copiesEnded()
+        await r.refresh()
+        #expect(r.scripts.versions == ["attic": HostScript.version, "spare": "0.13.1"])
+        #expect(r.scripts.failed == ["spare"])
+        let lines = macLines(r.menu)
+        #expect(lines.contains("Spare · Needs an update") && lines.contains("Attic"))
+    }
+
+    // MARK: the repository sample (issue #218)
+
+    @Test func theRepositorySampleHasAReadyNewMacAnOldOneAndALockedOne() async throws {
+        let run = try #require(SampleRun.named("window-repository"))
+        #expect(run.workhorses.map(\.id) == ["attic", "den", "spare"])
+        #expect(try run.load().map(\.id) == ["attic", "den", "spare"])
+        #expect(run.paths.supportDir == SampleRepository.paths.supportDir)
+        let checks = SampleWindow.repository.gathered(check: 0).compactMap { g -> CheckResult? in
+            if case .checked(let r) = g { return r }
+            return nil
+        }
+        #expect(checks.map(\.workhorse.id) == ["attic", "den", "spare"])
+        #expect(checks[0].state == .ready(signIns: true) && checks[0].status?.scriptVersion == "0.14.0")
+        #expect(checks[1].state == .ready(signIns: true) && checks[1].status?.scriptVersion == "0.13.0")
+        #expect(checks[2].state == .locked)
+        let form = RepositoryDeskForm(macs: zip(checks, SampleRepository.workhorses).map { .init(check: $0, saved: $1) }, from: "attic")
+        #expect(form.choosable.map(\.id) == ["attic"] && form.notChoosable.map(\.id) == ["den", "spare"])
+
+        let attic = SampleDesks(version: "0.14.0")
+        #expect(attic.run(["desk-new", "garden", "~/Development/garden", "--reopen", "--window-name", "garden", "--clone", "git@example.com:alex/garden.git"]).0 == 0)
+        let exists = attic.run(["desk-new", "plot", "~/Development/recipes", "--reopen", "--window-name", "plot", "--clone", "git@example.com:alex/recipes.git"])
+        #expect(exists.0 == 8 && exists.1 == "macmosh-host: the folder /Users/alex/Development/recipes is already there; a clone needs a new folder\n")
+        let den = SampleDesks(version: "0.13.0")
+        let old = den.run(["desk-new", "garden", "~/Development/garden", "--reopen", "--clone", "git@example.com:alex/garden.git"])
+        #expect(old.0 == 2 && old.1 == "macmosh-host: unknown option --clone\n")
+
+        // A call to Den's address reaches Den's desks, not Attic's.
+        let atticDesks = SampleDesks(version: "0.14.0"), denDesks = SampleDesks(version: "0.13.0")
+        let ssh = SampleSSH(desks: atticDesks, byTarget: ["alex@192.168.1.21": denDesks])
+        let toDen = await ssh.run("ssh", ["-o", "BatchMode=yes", "--", "alex@192.168.1.21",
+                                          "~/.macmosh/macmosh-host desk-new garden '~/Development/garden' --reopen --clone x@y:z"],
+                                  environment: [:], stdin: nil, timeout: .seconds(15))
+        #expect(toDen.exitCode == 2)
+    }
+
     // MARK: the forms sample (step 4)
 
     /// The stand-in reads the remote command back as the workhorse's shell would.
@@ -250,5 +375,11 @@ import Testing
         #expect(SampleRun.ranLine(.run(["screen", "workhorse"])) == "sample window ran: run screen workhorse")
         #expect(SampleRun.ranLine(.refresh) == "sample window ran: refresh")
     }
+}
+
+/// What a stand-in controller was asked to do: the pages it opened, in order, and how many times it quit.
+@MainActor private final class StandInCalls {
+    var opened: [URL] = []
+    var quits = 0
 }
 #endif

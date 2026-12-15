@@ -31,6 +31,14 @@ struct WorkhorseHeader: View {
                 }
             }
             .font(.system(size: LookSize.bodyFont))
+            // The script's failure line and its button, under the name (issue #253); the line is drawn as a form's
+            // failure is, from `failureLine`, with its own identifier.
+            if let line = page.updateLine {
+                failureLine(line, identifier: WindowMarks.updateLine)
+            }
+            if let button = page.updateButton {
+                ButtonRow(buttons: [button], run: run)
+            }
             if let hint = page.hint {
                 Text(verbatim: hint)
                     .foregroundStyle(LookColor.text(.primary, on: .ground))

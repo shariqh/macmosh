@@ -12,6 +12,10 @@
 #   pictures/<os>-<appearance>-menubar-<sample>.png        the menu bar from 120 points left of the item to 120 right
 #   pictures/<os>-<appearance>-menubar-<sample>-zoom.png   the item and 80 points to its right, 8 pixels a pixel
 #   pictures/<os>-<appearance>-menubar-six-desks-open.png  the same with the item open, and its -zoom.png
+#   pictures/<os>-<appearance>-marks-<1x|2x>-<light|dark>.png  (locked only; look step 7) the app's own drawing of the
+#                                                  menu-bar picture with the triangle, the menu's triangle and its dot,
+#                                                  at 1 and 2 pixels a point on a light and a dark ground
+#                                                  (SampleMarkSheet), each with its -zoom.png, 8 pixels a pixel
 #   driver.log    every step, System Events' and bartool's answers
 #   app-log.txt   the app's own log lines (MenuLog) for the whole run
 #   results.tsv   one line per check: result, os, sample, check, detail (drive-menu.sh's format)
@@ -119,16 +123,13 @@ state_line() {
 }
 
 # The words the item must carry, per sample: MenuBarMark.spokenName of its symbol, today's words, which push 1 read
-# as the item's AXTitle on macOS 15 and 26 (its AXDescription was empty).
+# as the item's AXTitle on macOS 15 and 26 (its AXDescription was empty). Since look step 7 after the owner's look
+# (issue 200), a sample whose Mac's line carries the triangle says "A Mac needs attention" (MenuBarIcon.spokenName).
 expected_spoken() {
     case "$1" in
         six-desks) echo "Selected" ;;
-        sign-ins-off) echo "Error" ;;
-        waiting-for-login) echo "person.crop.circle.badge.questionmark" ;;
-        locked) echo "Lock" ;;
+        sign-ins-off | waiting-for-login | locked | cant-reach | not-set-up) echo "A Mac needs attention" ;;
         unreadable-list) echo "Warning" ;;
-        cant-reach) echo "Wi-Fi Off" ;;
-        not-set-up) echo "wrench.and.screwdriver" ;;
         still-checking) echo "More" ;;
         no-workhorses) echo "Add" ;;
     esac
@@ -201,6 +202,20 @@ stop_app() {
     sleep 1
 }
 
+# marks_pictures <folder>: copies the app's marks sheets (SampleMarkSheet) into pictures/, with a zoom of each.
+marks_pictures() {
+    local f base scale
+    for f in "$1"/marks-*.png; do
+        [ -f "$f" ] || { say "the app wrote no marks sheet into $1"; return; }
+        base="$os-$look-$(basename "$f" .png)"
+        cp "$f" "$OUT/pictures/$base.png"
+        scale=1
+        [[ "$f" == *-2x-* ]] && scale=2
+        BAR_SCALE=$scale lim 20 "$BAR" zoom "$f" 0 0 72 24 "$OUT/pictures/$base-zoom.png" >> "$LOG" 2>&1
+        say "picture $base.png and its zoom"
+    done
+}
+
 # one_sample <sample>
 one_sample() {
     sample=$1
@@ -208,8 +223,10 @@ one_sample() {
     since=$(moment)
     support=$(mktemp -d)
     say "== $sample: start the app"
-    env MACMOSH_SAMPLE_MENU="$sample" MACMOSH_SUPPORT_DIR="$support" "$APP/Contents/MacOS/MacMosh" \
-        >> "$OUT/app-stderr.txt" 2>&1 &
+    local marks=""
+    [ "$sample" = locked ] && marks=$(mktemp -d)
+    env MACMOSH_SAMPLE_MENU="$sample" MACMOSH_SUPPORT_DIR="$support" MACMOSH_SAMPLE_MARKS="$marks" \
+        "$APP/Contents/MacOS/MacMosh" >> "$OUT/app-stderr.txt" 2>&1 &
     app_pid=$!
     if ! wait_log "$since" "sample menu: $sample" 25 || ! kill -0 "$app_pid" 2>/dev/null; then
         result FAIL "the app starts" "no 'sample menu: $sample' line, or the process ended"
@@ -217,6 +234,7 @@ one_sample() {
         return
     fi
     result PASS "the app starts" "pid $app_pid"
+    [ -n "$marks" ] && marks_pictures "$marks"
     line=$(state_line "$sample")
     if wait_log "$since" "$line" 20; then
         result PASS "the log names the state" "log: $line"

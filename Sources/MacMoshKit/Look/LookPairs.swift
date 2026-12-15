@@ -13,7 +13,7 @@ public enum TextRole: Sendable, CaseIterable {
         case .needsYou: return .amber
         case .cannot: return .red
         case .onPrimary: return .onPrimary
-        case .warm: return .emberText
+        case .warm: return .accentText
         }
     }
 }
@@ -81,17 +81,18 @@ extension Look {
         LookPair(text: .good, background: .surface2),
         // "not in a tab", a fact's label, the greyed list.
         LookPair(text: .tertiary, background: .surface2),
+        // Release Notes, the About section's link (in-app updates, issue #231).
+        LookPair(text: .warm, background: .surface),
     ]
 
-    /// Tested now and drawn later: warm words, which settle ember-text.
+    /// Tested now and drawn later: accent words, which settle accent-text.
     public static let reservedPairs: [LookPair] = [
         LookPair(text: .warm, background: .ground),
-        LookPair(text: .warm, background: .surface),
     ]
 }
 
 /// A mark drawn beside words that say the same (a tick, a warning triangle, a circle), on what it sits on. The desk
-/// tile's cells, the window lines' cells and the pill's dot are decoration and stay out: the clay cell is about 1.5:1
+/// tile's cells, the window lines' cells and the pill's dot are decoration and stay out: the cell colour is about 1.5:1
 /// on a tile by design.
 public struct LookMark: Sendable, Hashable, CustomStringConvertible {
     public var token: LookToken

@@ -148,7 +148,7 @@ struct Hairline: View {
     }
 }
 
-/// The desk's 40-point tile: up to six cells in rows of three, lit (ember) for a window in a tab, unlit (clay) for one
+/// The desk's 40-point tile: up to six cells in rows of three, lit (accent) for a window in a tab, unlit (cell) for one
 /// that is not, a hollow cell for a closed desk, and a small plus after five when there are more. Decoration only:
 /// the state cell's words say the same, so it is hidden from VoiceOver.
 struct DeskTileView: View {
@@ -180,13 +180,13 @@ struct CellView: View {
         let shape = RoundedRectangle(cornerRadius: LookSize.cellRadius, style: .continuous)
         Group {
             switch cell {
-            case .lit: shape.fill(LookColor.mark(.ember))
-            case .unlit: shape.fill(LookColor.mark(.clayCell))
-            case .hollow: shape.strokeBorder(LookColor.mark(.clayOutline), lineWidth: 1)
+            case .lit: shape.fill(LookColor.mark(.accent))
+            case .unlit: shape.fill(LookColor.mark(.cell))
+            case .hollow: shape.strokeBorder(LookColor.mark(.cellOutline), lineWidth: 1)
             case nil:
                 Image(systemName: "plus")
                     .font(.system(size: 6, weight: .bold))
-                    .foregroundStyle(LookColor.mark(.clayOutline))
+                    .foregroundStyle(LookColor.mark(.cellOutline))
             }
         }
         .frame(width: LookSize.cell, height: LookSize.cell)

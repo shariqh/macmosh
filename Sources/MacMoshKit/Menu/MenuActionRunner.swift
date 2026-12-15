@@ -56,8 +56,8 @@ public struct MenuActionRunner: Sendable {
     /// fixed words for the log.
     public func outcome(of action: MenuAction, title: String) async -> ActionOutcome {
         switch action {
-        case .none, .refresh:
-            // The refresh that follows every action does the checking.
+        case .none, .refresh, .showPage:
+            // The refresh that follows every action does the checking; a page is the window's to show.
             return ActionOutcome(summary: "nothing to run", notice: nil)
         case .tab(let arguments):
             return await openTab(arguments)
