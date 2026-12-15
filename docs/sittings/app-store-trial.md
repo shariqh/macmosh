@@ -104,7 +104,7 @@ The agent keeps a record of everything it runs and reads, with the time from `da
    plutil -replace CFBundleIdentifier -string io.example.macmosh.storetrial /Users/Shared/macmosh-storetrial/MacMosh-store.app/Contents/Info.plist
    ```
 
-   On the day, the agent writes its own chosen identifiers in place of these placeholders and keeps them in the record. A separate identifier keeps the real app's Automation permission and any container apart from the trial. It does not give the copy its own support folder: the control copy uses the real one (step 5 backs it up).
+   A separate identifier keeps the real app's Automation permission and any container apart from the trial. It does not give the copy its own support folder: the control copy uses the real one (step 5 backs it up).
 
 4. **Sign each copy, the helper first, then the app.** From the checkout:
 
