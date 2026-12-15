@@ -6,9 +6,6 @@ private func mode(_ url: URL) throws -> Int {
     (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int ?? -1) & 0o777
 }
 
-/// What a remote Mac answers to the key-works check: `uname -s`, then its computer name.
-private var macProbe: CommandResult { FakeRunner.ok("Darwin\n\(PairingSamples.computerName)\n") }
-
 @Suite struct PairingTests {
     // MARK: the plan's named tests
 
@@ -185,19 +182,19 @@ private var macProbe: CommandResult { FakeRunner.ok("Darwin\n\(PairingSamples.co
         // The check is a batch ssh with MacMosh's key, asking for the kind of machine and its name.
         let probe: [String] = g.sshCalls.first ?? []
         #expect(probe.contains("BatchMode=yes"))
-        #expect(probe.last == #"uname -s; if [ "$(uname -s)" = Linux ]; then hostname; else scutil --get ComputerName; fi"#)
+        #expect(probe.last == #"/bin/sh -c 'uname -s; if [ "$(uname -s)" = Linux ]; then hostname; else scutil --get ComputerName; fi'"#)
         #expect(probe.contains(g.paths.defaultIdentity.path))
         #expect(g.ui.said.last == "Paired. Next: macmosh prepare workhorse --fix")
     }
 
     @Test func aNameTakenFromTheAddressBecomesTheComputerName() async throws {
-        let f = try PairingFixture(answers: ["yes"], probe: macProbe)
+        let f = try PairingFixture(answers: ["yes"])
         let w = try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)
         #expect(w.name == PairingSamples.computerName)
         #expect(w.id == "workhorse")
 
         // A name the user chose is kept.
-        let g = try PairingFixture(answers: ["yes"], probe: macProbe)
+        let g = try PairingFixture(answers: ["yes"])
         _ = try await g.pairing.add(target: "alex@workhorse", name: "Studio")
         let named = try await g.pairing.pair("studio", confirmedFingerprint: nil, ui: g.ui)
         #expect(named.name == "Studio")
@@ -449,7 +446,7 @@ private var macProbe: CommandResult { FakeRunner.ok("Darwin\n\(PairingSamples.co
     }
 
     @Test func pairingAMacSavesItsKind() async throws {
-        let f = try PairingFixture(answers: ["yes"], probe: macProbe)
+        let f = try PairingFixture(answers: ["yes"])
         let w = try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)
         #expect(w.system == MachineSystem.darwin)
         #expect(!w.isLinux)
@@ -490,8 +487,9 @@ private var macProbe: CommandResult { FakeRunner.ok("Darwin\n\(PairingSamples.co
         #expect(w.system == MachineSystem.linux)
     }
 
-    @Test func aFailingProbeStillStopsPairingAndItsMessageIsUnchanged() async throws {
-        // On a Mac the probe ends with scutil, so scutil failing fails the whole check, as before.
+    @Test func aFailingCheckStillStopsPairingAndItsMessageIsUnchanged() async throws {
+        // The fake ssh fails whatever the command is, so this shows only the message, which still names scutil.
+        // That a failing scutil fails the real probe is shown by PairingProbeCommandTests in MacMoshHostTests.
         let f = try PairingFixture(answers: ["yes"], probe: FakeRunner.failed(1, stderr: "ComputerName: not set\n"))
         await #expect(throws: PairingError.keyNotAccepted) {
             try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)

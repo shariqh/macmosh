@@ -27,10 +27,13 @@ public struct Pairing: Sendable {
     /// The remote command of the key-works check (issue #225, design section 1). It prints the kind of
     /// machine, then its name, which a workhorse named after its address takes. `hostname` runs only on
     /// Linux. A Mac still ends with scutil, so a failing scutil still fails the check: the shell's `if`
-    /// returns the status of the last command it ran (bash(1), "Compound Commands"; a run on macOS 27.3 on
-    /// 15 December 2026 showed the same in zsh, bash and sh). That `uname -s` prints exactly `Darwin` on a
-    /// Mac was seen in the same run; that it prints `Linux` on Ubuntu is unverified.
-    static let probeCommand = #"uname -s; if [ "$(uname -s)" = Linux ]; then hostname; else scutil --get ComputerName; fi"#
+    /// returns the status of the last command it ran (bash(1), "Compound Commands"). sshd runs the command
+    /// through the login shell with `-c` (see `HostInstaller.updateCommand`), and csh reads neither `$(…)` nor
+    /// `if …; then …; fi`, so the probe runs in `/bin/sh`; inside single quotes every login shell passes it on
+    /// unchanged. PairingProbeCommandTests runs it under sh, zsh, bash, csh and tcsh with stand-in commands.
+    /// That `uname -s` prints exactly `Darwin` on a Mac was seen in a run on macOS 27.3 on 15 December 2026;
+    /// that it prints `Linux` on Ubuntu is unverified.
+    static let probeCommand = #"/bin/sh -c 'uname -s; if [ "$(uname -s)" = Linux ]; then hostname; else scutil --get ComputerName; fi'"#
     /// What the failure message says the check ran: a Mac's message reads as it did before the probe
     /// learned the kind.
     static let computerNameCommand = "scutil --get ComputerName"
