@@ -41,18 +41,22 @@ mm_tmux() { command tmux -u -L "$MACMOSH_SOCKET" "$@"; }
 # own form without touching the functions that call them (issue #225). Each body is the exact line its caller ran
 # before; the caller keeps its own redirections and pipes.
 
-# The time a file was last changed, in seconds since 1970, and its permission bits in octal, such as 600. Both call
-# stat by its absolute path, as before, so the tests' stand-in stat on PATH never reaches them.
+# The time a file was last changed, in seconds since 1970, and its permission bits in octal, such as 600. Source:
+# man stat on macOS 27.3, read 2026-12-15, section Formats: m is st_mtime and prints in decimal, p prints in octal,
+# and L keeps only the user, group and other bits of p. Both call stat by its absolute path, as before, so the
+# tests' stand-in stat on PATH never reaches them.
 mm_stat_mtime() { /usr/bin/stat -f %m "$1"; }
 mm_stat_mode() { /usr/bin/stat -f %Lp "$1"; }
 
-# Every process, one "pid ppid" line each.
+# Every process, one "pid ppid" line each. Source: man ps on macOS 27.3, read 2026-12-15: -a adds other users'
+# processes, -x adds those with no controlling terminal, and keywords that all end in = print no header line.
 mm_ps_all() { ps -axo pid=,ppid=; }
 
-# The terminal of process $1; "??" when it has none.
+# The terminal of process $1. mm_end_spare_shells reads "??" as no terminal yet. On macOS 27.3, on 2026-12-15,
+# ps -o tty= -p 1 printed "??" for launchd, which has no terminal; man ps does not say so.
 mm_ps_tty() { ps -o tty= -p "$1"; }
 
-# The shell to use when neither tmux's default-shell nor $SHELL names one.
+# The shell to use when the caller has none of its own (mm_first_window_shell and cmd_keep).
 mm_default_shell() { printf '%s\n' /bin/zsh; }
 
 # Whether Apple's placeholder git at /usr/bin/git may be used: only when xcode-select -p succeeds and prints a folder
