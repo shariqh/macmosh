@@ -50,8 +50,8 @@ public enum WindowKeys {
         Item(action: .hide, title: "Hide", key: Key(character: "q", shift: false), selector: "hide:"),
     ]
 
-    /// A key press as AppKit reports it: the character with the modifiers ignored except Shift
-    /// (`charactersIgnoringModifiers`), and which modifiers were held.
+    /// A key press as AppKit reports it: the character it is matched by (`matchText(characters:ignoringModifiers:)`),
+    /// and which modifiers were held.
     public struct Press: Sendable, Equatable {
         public var character: String
         public var command: Bool
@@ -68,10 +68,16 @@ public enum WindowKeys {
         }
     }
 
-    /// The text a press is matched by, from AppKit's two texts of the key: `characters` (with the modifiers applied)
-    /// and `ignoringModifiers` (`charactersIgnoringModifiers`). For now the plain text, as before.
+    /// The text a press is matched by (issue #263), from AppKit's two texts of the key: `characters`, with the
+    /// modifiers applied, when it is one character, and otherwise `ignoringModifiers` (`charactersIgnoringModifiers`).
+    /// Under a layout that types other letters (Russian, Greek, Hebrew, Arabic, Ukrainian) or "Dvorak - QWERTY ⌘",
+    /// the key gives a QWERTY letter only with Command held, so the plain text names no key of the table or the wrong
+    /// one. Under U.S., German, French and Dvorak, Command changes the text of none of the measured keys, so nothing
+    /// changes there. Those values come from each layout's own data, read with `UCKeyTranslate` on macOS 27.3 on
+    /// 15 December 2026, with no key pressed; whether a real key press reports the same texts is unverified. An empty
+    /// text (a dead key) falls back to the plain text, as before.
     public static func matchText(characters: String, ignoringModifiers: String) -> String {
-        ignoringModifiers
+        characters.count == 1 ? characters : ignoringModifiers
     }
 
     /// What a press asks of the window, or nil when it is not one of its keys, which then goes on as before:
