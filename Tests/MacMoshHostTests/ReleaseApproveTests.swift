@@ -519,7 +519,8 @@ private let mismatches: [Mismatch] = [
 ]
 
 /// Issue #302: a check that is queued, still running or not made yet is told apart from one that failed, on the tagged
-/// commit (11) and on a commit between it and the workflow commit (13). A failed check is named before one not finished.
+/// commit (11) and on a commit between it and the workflow commit (13). A failed check is named before one not finished,
+/// on the same commit and across commits.
 private let unfinishedChecks: [Mismatch] = [
     Mismatch(name: "11 macos-26 still running", stage: .sign, change: { h, c in
         try replace(h, "GET_commits_\(c.commit)_check-runs.json", "\"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\"",
@@ -545,6 +546,19 @@ private let unfinishedChecks: [Mismatch] = [
     Mismatch(name: "13 no check runs yet", stage: .sign, change: { h, c in
         try "{\"total_count\": 0, \"check_runs\": []}\n".write(to: reply(h, "GET_commits_\(c.between)_check-runs.json"), atomically: true, encoding: .utf8) },
              sentence: { c in "check (macos-15) has not finished on \(c.between.prefix(8)); run this again when it has." }),
+    Mismatch(name: "13 one check running and one failed", stage: .sign, change: { h, c in
+        try replace(h, "GET_commits_\(c.between)_check-runs.json", "\"id\": 6011, \"name\": \"check (macos-15)\", \"status\": \"completed\", \"conclusion\": \"success\"",
+                    "\"id\": 6011, \"name\": \"check (macos-15)\", \"status\": \"in_progress\", \"conclusion\": null")
+        try replace(h, "GET_commits_\(c.between)_check-runs.json", "\"id\": 6012, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\"",
+                    "\"id\": 6012, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"failure\"") },
+             sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
+    // A check not finished on the tagged commit waits until every commit between has been looked at for a failure.
+    Mismatch(name: "11 running and 13 failed", stage: .sign, change: { h, c in
+        try replace(h, "GET_commits_\(c.commit)_check-runs.json", "\"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\"",
+                    "\"name\": \"check (macos-26)\", \"status\": \"in_progress\", \"conclusion\": null")
+        try replace(h, "GET_commits_\(c.between)_check-runs.json", "\"id\": 6012, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\"",
+                    "\"id\": 6012, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"failure\"") },
+             sentence: { c in "\(c.between.prefix(8)) changed .github/ or scripts/ without a merged pull request whose two checks passed." }),
 ]
 
 /// Each field the script reads, removed from its reply, with the path and the label it names.
@@ -814,8 +828,20 @@ extension HostScriptTests {
                 "another context",
                 "a zip that is not its checksum's",
             ]
+            // Issue #302's cases of a check that has not finished.
+            let unfinishedCases: Set<String> = [
+                "11 macos-26 still running",
+                "11 a newer macos-15 queued",
+                "11 macos-15 running and macos-26 failed",
+                "13 checks still running",
+                "13 no check runs yet",
+                "13 one check running and one failed",
+                "11 running and 13 failed",
+            ]
             #expect(Set(mismatches.map(\.name)).isSuperset(of: approveMismatches),
                     "\(approveMismatches.subtracting(mismatches.map(\.name)).sorted())")
+            #expect(Set(unfinishedChecks.map(\.name)).isSuperset(of: unfinishedCases),
+                    "\(unfinishedCases.subtracting(unfinishedChecks.map(\.name)).sorted())")
             #expect(Set(HostScriptTests.ReleasePublishStepTests.Case.allCases.map(\.rawValue)).isSuperset(of: publishCases),
                     "\(publishCases.subtracting(HostScriptTests.ReleasePublishStepTests.Case.allCases.map(\.rawValue)).sorted())")
             #expect(Set(ReleaseWorkflowTests.verifyPublicationRefusals.map(\.name)).isSuperset(of: verifyPublicationCases),

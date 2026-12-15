@@ -17,7 +17,8 @@
 # unchanged, and its message names a merged pull request whose merge commit is the tagged commit, which changed the
 # version and passed both CI checks; the commit and the workflow commit are on main's first-parent history, in that order, and every
 # commit between them that touches .github/ or scripts/ came from a merged pull request
-# whose two checks passed (this assumes squash merges); every earlier job and every "Check ..." step succeeded. Then by stage: sign, the zip
+# whose two checks passed (this assumes squash merges), and a check not finished yet is refused as such once no
+# completed check has failed; every earlier job and every "Check ..." step succeeded. Then by stage: sign, the zip
 # verify-handoff checked is the producer's, and its context is this run's tag, commit and version; notarize, Sign's named check steps, the keychain's removal
 # and the steps that made, signed and checked the disk image succeeded;
 # publish, Notarize's evidence for the app and the disk image (Accepted, stapled, Gatekeeper, the copies, the disk image's
@@ -325,9 +326,12 @@ end'
     [ -z "$unfinished" ] || echo "unfinished$tab$unfinished"
 }
 
-# unfinished <result of checks_passed> <commit>: refuses when a check has not finished, which a later run may pass.
+# unfinished <result of checks_passed> <commit>: keeps the first check that has not finished, which a later run may
+# pass. It is refused only after check 13, so a completed failure on any commit checked is named first.
+waiting=""
 unfinished() {
-    [ "${1%%"$tab"*}" != unfinished ] || refuse "${1#*"$tab"} has not finished on $(short "$2"); run this again when it has."
+    [ -n "$waiting" ] || [ "${1%%"$tab"*}" != unfinished ] ||
+        waiting="${1#*"$tab"} has not finished on $(short "$2"); run this again when it has."
 }
 
 # 10 and 11: the release's tag and its pull request.
@@ -360,7 +364,7 @@ if [ "$after" != "$version" ] || [ "$before" = "$after" ]; then
 fi
 failed=$(checks_passed "$commit")
 unfinished "$failed" "$commit"
-[ -z "$failed" ] || refuse "${failed#*"$tab"} did not succeed on $(short "$commit")."
+[ "${failed%%"$tab"*}" != failed ] || refuse "${failed#*"$tab"} did not succeed on $(short "$commit")."
 
 # 12: both commits on main's first-parent history, as origin has it now.
 git fetch --quiet origin main > /dev/null 2>&1 || refuse "could not fetch main from origin."
@@ -386,8 +390,10 @@ end' "$(short "$sha") changed .github/ or scripts/ without a merged pull request
     fi
     failed=$(checks_passed "$sha")
     unfinished "$failed" "$sha"
-    [ -z "$failed" ] || refuse "$(short "$sha") changed .github/ or scripts/ without a merged pull request whose two checks passed."
+    [ "${failed%%"$tab"*}" != failed ] ||
+        refuse "$(short "$sha") changed .github/ or scripts/ without a merged pull request whose two checks passed."
 done
+[ -z "$waiting" ] || refuse "$waiting"
 
 # 14: every job before the stage's succeeded, and so did each of their "Check ..." steps.
 case "$stage" in
