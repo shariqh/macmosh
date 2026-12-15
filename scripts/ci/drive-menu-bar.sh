@@ -100,7 +100,7 @@ applog() {
 wait_log() {
     local deadline=$((SECONDS + $3))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        applog "$1" | grep -qF "$2" && return 0
+        grep -qF "$2" <<<"$(applog "$1")" && return 0
         sleep 1
     done
     say "the app's log has no [$2] within $3 s"

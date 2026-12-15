@@ -337,9 +337,9 @@ if [ -n "$b" ]; then
     for _ in 1 2 3 4 5; do
         sleep 1
         show_layout
-        printf '%s\n' "$LAYOUT" | grep -F " $b " | grep -q "minimized=true" && break
+        grep -q "minimized=true" <<<"$(grep -F " $b " <<<"$LAYOUT")" && break
     done
-    if printf '%s\n' "$LAYOUT" | grep -F " $b " | grep -q "minimized=true"; then
+    if grep -q "minimized=true" <<<"$(grep -F " $b " <<<"$LAYOUT")"; then
         result PASS "case b: the window is minimized before the select" "$(printf '%s\n' "$LAYOUT" | grep -F " $b ")"
     else
         result FAIL "case b: the window is minimized before the select" "the layout does not show it minimized: $(printf '%s' "$LAYOUT" | tr '\n' ';')"
@@ -358,7 +358,7 @@ try_case c "$c" ok
 
 # (d) a terminal device that no tab has.
 d=/dev/ttys999
-while printf '%s\n' "$LAYOUT" | grep -qF " $d "; do d="/dev/ttys$((${d#/dev/ttys} - 1))"; done
+while grep -qF " $d " <<<"$LAYOUT"; do d="/dev/ttys$((${d#/dev/ttys} - 1))"; done
 try_case d "$d" gone
 
 finish
