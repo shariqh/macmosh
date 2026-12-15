@@ -164,9 +164,9 @@ import Testing
         status.glance = .sample
         let r = CheckResult.sample(.ready(signIns: true), status: status, homeReachable: true)
         let block = WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
-        #expect(block.glanceParts == ["Load 12.8 on 8 cores", "Memory 10 of 16 GB", "739 GB free"])
-        #expect(block.glanceParts == StatusFormat.glanceParts(status))
-        #expect(block.glance == "Load 12.8 on 8 cores · Memory 10 of 16 GB · 739 GB free")
+        #expect(block.glance == StatusFormat.glanceCells(status))
+        #expect(block.glance.map(\.label) == ["Load", "Memory", "Free"])
+        #expect(block.glance.map(\.number) == ["12.8", "10/16 GB", "739 GB"])
         #expect(block.summaryFacts == StatusFormat.summaryFacts(.sampleWithDesk))
         #expect(block.summary == StatusFormat.summaryLine(.sampleWithDesk))
     }
@@ -176,7 +176,7 @@ import Testing
         for status in [HostStatus.sampleWithDesk, nil] {
             let r = CheckResult.sample(.ready(signIns: true), status: status, homeReachable: true)
             let block = WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
-            #expect(block.glanceParts.isEmpty && block.glance == nil)
+            #expect(block.glance.isEmpty)
         }
     }
 
@@ -193,7 +193,7 @@ import Testing
                       WorkhorseBlock.stillChecking(.sample(id: "attic", name: "Attic"))]
         for block in blocks {
             #expect(block.kind != .ready)
-            #expect(block.glanceParts.isEmpty && block.glance == nil, "\(block.headline)")
+            #expect(block.glance.isEmpty, "\(block.headline)")
         }
     }
 
