@@ -3,14 +3,30 @@ import Security
 import Testing
 @testable import MacMoshKit
 
-@Suite struct UpdateCheckersTests {
+@Suite final class UpdateCheckersTests {
     let identifier = "identifier \"io.github.shariqh.macmosh\""
+
+    /// The folders `freshApp()` made, removed when the suite's instance goes at the end of each test (a run of this
+    /// suite on 15 December 2026 left none behind).
+    private var folders: [URL] = []
+
+    deinit {
+        folders.forEach { try? FileManager.default.removeItem(at: $0) }
+    }
 
     /// `<tmp>/macmosh-test-<uuid>/MacMosh.app`, not made yet.
     func freshApp() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("macmosh-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        folders.append(folder)
         return folder.appendingPathComponent("MacMosh.app")
+    }
+
+    /// What Security says of `app` with rule 3's flags and no requirement.
+    func validity(_ app: URL) throws -> OSStatus {
+        var code: SecStaticCode?
+        try #require(SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess)
+        return SecStaticCodeCheckValidityWithErrors(try #require(code), CodeSignatureChecker.flags, nil, nil)
     }
 
     @Test func theRequirementAndFlagsAreTheDesigns() {
@@ -29,9 +45,24 @@ import Testing
         #expect(!CodeSignatureChecker().satisfiesRunningApp(adHocApp))
     }
 
-    @Test func anUnsignedAppIsRefused() async throws {
+    @Test func anUnsignedAppWithTheIdentifierIsRefused() async throws {
+        // The bundle names the identifier, and its executable's own signature (the copied tool's, under another
+        // identifier) is taken off, so being unsigned is the one reason left to refuse it.
         let app = try freshApp()
         try await TestApps.make(at: app, version: "1.1.0")
+        let executable = app.appendingPathComponent("Contents/MacOS/MacMosh")
+        let result = await ProcessRunner().run("/usr/bin/codesign", ["--remove-signature", executable.path],
+                                               environment: [:], stdin: nil, timeout: .seconds(60))
+        try #require(result.exitCode == 0 && !result.timedOut)
+        #expect(try validity(app) == OSStatus(errSecCSUnsigned))
+        #expect(!CodeSignatureChecker(requirement: .text(identifier)).satisfiesRunningApp(app))
+    }
+
+    @Test func anAdHocAppWithAnotherIdentifierIsRefused() async throws {
+        // The signature itself is sound, so the identifier is the one reason left to refuse it.
+        let app = try freshApp()
+        try await TestApps.make(at: app, id: "io.example.macmosh", version: "1.1.0", sign: .adHoc)
+        #expect(try validity(app) == errSecSuccess)
         #expect(!CodeSignatureChecker(requirement: .text(identifier)).satisfiesRunningApp(app))
     }
 
