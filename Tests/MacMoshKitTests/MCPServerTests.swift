@@ -185,6 +185,20 @@ private func needsFolder() throws -> MCPToolResult {
         #expect(got.hasSuffix("\n"))
     }
 
+    /// A client stops the server with SIGINT or SIGTERM, which cancels its task: what it has read and not yet answered
+    /// stays unanswered, and no call starts.
+    @Test func aCancelledServerAnswersNothingItHasRead() async {
+        let written = Written()
+        let input = #"{"jsonrpc":"2.0","id":1,"method":"ping","params":{\#(meta)}}"# + "\n"
+            + #"{"jsonrpc":"2.0","id":2,"method":"ping","params":{\#(meta)}}"# + "\n"
+        let serving = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await MCPServer(tools: FakeTools([])).serve(reader([input]).items()) { written.append($0) }
+        }
+        await serving.value
+        #expect(written.all == "")
+    }
+
     @Test func aRequestReadWhileACallRunsIsAnsweredAfterIt() async throws {
         // The call waits until the reader has handed out the ping that follows it, so the ping is read while the
         // call runs. Then the input ends while the call still runs: both answers are still written, in order.

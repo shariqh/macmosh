@@ -21,11 +21,6 @@ struct McpCommand: AsyncParsableCommand {
             throw ExitCode(1)
         }
         let output = try ProtocolOutput()
-        // SIGINT and SIGTERM are how a client stops the server (S8). An empty handler, not SIG_IGN, keeps their default
-        // action away: a caught signal goes back to its default in a child (posix_spawn(2), DESCRIPTION), so ssh can
-        // still be stopped with SIGTERM. The Dispatch source hears the signal as well: kqueue's EVFILT_SIGNAL "coexists
-        // with the signal() and sigaction() facilities" (kqueue(2)); that Dispatch is built on it is unverified.
-        for number in [SIGINT, SIGTERM] { _ = signal(number) { _ in } }
         let server = MCPServer(tools: ToolCatalog(actions: agentActions()))
         let serving = Task {
             await server.serve(LineReader(fileDescriptor: STDIN_FILENO).items()) { output.write($0) }
@@ -37,6 +32,12 @@ struct McpCommand: AsyncParsableCommand {
             source.resume()
             return source
         }
+        // SIGINT and SIGTERM are how a client stops the server (S8). An empty handler, not SIG_IGN, keeps their default
+        // action away: a caught signal goes back to its default in a child (posix_spawn(2), DESCRIPTION), so ssh can
+        // still be stopped with SIGTERM. The Dispatch source hears the signal as well: kqueue's EVFILT_SIGNAL "coexists
+        // with the signal() and sigaction() facilities" (kqueue(2)); that Dispatch is built on it is unverified. The
+        // sources are listening before the handlers go in, so a signal that comes first still ends the process.
+        for number in [SIGINT, SIGTERM] { _ = signal(number) { _ in } }
         await serving.value
         withExtendedLifetime(stops) {}
     }

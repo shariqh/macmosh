@@ -36,6 +36,7 @@ echo "check.sh: macmosh mcp and desk --json on the built binary"
 # end of its input.
 smoke=$(mktemp -d)
 version=$(sed -n 's/^ *public static let version = "\([0-9][0-9.]*\)".*/\1/p' Sources/MacMoshKit/MacMoshKit.swift)
+[ -n "$version" ] || { echo "check.sh: FAILED: no version in Sources/MacMoshKit/MacMoshKit.swift" >&2; exit 1; }
 sed "s/@VERSION@/$version/g" Tests/MacMoshKitTests/Fixtures/mcp/smoke-out.jsonl > "$smoke/expected"
 
 # Runs "$@" with standard input from $1 and a deadline of 30 seconds; its exit status goes in $status, its standard
@@ -46,7 +47,7 @@ run_with_deadline() {
     local pid=$! deadline=$((SECONDS + 30))
     while kill -0 "$pid" 2>/dev/null; do
         if [ "$SECONDS" -ge "$deadline" ]; then
-            kill "$pid"
+            kill "$pid" 2>/dev/null || true
             echo "check.sh: FAILED: $* did not finish within 30 seconds" >&2
             exit 1
         fi
@@ -57,13 +58,19 @@ run_with_deadline() {
 }
 
 run_with_deadline Tests/MacMoshKitTests/Fixtures/mcp/smoke-in.jsonl .build/debug/macmosh mcp
-[ "$status" -eq 0 ] || { echo "check.sh: FAILED: macmosh mcp exited $status" >&2; exit 1; }
-cmp "$smoke/expected" "$smoke/out"
+[ "$status" -eq 0 ] || { echo "check.sh: FAILED: macmosh mcp exited $status" >&2; cat "$smoke/err" >&2; exit 1; }
+if ! cmp -s "$smoke/expected" "$smoke/out"; then
+    echo "check.sh: FAILED: macmosh mcp's answers differ from smoke-out.jsonl" >&2
+    diff "$smoke/expected" "$smoke/out" >&2 || true
+    cat "$smoke/err" >&2
+    exit 1
+fi
 
 # shellcheck disable=SC2088 # a folder on the remote Mac, tilde and all
 run_with_deadline /dev/null .build/debug/macmosh desk new Attic Loft --folder '~/x' --json
-[ "$status" -eq 12 ] || { echo "check.sh: FAILED: desk new --json exited $status, expected 12" >&2; exit 1; }
-grep -qx '{"cause":"unknown-mac",.*"ok":false}' "$smoke/out"
+[ "$status" -eq 12 ] || { echo "check.sh: FAILED: desk new --json exited $status, expected 12" >&2; cat "$smoke/err" >&2; exit 1; }
+grep -qx '{"cause":"unknown-mac",.*"ok":false}' "$smoke/out" || {
+    echo "check.sh: FAILED: desk new --json gave no unknown-mac line" >&2; cat "$smoke/out" "$smoke/err" >&2; exit 1; }
 
 echo "check.sh: swift test, a process for each test target"
 # The host tests keep threads of Swift's shared pool that the timed tests of MacMoshKitTests need (issue #278).

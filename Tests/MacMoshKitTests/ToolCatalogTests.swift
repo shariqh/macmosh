@@ -63,7 +63,7 @@ private func strings(in value: JSONValue) -> [String] {
         let check = try String(contentsOf: repoRoot().appendingPathComponent("scripts/check.sh"), encoding: .utf8)
         #expect(check.contains("\nrun_with_deadline Tests/MacMoshKitTests/Fixtures/mcp/smoke-in.jsonl .build/debug/macmosh mcp\n"))
         #expect(check.contains(" Tests/MacMoshKitTests/Fixtures/mcp/smoke-out.jsonl > \"$smoke/expected\"\n"))
-        #expect(check.contains("\ncmp \"$smoke/expected\" \"$smoke/out\"\n"))
+        #expect(check.contains("\nif ! cmp -s \"$smoke/expected\" \"$smoke/out\"; then\n"))
     }
 
     @Test func theToolsComeInAFixedOrder() throws {

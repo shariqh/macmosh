@@ -52,6 +52,8 @@ public actor MCPServer {
     /// read has been answered.
     public func serve(_ items: AsyncStream<LineReader.Item>, write: @Sendable (String) -> Void) async {
         for await item in items {
+            // A stopped server answers nothing more, even what it has already read.
+            if Task.isCancelled { break }
             if let answer = await handle(item) { write(answer + "\n") }
         }
     }
