@@ -115,6 +115,31 @@ public struct Checklist: Sendable {
     static let workhorseBrewCommand = "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; brew install mosh tmux"
     /// Asks macOS to run the login agent now, in the login session. Without `-k`, so a running agent is left alone.
     static let kickstartCommand = "launchctl kickstart \"gui/$(id -u)/\(MacMoshInfo.agentLabel)\""
+    /// The remote command that puts tmux, checked on this Mac, into MacMosh's own folder on a remote Mac without
+    /// Homebrew (issue #261). The program arrives on standard input; `token` names this call's one temporary file,
+    /// `byteCount` is the program's size and `version` the exact line its `-V` must print.
+    ///
+    /// It is built like `HostInstaller.updateCommand`, whose comment gives the source for each step, and like it uses
+    /// only `&&`, `||`, `|` and `<`, so `ToolCopyCommandTests` runs it alike through `/bin/sh`, `/bin/zsh`, `/bin/bash`
+    /// and `/bin/csh`. One step more: the program runs once, with `-V`, before it is moved into place, so a program
+    /// the remote Mac will not run is never put there. The run counts by the line it prints, not by its exit code:
+    /// `man bash` says "The return status of a pipeline is the exit status of the last command, unless the pipefail
+    /// option is enabled.", and `man zshoptions` says of PIPE_FAIL "By default, … the exit status … reflects that of
+    /// the rightmost element of a pipeline." A program refused at start prints nothing, so `grep` fails; one that
+    /// prints the line and then fails would pass (no test covers a person's startup files that set pipefail).
+    /// Every failure removes only this call's file, so the tmux already in place stays.
+    public static func toolCopyCommand(token: String, byteCount: Int, version: String) -> String {
+        let new = "~/.macmosh/tools/bin/tmux.new-\(token)"
+        return "mkdir -p ~/.macmosh/tools/bin && cat > \(new) && wc -c < \(new) | grep -qx ' *\(byteCount)' && chmod 755 \(new) && \(new) -V | grep -qx '\(version)' && mv \(new) ~/.macmosh/tools/bin/tmux || /bin/sh -c 'rm -f \(new); exit 1'"
+    }
+
+    /// The remote command that puts tmux's licence notices beside it (issue #261), before tmux itself, so a tmux in
+    /// place always has them. Built like `toolCopyCommand`, without the run.
+    public static func licenceCopyCommand(token: String, byteCount: Int) -> String {
+        let new = "~/.macmosh/tools/licenses/tmux-LICENSES.tar.gz.new-\(token)"
+        return "mkdir -p ~/.macmosh/tools/licenses && cat > \(new) && wc -c < \(new) | grep -qx ' *\(byteCount)' && chmod 644 \(new) && mv \(new) ~/.macmosh/tools/licenses/tmux-LICENSES.tar.gz || /bin/sh -c 'rm -f \(new); exit 1'"
+    }
+
     /// Homebrew can take minutes to build or download.
     static let brewTimeLimit: Duration = .seconds(600)
     /// The short ssh calls: the script's version, the kickstart, the desk server's restart.
