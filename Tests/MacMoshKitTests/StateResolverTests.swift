@@ -20,6 +20,12 @@ private func resolve(_ probes: ProbeSet,
 /// Nothing answered at either address.
 private let silence = ProbeSet(main: .timedOut, home: .timedOut, local: nil)
 
+/// The key turned down at a main address on the home network, keys still offered.
+private let refusedAtHome = ProbeSet(main: .authDenied(methods: keysOffered), home: nil, local: nil)
+
+/// No Tailscale on this Mac, so the main address is not a Tailscale device.
+private let noTailscale = Hints(tailscaleRunning: nil, peerOnline: nil, hasNetwork: true, otherVPN: false, atHome: true)
+
 @Suite struct StateResolverTests {
     // MARK: the plan's named tests
 
@@ -217,6 +223,31 @@ private let silence = ProbeSet(main: .timedOut, home: .timedOut, local: nil)
         let probes = ProbeSet(main: .timedOut, home: .authDenied(methods: keysOffered), local: nil)
         let workhorse = Workhorse.sample(paired: false, lastKeyAccepted: nil)
         #expect(resolve(probes, workhorse: workhorse) == .notSetUp(.notPaired))
+    }
+
+    // Issue 289: "worked before" is about the key in use now. A new Key file, or a new own key made where none
+    // was, has never worked, so a refusal of it is Not paired, not Locked (v1 design 7.6).
+
+    @Test func aRefusalAfterTheKeyFileChangedIsNotPaired() throws {
+        let changes: [(String?, String)] = [(nil, "~/.ssh/id_ed25519"), ("~/.ssh/id_ed25519", "default"),
+                                            ("~/.ssh/id_ed25519", "/Users/alex/.ssh/den")]
+        for (from, to) in changes {
+            var w = Workhorse.sample(mainAddress: "attic.local", identityFile: from, lastKeyAccepted: someTimeAgo)
+            try WorkhorseSetting.apply(key: "identity", value: to, to: &w)
+            #expect(resolve(refusedAtHome, workhorse: w, hints: noTailscale) == .notSetUp(.notPaired), "\(from ?? "default") to \(to)")
+        }
+    }
+
+    @Test func aRefusalAfterMacMoshMadeANewOwnKeyIsNotPaired() async throws {
+        let paths = try temporaryPathsWithoutKey()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "attic", mainAddress: "attic.local", lastKeyAccepted: someTimeAgo),
+                        .sample(id: "den", mainAddress: "den.local", identityFile: "~/.ssh/id_ed25519",
+                                lastKeyAccepted: someTimeAgo)])
+        try await KeyManager(paths: paths, runner: ProcessRunner()).ensureIdentity()
+        #expect(resolve(refusedAtHome, workhorse: try store.find("attic"), hints: noTailscale) == .notSetUp(.notPaired))
+        // A workhorse that names its own key file still uses the key that worked before.
+        #expect(resolve(refusedAtHome, workhorse: try store.find("den"), hints: noTailscale) == .locked)
     }
 
     // MARK: rule 12: nothing answered, and the reason, first that applies

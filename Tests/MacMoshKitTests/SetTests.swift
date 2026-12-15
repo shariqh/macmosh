@@ -45,6 +45,21 @@ import Testing
         #expect(try applied("identity", "~/.ssh/id_other", to: w).identityFile == "~/.ssh/id_other")
     }
 
+    /// Issue 289: only a change of key forgets when a key last worked; the same key, or another setting, keeps it.
+    @Test func onlyAChangeOfKeyForgetsWhenTheKeyLastWorked() throws {
+        let worked = Date(timeIntervalSince1970: 1_800_000_000)
+        let own = Workhorse.sample(lastKeyAccepted: worked)
+        let named = Workhorse.sample(identityFile: "~/.ssh/id_work", lastKeyAccepted: worked)
+        #expect(try applied("identity", "~/.ssh/id_work", to: own).lastKeyAccepted == nil)
+        #expect(try applied("identity", "default", to: named).lastKeyAccepted == nil)
+        #expect(try applied("identity", "~/.ssh/id_other", to: named).lastKeyAccepted == nil)
+        #expect(try applied("identity", "default", to: own).lastKeyAccepted == worked)
+        #expect(try applied("identity", "~/.ssh/id_work", to: named).lastKeyAccepted == worked)
+        #expect(try applied("identity", "default", to: .sample(identityFile: "", lastKeyAccepted: worked)).lastKeyAccepted == worked)
+        #expect(try applied("name", "Attic", to: own).lastKeyAccepted == worked)
+        #expect(try applied("mode", "tabs", to: own).lastKeyAccepted == worked)
+    }
+
     @Test func nameModeAndPredictionAreSet() throws {
         #expect(try applied("name", "Workhorse").name == "Workhorse")
         #expect(try applied("name", "  Workhorse \n").name == "Workhorse")
