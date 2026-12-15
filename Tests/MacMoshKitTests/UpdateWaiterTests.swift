@@ -137,18 +137,19 @@ import Testing
         #expect(try String(contentsOf: box.opened, encoding: .utf8) == "\(box.installed)\n")
     }
 
+    /// The stand-in `open` moves the marker away a second after it opens the installed app, so the marker goes
+    /// at a step of the waiter's own. The test once waited five seconds for that line and then removed the marker
+    /// itself: on a busy Mac it once failed on that wait alone.
     @Test func theMarkerThatGoesDuringTheWait() async throws {
         let box = try Sandbox()
         defer { box.remove() }
         try Data().write(to: box.marker)
-        let pid = try endedPid()
-        let running = Task { try await box.run([pid, box.installed, box.marker.path, box.old], markerPolls: 40) }
-        let opened = await box.waitForLines(1)
-        try? FileManager.default.removeItem(at: box.marker)
-        let code = try await running.value
-        #expect(opened)
+        let open = try writeOpenThatMovesTheMarker(in: box, after: "1")
+        let code = try await box.run([try endedPid(), box.installed, box.marker.path, box.old], markerPolls: 40,
+                                     standIn: open)
         #expect(code == 0)
         #expect(box.lines == [box.installed])
+        #expect(FileManager.default.fileExists(atPath: box.marker.path + ".gone"))
     }
 
     @Test func theMarkerThatStaysOpensTheOldAppToo() async throws {
