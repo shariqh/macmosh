@@ -28,14 +28,25 @@ import Testing
         #expect(tabs.titles == ["website"])
     }
 
-    @Test func anAppInAFolderWithASpaceSaysToMoveIt() async {
+    /// Issue #298: a copy named `MacMosh 2.app`, or one in a folder whose name has a space, opens its tabs.
+    @Test(arguments: ["/Applications/MacMosh 2.app/Contents/Helpers/macmosh",
+                      "/Users/alex/My Apps/MacMosh.app/Contents/Helpers/macmosh"])
+    func anAppWithASpaceInItsPathOpensItsTab(_ path: String) async {
         let tabs = RecordingTabs()
-        let runner = MenuActionRunner(macmoshPath: "/Users/alex/My Apps/MacMosh.app/Contents/Helpers/macmosh",
-                                      tabs: tabs, runner: FakeRunner { _ in FakeRunner.ok() }, records: scratchTabRecords())
-        let said = await runner.perform(.tab(["pair"]), title: "Add a Mac…")
+        let outcome = await runner(tabs: tabs, path: path).outcome(of: .tab(["pair"]), title: "Add a Mac…")
+        #expect(outcome == ActionOutcome(summary: "tab opened", notice: nil))
+        #expect(tabs.opened.map(\.argv) == [[path, "pair"]])
+    }
+
+    /// A path no tab can carry (here one with a line break) still says to move the app.
+    @Test func anAppPathNoTabCanCarrySaysToMoveIt() async {
+        let tabs = RecordingTabs()
+        let said = await runner(tabs: tabs, path: Self.brokenPath).perform(.tab(["pair"]), title: "Add a Mac…")
         #expect(said == "MacMosh can't open terminal tabs from where it is now. Move it to the Applications folder and open it again.")
         #expect(tabs.opened.isEmpty)
     }
+
+    private static let brokenPath = "/Users/alex/My\nApps/MacMosh.app/Contents/Helpers/macmosh"
 
     @Test func aRunActionRunsTheBundledCommandWithATimeLimit() async {
         let fake = FakeRunner { _ in FakeRunner.ok() }
@@ -161,7 +172,7 @@ import Testing
         #expect(outcome.notice == "macOS hasn't let MacMosh control iTerm2. To allow it: System Settings > Privacy & Security > Automation.")
         #expect(outcome.summary == "tabs opened: 0 of 3, then not allowed to control the terminal app")
 
-        let moved = MenuActionRunner(macmoshPath: "/Users/alex/My Apps/MacMosh.app/Contents/Helpers/macmosh",
+        let moved = MenuActionRunner(macmoshPath: Self.brokenPath,
                                      tabs: RecordingTabs(), runner: FakeRunner { _ in FakeRunner.ok() }, records: scratchTabRecords())
         let movedOutcome = await moved.outcome(of: .tabs(Self.windows), title: "x")
         #expect(movedOutcome.notice == MenuActionRunner.moveIt)
@@ -331,7 +342,7 @@ import Testing
         let outcome = await focusing(tabs, scratchTabRecords()).outcome(of: Self.focus, title: "x")
         #expect(outcome == ActionOutcome(summary: "tab gone (no record), then tab did not open (error -1728)",
                                          notice: "The tab didn't open. execution error: iTerm2 got an error. (-1728)"))
-        let moved = MenuActionRunner(macmoshPath: "/Users/alex/My Apps/MacMosh.app/Contents/Helpers/macmosh",
+        let moved = MenuActionRunner(macmoshPath: Self.brokenPath,
                                      tabs: RecordingTabs(), runner: FakeRunner { _ in FakeRunner.ok() },
                                      records: scratchTabRecords())
         #expect(await moved.outcome(of: Self.focus, title: "x").notice == MenuActionRunner.moveIt)
