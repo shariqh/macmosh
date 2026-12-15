@@ -95,7 +95,7 @@ public enum StatusFormat {
                 return seen + "Nothing answers at either address: it is off, asleep or disconnected. If it just restarted, its home address may have changed."
             }
         case .notSetUp(let problem):
-            // Every hint below points at `prepare` or `pair`, which answer "not found" for This Mac.
+            // The hints below point at `prepare`, `pair` or the ssh key, none of which apply to This Mac.
             if w.isThisMac { return nil }
             switch problem {
             case .notPaired: return "Run: macmosh pair \(w.id)"

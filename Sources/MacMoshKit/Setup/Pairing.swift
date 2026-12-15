@@ -213,6 +213,9 @@ public struct Pairing: Sendable {
             return "Tried ssh-keyscan, and the answer wasn't an ed25519 key MacMosh can read. Check that the address is the remote Mac's."
         case StoreError.notFound(let name):
             return "No remote Mac called \"\(name)\". Run: macmosh list"
+        case ThisMacError.notOnThisMac:
+            // `pair @this-mac` and `add @this-mac` get here; running them again would be refused again.
+            return ThisMac.refusal
         default:
             return "Pairing stopped: \(error). Run: macmosh pair \(target)"
         }

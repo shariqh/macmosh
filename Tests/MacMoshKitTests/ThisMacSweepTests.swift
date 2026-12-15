@@ -91,6 +91,12 @@ import Testing
         #expect(try s.store.load().isEmpty)
     }
 
+    /// `macmosh pair @this-mac` and `macmosh add @this-mac` print `Pairing.explain`'s words: the refusal alone,
+    /// not a line that asks to run the refused command again.
+    @Test func pairAndAddExplainTheRefusal() {
+        #expect(Pairing.explain(ThisMacError.notOnThisMac, target: ThisMac.id) == ThisMac.refusal)
+    }
+
     @Test func unlockRestartAndScreenFinishWithTheRefusal() async throws {
         let unlock = try Sweep()
         #expect(await unlock.recovery.unlock(.thisMac, ui: unlock.ui) == 1)

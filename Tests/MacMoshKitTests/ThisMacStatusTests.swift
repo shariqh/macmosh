@@ -65,7 +65,7 @@ import Testing
     }
 
     @Test func rule6AnythingElseCantBeRead() {
-        #expect(Self.state(.ok(stdout: "macmosh-host\t1\t0.14.3\nos\t27.3\tarm64\n")) == .notSetUp(.unreadableReport))
+        #expect(Self.state(.ok(stdout: "macmosh-host\t1\t0.1.0\nos\t26.1\tarm64\n")) == .notSetUp(.unreadableReport))
         #expect(Self.state(.ok(stdout: "hello\n")) == .notSetUp(.unreadableReport))
         #expect(Self.state(.scriptFailed(exitCode: 1, stderr: "Connection refused")) == .notSetUp(.unreadableReport))
         #expect(Self.state(.scriptFailed(exitCode: 255, stderr: "")) == .notSetUp(.unreadableReport))
@@ -176,7 +176,7 @@ import Testing
         #expect(StatusFormat.reasonName(.notSetUp(.tmuxMissing)) == "tmuxMissing")
     }
 
-    /// Every hint for a setup problem points at `prepare` or `pair`, which answer "not found" for This Mac.
+    /// The hints for a setup problem point at `prepare`, `pair` or the ssh key, none of which apply to This Mac.
     @Test(arguments: [SetupProblem.notPaired, .identityUnusable, .hostScriptMissing, .hostScriptOutdated,
                       .unreadableReport, .deskServerDown, .tmuxMissing])
     func thisMacHasNoHintForASetupProblem(problem: SetupProblem) {

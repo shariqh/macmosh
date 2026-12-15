@@ -17,7 +17,10 @@ public enum LocalStateResolver {
             // Rule 3: never "Can't reach it", whose hints are about networks.
             return .notSetUp(.unreadableReport)
         case .scriptFailed(let exitCode, _):
-            // Rule 4: bash couldn't find or run the script. Rule 6: it failed another way.
+            // Rule 4: 127 and 126 are bash's "command not found" and "found but not executable" (bash(1), EXIT
+            // STATUS, the bash 3.2 copy macOS ships, read 2026-12-15). That bash gives the same codes when the
+            // script file itself can't be read is unverified; `LocalInvocation.run` checks the file is there
+            // first, so a 127 may come from a command inside the script. Rule 6: it failed another way.
             return exitCode == 126 || exitCode == 127 ? .notSetUp(.hostScriptMissing) : .notSetUp(.unreadableReport)
         case .ok:
             switch status {
