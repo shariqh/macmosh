@@ -80,6 +80,20 @@ import Testing
         #expect(block.buttons == (block.kind == .ready ? [ButtonRules.newDesk(ThisMac.id)] : []))
     }
 
+    /// This Mac's page shows its desks only (design part 10): none of a remote Mac's summary facts (sign-ins, power,
+    /// the lid-closed mode, the battery), which a remote Mac in the same report would get.
+    @Test func aReadyThisMacHasNoSummary() throws {
+        let block = WorkhorseBlock.of(Self.result(.ready(signIns: true)), waitingForDeskServer: [], now: formatNow,
+                                      timeZone: formatZone)
+        #expect(block.summaryFacts.isEmpty)
+        #expect(block.summary == nil)
+        #expect(try Self.page(Self.result(.ready(signIns: true))).summary == nil)
+        var remote = Self.result(.ready(signIns: true))
+        remote.workhorse = .sample(id: "attic", name: "Attic")
+        #expect(!WorkhorseBlock.of(remote, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+            .summaryFacts.isEmpty)
+    }
+
     @Test func waitingAndStillCheckingHaveNoChecklistEither() {
         let waiting = WorkhorseBlock.of(Self.result(.notSetUp(.deskServerDown)), waitingForDeskServer: [ThisMac.id],
                                         now: formatNow, timeZone: formatZone)
@@ -106,8 +120,8 @@ import Testing
         let line = try #require(menu.entries.first { $0.id == "wh:\(ThisMac.id)" })
         let all = line.submenu + line.children
         #expect(!all.contains { $0.title == ButtonRules.checklist(ThisMac.id).title })
-        for word in ["Share screen", "lid-closed", "Restart"] {
-            #expect(!all.contains { $0.title.contains(word) }, "\(word)")
+        for word in ["Share screen", "lid-closed", "Restart", "Sign-ins", "on power", "on battery", "%"] {
+            #expect(!all.contains { $0.title.localizedCaseInsensitiveContains(word) }, "\(word)")
         }
         #expect(line.children.map(\.title).contains("New desk…"))
     }

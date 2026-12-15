@@ -85,7 +85,8 @@ public struct WorkhorseBlock: Sendable, Equatable {
         block.desks = ButtonRules.desks(r, tabs: tabs, now: now)
         block.newDesk = ButtonRules.newDesk(r.workhorse.id)
         block.rareButtons = ButtonRules.forHeadline(r)
-        block.summaryFacts = r.status.map(StatusFormat.summaryFacts) ?? []
+        // This Mac's page shows its desks only (issue #136, design part 10).
+        block.summaryFacts = r.workhorse.isThisMac ? [] : r.status.map(StatusFormat.summaryFacts) ?? []
         block.homeReachable = r.homeReachable
         return block
     }
