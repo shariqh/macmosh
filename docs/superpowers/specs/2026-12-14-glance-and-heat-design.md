@@ -1,6 +1,6 @@
 # A glance at the remote Mac, and when it runs hot (#135, #91): design
 
-Written on 14 December 2026. Answered on 15 December 2026: 1 (d) a panel of its own in the window; 2 pictures and numbers with a short label, not sentences; 3 no "Running hot" words, the numbers change colour instead; 4 (a); 5 (b) not in `macmosh status`. This version is amended to those answers; three questions on colour remain (see the end).
+Written on 14 December 2026. Answered on 15 December 2026: 1 (d) a panel of its own in the window; 2 pictures and numbers with a short label, not sentences; 3 no "Running hot" words, the numbers change colour instead; 4 (a); 5 (b) not in `macmosh status`. This version is amended to those answers. The three questions on colour were answered the same day: go with the sketch as drawn, so 1 (a), 2 (a) and 3 (a).
 
 Written against `main` at 03ee659. Three approaches were compared (see Approaches). This draft recommends C
 and takes parts from the others. It was planned as two pull requests, one "Part of #135" and one "Part of #91";
@@ -25,7 +25,7 @@ The owner answered the five questions of the 14 December draft. In his words, th
    colour as the pressure level rises (see Colours). `hotFact`, the `<id>:hot` menu line and "Running hot" first
    in the summary all go. The two sub-choices of the old question 3 were not answered in words; this amendment
    takes Moderate (1) as the first coloured level, Heavy (2) as the second, and any remote Mac, laptop or not.
-   Question 3 below puts the colour steps back to him.
+   He confirmed those steps the same day (Answered questions, 3).
 4. **Merging before a level above 0 is seen: "a".** The heat pull request may merge before a level above 0 has
    been seen. The lid-closed sitting under load, with his go-ahead, checks the numbering later.
 5. **The glance in `macmosh status`: "no".** `macmosh status` text stays as it is on `main`: no glance line and
@@ -446,7 +446,7 @@ next to the buttons whose results it shows, and keeps its two lines.
 **Colours.**
 
 - Numbers: ink, the existing pair "a fact's value", primary on surface-2 (`LookPairs.swift:77-79`). They keep
-  that colour in this amendment (question 2).
+  that colour always (Answered questions, 2).
 - Labels: the faintest grey, the existing pair "a fact's label", tertiary on surface-2 (`LookPairs.swift:82-83`).
 - Pictures: ink-3 for load, memory and disk, always. The heat picture by the table above: ink-3 at Nominal and
   for an unknown level, amber at Moderate, red at Heavy, Trapping and Sleeping. Amber and red are the look's own
@@ -635,13 +635,11 @@ then merges in the one under it. No history is rewritten and nothing is force-pu
 In build order. Sizes as before. Each pull request's description is rewritten to match.
 
 1. #388 as it is (no change).
-2. #396: `GlanceCell`, `glanceCells` for load, memory and disk, the load ceiling, tests (S). *After question 2
-   only if load gets a colour.*
+2. #396: `GlanceCell`, `glanceCells` for load, memory and disk, the load ceiling, tests (S).
 3. #399: `[GlanceCell]` through block, board and page; the menu back to `main`; tests (S).
 4. #403: `GlancePanel`, `WindowMarks.glance`, the header; `macmosh status` back to `main`; tests (S).
 5. #411 as it is; merge in #403.
-6. #412: `heatLevel`, the heat cell; every "Running hot" removed; tests (S). *Colours after question 3; the heat
-   cell's shape after question 1.*
+6. #412: `heatLevel`, the heat cell; every "Running hot" removed; tests (S).
 7. `docs/lid-closed.md:176` and `:230` rewritten to say what MacMosh now shows, run through unslop and compared
    with the draft; this design committed in `docs/superpowers/specs/` (S). The committed spec and docs say
    "remote Mac" and paraphrase the issues instead of quoting "workhorse"; the old word stays only inside code
@@ -659,20 +657,14 @@ Later, each only on a yes:
 12. Reading `pmset -g therm`, if a use for its values appears. It must match its text anywhere in a line,
     because a recorded level follows a date (S3), and give `-` for each "Error:" line.
 
-## Questions left for the owner
+## Answered questions
 
-1. **What does the heat cell show?** (a) The picture only: a thermometer that fills higher and turns amber, then
-   red, with the label "Heat" and no number (recommended: the level number 0 to 4 means nothing to a person, and
-   no degrees can be read without root). (b) The picture and the level number, 0 to 4. (c) No heat cell: when
-   hot, the three numbers turn amber or red instead. (c) colours numbers that are not themselves the problem,
-   and needs two new text pairs with their contrast tests.
-2. **Do load, memory and free disk get a colour?** (a) No: one colour always; only heat changes colour
-   (recommended: no Apple source gives a threshold for any of them, so any limit would be a guess). (b) Load turns
-   amber when the 1-minute load is at or above the core count. (c) (b), and Free turns amber under 10 per cent of
-   the disk. (b) and (c) are our thresholds, and each needs a second shape, not colour alone.
-3. **Which colour steps for heat?** (a) Amber at Moderate (1), red at Heavy (2) and above, in the look's own
-   amber and red (recommended: two steps follow the header's levels and both colours are already
-   contrast-tested on the panel). (b) Red only, from Moderate. (c) Red only, from Heavy; Moderate stays grey.
+Answered on 15 December 2026, "Go with the sketch as drawn":
+
+1. **The heat cell** shows the picture only: a thermometer that fills higher and turns amber, then red, with the
+   label "Heat" and no number (a).
+2. **Load, memory and free disk** keep one colour always; only heat changes colour (a).
+3. **Heat's colour steps:** amber at Moderate (1), red at Heavy (2) and above, in the look's own amber and red (a).
 
 ## Sources
 
