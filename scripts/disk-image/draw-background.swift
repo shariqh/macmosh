@@ -11,7 +11,7 @@
 // have the recommended size relationship" [S11], which says nothing of the dpi; the layout script passes only the one
 // line tiffutil prints on success and stops on any other (scripts/ci/disk-image-layout.sh).
 //
-// What it draws, in points from the window's top left corner: the ground #EFEFF2; between the two icons, at the
+// What it draws, in points from the window's top left corner: the ground #EFEFEF; between the two icons, at the
 // icons' height (y = 200), a short arrow of five dots in #9D90D1 (radius 4, centres x = 256, 276, 296, 316 and 336) and
 // its head in #6D4FD6 (a triangle through (350,184), (350,216) and (388,200)). The icons' centres are the settings of
 // scripts/disk-image/layout-settings.txt, app_position=160,200 and applications_position=480,200, and they are 128
@@ -47,7 +47,7 @@ func color(_ rgb: UInt32) -> CGColor {
             blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
 }
 
-let ground: UInt32 = 0xEFEFF2
+let ground: UInt32 = 0xEFEFEF
 let art: UInt32 = 0x9D90D1
 let accent: UInt32 = 0x6D4FD6
 
