@@ -39,6 +39,13 @@ public enum PollSchedule {
         return after
     }
 
+    /// The wait for `delay` from each workhorse's count: that of the one that stopped answering last, so one that has
+    /// just stopped is looked at again as soon as it would be on its own, while one that stays off still waits longer
+    /// (issue #299). 0 while every one answers.
+    static func newestMisses(_ missesInARow: [String: Int]) -> Int {
+        missesInARow.values.filter { $0 > 0 }.min() ?? 0
+    }
+
     /// True when some workhorse is Can't reach it in `gathered` and was not at the check before (issue #299).
     static func hasNewMiss(_ gathered: [Gathered], before: [String: Int]) -> Bool {
         missesInARow(after: gathered, before: before).contains { $0.value == 1 }

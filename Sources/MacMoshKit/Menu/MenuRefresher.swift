@@ -272,7 +272,7 @@ public final class MenuRefresher: ObservableObject {
         while !Task.isCancelled {
             await refresh()
             if Task.isCancelled { break }
-            await sleep(PollSchedule.delay(missesInARow: missesInARow.values.max() ?? 0))
+            await sleep(PollSchedule.delay(missesInARow: PollSchedule.newestMisses(missesInARow)))
         }
     }
 
