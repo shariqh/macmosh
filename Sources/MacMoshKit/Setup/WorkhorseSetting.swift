@@ -58,7 +58,11 @@ public enum WorkhorseSetting {
                 throw SettingError.badValue(key: key,
                                             message: "identity needs the path of an ssh key file, or the word default for MacMosh's own key.")
             }
-            w.identityFile = value == "default" ? nil : value
+            let file = value == "default" ? nil : value
+            // Another key has never worked on this workhorse, so a refusal of it is Not paired, not Locked
+            // (v1 design 7.6, issue 289). An empty file and nil both mean MacMosh's own key.
+            if (file ?? "") != (w.identityFile ?? "") { w.lastKeyAccepted = nil }
+            w.identityFile = file
         default:
             throw SettingError.unknownKey(key)
         }

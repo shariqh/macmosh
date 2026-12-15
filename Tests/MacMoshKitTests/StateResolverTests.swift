@@ -20,6 +20,12 @@ private func resolve(_ probes: ProbeSet,
 /// Nothing answered at either address.
 private let silence = ProbeSet(main: .timedOut, home: .timedOut, local: nil)
 
+/// The key turned down at a main address on the home network, keys still offered.
+private let refusedAtHome = ProbeSet(main: .authDenied(methods: keysOffered), home: nil, local: nil)
+
+/// No Tailscale on this Mac, so the main address is not a Tailscale device.
+private let noTailscale = Hints(tailscaleRunning: nil, peerOnline: nil, hasNetwork: true, otherVPN: false, atHome: true)
+
 @Suite struct StateResolverTests {
     // MARK: the plan's named tests
 
@@ -236,6 +242,53 @@ private let silence = ProbeSet(main: .timedOut, home: .timedOut, local: nil)
         let probes = ProbeSet(main: .timedOut, home: .authDenied(methods: keysOffered), local: nil)
         let workhorse = Workhorse.sample(paired: false, lastKeyAccepted: nil)
         #expect(resolve(probes, workhorse: workhorse) == .notSetUp(.notPaired))
+    }
+
+    // Issue 289: "worked before" is about the key in use now. A new Key file, or a new own key made where none
+    // was, has never worked, so a refusal of it is Not paired, not Locked (v1 design 7.6).
+
+    @Test func aRefusalAfterTheKeyFileChangedIsNotPaired() throws {
+        let changes: [(String?, String)] = [(nil, "~/.ssh/id_ed25519"), ("~/.ssh/id_ed25519", "default"),
+                                            ("~/.ssh/id_ed25519", "/Users/alex/.ssh/den")]
+        for (from, to) in changes {
+            var w = Workhorse.sample(mainAddress: "attic.local", identityFile: from, lastKeyAccepted: someTimeAgo)
+            try WorkhorseSetting.apply(key: "identity", value: to, to: &w)
+            #expect(resolve(refusedAtHome, workhorse: w, hints: noTailscale) == .notSetUp(.notPaired), "\(from ?? "default") to \(to)")
+        }
+    }
+
+    @Test func aRefusalAfterMacMoshMadeANewOwnKeyIsNotPaired() async throws {
+        let paths = try temporaryPathsWithoutKey()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "attic", mainAddress: "attic.local", lastKeyAccepted: someTimeAgo),
+                        .sample(id: "den", mainAddress: "den.local", identityFile: "~/.ssh/id_ed25519",
+                                lastKeyAccepted: someTimeAgo),
+                        .sample(id: "loft", mainAddress: "loft.local", identityFile: paths.defaultIdentity.path,
+                                lastKeyAccepted: someTimeAgo)])
+        let keys = KeyManager(paths: paths, runner: ProcessRunner())
+        try await keys.ensureIdentity()
+        #expect(resolve(refusedAtHome, workhorse: try store.find("attic"), hints: noTailscale) == .notSetUp(.notPaired))
+        // A Key file that names MacMosh's own key by its path also signs in with the new key.
+        #expect(resolve(refusedAtHome, workhorse: try store.find("loft"), hints: noTailscale) == .notSetUp(.notPaired))
+        // A workhorse that names its own key file still uses the key that worked before.
+        #expect(resolve(refusedAtHome, workhorse: try store.find("den"), hints: noTailscale) == .locked)
+
+        // Once the key is there, asking for it again makes nothing, so every date stays.
+        try store.update(id: "attic") { $0.lastKeyAccepted = someTimeAgo }
+        try await keys.ensureIdentity()
+        #expect(try store.find("attic").lastKeyAccepted == someTimeAgo)
+        #expect(try store.find("den").lastKeyAccepted == someTimeAgo)
+    }
+
+    /// The key is made even when the list of remote Macs can't be read; pairing goes on and says so.
+    @Test func aNewOwnKeyIsMadeWhenTheListCannotBeRead() async throws {
+        let paths = try temporaryPathsWithoutKey()
+        try FileManager.default.createDirectory(at: paths.workhorsesFile.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data("not a list\n".utf8).write(to: paths.workhorsesFile)
+        #expect(throws: (any Error).self) { try WorkhorseStore(paths: paths).load() }
+        try await KeyManager(paths: paths, runner: ProcessRunner()).ensureIdentity()
+        #expect(FileManager.default.fileExists(atPath: paths.defaultIdentity.path))
     }
 
     // MARK: rule 12: nothing answered, and the reason, first that applies

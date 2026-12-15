@@ -32,6 +32,24 @@ private func check(_ id: CheckID, _ list: [CheckOutcome]) -> CheckOutcome {
     return found
 }
 
+/// A time a key worked. Only whether it is set matters.
+private let keyWorkedAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+/// A checklist for a remote Mac that turns every key down but still offers key sign-in, on the home network,
+/// with no Tailscale on this Mac. MacMosh's own key is made for real by `ssh-keygen`, in the temporary folder.
+private func refusingChecklist(paths: Paths, store: WorkhorseStore) -> Checklist {
+    let runner = FakeRunner { argv in
+        argv.first == "ssh"
+            ? FakeRunner.failed(255, stderr: "alex@attic.local: Permission denied (publickey,password,keyboard-interactive).\n")
+            : FakeRunner.ok()
+    }
+    let hints = FixedHints(Hints(tailscaleRunning: nil, peerOnline: nil, hasNetwork: true, otherVPN: false, atHome: true))
+    return Checklist(runner: runner, paths: paths, store: store,
+                     checker: StatusChecker(runner: runner, paths: paths, hints: hints),
+                     keys: KeyManager(paths: paths, runner: ProcessRunner()), hints: hints,
+                     local: fakeLocalMac(programs: ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"]))
+}
+
 private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
     var s = HostStatus.everythingRight
     change(&s)
@@ -348,6 +366,42 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(o.passed == false)
         #expect(o.fix == .passwordTab)
         #expect(o.action == .tab(["pair", "mbp"]))
+    }
+
+    // Issue 289: a paired remote Mac on the home network, no Tailscale, whose key worked before. After a new
+    // Key file, or a new own key, the refusal is Not paired and the checklist offers the pair tab.
+
+    @Test func aRefusedKeyAfterTheKeyFileChangedOpensThePairTab() async throws {
+        let paths = try temporaryPaths()
+        let other = paths.sshDir.appendingPathComponent("id_ed25519")
+        try FileManager.default.copyItem(at: paths.defaultIdentity, to: other)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: other.path)
+        let store = WorkhorseStore(paths: paths)
+        try store.upsert(.sample(id: "attic", name: "Attic", mainAddress: "attic.local", lastKeyAccepted: keyWorkedAt))
+        let writer = SettingsWriter(store: store, home: "/Users/alex",
+                                    keyFileExists: { FileManager.default.fileExists(atPath: $0) })
+        guard case .saved = writer.save(.keyFile, of: "attic", name: "Attic", typed: other.path) else {
+            Issue.record("the key file was not saved")
+            return
+        }
+        let checklist = refusingChecklist(paths: paths, store: store)
+        let key = check(.keyAccepted, await checklist.run(for: try store.find("attic")))
+        #expect(key.passed == false)
+        #expect(key.fix == .passwordTab)
+        #expect(key.action == .tab(["pair", "attic"]))
+    }
+
+    @Test func aRefusedKeyAfterANewOwnKeyOpensThePairTab() async throws {
+        let paths = try temporaryPathsWithoutKey()
+        let store = WorkhorseStore(paths: paths)
+        try store.upsert(.sample(id: "attic", name: "Attic", mainAddress: "attic.local", lastKeyAccepted: keyWorkedAt))
+        let checklist = refusingChecklist(paths: paths, store: store)
+        let outcomes = await checklist.applyAutomaticFixes(for: try store.find("attic"), progress: { _ in })
+        #expect(FileManager.default.fileExists(atPath: paths.defaultIdentity.path))
+        let key = check(.keyAccepted, outcomes)
+        #expect(key.passed == false)
+        #expect(key.fix == .passwordTab)
+        #expect(key.action == .tab(["pair", "attic"]))
     }
 
     @Test func aKeyThatSignedInPassesEvenWhenTheScriptIsMissing() {
