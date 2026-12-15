@@ -80,10 +80,10 @@ Routers differ, so this guide can't give the clicks; your router's own manual or
 1. **At the remote Mac, choose Apple menu > Restart, then click Restart.** *(Apple's page)*
 
 2. **If FileVault (Apple's disk encryption) is on, unlock the disk as you usually do.**
-   Use `Unlock disk…  (you type the Mac's password)` in the menu if MacMosh offers it, or unlock at the Mac. If FileVault is off, skip this step.
+   If MacMosh offers `Unlock disk…  (you type the Mac's password)`, use it: click the remote Mac's line in the menu, `Attic · Locked after a restart`, and the button is on its page in the window. Otherwise unlock at the Mac. If FileVault is off, skip this step.
 
 3. **Log in as you usually do.**
-   The menu should then show `Attic · Ready`. In the submenu that opens from that line, or at the foot of its page in the window, you should see `Home address reachable from here: yes`.
+   The remote Mac's line in the menu should then be its name alone, `Attic`. In the submenu that opens from that line, or at the foot of its page in the window, you should see `Home address reachable from here: yes`.
 
 4. **On the daily Mac, run `macmosh status`, then `macmosh list --json`.**
    `"homeAddress"` should show the same address as before.

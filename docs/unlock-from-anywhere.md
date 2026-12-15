@@ -30,7 +30,7 @@ A **route** is a range of home addresses the always-on device offers to your Tai
 1. **On the daily Mac, run `macmosh list --json`.**
    `macmosh` is the command inside the app: `/Applications/MacMosh.app/Contents/Helpers/macmosh`. The value after `"homeAddress"` is the remote Mac's home address, such as `192.168.1.20`. If it is `null`, see `The home address is recorded` in the checklist (step 2).
 
-2. **Click the remote Mac's `Run the checklist…` in the menu.**
+2. **In the MacMosh menu, open the submenu of the remote Mac's line and click `Run the checklist…`.**
    The `macOS version and chip` line should end `Restart recovery over ssh is offered.` If it says you unlock it at the Mac, stop: the unlock over ssh needs Apple silicon and macOS 26 or later ([Apple](https://support.apple.com/guide/deployment/intro-to-filevault-dep82064ec40/web)).
 
 ## Set up the always-on device
@@ -69,13 +69,13 @@ A **route** is a range of home addresses the always-on device offers to your Tai
 1. **Leave the home network, with Tailscale on.**
    A phone's hotspot will do.
 
-2. **In the MacMosh menu, open the submenu of the remote Mac's line**, `Attic · Ready`, with your Mac's name in place of `Attic`.
+2. **In the MacMosh menu, open the submenu of the remote Mac's line**, `Attic`, with your Mac's name in place of `Attic`. A ready Mac's line is its name alone.
    Under the summary it should say `Home address reachable from here: yes`.
 
 ## After a restart, from away
 
-1. **Open the MacMosh menu.**
-   It should say `Attic · Locked after a restart`, with `Unlock disk…  (you type the Mac's password)`.
+1. **Open the MacMosh menu and click the remote Mac's line.**
+   The line should say `Attic · Locked after a restart`. The click opens the MacMosh window at the remote Mac's page, which shows `Unlock disk…  (you type the Mac's password)`.
 
 2. **Click `Unlock disk…`.**
    A tab says `You are about to type the Mac's password into ssh. MacMosh can't see it.`
@@ -83,11 +83,11 @@ A **route** is a range of home addresses the always-on device offers to your Tai
 3. **Type the remote Mac's password when ssh asks for it.**
    The tab then says `Attic · Waiting for login` and `Next: press Log in…, or run: macmosh screen`, then the remote Mac's id.
 
-4. **Click `Log in…  (opens Screen Sharing)`.**
-   Apple's Screen Sharing opens at the home address. Log in as you would at the Mac.
+4. **On the remote Mac's page, click `Log in…  (opens Screen Sharing)`.**
+   If the window is closed, click the remote Mac's line in the menu, now `Attic · Waiting for login`. Apple's Screen Sharing opens at the home address. Log in as you would at the Mac.
 
 5. **Look at the menu.**
-   Tailscale and MacMosh's desk server (it holds your terminal sessions) start by themselves. It may say `Waiting for the desk server` for up to a minute, then `Ready`.
+   Tailscale and MacMosh's desk server (it holds your terminal sessions) start by themselves. The remote Mac's line may say `Attic · Waiting for the desk server` for up to a minute, then its name alone, `Attic`.
 
 After `Restart…`, if its tab said `The Mac restarts with its disk already unlocked.`, skip to step 4. That path has not been run on a real Mac.
 
