@@ -20,10 +20,14 @@ public protocol UpdateChecking: Sendable {
 public struct ReleaseChecker: UpdateChecking {
     private let network: UpdateNetwork
     private let appVersion: String
+    /// Waits out `ReleaseFeed.checkDeadline`; tests pass their own, so no test waits on a real clock.
+    private let sleep: @Sendable (Duration) async -> Void
 
-    public init(network: UpdateNetwork, appVersion: String) {
+    public init(network: UpdateNetwork, appVersion: String,
+                sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         self.network = network
         self.appVersion = appVersion
+        self.sleep = sleep
     }
 
     public func check(running: UpdateVersion, highestVerified: UpdateVersion?) async -> UpdateCheckOutcome {

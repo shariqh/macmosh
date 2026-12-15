@@ -12,7 +12,14 @@ import Testing
         sha256: String(repeating: "ab", count: 32), checksumAddress: nil, showsReleaseNotes: true)
 
     func check(_ net: FakeNetwork) async -> UpdateCheckOutcome {
-        await ReleaseChecker(network: net, appVersion: "1.0.0").check(running: v100, highestVerified: nil)
+        await ReleaseChecker(network: net, appVersion: "1.0.0", sleep: Self.never).check(running: v100, highestVerified: nil)
+    }
+
+    /// A sleep that ends only when its task is cancelled, so the overall limit decides no test but its own.
+    static let never: @Sendable (Duration) async -> Void = { _ in
+        let (wait, keep) = AsyncStream<Never>.makeStream()
+        for await _ in wait {}
+        withExtendedLifetime(keep) {}
     }
 
     /// The answer of a release whose zip has a null digest, so the check reads the checksum file.
@@ -30,7 +37,7 @@ import Testing
 
     @Test func theCheckIsOneRequestWithTheDesignsHeaders() async {
         let net = FakeNetwork([latest: .ok([answer()])])
-        #expect(await ReleaseChecker(network: net, appVersion: "1.0.0").check(running: v100, highestVerified: nil) == .answered(offer110))
+        #expect(await ReleaseChecker(network: net, appVersion: "1.0.0", sleep: Self.never).check(running: v100, highestVerified: nil) == .answered(offer110))
         #expect(net.requests.map(\.url) == ["https://api.github.com/repos/shariqh/macmosh/releases/latest"])
         #expect(net.requests[0].headers == ["Accept": "application/vnd.github+json", "User-Agent": "MacMosh/1.0.0"] && net.requests[0].timeout == .seconds(15))
     }
@@ -103,6 +110,28 @@ import Testing
         }
     }
 
+    /// `checkTimeout` limits only silence. The stand-in has no silence limit, so a body that stays open stands here
+    /// for one that sends a byte now and then and never ends. The injected sleep is the overall limit: it ends once
+    /// the body is open, and the check must then give up without waiting for the body, during the feed's answer
+    /// and during the checksum file alike.
+    @Test(.timeLimit(.minutes(1))) func theWholeCheckHasATimeLimit() async {
+        #expect(ReleaseFeed.checkDeadline == .seconds(60))
+        let feedGate = Gate(), fileGate = Gate()
+        let feed = FakeNetwork([latest: .gate([Data("{".utf8)], feedGate)])
+        let file = FakeNetwork([latest: .ok([nullDigest]), sumAddress: .gate([Data(hex.prefix(10).utf8)], fileGate)])
+        for (net, gate, urls) in [(feed, feedGate, [latest]), (file, fileGate, [latest, sumAddress])] {
+            let asked = Asked()
+            let checker = ReleaseChecker(network: net, appVersion: "1.0.0", sleep: { limit in
+                await asked.add(limit)
+                _ = await gate.reached()
+            })
+            #expect(await checker.check(running: v100, highestVerified: nil) == .failed)
+            #expect(await asked.limits == [ReleaseFeed.checkDeadline])
+            #expect(net.requests.map(\.url) == urls)
+            await gate.open()
+        }
+    }
+
     @Test(arguments: ["http://release-assets.githubusercontent.com/x", "https://example.com/x",
                       "https://alex:pw@release-assets.githubusercontent.com/x", "https://release-assets.githubusercontent.com:8443/x",
                       "/shariqh/macmosh/x", "https://release-assets.githubusercontent.com.example.com/x"])
@@ -156,4 +185,10 @@ import Testing
             }
         }
     }
+}
+
+/// The limits a checker's sleep was asked for.
+private actor Asked {
+    private(set) var limits: [Duration] = []
+    func add(_ limit: Duration) { limits.append(limit) }
 }
