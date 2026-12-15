@@ -2,9 +2,11 @@ import Foundation
 import Testing
 
 /// `gone_id` in `scripts/ci/drive-window.sh` (issue #303): an element counts as gone only when windowtool answers an
-/// exact `notfound`, which it gives only with the app running and its window there. A crashed app or a closed window
-/// answers `nowindow`, `noapp` or nothing, and must not read as "the sheet closed". The script drives the real screen,
-/// so it is never run here: the test takes only the function's text and gives it a stand-in for `wax`.
+/// exact `notfound`, which it gives only when the app has its MacMosh window (`scripts/ci/windowtool.swift` prints
+/// `nowindow` before any lookup). A closed window answers `nowindow`, a crashed app most likely `nowindow` too
+/// (unverified, no run has shown it), no app `noapp`, and a stopped windowtool nothing. None of them may read as "the
+/// sheet closed". The script drives the real screen, so it is never run here: the test takes only the function's text
+/// and gives it a stand-in for `wax`.
 @Suite struct DriveWindowGoneTests {
     func driver() throws -> String {
         try String(contentsOf: repoRoot().appendingPathComponent("scripts/ci/drive-window.sh"), encoding: .utf8) }
@@ -20,9 +22,15 @@ import Testing
     /// The exit code of `gone_id form.newDesk <seconds>` when `wax` gives these answers in turn, the last one again
     /// and again. An empty answer prints nothing, as `wax` does when windowtool is stopped at its time limit.
     func gone(_ answers: [String], seconds: Int = 2) throws -> Int32 {
+        try goneAndLeft(answers, seconds: seconds).status
+    }
+
+    /// The same, with the answers `wax` had not given yet when `gone_id` returned.
+    func goneAndLeft(_ answers: [String], seconds: Int = 2) throws -> (status: Int32, left: String) {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("macmosh-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
         let list = folder.appendingPathComponent("answers")
         try Data(answers.map { $0 + "\n" }.joined().utf8).write(to: list)
         let script = """
@@ -46,7 +54,7 @@ import Testing
         run.arguments = [file.path]
         try run.run()
         run.waitUntilExit()
-        return run.terminationStatus
+        return (run.terminationStatus, try String(contentsOf: list, encoding: .utf8))
     }
 
     @Test func anExactNotfoundIsGone() throws {
@@ -57,15 +65,19 @@ import Testing
         #expect(try gone(["found 640 400 AXSheet"]) == 1)
     }
 
-    /// A crashed app or a closed window: windowtool has no MacMosh window, or the driver has no app.
+    /// A closed window (and, unverified, a crashed app): windowtool has no MacMosh window. No app started or it was
+    /// stopped: the driver has no app. windowtool stopped at its time limit: no answer.
     @Test(arguments: ["nowindow", "noapp", ""])
     func noWindowNoAppOrNoAnswerIsNotGone(_ answer: String) throws {
         #expect(try gone([answer]) == 1)
     }
 
-    /// It keeps asking past an answer that says nothing about the sheet, and the sheet is gone once it says notfound.
+    /// It keeps asking past answers that say nothing about the sheet, and the sheet is gone once it says notfound. The
+    /// answers left show it asked all three times: stopping at the first would leave `noapp` and `notfound` unasked.
     @Test func itKeepsWaitingPastNoWindow() throws {
-        #expect(try gone(["nowindow", "noapp", "notfound"], seconds: 4) == 0)
+        let run = try goneAndLeft(["nowindow", "noapp", "notfound"], seconds: 4)
+        #expect(run.status == 0)
+        #expect(run.left == "notfound\n")
     }
 
     /// The check of Download outside Applications reads the same way: no progress bar is a PASS only on an exact

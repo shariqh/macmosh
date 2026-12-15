@@ -1333,7 +1333,9 @@ wait_id() {
 }
 
 # gone_id <identifier> <seconds>: until it has no such element. Only windowtool's exact notfound counts, which it gives
-# with the app running and its window there: nowindow, noapp or no answer is a crash or a closed window (issue #303).
+# only when the app has its MacMosh window (windowtool.swift's guard that prints nowindow comes first). A closed window
+# answers nowindow, a crashed app most likely nowindow too (unverified, no run has shown it), and no app answers noapp.
+# None of them means the element closed (issue #303).
 gone_id() {
     local deadline=$((SECONDS + $2))
     while [ "$SECONDS" -lt "$deadline" ]; do
