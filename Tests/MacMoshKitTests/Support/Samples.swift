@@ -11,7 +11,8 @@ bWFjbW9zaC10ZXN0LXN0YW5kLWluLW5vdC1hLXJlYWwta2V5
 
 /// A fresh folder in the system's temporary folder. `Paths.supportDir` is not created yet
 /// (the store makes it); `sshDir` exists and holds a stand-in `macmosh_ed25519` with mode 0600.
-/// Tests never touch the real `~/.ssh` or the real Application Support folder.
+/// `hostHome`, where the host script would live on this Mac, is inside the same folder and not created.
+/// Tests never touch the real `~/.ssh`, `~/.macmosh` or the real Application Support folder.
 func temporaryPaths(withSpaceInPath: Bool = false) throws -> Paths {
     let fm = FileManager.default
     var root = fm.temporaryDirectory.appendingPathComponent("macmosh-test-\(UUID().uuidString)")
@@ -21,7 +22,8 @@ func temporaryPaths(withSpaceInPath: Bool = false) throws -> Paths {
     let key = ssh.appendingPathComponent("macmosh_ed25519")
     try Data(standInKey.utf8).write(to: key)
     try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: key.path)
-    return Paths(supportDir: root.appendingPathComponent("support"), sshDir: ssh)
+    return Paths(supportDir: root.appendingPathComponent("support"), sshDir: ssh,
+                 hostHome: root.appendingPathComponent("host"))
 }
 
 extension Paths {

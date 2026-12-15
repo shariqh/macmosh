@@ -12,7 +12,8 @@ func temporaryFolder() throws -> URL {
 /// something to create. Never the real `~/.ssh`.
 func temporaryPathsWithoutKey() throws -> Paths {
     let root = try temporaryFolder()
-    return Paths(supportDir: root.appendingPathComponent("support"), sshDir: root.appendingPathComponent("ssh"))
+    return Paths(supportDir: root.appendingPathComponent("support"), sshDir: root.appendingPathComponent("ssh"),
+                 hostHome: root.appendingPathComponent("host"))
 }
 
 /// A thread-safe box a `@Sendable` closure can write into.
