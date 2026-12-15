@@ -10,7 +10,7 @@ enum HostScriptSource {
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.4
+MACMOSH_HOST_VERSION=0.14.5
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -21,6 +21,11 @@ PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 export MACMOSH_HOME MACMOSH_SOCKET PATH
 
 TAB=$'\t'
+
+# The system this runs on, read once: "Linux" takes the Linux branch (issue #225); anything else, "Darwin" on a
+# Mac, runs the macOS commands as before. uname -s printed "Darwin" on macOS 27.3 on 2026-12-15; that it prints
+# exactly "Linux" on Ubuntu is unverified, and the host-linux runner job pins it.
+MM_OS=$(uname -s 2>/dev/null)
 
 # Every tmux call but the two that attach a terminal (see cmd_attach) goes through this one function, so it always
 # names the desk server's socket.
@@ -37,34 +42,154 @@ mm_tmux() { command tmux -u -L "$MACMOSH_SOCKET" "$@"; }
 
 # ---------------------------------------------------------------- system tools
 
-# The commands whose form belongs to macOS, each in one place, so that a later version can give another system its
-# own form without touching the functions that call them (issue #225). Each body is the exact line its caller ran
-# before; the caller keeps its own redirections and pipes.
+# The commands whose form belongs to macOS, each in one place (issue #225). Each macOS side is the exact line its
+# caller ran before 0.14.4; the caller keeps its own redirections and pipes. Each Linux side is the form the design
+# of issue #225 names for Ubuntu.
 
 # The time a file was last changed, in seconds since 1970, and its permission bits in octal, such as 600. Source:
 # man stat on macOS 27.3, read 2026-12-15, section Formats: m is st_mtime and prints in decimal, p prints in octal,
 # and L keeps only the user, group and other bits of p. Both call stat by its absolute path, as before, so the
-# tests' stand-in stat on PATH never reaches them.
-mm_stat_mtime() { /usr/bin/stat -f %m "$1"; }
-mm_stat_mode() { /usr/bin/stat -f %Lp "$1"; }
+# tests' stand-in stat on PATH never reaches them. GNU stat takes its format with -c, and -f means file-system
+# status there; %Y is the "time of last data modification, seconds since Epoch" and %a the "permission bits in
+# octal" (https://manpages.ubuntu.com/manpages/noble/en/man1/stat.1.html, read 2026-12-14, the design's source 10).
+# On Linux stat is called by name, so a stand-in can take its place.
+mm_stat_mtime() {
+    if [ "$MM_OS" = Linux ]; then
+        stat -c %Y "$1"
+    else
+        /usr/bin/stat -f %m "$1"
+    fi
+}
+mm_stat_mode() {
+    if [ "$MM_OS" = Linux ]; then
+        stat -c %a "$1"
+    else
+        /usr/bin/stat -f %Lp "$1"
+    fi
+}
 
 # Every process, one "pid ppid" line each. Source: man ps on macOS 27.3, read 2026-12-15: -a adds other users'
 # processes, -x adds those with no controlling terminal, and keywords that all end in = print no header line.
-mm_ps_all() { ps -axo pid=,ppid=; }
+# procps ps: -A "Select all processes" (https://manpages.ubuntu.com/manpages/noble/en/man1/ps.1.html, read
+# 2026-12-14, the design's source 11). What procps does with -axo is unverified, so Linux does not use it.
+mm_ps_all() {
+    if [ "$MM_OS" = Linux ]; then
+        ps -A -o pid=,ppid=
+    else
+        ps -axo pid=,ppid=
+    fi
+}
 
 # The terminal of process $1. mm_end_spare_shells reads "??" as no terminal yet. On macOS 27.3, on 2026-12-15,
-# ps -o tty= -p 1 printed "??" for launchd, which has no terminal; man ps does not say so.
-mm_ps_tty() { ps -o tty= -p "$1"; }
+# ps -o tty= -p 1 printed "??" for launchd, which has no terminal; man ps does not say so. procps is expected to
+# print a lone "?" for such a process (unverified: its man page does not say; the host-linux runner job pins it),
+# and that becomes "??" here, so a hook's job with no terminal is never given a hang-up.
+mm_ps_tty() {
+    if [ "$MM_OS" = Linux ]; then
+        ps -o tty= -p "$1" | awk '{ if (NF == 1 && $1 == "?") print "??"; else print }'
+    else
+        ps -o tty= -p "$1"
+    fi
+}
 
-# The shell to use when the caller has none of its own (mm_first_window_shell and cmd_keep).
-mm_default_shell() { printf '%s\n' /bin/zsh; }
+# The shell to use when the caller has none of its own (mm_first_window_shell and cmd_keep). A new Ubuntu user's
+# login shell "Defaults to /bin/bash" (https://manpages.ubuntu.com/manpages/noble/en/man5/adduser.conf.5.html,
+# read 2026-12-14, the design's source 9).
+mm_default_shell() {
+    if [ "$MM_OS" = Linux ]; then
+        printf '%s\n' /bin/bash
+    else
+        printf '%s\n' /bin/zsh
+    fi
+}
 
 # Whether Apple's placeholder git at /usr/bin/git may be used: only when xcode-select -p succeeds and prints a folder
-# that exists (see mm_find_git).
+# that exists (see mm_find_git). On Linux, /usr/bin/git is the system's own git, so it always counts.
 mm_git_placeholder_ok() {
     local dev
+    if [ "$MM_OS" = Linux ]; then
+        return 0
+    fi
     dev=$(xcode-select -p 2>/dev/null) || return 1
     [ -n "$dev" ] && [ -d "$dev" ]
+}
+
+# Starts the desk server's process: cmd_start is the only caller. On Linux, mm_linux_start_server tries first; when
+# it does not start the server, the plain start below runs, as on a Mac.
+mm_start_server_process() {
+    if [ "$MM_OS" = Linux ] && mm_linux_start_server; then
+        return 0
+    fi
+    mm_tmux -f "$MACMOSH_HOME/tmux.conf" start-server >/dev/null 2>&1
+}
+
+# ---------------------------------------------------------------- Linux only
+
+# Whether lingering is on for this user: yes, no or unknown. With lingering, "a user manager is spawned for the user
+# at boot and kept around after logouts", and show-user with no user shows "properties of the manager itself"
+# (https://www.freedesktop.org/software/systemd/man/latest/loginctl.html, read 2026-12-14, the design's source 16),
+# so the user is named. What it prints for Linger is unverified; anything but yes or no, or a failure, is unknown.
+mm_linger() {
+    local user value
+    user=$(id -un 2>/dev/null)
+    if [ -z "$user" ]; then
+        printf '%s' unknown
+        return 0
+    fi
+    value=$(loginctl show-user "$user" --property=Linger --value 2>/dev/null) || value=""
+    case "$value" in
+        yes | no) printf '%s' "$value" ;;
+        *) printf '%s' unknown ;;
+    esac
+}
+
+# One value of the system's os-release file, such as ID or VERSION_ID, or nothing when the key or the file is
+# missing. "/etc/os-release takes precedence over /usr/lib/os-release", which is read only "if it is missing";
+# values "must be enclosed in double or single quotes if they include spaces", and shell special characters "must be
+# escaped with backslashes" (https://manpages.ubuntu.com/manpages/noble/en/man5/os-release.5.html, read
+# 2026-12-14, the design's source 12). The file is read, never run: awk takes the first KEY= line, strips one pair
+# of matching outer quotes and drops one level of backslashes. MACMOSH_OS_RELEASE is for the tests only.
+mm_os_release_value() {
+    local file="${MACMOSH_OS_RELEASE:-/etc/os-release}"
+    [ -e "$file" ] || file=/usr/lib/os-release
+    [ -f "$file" ] || return 0
+    mm_clean "$(awk -v key="$1" -v sq="'" '
+        index($0, key "=") == 1 {
+            v = substr($0, length(key) + 2)
+            q = substr(v, 1, 1)
+            if (length(v) >= 2 && (q == "\"" || q == sq) && substr(v, length(v), 1) == q) {
+                v = substr(v, 2, length(v) - 2)
+            }
+            out = ""
+            for (i = 1; i <= length(v); i++) {
+                c = substr(v, i, 1)
+                if (c == "\\" && i < length(v)) {
+                    i++
+                    c = substr(v, i, 1)
+                }
+                out = out c
+            }
+            print out
+            exit
+        }' "$file" 2>/dev/null)"
+}
+
+# Starts the desk server through systemd-run when lingering is on, so it runs in a scope of the user's manager,
+# which lingering keeps after the last sign-out. Without lingering, "user@.service and all services underneath it
+# are terminated" at the last logout (https://manpages.ubuntu.com/manpages/noble/en/man1/systemd-run.1.html, read
+# 2026-12-14, the design's source 15), which would end desks a plain start keeps, so then this does nothing.
+# mm_tmux is a shell function, so systemd-run is given tmux's own file. Lingering is read again at every start.
+# Unverified: whether systemd-run --user --scope returns once the tmux client exits, and whether a user bus is there
+# over a plain ssh login; the host-linux runner job and the sitting check both.
+# Returns 0 only when it ran and the server is up; otherwise the caller makes a plain start.
+mm_linux_start_server() {
+    local tmux_file
+    [ "$(mm_linger)" = yes ] || return 1
+    command -v systemd-run >/dev/null 2>&1 || return 1
+    tmux_file=$(command -v tmux 2>/dev/null)
+    [ -n "$tmux_file" ] || return 1
+    systemd-run --user --scope --quiet -- "$tmux_file" -u -L "$MACMOSH_SOCKET" -f "$MACMOSH_HOME/tmux.conf" start-server >/dev/null 2>&1 || return 1
+    mm_server_up
 }
 
 # ---------------------------------------------------------------- log
@@ -98,9 +223,14 @@ mm_valid_desk_name() {
 
 mm_server_up() { mm_tmux list-sessions >/dev/null 2>&1; }
 
-# The user logged in at the screen, or nothing.
+# The user logged in at the screen, or nothing. On Linux, the user this runs as, for the report's console record
+# only: nothing on Linux waits for a screen (see mm_require_server).
 mm_console_user() {
     local who
+    if [ "$MM_OS" = Linux ]; then
+        printf '%s' "$(id -un 2>/dev/null)"
+        return 0
+    fi
     who=$(stat -f %Su /dev/console 2>/dev/null)
     case "$who" in
         root | loginwindow | _mbsetupuser) who="" ;;
@@ -176,7 +306,7 @@ cmd_start() {
         echo "macmosh-host: cannot write $MACMOSH_HOME/tmux.conf" >&2
         return 5
     fi
-    mm_tmux -f "$MACMOSH_HOME/tmux.conf" start-server >/dev/null 2>&1
+    mm_start_server_process
     if mm_server_up; then
         # The hook first, so a reopened desk whose shell ends at once is handled like any other.
         # Nothing is dropped here: a server that was down says nothing about why, so every
@@ -595,12 +725,21 @@ mm_release_lock() {
 
 # If the desk server is down: with nobody logged in at the screen, exit 3. Otherwise ask macOS to
 # run the login agent, wait up to 5 seconds, and exit 5 if the server is still down.
-# This is the only way these subcommands get a server. They never start one themselves, because a
-# tmux server started from an ssh login can't read the keychain.
+# This is the only way these subcommands get a server. On a Mac they never start one themselves, because a
+# tmux server started from an ssh login can't read the keychain. Linux has no login agent and no login keychain to
+# wait for, so there this runs start (cmd_start, which also reopens the desks marked to reopen) and exits 5 if the
+# server is still down.
 mm_require_server() {
     # $1 the subcommand, for the log
     local who n=0
     if mm_server_up; then return 0; fi
+    if [ "$MM_OS" = Linux ]; then
+        cmd_start >/dev/null 2>&1
+        if mm_server_up; then return 0; fi
+        echo "The desk server didn't start." >&2
+        mm_log "$1" "server did not start"
+        exit 5
+    fi
     who=$(mm_console_user)
     if [ -z "$who" ]; then
         echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
@@ -1128,8 +1267,9 @@ cmd_desk_closed() {
         return 0
     fi
     # Last, the screen and the server once more, just before the write: has-session also fails when the
-    # server has just gone, and a logout or shutdown may have begun while this waited for the lock.
-    if [ -z "$(mm_console_user)" ]; then
+    # server has just gone, and a logout or shutdown may have begun while this waited for the lock. A Linux
+    # server has no screen to check; the server check below still catches a server that has just gone.
+    if [ "$MM_OS" != Linux ] && [ -z "$(mm_console_user)" ]; then
         mm_release_lock
         mm_log desk-closed "kept $name: nobody is logged in at the screen"
         return 0
@@ -2023,6 +2163,11 @@ mm_xml_escape() {
 
 cmd_install_agent() {
     local script agent_dir plist tmp uid status=0
+    # A Linux server has no login agent: the script starts the desk server itself (see mm_require_server).
+    if [ "$MM_OS" = Linux ]; then
+        mm_log install-agent "nothing to install on Linux"
+        return 0
+    fi
     script="$MACMOSH_HOME/macmosh-host"
     # The path goes inside double quotes in a zsh command line: refuse what would break out of them.
     case "$script" in
@@ -2085,8 +2230,9 @@ cmd_restart_server() {
     done
     [ "$yes" = 1 ] || mm_usage_error restart-server "restart-server closes every desk: add --yes to confirm"
 
-    # Check first: with nobody at the screen the server could not come back, so close nothing.
-    if [ -z "$(mm_console_user)" ]; then
+    # Check first: with nobody at the screen the server could not come back, so close nothing. On Linux
+    # mm_require_server starts the server itself, so nobody needs to be at a screen.
+    if [ "$MM_OS" != Linux ] && [ -z "$(mm_console_user)" ]; then
         echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
         mm_log restart-server "nobody logged in"
         return 3
@@ -2141,7 +2287,7 @@ mm_remove_authorized_key() {
 }
 
 cmd_uninstall() {
-    local key="" have_key=0
+    local key="" have_key=0 disable_linger=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --key)
@@ -2150,7 +2296,8 @@ cmd_uninstall() {
                 have_key=1
                 shift
                 ;;
-            *) mm_usage_error uninstall "usage: uninstall --key <base64 key>" ;;
+            --disable-linger) disable_linger=1 ;;
+            *) mm_usage_error uninstall "usage: uninstall --key <base64 key> [--disable-linger]" ;;
         esac
         shift
     done
@@ -2177,8 +2324,11 @@ cmd_uninstall() {
         echo "macmosh-host: could not update ~/.ssh/authorized_keys; nothing was removed" >&2
         return 1
     fi
-    launchctl bootout "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1
-    rm -f "$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+    # A Linux server has no login agent and no agent file.
+    if [ "$MM_OS" != Linux ]; then
+        launchctl bootout "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1
+        rm -f "$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+    fi
     # The desk server and open desks keep running. The log lives in the folder being emptied,
     # so this subcommand logs nothing: a log line would bring the folder back.
     # Remove only the names MacMosh makes there; a folder named by an environment variable
@@ -2191,6 +2341,15 @@ cmd_uninstall() {
     rmdir "$MACMOSH_HOME/lock" 2>/dev/null
     if [ -e "$MACMOSH_HOME" ] && ! rmdir "$MACMOSH_HOME" 2>/dev/null; then
         echo "macmosh-host: kept $MACMOSH_HOME because it holds files MacMosh didn't put there" >&2
+    fi
+    # Last, in this same call, because the key is already gone and no later ssh call could sign in: lingering, when
+    # MacMosh turned it on. "users can enable lingering for themselves" (the design's source 15), so no sudo. A
+    # failure still ends in exit 0, since MacMosh is off this server; the line "linger on" tells the app to say so.
+    # A Mac has no loginctl, so there the option changes nothing.
+    if [ "$MM_OS" = Linux ] && [ "$disable_linger" = 1 ]; then
+        if ! loginctl disable-linger >/dev/null 2>&1; then
+            printf 'linger on\n'
+        fi
     fi
     return 0
 }
@@ -2337,8 +2496,11 @@ mm_tool_record() {
 mm_tool_records() {
     local path version
 
-    path=$(command -v brew 2>/dev/null)
-    mm_tool_record brew "$path" ""
+    # A Linux server gets tmux and mosh from its own package manager, never Homebrew.
+    if [ "$MM_OS" != Linux ]; then
+        path=$(command -v brew 2>/dev/null)
+        mm_tool_record brew "$path" ""
+    fi
 
     path=$(command -v mosh-server 2>/dev/null)
     version=""
@@ -2497,6 +2659,33 @@ mm_def_records() {
 
 cmd_status() {
     local os_version arch console server signins fv ar custom plain_pmset firewall_text sharing_line sharing agent_file
+    # A Linux server's report, still protocol 1: the system and its version from os-release, the user this runs as,
+    # the desk server, lingering, tmux and mosh-server, and the desks. A server has no keychain, FileVault, power
+    # settings, battery, home address, firewall, screen sharing or login agent to report, so those records are left
+    # out; the app's reader skips a record it doesn't know and keeps a missing one unknown.
+    if [ "$MM_OS" = Linux ]; then
+        if mm_server_up; then
+            server=up
+            mm_set_hook
+            mm_sweep_views
+        else
+            server=down
+        fi
+        {
+            printf 'macmosh-host\t%s\t%s\n' "$MACMOSH_PROTOCOL" "$MACMOSH_HOST_VERSION"
+            printf 'os\t%s\t%s\n' "$(mm_os_release_value VERSION_ID)" "$(mm_clean "$(uname -m 2>/dev/null)")"
+            printf 'system\tlinux\t%s\n' "$(mm_os_release_value ID)"
+            printf 'console\t%s\n' "$(mm_clean "$(mm_console_user)")"
+            printf 'server\t%s\n' "$server"
+            printf 'linger\t%s\n' "$(mm_linger)"
+            mm_tool_records
+            mm_desk_records
+            mm_def_records
+            printf 'end\n'
+        }
+        mm_log status "ok"
+        return 0
+    fi
     os_version=$(sw_vers -productVersion 2>/dev/null)
     arch=$(uname -m 2>/dev/null)
 
@@ -2549,6 +2738,8 @@ cmd_status() {
     {
         printf 'macmosh-host\t%s\t%s\n' "$MACMOSH_PROTOCOL" "$MACMOSH_HOST_VERSION"
         printf 'os\t%s\t%s\n' "$(mm_clean "$os_version")" "$(mm_clean "$arch")"
+        # Which system this is (issue #225). An older app skips it, as it skips any record it doesn't know.
+        printf 'system\tdarwin\n'
         console=$(mm_console_user)
         printf 'console\t%s\n' "$(mm_clean "$console")"
         printf 'server\t%s\n' "$server"
@@ -2611,7 +2802,7 @@ usage: macmosh-host <subcommand>
   folders <folder>
   install-agent
   restart-server --yes
-  uninstall --key <base64 key>
+  uninstall --key <base64 key> [--disable-linger]
 EOF
 }
 
