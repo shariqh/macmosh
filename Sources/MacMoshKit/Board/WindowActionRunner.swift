@@ -442,8 +442,9 @@ public final class WindowActionRunner: ObservableObject {
             if let line {
                 var said = line
                 if let open {
-                    await refresher.perform(open, title: title, from: .window, using: menuActions)
-                    if let note = refresher.notice { said += " " + note }
+                    if let note = await refresher.perform(open, title: title, from: .window, using: menuActions) {
+                        said += " " + note
+                    }
                 }
                 refresher.finishWindowAction(id: id, result: said, kind: .done)
             }

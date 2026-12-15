@@ -68,6 +68,44 @@ private final class HeldRunner: CommandRunner, @unchecked Sendable {
     }
 }
 
+/// Holds every check that starts while it is shut, until it is opened, so a test can act during a check.
+private final class CheckGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var shut = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    var held: Int { lock.withLock { waiting.count } }
+
+    func close() { lock.withLock { shut = true } }
+
+    func pass() async {
+        await withCheckedContinuation { c in
+            let go = lock.withLock { () -> Bool in
+                if shut { waiting.append(c) }
+                return !shut
+            }
+            if go { c.resume() }
+        }
+    }
+
+    func open() {
+        let all = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            shut = false
+            defer { waiting = [] }
+            return waiting
+        }
+        all.forEach { $0.resume() }
+    }
+
+    /// Waits until a check is held, giving the other tasks turns; false if none comes.
+    func waitForOne() async -> Bool {
+        for _ in 0..<5_000 {
+            if held >= 1 { return true }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return false
+    }
+}
+
 private func board() throws -> HostStatus {
     try HostStatus.parse(fixture("status/desks-board.txt"))
 }
@@ -81,10 +119,12 @@ private func board() throws -> HostStatus {
     let refresher: MenuRefresher
     let tabs: RecordingTabs
     let lines: Lines
+    let menuActions: MenuActionRunner
     let runner: WindowActionRunner
 
     init(ssh: CommandRunner, projects: String? = "~/Development", last: String? = nil,
-         state: WorkhorseState = .ready(signIns: true), tabs: RecordingTabs = RecordingTabs()) async throws {
+         state: WorkhorseState = .ready(signIns: true), tabs: RecordingTabs = RecordingTabs(),
+         gate: CheckGate = CheckGate()) async throws {
         paths = try temporaryPaths()
         store = WorkhorseStore(paths: paths)
         var attic = Workhorse.sample(id: "attic", name: "Attic", user: "alex", projectsFolder: projects)
@@ -95,11 +135,13 @@ private func board() throws -> HostStatus {
         let lines = Lines()
         self.lines = lines
         let store = self.store
-        refresher = MenuRefresher(load: { try store.load() }, gather: { checks.gather($0) }, save: { _ in },
+        refresher = MenuRefresher(load: { try store.load() },
+                                  gather: { list in await gate.pass(); return checks.gather(list) }, save: { _ in },
                                   log: { lines.add($0) }, pause: { _ in })
         self.tabs = tabs
         let menuActions = MenuActionRunner(macmoshPath: "/Applications/MacMosh.app/Contents/Helpers/macmosh", tabs: tabs,
                                            runner: FakeRunner { _ in FakeRunner.ok() }, records: scratchTabRecords())
+        self.menuActions = menuActions
         runner = WindowActionRunner(refresher: refresher, commands: ssh, paths: paths, menuActions: menuActions,
                                     log: { lines.add($0) })
         await refresher.refresh()
@@ -443,6 +485,41 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(rig.refresher.results["attic"]
                 == "Created the desk garden-planner on Attic. The tab didn't open. iTerm2 is not installed.")
         #expect(rig.refresher.resultKinds["attic"] == .done)
+    }
+
+    /// The tab's sentence is the one its own open gave, not the notice read back after the check that follows,
+    /// which Check now clears meanwhile (issue #301).
+    @Test func checkNowDuringTheTabsCheckKeepsTheTabsSentence() async throws {
+        let gate = CheckGate()
+        let rig = try await Rig(ssh: ok(), tabs: RecordingTabs(failure: LaunchError.failed("iTerm2 is not installed.")),
+                                gate: gate)
+        let form = try await rig.form(openInTab: true)
+        gate.close()
+        _ = await rig.runner.newDesk(form)
+        #expect(await gate.waitForOne())
+        #expect(rig.tabs.opened.count == 1)
+        await rig.refresher.perform(.refresh, title: "Check now", from: .window, using: rig.menuActions)
+        gate.open()
+        await rig.runner.idle()
+        #expect(rig.refresher.results["attic"]
+                == "Created the desk garden-planner on Attic. The tab didn't open. iTerm2 is not installed.")
+    }
+
+    /// Another remote Mac's action that ends during that check puts its sentence in the notice, never in this
+    /// Mac's result line (issue #301).
+    @Test func anotherMacsResultDuringTheTabsCheckStaysOutOfThisLine() async throws {
+        let gate = CheckGate()
+        let rig = try await Rig(ssh: ok(), gate: gate)
+        let form = try await rig.form(openInTab: true)
+        gate.close()
+        _ = await rig.runner.newDesk(form)
+        #expect(await gate.waitForOne())
+        #expect(rig.tabs.opened.count == 1)
+        rig.refresher.finishWindowAction(id: "spare", result: "Renamed api to api-v2 on Spare.", kind: .done)
+        gate.open()
+        await rig.runner.idle()
+        #expect(rig.refresher.results["attic"] == "Created the desk garden-planner on Attic.")
+        #expect(rig.refresher.results["spare"] == "Renamed api to api-v2 on Spare.")
     }
 
     @Test func theCommandSentIsTheNextFormsDefault() async throws {
