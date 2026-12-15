@@ -70,7 +70,9 @@ public struct CodeSignatureChecker: SignatureChecker {
         case .runningApp:
             // SecCodeCopyDesignatedRequirement takes a static code; a running code is passed through its static
             // code, as SecCode.h describes. Unsigned code has no designated requirement, so this returns nil.
-            guard let me = Self.runningCode() else { return nil }
+            // The running code is validated here too, so this call refuses by itself and does not lean on rule 2 having
+            // been checked moments earlier [S4].
+            guard let me = Self.runningCode(), runningCodeIsValid(me) else { return nil }
             var staticCode: SecStaticCode?
             guard SecCodeCopyStaticCode(me, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
             var designated: SecRequirement?
