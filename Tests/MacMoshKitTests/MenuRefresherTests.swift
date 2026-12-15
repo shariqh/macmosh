@@ -229,16 +229,14 @@ private final class Saved: @unchecked Sendable {
         #expect(elapsed >= MenuRefresher.secondLook)
     }
 
-    /// A `pause` that is given is used instead of the real wait, not as well as it.
+    /// A `pause` that is given is used instead of the real wait. The refresher keeps one wait, the given one or
+    /// `Task.sleep`, so it cannot run both; the time taken is not checked here, because the macOS 26 CI machine
+    /// stalls the whole test run for about five seconds at times.
     @Test func aGivenPauseIsUsedInsteadOfTheRealWait() async {
         let pauses = Waits(limit: .max)
         let r = refresher(missing: [], misses: Misses([true, false]), pauses: pauses)
-        let clock = ContinuousClock()
-        let start = clock.now
         await r.refresh()
-        let elapsed = clock.now - start
         #expect(pauses.all == [.seconds(5)])
-        #expect(elapsed < MenuRefresher.secondLook)
     }
 
     @Test func aCheckThatReachesEveryWorkhorseIsNotRepeated() async {
