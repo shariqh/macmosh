@@ -62,4 +62,15 @@ final class FakeNetwork: UpdateNetwork, @unchecked Sendable {
         feed.finish(throwing: error)
         return body
     }
+
+    private var recordedLimits: [Int64?] = []
+
+    /// The byte limit of each request so far, oldest first. The fake records it and does not apply it, so a reader's
+    /// own limit is still what a test of a long body sees.
+    var byteLimits: [Int64?] { lock.withLock { recordedLimits } }
+
+    func get(_ url: URL, headers: [String: String], timeout: Duration, byteLimit: Int64?) async throws -> UpdateHTTPResponse {
+        lock.withLock { recordedLimits.append(byteLimit) }
+        return try await get(url, headers: headers, timeout: timeout)
+    }
 }

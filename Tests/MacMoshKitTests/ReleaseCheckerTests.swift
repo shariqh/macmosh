@@ -156,4 +156,27 @@ import Testing
             }
         }
     }
+
+    /// Issue #232: each request carries the limit its reader enforces, so the network stops a longer body before it
+    /// piles up unread. The checksum file's limit goes with the redirect too.
+    @Test func eachRequestCarriesItsReadersLimit() async {
+        let net = FakeNetwork([
+            latest: .ok([nullDigest]),
+            sumAddress: .redirect("https://release-assets.githubusercontent.com/x"),
+            "https://release-assets.githubusercontent.com/x": .ok([Data("\(hex)  MacMosh-1.1.0.zip\n".utf8)]),
+        ])
+        guard case .answered(_?) = await check(net) else { Issue.record("no offer"); return }
+        let feed = Int64(ReleaseFeed.answerLimit), file = Int64(ReleaseFeed.checksumLimit)
+        #expect(net.byteLimits == [feed, file, file])
+    }
+
+    @Test func followPassesItsLimitOnEveryRequest() async throws {
+        let two = chain(2)
+        for try await _ in try await UpdateFetch.follow(two.start, network: two.net, headers: [:], timeout: .seconds(15),
+                                                        byteLimit: 3) {}
+        #expect(two.net.byteLimits == [3, 3, 3])
+        let none = chain(1)
+        for try await _ in try await UpdateFetch.follow(none.start, network: none.net, headers: [:], timeout: .seconds(15)) {}
+        #expect(none.net.byteLimits == [nil, nil])
+    }
 }

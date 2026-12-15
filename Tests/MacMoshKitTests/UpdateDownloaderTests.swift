@@ -145,4 +145,31 @@ import Testing
         #expect(leftovers(paths).isEmpty)
         #expect(log.value == [UpdateLog.downloadStarted, UpdateLog.downloadCancelled])
     }
+
+    /// Issue #232: the release's size goes with every request, so the network stops a longer body before it piles up.
+    @Test func eachRequestCarriesTheReleasesSize() async throws {
+        let net = network(.ok(chunks))
+        _ = try await downloader(net, try temporaryPaths()).download(offer, progress: { _ in })
+        #expect(net.byteLimits == [offer.size, offer.size])
+    }
+
+    /// The real network against the stand-in: a body the network stops at the release's size is the same mismatch as
+    /// a body the reader refuses, not a stopped download.
+    @Test(.timeLimit(.minutes(1))) func aBodyTheNetworkStopsIsAMismatch() async throws {
+        let piece = Data(repeating: 7, count: 1_000)
+        StandInProtocol.book.serve("zip-over", .answer(status: 200, headers: [:], pieces: Array(repeating: piece, count: 5)))
+        var over = offer
+        over.zipAddress = URL(string: StandInProtocol.address("zip-over"))!
+        over.size = 3_000
+        over.sha256 = hex(Data(repeating: 7, count: 3_000))
+        let paths = try temporaryPaths()
+        let log = Box<[String]>([])
+        let loader = UpdateDownloader(network: URLSessionUpdateNetwork(protocolClasses: [StandInProtocol.self]), paths: paths,
+                                      appVersion: "1.0.0", log: { log.value.append($0) })
+        await #expect(throws: UpdateFailure.mismatch) {
+            _ = try await loader.download(over, progress: { _ in })
+        }
+        #expect(leftovers(paths).isEmpty)
+        #expect(log.value.last == UpdateLog.downloadEnded(.mismatch))
+    }
 }

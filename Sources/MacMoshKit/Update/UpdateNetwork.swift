@@ -24,11 +24,21 @@ public struct UpdateHTTPResponse: Sendable {
 public protocol UpdateNetwork: Sendable {
     /// One GET, never following a redirect, with no cookies, no credentials and no cache. `timeout` is the longest
     /// silence allowed. Throws on a transport error; the body stream throws if the transfer breaks. Dropping the body,
-    /// or cancelling the task reading it, ends the transfer.
-    func get(_ url: URL, headers: [String: String], timeout: Duration) async throws -> UpdateHTTPResponse
+    /// or cancelling the task reading it, ends the transfer. With a `byteLimit`, the body stream throws
+    /// `FetchProblem.tooLong` and the transfer ends as soon as the bytes delivered would pass it, whether or not
+    /// anyone is reading, so no more than `byteLimit` bytes ever wait to be read; nil is no limit.
+    func get(_ url: URL, headers: [String: String], timeout: Duration, byteLimit: Int64?) async throws -> UpdateHTTPResponse
 }
 
-public enum FetchProblem: Error, Sendable, Equatable { case transport, status(Int), badRedirect, tooManyRedirects }
+extension UpdateNetwork {
+    /// The same GET with no byte limit.
+    public func get(_ url: URL, headers: [String: String], timeout: Duration) async throws -> UpdateHTTPResponse {
+        try await get(url, headers: headers, timeout: timeout, byteLimit: nil)
+    }
+}
+
+/// `tooLong` is thrown by a body stream, never by `UpdateFetch.follow`: the body went past the request's byte limit.
+public enum FetchProblem: Error, Sendable, Equatable { case transport, status(Int), badRedirect, tooManyRedirects, tooLong }
 
 public enum UpdateFetch {
     public static let redirectHosts: Set<String> = ["release-assets.githubusercontent.com", "objects.githubusercontent.com"]
@@ -49,15 +59,16 @@ public enum UpdateFetch {
 
     /// GETs `start` (the exact asset address) and follows at most 5 redirects by these rules; the 200 response's body.
     /// Throws `FetchProblem`: `.transport` when a request fails, `.status` for any status but 200 and a redirect,
-    /// `.badRedirect` for a redirect without an allowed Location, `.tooManyRedirects` for a sixth.
+    /// `.badRedirect` for a redirect without an allowed Location, `.tooManyRedirects` for a sixth. `byteLimit` goes
+    /// with every request (`UpdateNetwork.get`); nil is no limit.
     public static func follow(_ start: URL, network: UpdateNetwork, headers: [String: String],
-                              timeout: Duration) async throws -> AsyncThrowingStream<Data, Error> {
+                              timeout: Duration, byteLimit: Int64? = nil) async throws -> AsyncThrowingStream<Data, Error> {
         var url = start
         var redirects = 0
         while true {
             let response: UpdateHTTPResponse
             do {
-                response = try await network.get(url, headers: headers, timeout: timeout)
+                response = try await network.get(url, headers: headers, timeout: timeout, byteLimit: byteLimit)
             } catch {
                 throw FetchProblem.transport
             }
@@ -106,7 +117,8 @@ public final class URLSessionUpdateNetwork: UpdateNetwork, @unchecked Sendable {
         self.configuration = configuration
     }
 
-    public func get(_ url: URL, headers: [String: String], timeout: Duration) async throws -> UpdateHTTPResponse {
+    public func get(_ url: URL, headers: [String: String], timeout: Duration,
+                    byteLimit: Int64?) async throws -> UpdateHTTPResponse {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
                                  timeoutInterval: Self.seconds(timeout))
         request.httpMethod = "GET"
