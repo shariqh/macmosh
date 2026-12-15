@@ -502,6 +502,8 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(await rig.runner.folders(for: f) == .listed(["garden-planner"]))
         #expect(ssh.calls.last?.argv.last == "~/.macmosh/macmosh-host folders '~/Code'")
         #expect(await rig.runner.saveProjectsFolder("attic", "a\tb") == "The projects folder can't contain a tab or a new line.")
+        #expect(await rig.runner.saveProjectsFolder("attic", "Development") == "Type a full path, starting with / or with ~.")
+        #expect(try rig.store.load().first?.projectsFolder == "~/Code")
     }
 }
 
