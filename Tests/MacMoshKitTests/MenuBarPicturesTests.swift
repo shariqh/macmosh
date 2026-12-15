@@ -77,8 +77,14 @@ import Testing
         let pipe = Pipe()
         run.standardOutput = pipe
         try run.run()
-        let out = pipe.fileHandleForReading.readDataToEndOfFile()
+        // As AppBundleTests' runBuildScript: steps that hang are stopped after 10 seconds and fail, instead of hanging the suite.
+        let deadline = Date().addingTimeInterval(10)
+        while run.isRunning {
+            if Date() > deadline { run.terminate(); Issue.record("saved_state_steps ran past 10 seconds"); break }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
         run.waitUntilExit()
+        let out = pipe.fileHandleForReading.readDataToEndOfFile()
         return String(decoding: out, as: UTF8.self) }
 
     /// Issue #325: with no `app quitting` line from the first start, no saved state is known, so the check is NOT-SHOWN

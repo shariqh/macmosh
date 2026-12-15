@@ -338,9 +338,15 @@ private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, s
             process.standardOutput = out
             process.standardError = err
             try process.run()
+            // As runBuildScript: a check that hangs is stopped after 10 seconds and fails, instead of hanging the suite.
+            let deadline = Date().addingTimeInterval(10)
+            while process.isRunning {
+                if Date() > deadline { process.terminate(); Issue.record("release-checks.sh ran past 10 seconds"); break }
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            process.waitUntilExit()
             let stdout = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             let stderr = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            process.waitUntilExit()
             if let name, let held {
                 #expect(process.terminationStatus == 1 && stderr
                         == "release-checks.sh: FAILED: \(name) contains \(held), so it is not a release build.\n", "\(name) \(held)")
