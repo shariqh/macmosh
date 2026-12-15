@@ -6,6 +6,9 @@ private func mode(_ url: URL) throws -> Int {
     (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int ?? -1) & 0o777
 }
 
+/// What a remote Mac answers to the key-works check: `uname -s`, then its computer name.
+private var macProbe: CommandResult { FakeRunner.ok("Darwin\n\(PairingSamples.computerName)\n") }
+
 @Suite struct PairingTests {
     // MARK: the plan's named tests
 
@@ -179,22 +182,22 @@ private func mode(_ url: URL) throws -> Int {
         #expect(w.paired)
         #expect(w.lastKeyAccepted == PairingFixture.now)
         #expect(try g.store.find("workhorse") == w)
-        // The check is a batch ssh with MacMosh's key, asking for the computer name.
+        // The check is a batch ssh with MacMosh's key, asking for the kind of machine and its name.
         let probe: [String] = g.sshCalls.first ?? []
         #expect(probe.contains("BatchMode=yes"))
-        #expect(probe.last == "scutil --get ComputerName")
+        #expect(probe.last == #"uname -s; if [ "$(uname -s)" = Linux ]; then hostname; else scutil --get ComputerName; fi"#)
         #expect(probe.contains(g.paths.defaultIdentity.path))
         #expect(g.ui.said.last == "Paired. Next: macmosh prepare workhorse --fix")
     }
 
     @Test func aNameTakenFromTheAddressBecomesTheComputerName() async throws {
-        let f = try PairingFixture(answers: ["yes"])
+        let f = try PairingFixture(answers: ["yes"], probe: macProbe)
         let w = try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)
         #expect(w.name == PairingSamples.computerName)
         #expect(w.id == "workhorse")
 
         // A name the user chose is kept.
-        let g = try PairingFixture(answers: ["yes"])
+        let g = try PairingFixture(answers: ["yes"], probe: macProbe)
         _ = try await g.pairing.add(target: "alex@workhorse", name: "Studio")
         let named = try await g.pairing.pair("studio", confirmedFingerprint: nil, ui: g.ui)
         #expect(named.name == "Studio")
@@ -401,5 +404,101 @@ private func mode(_ url: URL) throws -> Int {
             #expect(text.contains("Run:") || text.contains("Check") || text.contains("Stop"), "\(error): \(text)")
         }
         #expect(Pairing.explain(PairingError.keyDiffers, target: "alex@workhorse").contains("Don't type a password"))
+    }
+
+    // MARK: the kind of machine (issue #225, design section 1)
+
+    @Test func theProbeReadsTheKindFromTheLineBeforeTheName() {
+        let cases: [(output: String, name: String?, system: String?)] = [
+            ("Darwin\nSpare MacBook Pro\n", "Spare MacBook Pro", MachineSystem.darwin),
+            ("Linux\nshed\n", "shed", MachineSystem.linux),
+            // A shell start-up file may print first.
+            ("Welcome to Shed\nLinux\nshed\n", "shed", MachineSystem.linux),
+            ("Last login: today\n\nDarwin\n\nDen\n\n", "Den", MachineSystem.darwin),
+            // Control characters and the spaces around a line go before the lines are counted.
+            ("Darwin\r\nDen\u{7}\r\n", "Den", MachineSystem.darwin),
+            ("  Linux \t\n  shed  \n", "shed", MachineSystem.linux),
+        ]
+        for c in cases {
+            #expect(Pairing.computerName(from: c.output) == c.name, "\(c.output.debugDescription)")
+            #expect(Pairing.system(from: c.output) == c.system, "\(c.output.debugDescription)")
+        }
+        // The 64-character cap on the name stays.
+        let long = String(repeating: "a", count: 80)
+        #expect(Pairing.computerName(from: "Darwin\n\(long)\n") == String(repeating: "a", count: 64))
+    }
+
+    @Test func anythingElseGivesNoNameAndNoKind() {
+        let outputs = [
+            "",
+            "\n\n",
+            // A Mac whose scutil printed nothing is no longer named "Darwin".
+            "Darwin\n",
+            "Linux\n",
+            // Only a name, as an answer to the old probe would be.
+            "Spare MacBook Pro\n",
+            // The line before the name must be exactly one of the two words.
+            "darwin\nDen\n", "LINUX\nshed\n", "FreeBSD\nden\n", "Darwin Kernel\nDen\n",
+            // The kind must be the second-to-last line, not any line.
+            "Darwin\nDen\nsomething else\n",
+        ]
+        for output in outputs {
+            #expect(Pairing.computerName(from: output) == nil, "\(output.debugDescription)")
+            #expect(Pairing.system(from: output) == nil, "\(output.debugDescription)")
+        }
+    }
+
+    @Test func pairingAMacSavesItsKind() async throws {
+        let f = try PairingFixture(answers: ["yes"], probe: macProbe)
+        let w = try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)
+        #expect(w.system == MachineSystem.darwin)
+        #expect(!w.isLinux)
+        #expect(try f.store.find("workhorse").system == MachineSystem.darwin)
+    }
+
+    @Test func pairingALinuxServerSavesItsKindAndName() async throws {
+        let f = try PairingFixture(answers: ["yes"], probe: FakeRunner.ok("Linux\nShed\n"))
+        let w = try await f.pairing.pair("alex@192.168.1.20", confirmedFingerprint: nil, ui: f.ui)
+        #expect(w.paired)
+        #expect(w.name == "Shed")
+        #expect(w.id == "192-168-1-20")
+        #expect(w.system == MachineSystem.linux)
+        #expect(w.isLinux)
+        #expect(try f.store.find(w.id) == w)
+        #expect(f.ui.said.last == "Paired. Next: macmosh prepare 192-168-1-20 --fix")
+    }
+
+    @Test func anUnreadableAnswerStillPairsAsAMacWithTheAddressName() async throws {
+        for output in ["", "Darwin\n", "Den\n"] {
+            let f = try PairingFixture(answers: ["yes"], probe: FakeRunner.ok(output))
+            let w = try await f.pairing.pair("alex@192.168.1.20", confirmedFingerprint: nil, ui: f.ui)
+            #expect(w.paired, "\(output.debugDescription)")
+            #expect(w.name == "192.168.1.20", "\(output.debugDescription)")
+            #expect(w.system == nil, "\(output.debugDescription)")
+            #expect(!w.isLinux, "\(output.debugDescription)")
+        }
+    }
+
+    @Test func anUnreadableAnswerLeavesASavedKindAlone() async throws {
+        let f = try PairingFixture(answers: ["yes"], probe: FakeRunner.ok("Shed\n"))
+        var saved = Workhorse.sample(id: "shed", name: "Shed", mainAddress: "192.168.1.20",
+                                     hostKey: PairingSamples.hostKey, paired: false)
+        saved.system = MachineSystem.linux
+        try f.store.upsert(saved)
+        let w = try await f.pairing.pair("shed", confirmedFingerprint: nil, ui: f.ui)
+        #expect(w.paired)
+        #expect(w.system == MachineSystem.linux)
+    }
+
+    @Test func aFailingProbeStillStopsPairingAndItsMessageIsUnchanged() async throws {
+        // On a Mac the probe ends with scutil, so scutil failing fails the whole check, as before.
+        let f = try PairingFixture(answers: ["yes"], probe: FakeRunner.failed(1, stderr: "ComputerName: not set\n"))
+        await #expect(throws: PairingError.keyNotAccepted) {
+            try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)
+        }
+        #expect(try f.store.find("workhorse").paired == false)
+        #expect(try f.store.find("workhorse").system == nil)
+        #expect(f.ui.said.last == "Tried: ssh to alex@workhorse with the key, running scutil --get ComputerName. "
+                + "The command on the remote Mac exited with code 1.")
     }
 }

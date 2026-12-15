@@ -24,8 +24,15 @@ public enum PairingError: Error, Equatable {
 public struct Pairing: Sendable {
     /// The key-works check is a batch ssh; it gets this long.
     static let probeTimeLimit: Duration = .seconds(15)
-    /// The remote command of the key-works check. Its answer becomes the name of a workhorse that
-    /// was named after its address.
+    /// The remote command of the key-works check (issue #225, design section 1). It prints the kind of
+    /// machine, then its name, which a workhorse named after its address takes. `hostname` runs only on
+    /// Linux. A Mac still ends with scutil, so a failing scutil still fails the check: the shell's `if`
+    /// returns the status of the last command it ran (bash(1), "Compound Commands"; a run on macOS 27.3 on
+    /// 15 December 2026 showed the same in zsh, bash and sh). That `uname -s` prints exactly `Darwin` on a
+    /// Mac was seen in the same run; that it prints `Linux` on Ubuntu is unverified.
+    static let probeCommand = #"uname -s; if [ "$(uname -s)" = Linux ]; then hostname; else scutil --get ComputerName; fi"#
+    /// What the failure message says the check ran: a Mac's message reads as it did before the probe
+    /// learned the kind.
     static let computerNameCommand = "scutil --get ComputerName"
 
     private let store: WorkhorseStore
@@ -107,7 +114,7 @@ public struct Pairing: Sendable {
         guard code == 0 else { throw PairingError.copyFailed(code) }
 
         let argv = SSHInvocation.argv(for: w, address: w.mainAddress, paths: paths, batch: true, tty: false,
-                                      remote: [Self.computerNameCommand])
+                                      remote: [Self.probeCommand])
         let result = await runner.run(argv[0], Array(argv.dropFirst()), environment: [:], stdin: nil,
                                       timeout: Self.probeTimeLimit)
         guard case .ok(let stdout) = SSHProbe.classify(result) else {
@@ -116,11 +123,14 @@ public struct Pairing: Sendable {
         }
 
         let computerName = Self.computerName(from: stdout)
+        let system = Self.system(from: stdout)
         let accepted = now()
         try store.update(id: w.id) { saved in
             saved.paired = true
             saved.lastKeyAccepted = accepted
             if let computerName, saved.name == Self.nameFromAddress(saved.mainAddress) { saved.name = computerName }
+            // An answer that can't be read leaves a saved kind alone; with none saved, it is a Mac, as before.
+            if let system { saved.system = system }
         }
         let paired = try store.find(w.id)
         ui.say("Paired. Next: macmosh prepare \(paired.id) --fix")
@@ -249,15 +259,29 @@ public struct Pairing: Sendable {
         return s
     }
 
-    /// The last line the workhorse printed, without control characters and at most 64 characters:
-    /// a shell start-up file may print before the command does. Nil when nothing is left.
+    /// The name in the probe's answer: its last line, at most 64 characters, when the line before it is
+    /// the kind (see `probeLines`). Nil otherwise, so a Mac whose scutil printed nothing is not named "Darwin".
     static func computerName(from stdout: String) -> String? {
+        probeLines(stdout).map { String($0.name.prefix(64)) }
+    }
+
+    /// The kind in the probe's answer, `MachineSystem.darwin` or `.linux`. Nil when the answer can't be read,
+    /// which means a Mac.
+    static func system(from stdout: String) -> String? {
+        probeLines(stdout)?.system
+    }
+
+    /// The probe's last two non-empty lines, without control characters and the spaces around them, when
+    /// the second-to-last is exactly `Darwin` or `Linux`. A shell start-up file may print before the probe does.
+    private static func probeLines(_ stdout: String) -> (system: String, name: String)? {
         let lines = stdout.split(whereSeparator: \.isNewline)
             .map { line in String(String.UnicodeScalarView(line.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })) }
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        guard let last = lines.last else { return nil }
-        return String(last.prefix(64))
+        guard lines.count >= 2 else { return nil }
+        let kinds = ["Darwin": MachineSystem.darwin, "Linux": MachineSystem.linux]
+        guard let system = kinds[lines[lines.count - 2]] else { return nil }
+        return (system, lines[lines.count - 1])
     }
 
     /// One sentence about what ssh answered.
