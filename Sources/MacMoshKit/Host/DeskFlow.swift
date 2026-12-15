@@ -353,6 +353,63 @@ public struct DeskFlow: Sendable {
         }
     }
 
+    // MARK: Reading a window's history (issue #184)
+
+    /// `history` is in the workhorse script from this version on. It must be the version that first ships it, so a
+    /// test holds it to the embedded script's version until the next script change.
+    public static let historyNeeds = "0.15.0"
+
+    /// Reads one window's history: one call, and nothing is asked, since a question would mix with the printed text.
+    /// The window is given by its number, as `desk name-window` lists it, which is mapped to its id through the check's
+    /// report, or by its id; with none given, a desk with one window uses it. Nothing is sent to the remote Mac until
+    /// the window is known, or when its script is older than 0.15.0. `text` is the window's text, cleaned, only when
+    /// `result.code` is 0; it can be empty.
+    public func history(_ check: CheckResult, desk: String, window: String?,
+                        amount: HistoryAmount) async -> (result: DeskResult, text: String?) {
+        var text: String?
+        let result = await onDesk(check, name: desk) { w, address, name in
+            let version = check.status?.scriptVersion ?? ""
+            guard HostInstaller.isAtLeast(version, Self.historyNeeds) else {
+                throw DeskResult.failure(DeskFormat.historyNeedsNewerScript(w, version: version, for: wording))
+            }
+            let id = try historyWindow(window, of: name, in: check)
+            do {
+                text = try await commands.history(on: w, address: address, desk: name, window: id, amount: amount)
+            } catch HistoryError.fullScreen {
+                throw DeskResult.failure(DeskFormat.historyFullScreen)
+            } catch HistoryError.scriptTooOld {
+                // The report was stale: the version it gave passed the gate, so it is not named.
+                throw DeskResult.failure(DeskFormat.historyNeedsNewerScript(w, version: "", for: wording))
+            } catch WindowNameError.windowClosed {
+                throw DeskResult.failure(DeskFormat.windowClosed)
+            }
+        }
+        return (result, result.code == 0 ? text : nil)
+    }
+
+    /// The window's id: `@` and digits as given, or a number looked up in the check's report. With none given, the
+    /// desk's only window, or the list of its windows as the failure.
+    private func historyWindow(_ given: String?, of desk: DeskName, in check: CheckResult) throws -> String {
+        let windows = check.status?.desks.first { $0.name == desk }?.windows
+        if let given {
+            if HostStatus.isWindowId(given) { return given }
+            guard !given.isEmpty, given.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(given) else {
+                throw DeskResult.failure(DeskFormat.windowByNumberOrID)
+            }
+            guard let windows else { throw HostCommandError.noSuchDesk }
+            guard let found = windows.first(where: { $0.index == number }) else {
+                throw DeskResult.failure(DeskFormat.noSuchWindow(number, in: desk))
+            }
+            guard let id = found.id else { throw DeskResult.failure(DeskFormat.noWindowIDs(desk)) }
+            return id
+        }
+        guard let windows else { throw HostCommandError.noSuchDesk }
+        let listed = windows.filter { $0.id != nil }
+        guard !listed.isEmpty else { throw DeskResult.failure(DeskFormat.noWindowIDs(desk)) }
+        if listed.count == 1, let only = listed[0].id { return only }
+        throw DeskResult.failure(DeskFormat.historyWhichWindow(desk, listed))
+    }
+
     static let whichWindow = "Which window? Type its number: "
 
     /// The desk's windows numbered, and which one, up to three tries. An empty answer stops with nothing changed.

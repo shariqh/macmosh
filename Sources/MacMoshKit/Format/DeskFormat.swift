@@ -242,6 +242,33 @@ public enum DeskFormat {
         return wording == .window ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
     }
 
+    // MARK: Reading a window's history (issue #184)
+
+    /// A script older than 0.15.0 has no `history`. The terminal's words say how to update it: the command line never
+    /// replaces the script itself. The window's name no `macmosh` command.
+    public static func historyNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
+        let has = version.isEmpty ? "an older one" : version
+        let first = "Reading a window's history needs the MacMosh script \(DeskFlow.historyNeeds) or newer, and \(w.name) has \(has)."
+        return wording == .window ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
+    }
+
+    /// The script's exit code 10, in its own words.
+    public static let historyFullScreen = "That window shows a full-screen program and has no earlier history."
+
+    /// History takes a window by its number too, since it can't ask which one.
+    public static let windowByNumberOrID = "A window is given by its number or its id, such as 3 or @3."
+
+    static func noSuchWindow(_ number: Int, in desk: DeskName) -> String {
+        "There is no window \(number) in \(desk.value)."
+    }
+
+    /// `desk history` with no `--window` on a desk with several windows: the desk's windows, numbered, and how to
+    /// name one.
+    static func historyWhichWindow(_ desk: DeskName, _ windows: [HostStatus.Window]) -> String {
+        (["The windows of \(desk.value):"] + numberedWindows(windows) + ["Name one with --window, such as --window 3."])
+            .joined(separator: "\n")
+    }
+
     public static let windowByID = "A window is given by its id, such as @3."
     /// The script's exit code 4 for a window that isn't one of the desk's now, in its own words.
     public static let windowClosed = WindowNameError.closedLine
