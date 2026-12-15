@@ -81,7 +81,8 @@ public final class MenuRefresher: ObservableObject {
     /// `load` reads the saved list, `gather` checks the workhorses, and `save` keeps what a report
     /// taught about one of them. Until the first refresh the menu is one line, `Checking…`.
     /// `log` takes the lines of `MenuLog`; the real one writes them to the Mac's system log.
-    /// `pause` is how the wait before a second look is done; tests pass one that doesn't wait.
+    /// `pause` is how the wait before a second look is done; with none it is `Task.sleep`, and tests pass one
+    /// that doesn't wait.
     /// `tabRecords` are the tab records to clear after good reports, with `now` the time that counts; the live
     /// ones, with `tabTerminal`'s answer, go into each menu (issue #124).
     /// `copyScript` sends the app's script to a remote Mac whose script is older (issue #253); with none, the default,
@@ -90,7 +91,7 @@ public final class MenuRefresher: ObservableObject {
                 gather: @escaping @Sendable ([Workhorse]) async -> [Gathered],
                 save: @escaping @Sendable (CheckResult) -> Void,
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) },
-                pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+                pause: (@Sendable (Duration) async -> Void)? = nil,
                 tabRecords: TabRecordStore? = nil,
                 now: @escaping @Sendable () -> Date = { Date() },
                 tabTerminal: @escaping @Sendable () -> TerminalApp = { .iterm2 },
@@ -100,7 +101,11 @@ public final class MenuRefresher: ObservableObject {
         self.gather = gather
         self.save = save
         self.log = log
-        self.pause = pause
+        // The real wait is written here, not as a default argument, so that only MacMoshKit compiles it. An open
+        // Swift report (swiftlang/swift issue 92017) says each module that leaves out an async closure default
+        // argument gets its own copy, and the copies can disagree. That this caused the abort in #180 is likely,
+        // not proven.
+        self.pause = pause ?? { try? await Task.sleep(for: $0) }
         self.tabRecords = tabRecords
         self.now = now
         self.tabTerminal = tabTerminal
