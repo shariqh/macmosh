@@ -100,6 +100,41 @@ macOS asks once per terminal app, the first time MacMosh opens a tab there, and 
 - **A desk won't open with mosh** and the checklist says the firewall is on: switch that Mac to Plain ssh in Settings, or allow mosh-server in the firewall's options at the remote Mac.
 - **Selecting text in a desk doesn't copy it**: in iTerm2, turn on "Applications in terminal may access clipboard" under Settings > General > Selection.
 
+## Remove MacMosh
+
+Remove it from each remote Mac first, while the app and its key are still on the daily Mac. Then remove it from the daily Mac.
+
+Nobody has followed these steps from start to end yet.
+
+### From a remote Mac
+
+1. **On the daily Mac**, choose `Open MacMosh` in the menu, then `Settings` in the sidebar.
+2. **In the remote Mac's panel**, click `Remove MacMosh from this remote Mac…`. A terminal tab opens and lists what goes:
+   - the MacMosh script, `~/.macmosh/macmosh-host`
+   - its tmux settings, `~/.macmosh/tmux.conf`
+   - your desk definitions, `~/.macmosh/desks.tsv`
+   - its log, `~/.macmosh/host.log`
+   - the login agent that starts the desk server, `~/Library/LaunchAgents/io.github.shariqh.macmosh.host.plist`
+   - the one line in `~/.ssh/authorized_keys` that holds the daily Mac's MacMosh key. The rest of that file stays as it is.
+3. **Type `remove`** and press Return. The tab says MacMosh is off the remote Mac, and the remote Mac leaves your list.
+
+What stays on the remote Mac: desks that are open keep running until you close them. mosh, tmux and Homebrew stay installed, and Remote Login and Screen Sharing stay on. Power settings changed through MacMosh stay as they are; the tab lists the commands MacMosh ran, in case you want to put them back.
+
+### From the daily Mac
+
+Removing the app leaves two things behind, whether you installed it from the disk image or with Homebrew: the folder `~/Library/Application Support/MacMosh`, which holds your list of remote Macs, their host keys and the app's settings, and MacMosh's ssh key, the two files `~/.ssh/macmosh_ed25519` and `~/.ssh/macmosh_ed25519.pub`.
+
+1. **Quit MacMosh.** Choose `Quit MacMosh` in the menu.
+2. **Remove the app.** If you installed it from the disk image, drag MacMosh from Applications to the Trash. If you installed it with Homebrew, run `brew uninstall --cask macmosh` instead.
+3. **Remove its folder.** In Terminal, run `open -R ~/Library/Application\ Support/MacMosh`. Finder opens with the MacMosh folder selected. Drag it to the Trash.
+4. **Remove its key.** Run `open -R ~/.ssh/macmosh_ed25519`. Finder opens with the key selected. Drag it and `macmosh_ed25519.pub` beside it to the Trash, and leave the other files in that folder alone.
+
+What stays on the daily Mac: mosh and Homebrew. If you installed MacMosh with Homebrew, `brew uninstall` may remove mosh too, when nothing else needs it.
+
+### If something's off
+
+- **The tab says MacMosh can't reach the remote Mac**: nothing was removed, and the remote Mac stays in your list. Try again when it shows `Ready`. The command the tab names, with `--forget-only`, takes the remote Mac off your list alone and leaves MacMosh's files on it.
+
 ## How it is built
 
 MacMosh is built in the open: every change is a pull request, and most have their own GitHub issue. An AI coding agent does the building under the author's direction. [docs/build-log.md](docs/build-log.md) is the author's build diary. The design is [docs/superpowers/specs/2026-11-18-macmosh-v1-design.md](docs/superpowers/specs/2026-11-18-macmosh-v1-design.md). The landing page is [marketing/index.html](marketing/index.html); section 10 of [docs/releasing.md](docs/releasing.md) says how each release keeps it in step and how to preview it.
