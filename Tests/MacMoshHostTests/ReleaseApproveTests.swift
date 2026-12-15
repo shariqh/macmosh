@@ -270,7 +270,8 @@ private let mismatches: [Mismatch] = [
         try replace(h, "GET_commits_\(c.commit)_check-runs.json",
                     "\"id\": 6002, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\",\n      \"app\": { \"id\": 15368, \"slug\": \"github-actions\" }",
                     "\"id\": 6002, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\",\n      \"app\": { \"id\": 99, \"slug\": \"other-checks\" }") },
-             sentence: { c in "check (macos-26) did not succeed on \(c.commit.prefix(8))." }),
+             // Issue #302: no check of that name from GitHub Actions is there yet, which is a check not finished.
+             sentence: { c in "check (macos-26) has not finished on \(c.commit.prefix(8)); run this again when it has." }),
     Mismatch(name: "11 a check run of no app", stage: .sign, change: { h, c in
         try setJSON(h, "GET_commits_\(c.commit)_check-runs.json") { object in
             guard var reply = object as? [String: Any], var runs = reply["check_runs"] as? [[String: Any]], !runs.isEmpty else { return }
@@ -517,6 +518,35 @@ private let mismatches: [Mismatch] = [
              sentence: { _ in "v0.2.0 is published and higher than v0.1.0." }),
 ]
 
+/// Issue #302: a check that is queued, still running or not made yet is told apart from one that failed, on the tagged
+/// commit (11) and on a commit between it and the workflow commit (13). A failed check is named before one not finished.
+private let unfinishedChecks: [Mismatch] = [
+    Mismatch(name: "11 macos-26 still running", stage: .sign, change: { h, c in
+        try replace(h, "GET_commits_\(c.commit)_check-runs.json", "\"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\"",
+                    "\"name\": \"check (macos-26)\", \"status\": \"in_progress\", \"conclusion\": null") },
+             sentence: { c in "check (macos-26) has not finished on \(c.commit.prefix(8)); run this again when it has." }),
+    Mismatch(name: "11 a newer macos-15 queued", stage: .sign, change: { h, c in
+        try setJSON(h, "GET_commits_\(c.commit)_check-runs.json") { object in
+            guard var reply = object as? [String: Any], var runs = reply["check_runs"] as? [[String: Any]] else { return }
+            runs.append(["id": 7002, "name": "check (macos-15)", "status": "queued", "conclusion": NSNull(),
+                         "app": ["id": 15368, "slug": "github-actions"]])
+            reply["check_runs"] = runs; reply["total_count"] = runs.count; object = reply } },
+             sentence: { c in "check (macos-15) has not finished on \(c.commit.prefix(8)); run this again when it has." }),
+    Mismatch(name: "11 macos-15 running and macos-26 failed", stage: .sign, change: { h, c in
+        try replace(h, "GET_commits_\(c.commit)_check-runs.json", "\"id\": 6001, \"name\": \"check (macos-15)\", \"status\": \"completed\", \"conclusion\": \"success\"",
+                    "\"id\": 6001, \"name\": \"check (macos-15)\", \"status\": \"in_progress\", \"conclusion\": null")
+        try replace(h, "GET_commits_\(c.commit)_check-runs.json", "\"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\"",
+                    "\"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"failure\"") },
+             sentence: { c in "check (macos-26) did not succeed on \(c.commit.prefix(8))." }),
+    Mismatch(name: "13 checks still running", stage: .sign, change: { h, c in
+        try replace(h, "GET_commits_\(c.between)_check-runs.json", "\"id\": 6012, \"name\": \"check (macos-26)\", \"status\": \"completed\", \"conclusion\": \"success\"",
+                    "\"id\": 6012, \"name\": \"check (macos-26)\", \"status\": \"in_progress\", \"conclusion\": null") },
+             sentence: { c in "check (macos-26) has not finished on \(c.between.prefix(8)); run this again when it has." }),
+    Mismatch(name: "13 no check runs yet", stage: .sign, change: { h, c in
+        try "{\"total_count\": 0, \"check_runs\": []}\n".write(to: reply(h, "GET_commits_\(c.between)_check-runs.json"), atomically: true, encoding: .utf8) },
+             sentence: { c in "check (macos-15) has not finished on \(c.between.prefix(8)); run this again when it has." }),
+]
+
 /// Each field the script reads, removed from its reply, with the path and the label it names.
 private struct Lacking: Sendable {
     let stage: ApprovalStage
@@ -553,7 +583,8 @@ private let lackingFields: [Lacking] = {
     add(.sign, { c in "GET_commits_\(c.commit)_check-runs.json" }, { c in "commits/\(c.commit)/check-runs" },
         [(["total_count"], "total_count"), (["check_runs"], "check_runs"), (["check_runs", "0", "id"], "check_runs[].id"),
          (["check_runs", "0", "name"], "check_runs[].name"), (["check_runs", "0", "app"], "check_runs[].app.slug"),
-         (["check_runs", "0", "app", "slug"], "check_runs[].app.slug"), (["check_runs", "0", "conclusion"], "check_runs[].conclusion")])
+         (["check_runs", "0", "app", "slug"], "check_runs[].app.slug"), (["check_runs", "0", "status"], "check_runs[].status"),
+         (["check_runs", "0", "conclusion"], "check_runs[].conclusion")])
     add(.sign, { c in "GET_commits_\(c.between)_pulls.json" }, { c in "commits/\(c.between)/pulls" },
         [(["0", "merged_at"], "merged_at"), (["0", "merge_commit_sha"], "merge_commit_sha")])
     return list
@@ -613,6 +644,12 @@ extension HostScriptTests {
                 for mismatch in cases {
                     try ApprovalReplies.write(h, c, stage: stage)
                     try expectRefusal(h, c, mismatch) } } }
+
+        /// Issue #302: each check that has not finished, in a harness of its own.
+        @Test(arguments: unfinishedChecks)
+        fileprivate func refusesACheckThatHasNotFinished(_ mismatch: Mismatch) throws {
+            let (h, c) = try approval(mismatch.stage); defer { h.cleanUp() }
+            try expectRefusal(h, c, mismatch) }
 
         fileprivate func expectRefusal(_ h: ReleaseHarness, _ c: ApprovalCommits, _ mismatch: Mismatch) throws {
             try mismatch.change(h, c)
