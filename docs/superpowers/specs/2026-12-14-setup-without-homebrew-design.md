@@ -1,6 +1,6 @@
 # Setting up without Homebrew: MacMosh gets tmux and mosh itself (#261): design
 
-Written on 14 December 2026. Answered on 15 December 2026: 1 (b) tmux and mosh ship together, 2 (a), 3 (a), 4 (a), 5 (b) MacMosh's CI builds mosh and publishes it with its source. This version is amended to those answers; two new questions remain (see the end).
+Written on 14 December 2026. Answered on 15 December 2026: 1 (b) tmux and mosh ship together, 2 (a), 3 (a), 4 (a), 5 (b) MacMosh's CI builds mosh and publishes it with its source. This version is amended to those answers. The two later questions were answered the same day: 6 (b) an agent publishes each mosh build under a new section of `docs/releasing.md`, and 7 (a) the words stand as drafted.
 
 ## What changed on 15 December 2026
 
@@ -19,7 +19,7 @@ rest. Its new code facts come from `main` at f2d92b1; the rest was written again
   Task 5 no longer waits on anything.
 - **3 (a): the words are approved as drafted**, and the Removal line shows only when the remote Mac reports a
   tool under `~/.macmosh/tools/bin`. Some approved sentences said that Homebrew is still needed for mosh.
-  Those are redrafted for this answer set and go back to the owner as question 7. The approved failure lines
+  Those are redrafted for this answer set and went back to the owner as question 7, answered (a): as drafted. The approved failure lines
   stay, with the program's name in place of "tmux" where the line is about mosh.
 - **4 (a): a pin moves only with a MacMosh release**, and a newer pin goes in at the next
   `Finish setting up…`. The same now holds for mosh's pin (see "Later: new pins").
@@ -158,7 +158,7 @@ mosh-server isn't installed on Attic. Opening over ssh instead.
 folders (rule 7); "Part of #261" (rule 8); no Oxford commas in marketing copy (rule 9). Focused test runs
 include `AppBundleTests` and `ReleaseScriptRulesTests`. Changing live public wording (README, landing page)
 needs the owner's approval (issue #242; questions 3 and 7). Publishing anything, a release included, is
-asked first (question 6).
+asked first; for a mosh build the answer is the new section of `docs/releasing.md` (answer 6 (b)).
 
 **Earlier decisions, which this draft changes and must update**
 
@@ -446,12 +446,12 @@ as today (`WorkhorseChecks.swift:146`).
 Row 5's details are `tmux isn't installed on Attic. MacMosh gets it from GitHub.`,
 `mosh-server isn't installed on Attic. MacMosh gets it from GitHub.` and
 `mosh-server and tmux aren't installed on Attic. MacMosh gets them from GitHub.` The first is approved
-(answer 3 (a)); the other two are new (question 7).
+(answer 3 (a)); the other two are new (answer 7 (a)).
 
 A row 2 or 2m Mac with an older script cannot exist: MacMosh's programs are copied only after the new script
 is in place (row 6). When both of MacMosh's programs stop running, row 2 fetches tmux and the next press
 meets row 2m. A non-MacMosh tmux or mosh-server with an empty version still passes, as today. Row 2's detail
-is approved (answer 3 (a)); row 2m's, the same words for `mosh-server`, is new (question 7). `protectedFolders` (`WorkhorseChecks.swift:276`) shows the reported tmux path, and step 6
+is approved (answer 3 (a)); row 2m's, the same words for `mosh-server`, is new (answer 7 (a)). `protectedFolders` (`WorkhorseChecks.swift:276`) shows the reported tmux path, and step 6
 makes that the path of the tmux in use.
 
 **5. The fix** (`Checklist.applyAutomaticFixes`, `Checklist.swift:235-239`). The `.toolsInstalled` case
@@ -527,7 +527,7 @@ longer needed on either Mac, so the sentences approved under answer 3 (a), which
 of mosh, are redrafted. They keep "the daily Mac", which the page and the README already use around them, and
 have no Oxford comma. None matches a pattern in `MarketingPageTests.thePageKeepsTheWordingRules`
 (`MarketingPageTests.swift:138-147`): no "Intel", "App Store", "cask", "tap", no "install MacMosh with
-Homebrew", no "!". They go to the owner as question 7.
+Homebrew", no "!". They went to the owner as question 7, answered (a).
 
 - `README.md:54`: "**[Homebrew](https://brew.sh)** is optional. Where it is installed, MacMosh uses it to
   install mosh and tmux. Without it, MacMosh gets them itself."
@@ -586,7 +586,7 @@ release workflow never starts (`macos-release.yml:7-10`). Its files:
 | `mosh-1.4.0-macmosh.<n>-source.tar.gz` | the Corresponding Source: `mosh-1.4.0.tar.gz`, `protobuf-37.0.tar.gz` and `abseil-cpp-20260817.0.tar.gz` exactly as downloaded, `scripts/build-mosh.sh`, the workflow file, and build notes saying how to run them |
 | `mosh-1.4.0-macmosh.<n>-SHA256SUMS` | the size and SHA-256 of each file above, and of each program inside the first |
 
-**The release's words** (for question 7). Title: `mosh 1.4.0 for MacMosh, build <n>`. Notes:
+**The release's words** (answer 7 (a)). Title: `mosh 1.4.0 for MacMosh, build <n>`. Notes:
 
 ```
 mosh 1.4.0, built by MacMosh's CI for Apple silicon and macOS 15 or later. MacMosh downloads these files itself.
@@ -763,8 +763,11 @@ jobs:
   and the first pull request run shows whether it is needed.
 - **Runner.** `macos-15` for the build, `ubuntu-latest` for the publish, both GitHub-hosted.
 - **Secrets.** None. The job uses only the token GitHub gives every run.
-- **Approval.** The publish job waits in a `mosh-release` environment. Who approves is question 6; the
-  environment and its reviewers are repository settings that the owner sets.
+- **Approval.** The publish job waits in a `mosh-release` environment. An agent approves it once the build's
+  own checks pass, following a new section of `docs/releasing.md` (answer 6 (b)), as for app releases. That
+  section is the owner's to approve: it comes to him as its own pull request with task 8, and nothing is
+  published before it merges. The environment and who may approve in it are repository settings that the
+  owner sets.
 - **Tag rules.** Whether the repository's rules allow a workflow to create a `mosh-*` tag is unverified; the
   owner's settings decide, and the first run shows it.
 - `scripts/build-mosh.sh` is written to run the same on a Mac at a desk, so anyone can rebuild from the
@@ -894,7 +897,7 @@ design-spec edits are far from #252's note after line 777.
 | 6 | Removal's seventh line, shown only with a reported MacMosh tool | S | Yes |
 | 7 | One press: after the script fix on a Mac that had no report or an older script, look again once and run the remaining automatic fixes. It helps the Homebrew path too | S | Yes |
 | 8 | mosh build workflow `mosh-build.yml`, `scripts/build-mosh.sh` and `scripts/mosh-sources.sha256` (step 10), and the "kept for good" rule in `docs/releasing.md`. New infrastructure: built only after the owner has looked at step 10's proposal | M | After the owner's look and question 6 |
-| 9 | First run of task 8 on `main` and publication of `mosh-1.4.0-macmosh.1` as a prerelease. Publishing waits for the approval question 6 settles | S | After task 8 merges |
+| 9 | First run of task 8 on `main` and publication of `mosh-1.4.0-macmosh.1` as a prerelease. Publishing waits for the new `docs/releasing.md` section to merge (answer 6 (b)) | S | After task 8 merges |
 | 10 | mosh pins from task 9's `SHA256SUMS`, checked against GitHub's digests; `--server` `PATH` (`ConnectPlanner.swift:71`); the Mac you sit at: `ToolFinder`'s `folders:`, the support-folder install and its removal with the last remote Mac (step 11). Not wired | L | After task 9 |
 | 11 | Turning it on: step 4's table and title, `DailyMacChecks.mosh` `.automatic`, design 7.5, 7.11, 7.12, `:466`, `:580`, README `:54` and `:90`, `marketing/index.html:464` and `:478`. Replaces task 4's pinning test | M | After tasks 1 to 10, the probe passing on both OS images, and question 7; merges after the sitting (task 13) |
 | 12 | New pins: `tmux.next`, the `tmux-next` record, the move at `start`, mosh-server's replacement, the `docs/releasing.md` note | M | Yes (answer 4 (a)) |
@@ -902,23 +905,15 @@ design-spec edits are far from #252's note after line 777.
 
 In all it is about XL, the mosh build and its first run included.
 
-## Questions for the owner
+## Answered questions
 
-Questions 1 to 5 were answered on 15 December 2026 (line 3). These are left:
+Questions 1 to 5 were answered on 15 December 2026 (line 3). The two later ones were answered the same day:
 
-6. **Who approves publishing a mosh build**, in the `mosh-release` environment the publish job waits in:
-   (a) the owner: he sets himself as the environment's required reviewer and approves each build, because it
-   is a new kind of published program under the GPL (recommended; a build is rare, once per mosh or
-   protobuf change); (b) the agent, under a new section of `docs/releasing.md`, as for app releases, once the
-   build's own checks pass; (c) the owner runs the workflow and publishes the release by hand, and the
-   workflow only builds. With any answer the programs are signed ad-hoc only and the workflow holds no
-   secret; signing with MacMosh's own identity and notarizing would need the release secrets in this
-   workflow, and nothing in step 10 needs them.
-7. **The words that now name mosh** (step 4's row 5 details for `mosh-server` and for both, row 2m's detail, step 7's lines as before, the `Getting mosh 1.4.0 from MacMosh's releases on GitHub.`,
-   `Copying mosh-server to Attic.` and `Putting mosh on this Mac.` lines, step 9's README, landing-page and
-   design sentences, which now call Homebrew optional, and the mosh release's title and notes): (a) approve
-   them as drafted (recommended: they follow the approved tmux words); (b) approve them, but keep Homebrew
-   listed as a need on the page and in the README and add "optional" later; (c) change them (say how).
+6. **Who approves publishing a mosh build:** an agent, once the build's own checks pass, under a new section of
+   `docs/releasing.md` that the owner approves (b). The programs are signed ad-hoc only and the workflow holds
+   no secret.
+7. **The words that now name mosh** stand as drafted (a), including the README, landing-page and design
+   sentences that call Homebrew optional, and the mosh release's title and notes.
 
 ## Sources
 
