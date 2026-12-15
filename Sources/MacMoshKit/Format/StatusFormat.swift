@@ -119,14 +119,12 @@ public enum StatusFormat {
 
     /// "Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%". The lid-closed part is
     /// there for a laptop only: on when the report's value is 1, off when it is 0 or not listed (the
-    /// workhorse lists the setting only once it was first turned on). "Running hot" comes first when
-    /// `hotFact` gives it (issue #91).
+    /// workhorse lists the setting only once it was first turned on).
     public static func summaryLine(_ s: HostStatus) -> String {
-        ((hotFact(s).map { [$0] } ?? []) + summaryFacts(s)).joined(separator: " · ")
+        summaryFacts(s).joined(separator: " · ")
     }
 
-    /// The facts `summaryLine` joins after "Running hot", when there is one, in its order: what the menu draws
-    /// one per line (issue #124). The menu puts "Running hot" on a line of its own (issue #91).
+    /// The facts `summaryLine` joins, one each, in its order: what the menu draws one per line (issue #124).
     public static func summaryFacts(_ s: HostStatus) -> [String] {
         var parts: [String] = [s.signIns == .yes ? "Sign-ins working" : "Sign-ins off"]
         parts.append(s.power.sleepOnPower == 0 ? "Awake on power" : "Sleeps on power")
@@ -142,23 +140,25 @@ public enum StatusFormat {
 
     // MARK: Heat (issue #91)
 
-    /// The macOS thermal pressure levels in the SDK header libkern/OSThermalNotification.h: Nominal 0, Moderate 1,
-    /// Heavy 2, Trapping 3, Sleeping 4. The header sets no "hot" threshold; Moderate is the design's choice
-    /// (its question 3, answer (a)).
-    static let hotPressures = 1...4
+    /// The macOS thermal pressure levels in the SDK header libkern/OSThermalNotification.h, in order: Nominal 0,
+    /// Moderate 1, Heavy 2, Trapping 3, Sleeping 4. The header sets no "hot" threshold.
+    static let heatPressures = 0...4
 
-    /// Whether the report's thermal pressure is Moderate or more. No record, no value, Nominal and anything above 4
-    /// are not hot: above 4 is the header's other numbering (0 to 50 in steps of 10) or a value it does not name, and
-    /// is not guessed at. The raw value stays in `HostStatus.Heat`.
-    public static func isHot(_ heat: HostStatus.Heat?) -> Bool {
-        guard let pressure = heat?.pressure else { return false }
-        return hotPressures.contains(pressure)
+    /// The level of the report's raw thermal pressure, the same on every remote Mac, laptop or not; nil with no value.
+    /// Anything outside 0 to 4 is `.unknown`: the header's other numbering (0 to 50 in steps of 10) or a value it does
+    /// not name, which is not guessed at. The raw value stays in `HostStatus.Heat`.
+    public static func heatLevel(_ pressure: Int?) -> HeatLevel? {
+        guard let pressure else { return nil }
+        guard heatPressures.contains(pressure) else { return .unknown }
+        return [HeatLevel.nominal, .moderate, .heavy, .trapping, .sleeping][pressure]
     }
 
-    /// "Running hot" when `isHot`, for any remote Mac (question 3, answer (a)); nil otherwise. Not one of
-    /// `summaryFacts`, so the summary's facts and the menu's summary ids stay as they are.
-    public static func hotFact(_ s: HostStatus) -> String? {
-        isHot(s.heat) ? "Running hot" : nil
+    /// The heat cell: the level's thermometer in its colour and the label "Heat", with no number. VoiceOver reads the
+    /// level's name, "Heat, nominal". No heat record, or no value: no cell.
+    private static func heatCell(_ heat: HostStatus.Heat?) -> GlanceCell? {
+        guard let level = heatLevel(heat?.pressure) else { return nil }
+        return GlanceCell(part: .heat, symbol: level.symbol, number: nil, label: "Heat", mark: level.mark,
+                          spoken: level.rawValue)
     }
 
     // MARK: The glance (issue #135)
@@ -167,13 +167,14 @@ public enum StatusFormat {
     private static let bytesPerGB = 1_073_741_824
     private static let kibPerGB = 1_048_576
 
-    /// The glance panel's cells, load, memory and free disk in that order, from the report's `glance` record. A part
-    /// with a missing number, or numbers that cannot be right, is left out and the others stay; no readable part
-    /// gives no cells. None of them is one of `summaryFacts`, so the summary's words and the menu's summary ids stay
-    /// as they are. The pictures are the faintest grey, whatever the numbers.
+    /// The glance panel's cells, load, memory and free disk from the report's `glance` record, then heat from its
+    /// `heat` record (issue #91), in that order. A part with a missing number, or numbers that cannot be right, is left
+    /// out and the others stay; no readable part gives no cells. None of them is one of `summaryFacts`, so the
+    /// summary's words and the menu's summary ids stay as they are. Load, memory and disk pictures are the faintest
+    /// grey, whatever the numbers; only heat's changes colour.
     public static func glanceCells(_ s: HostStatus) -> [GlanceCell] {
-        guard let g = s.glance else { return [] }
-        return [loadCell(g), memoryCell(g), diskCell(g)].compactMap { $0 }
+        let parts = s.glance.map { g in [loadCell(g), memoryCell(g), diskCell(g)] } ?? []
+        return (parts + [heatCell(s.heat)]).compactMap { $0 }
     }
 
     /// A load of this or more is left out, so a forged report cannot make the cell hundreds of characters wide.
@@ -239,7 +240,7 @@ public enum StatusFormat {
     // MARK: Text
 
     /// For a person: a headline per workhorse, the hint under it, and for a workhorse that is Ready
-    /// its desks and the summary line ("Running hot" first when hot, issue #91). A blank line between workhorses.
+    /// its desks and the summary line. A blank line between workhorses.
     public static func text(_ results: [CheckResult], now: Date = Date(), timeZone: TimeZone = .current) -> String {
         if results.isEmpty { return noWorkhorses + "\n" }
         let blocks = results.map { r -> String in

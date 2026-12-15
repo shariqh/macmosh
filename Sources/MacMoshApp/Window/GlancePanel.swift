@@ -1,15 +1,17 @@
 import MacMoshKit
 import SwiftUI
 
-/// The glance panel on a Ready remote Mac's page (issue #135), under the summary: one cell per part, each a picture and
-/// its number on one line with a one-word label under them, on the details panel's look (`lookPanel`). The cells are
-/// spaced evenly across the panel; when the page is too narrow for one row of them (a larger text size or the
-/// smallest window), they go in rows of two. Apple, ViewThatFits (macOS 13.0,
+/// The glance panel on a Ready remote Mac's page (issues #135 and #91), under the summary: one cell per part, each a
+/// picture and its number on one line with a one-word label under them, on the details panel's look (`lookPanel`).
+/// The cells are spaced evenly across the panel; when the page is too narrow for one row of them (a larger text size
+/// or the smallest window), they go in rows of two. Apple, ViewThatFits (macOS 13.0,
 /// https://developer.apple.com/documentation/swiftui/viewthatfits): "A view that adapts to the available space by
 /// providing the first child view that fits."
 ///
-/// The cells come whole from `StatusFormat.glanceCells`; this draws them and decides nothing. Numbers are ink and labels
-/// the faintest grey, the pairs "a fact's value" and "a fact's label" on surface-2; pictures take the cell's mark.
+/// The cells come whole from `StatusFormat.glanceCells`; this draws them and decides nothing. Numbers are ink and
+/// labels the faintest grey, the pairs "a fact's value" and "a fact's label" on surface-2; pictures take the cell's
+/// mark, which is amber or red only for heat. Heat's cell has no number and changes only its picture, so the panel
+/// keeps its size.
 struct GlancePanel: View {
     let cells: [GlanceCell]
 

@@ -131,7 +131,7 @@ public struct HostStatus: Sendable, Equatable {
     }
     /// The `heat` record (script 0.16.0 and later, issue #91): the thermal pressure level the script read with
     /// `notifyutil`. Kept raw, whatever its range, so a value outside the macOS levels can still be read in the
-    /// report; `StatusFormat.isHot` judges it.
+    /// report; `StatusFormat.heatLevel` judges it.
     public struct Heat: Sendable, Equatable {
         /// nil when the script sent `-`, or anything that is not a plain whole number.
         public var pressure: Int?

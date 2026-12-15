@@ -32,15 +32,8 @@ public struct WorkhorseBlock: Sendable, Equatable {
     public var rareButtons: [ActionButton]
     /// Ready only, when there is a report: `StatusFormat.summaryFacts`, which the menu draws one per line.
     public var summaryFacts: [String]
-    /// Ready only, when the report says it runs hot (issue #91): `StatusFormat.hotFact`, which the menu draws first,
-    /// on a line with a fixed id. Not one of `summaryFacts`, so the summary's ids stay as they are.
-    public var hotFact: String? = nil
-    /// The hot fact and the summary facts as one line, `StatusFormat.summaryLine`, as the window's board shows them;
-    /// nil with none.
-    public var summary: String? {
-        let facts = (hotFact.map { [$0] } ?? []) + summaryFacts
-        return facts.isEmpty ? nil : facts.joined(separator: " · ")
-    }
+    /// The same facts as one line, `StatusFormat.summaryLine`, as the window's board shows them; nil with none.
+    public var summary: String? { summaryFacts.isEmpty ? nil : summaryFacts.joined(separator: " · ") }
     /// Ready only, when the report has a `glance` record (issue #135): `StatusFormat.glanceCells`, which the window's
     /// glance panel draws under the summary. The menu does not show them, and the summary's words stay as they are.
     public var glance: [GlanceCell] = []
@@ -95,7 +88,6 @@ public struct WorkhorseBlock: Sendable, Equatable {
         block.newDesk = ButtonRules.newDesk(r.workhorse.id)
         block.rareButtons = ButtonRules.forHeadline(r)
         block.summaryFacts = r.status.map(StatusFormat.summaryFacts) ?? []
-        block.hotFact = r.status.flatMap(StatusFormat.hotFact)
         block.glance = r.status.map(StatusFormat.glanceCells) ?? []
         block.homeReachable = r.homeReachable
         return block
