@@ -4,7 +4,7 @@
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.3
+MACMOSH_HOST_VERSION=0.14.4
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -1962,6 +1962,13 @@ cmd_folders() {
         echo "macmosh-host: no such folder: $1" >&2
         mm_log folders "refused: no such folder"
         return 6
+    fi
+    # A folder the login can't open makes the glob below match nothing, which would read as "no folders" (issue #295;
+    # shown by DeskTests' foldersSaysWhenItCannotReadTheFolder run without this check: exit 0 and no output).
+    if ! ls -A "$folder" > /dev/null 2>&1; then
+        echo "macmosh-host: can't read the folder: $1" >&2
+        mm_log folders "refused: can't read the folder"
+        return 10
     fi
     # The glob skips hidden folders. A name with a new line in it would break the one-per-line list.
     for entry in "${folder%/}"/*/; do
