@@ -23,11 +23,13 @@ public struct ReleaseChecker: UpdateChecking {
     /// Waits out `ReleaseFeed.checkDeadline`; tests pass their own, so no test waits on a real clock.
     private let sleep: @Sendable (Duration) async -> Void
 
+    /// With no `sleep` the real wait is used. It is made here, in the body, and not as a default argument: an async
+    /// closure as the default argument of a public initialiser is the shape issue #180 takes out of MacMoshKit.
     public init(network: UpdateNetwork, appVersion: String,
-                sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+                sleep: (@Sendable (Duration) async -> Void)? = nil) {
         self.network = network
         self.appVersion = appVersion
-        self.sleep = sleep
+        self.sleep = sleep ?? { try? await Task.sleep(for: $0) }
     }
 
     /// `checkTimeout` limits only silence, so an answer that trickles in could keep the check, and with it Download and
