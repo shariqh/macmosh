@@ -371,8 +371,10 @@ history <desk> <window id> [--lines N | --all]
   and `ScriptUpdates` (`Sources/MacMoshKit/Menu/MenuRefresher.swift:71`). That is why the terminal's
   sentence names `macmosh prepare <id> --fix`. If a stale report let a call through, the old script answers
   exit 2 with its usage (`host/macmosh-host:2645-2648`), which part 2 maps to the same sentence.
-- **Older app, new script.** Nothing changes for it. The status report's format is unchanged and the new
-  command is only called by a new app.
+- **Older app, new script.** It keeps working: the status report's format is unchanged and the new
+  command is only called by a new app. As after any change to the script, its checklist then shows "This
+  MacMosh is older than the script on the remote Mac. Update MacMosh." (`WorkhorseChecks.swift:169-171`), and
+  it leaves the newer script alone.
 
 ### 7. Files
 
