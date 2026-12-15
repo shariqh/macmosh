@@ -458,7 +458,8 @@ public struct StaleDesks: Sendable, Equatable {
             heading = "Desks before the restart (checked \(time))"
             lines = Self.lines(comingBack: back, notComingBack: notBack,
                                after: "These come back once it is unlocked and logged in:")
-        case .waitingForLogin?:
+        case .waitingForLogin? where !w.consoleIsAnotherAccount:
+            // With another account at the screen no restart need have happened, so the default below fits.
             heading = "Desks before the restart (checked \(time))"
             lines = Self.lines(comingBack: back, notComingBack: notBack, after: "These come back once someone logs in:")
         default:

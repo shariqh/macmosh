@@ -203,7 +203,8 @@ enum WorkhorseChecks {
                            "The desk server isn't running. MacMosh asks the login agent to start it.", .automatic)
         }
         return outcome(.deskServerAndSignIns, false, .atWorkhorse, title,
-                       "Nobody is logged in at \(c.name), so the desk server can't start.",
+                       s.consoleIsAnotherAccount ? "Another account is logged in at \(c.name), so the desk server can't start."
+                           : "Nobody is logged in at \(c.name), so the desk server can't start.",
                        .steps(["Log in at the Mac or with Log in…"]))
     }
 

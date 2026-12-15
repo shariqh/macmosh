@@ -13,6 +13,9 @@ public enum HostCommandError: Error, Equatable {
     case noProjectsFolder
     /// Exit code 3: nobody is logged in at the workhorse's screen, so the desk server can't start.
     case nobodyLoggedIn
+    /// Exit code 3 with the script's own line for it (script 0.14.4, issue #294): another account is logged in at
+    /// the workhorse's screen, so the desk server can't start. An older script exits 5 here.
+    case anotherAccountAtScreen
     /// Exit code 5: the desk server didn't start.
     case serverDidNotStart
     /// Exit code 8 (script 0.14.0, issue #218): the folder to clone into is already there.
@@ -21,6 +24,9 @@ public enum HostCommandError: Error, Equatable {
     case gitMissing
     /// Anything else, in plain words. `exitCode` is the script's, or 255 when ssh itself didn't get through.
     case failed(exitCode: Int32, message: String)
+
+    /// The script's line for `anotherAccountAtScreen` (0.14.4), on its own line of standard error.
+    static let anotherAccountLine = "Another account is logged in at this Mac's screen, so desks can't start. Log in first."
 }
 
 /// What a window is to be named: a name, or after the program running in it, as tmux names it (`--auto`).
@@ -164,7 +170,10 @@ public struct HostCommands: Sendable {
             return failed("ssh answered, but not in a way MacMosh understands.")
         case .remoteFailed(let code, let stderr):
             switch code {
-            case 3: return .nobodyLoggedIn
+            case 3:
+                let lines = stderr.split(whereSeparator: \.isNewline)
+                return lines.contains(where: { $0 == HostCommandError.anotherAccountLine }) ? .anotherAccountAtScreen
+                    : .nobodyLoggedIn
             case 4: return .noSuchDesk
             case 5: return .serverDidNotStart
             case 6: return .badInput
