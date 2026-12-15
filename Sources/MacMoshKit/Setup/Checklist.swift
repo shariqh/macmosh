@@ -218,11 +218,13 @@ public struct Checklist: Sendable {
     /// Says each automatic fix through `progress`, then does it, in the checklist's order. Then looks
     /// again and returns the fresh outcomes. A fix that fails is said and the rest go on.
     ///
-    /// One press is enough (#261 design, task 7). A workhorse with no report, or with an older script, can
+    /// One press is enough (#261 design, task 7). A remote Mac with no report, or with an older script, can
     /// only show some of what it needs once the new script is there: with no report the tools and the desk
     /// server can't be checked, so they get no automatic fix. So after the script went in on such a
-    /// workhorse, the checklist looks once more and runs the automatic fixes that look finds and that
-    /// weren't run yet. Never more than one extra look, and no fix runs twice in one press.
+    /// remote Mac, the checklist looks once more and runs the automatic fixes that look finds and that
+    /// weren't run yet. Never more than one extra look. The one fix that may run twice is starting the desk
+    /// server: it fails without tmux, so when the extra look still finds it down (after the tools went in)
+    /// it is asked again. That is safe: `kickstartCommand` has no `-k`, so a running agent is left alone.
     public func applyAutomaticFixes(for w: Workhorse, progress: @Sendable (String) -> Void) async -> [CheckOutcome] {
         let before = await look(w)
         var ran: Set<CheckID> = []
@@ -236,14 +238,16 @@ public struct Checklist: Sendable {
             ran.insert(outcome.id)
         }
         let report = before.result.status
+        // As the script row decides: a report with no version counts as no script.
         let olderScript = report.map {
-            HostInstaller.decide(installed: $0.scriptVersion, builtIn: HostScript.version) == .replace
+            [.install, .replace].contains(HostInstaller.decide(installed: $0.scriptVersion, builtIn: HostScript.version))
         } ?? false
         if scriptInstalled && (report == nil || olderScript) {
             let again = await look(before.workhorse)
             var ranAgain = false
             for outcome in again.outcomes
-            where outcome.passed == false && outcome.action == .automatic && !ran.contains(outcome.id) {
+            where outcome.passed == false && outcome.action == .automatic
+                && (!ran.contains(outcome.id) || outcome.id == .deskServerAndSignIns) {
                 if await fix(outcome.id, again, progress: progress) != .notAutomatic { ranAgain = true }
             }
             // Nothing changed since the extra look, so it is the answer.

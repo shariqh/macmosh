@@ -13,9 +13,10 @@ private final class InstallState: @unchecked Sendable {
     }
 }
 
-/// A `Checklist` whose remote Mac answers the status call with `before` until MacMosh has put its script and
-/// login agent there, and with `after` from then on (nil: the shell can't find the script, exit 127). Every
-/// other call succeeds, except the login agent's call when `agentWorks` is false.
+/// A `Checklist` whose remote Mac answers the status call with `before` until MacMosh has copied its script
+/// there, and with `after` from then on (nil: the shell can't find the script, exit 127). Every other call
+/// succeeds, except the login agent's call when `agentWorks` is false: then the script is there but the
+/// install failed.
 private struct OnePressFixture {
     let store: WorkhorseStore
     let runner: FakeRunner
@@ -33,9 +34,12 @@ private struct OnePressFixture {
         runner = FakeRunner { argv in
             guard argv.first == "ssh" else { return FakeRunner.ok() }
             let remote = sshRemote(argv)
+            if remote == [HostInstaller.copyCommand] {
+                state.installed = true
+                return FakeRunner.ok()
+            }
             if remote == [HostInstaller.agentCommand] {
                 guard agentWorks else { return FakeRunner.failed(1, stderr: "Load failed: 5: Input/output error\n") }
-                state.installed = true
                 return FakeRunner.ok()
             }
             if remote == statusCall || remote == versionCall {
@@ -61,6 +65,11 @@ private struct OnePressFixture {
     /// Where the first call whose remote command is `remote` came, in call order.
     func position(of remote: String) -> Int? {
         runner.calls.firstIndex { sshRemote($0.argv) == [remote] }
+    }
+
+    /// Where the last call whose remote command is `remote` came, in call order.
+    func lastPosition(of remote: String) -> Int? {
+        runner.calls.lastIndex { sshRemote($0.argv) == [remote] }
     }
 
     func count(of remote: String) -> Int {
@@ -127,8 +136,42 @@ private let kickstart = "launchctl kickstart \"gui/$(id -u)/io.github.shariqh.ma
         let f = OnePressFixture(before: older, after: current)
         _ = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { _ in })
         #expect(f.count(of: brewCommand) == 1)
-        #expect(f.count(of: kickstart) == 1)
         #expect(f.count(of: HostInstaller.agentCommand) == 1)
+        // The one exception: the desk server is still down at the extra look, so it is asked to start again.
+        #expect(f.count(of: kickstart) == 2)
+    }
+
+    @Test func aDeskServerStillDownAfterTheToolsGoInIsStartedAgain() async throws {
+        // An older script that reports no Homebrew: the first pass starts the desk server without tmux, which
+        // fails. The new script reports Homebrew, so the extra look installs the tools, then starts it again.
+        var older = HostStatus.everythingRight
+        older.scriptVersion = "0.0.1"
+        older.serverUp = false
+        older.tools = []
+        let saved = Workhorse.sample(homeAddress: "192.168.1.20")
+        let f = OnePressFixture(before: older, after: currentScriptNeedingTools, workhorse: saved)
+        _ = await f.checklist.applyAutomaticFixes(for: saved, progress: { _ in })
+        let brew = try #require(f.position(of: brewCommand))
+        let lastStart = try #require(f.lastPosition(of: kickstart))
+        #expect(brew < lastStart)
+        #expect(f.count(of: kickstart) == 2)
+        #expect(f.looks == 3)
+    }
+
+    @Test func aReportWithNoScriptVersionIsLookedAtAgain() async throws {
+        // A report whose header has no version: the script row installs the script, as for no script at all.
+        var unversioned = HostStatus.everythingRight
+        unversioned.scriptVersion = ""
+        unversioned.tools = []
+        var current = currentScriptNeedingTools
+        current.serverUp = true
+        let saved = Workhorse.sample(homeAddress: "192.168.1.20")
+        let f = OnePressFixture(before: unversioned, after: current, workhorse: saved)
+        _ = await f.checklist.applyAutomaticFixes(for: saved, progress: { _ in })
+        let agent = try #require(f.position(of: HostInstaller.agentCommand))
+        let brew = try #require(f.position(of: brewCommand))
+        #expect(agent < brew)
+        #expect(f.looks == 3)
     }
 
     @Test func neverMoreThanOneExtraLook() async {
@@ -146,6 +189,21 @@ private let kickstart = "launchctl kickstart \"gui/$(id -u)/io.github.shariqh.ma
         let f = OnePressFixture(before: nil, after: currentScriptNeedingTools, agentWorks: false)
         _ = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { _ in })
         #expect(f.count(of: brewCommand) == 0)
+        #expect(f.looks == 2)
+    }
+
+    @Test func aCurrentScriptWhoseAgentWentInAgainGetsNoExtraLook() async {
+        // The script is current and its report readable, but its login agent isn't installed, so the script
+        // fix runs. The report after it shows the desk server down; that waits for the next press.
+        var before = HostStatus.everythingRight
+        before.agentInstalled = false
+        var after = HostStatus.everythingRight
+        after.serverUp = false
+        let saved = Workhorse.sample(homeAddress: "192.168.1.20")
+        let f = OnePressFixture(before: before, after: after, workhorse: saved)
+        _ = await f.checklist.applyAutomaticFixes(for: saved, progress: { _ in })
+        #expect(f.count(of: HostInstaller.agentCommand) == 1)
+        #expect(f.count(of: kickstart) == 0)
         #expect(f.looks == 2)
     }
 
