@@ -2,7 +2,7 @@
 
 This guide is for MacMosh users with Tailscale who want to unlock the remote Mac after a restart while away from home. The short answer: with FileVault (Apple's disk encryption) on, the remote Mac waits after a restart at a locked disk until someone types the Mac's password. Its Tailscale app doesn't run before login, so only its home address can be reached. An always-on device at home can pass your traffic to that address. Tailscale calls this a **subnet router**. With one, MacMosh's `Unlock disk…` and `Log in…` should work away as they do at home.
 
-**Nobody in this project has followed this guide yet.** Steps marked *(Tailscale's page)* come from Tailscale's documentation, read on 2026-11-26, not from a try. The other steps come from MacMosh's code.
+**Nobody in this project has followed this guide yet.** Steps marked *(Tailscale's page)* come from Tailscale's documentation, read on 2026-12-14, not from a try. The other steps come from MacMosh's code.
 
 Two names come up throughout. The **remote Mac** is the Mac that runs your work. The **daily Mac** is the one you sit at, with the MacMosh menu.
 
@@ -47,7 +47,7 @@ A **route** is a range of home addresses the always-on device offers to your Tai
    The device should then show a **Subnets** badge on the Machines page.
 
 3. **Approve the route** *(Tailscale's page)*.
-   On the Machines page, select the device, go to its **Subnets** section, select the route and select **Save**. Or, as Tailscale's quick guide puts it: the device's menu, then **Edit route settings**.
+   On the Machines page, select the device, go to its **Subnets** section and select **Review**, then select the route and select **Save**. Or, as Tailscale's quick guide puts it: the device's menu, then **Edit subnet routes**.
 
 4. **Turn off key expiry for the device** *(Tailscale's page)*.
    On the Machines page, open its menu and select **Disable Key Expiry**. Tailscale says an expired router key leaves its routes "unreachable". See "The safety side" first.
@@ -125,6 +125,6 @@ After `Restart…`, if its tab said `The Mac restarts with its disk already unlo
 
 ## Sources
 
-Tailscale, read 2026-11-26: [subnet routers](https://tailscale.com/docs/features/subnet-routers), [quick guide](https://tailscale.com/docs/features/subnet-routers/how-to/setup), [macOS variants](https://tailscale.com/docs/concepts/macos-variants), [Apple TV](https://tailscale.com/docs/install/appletv), [route injection](https://tailscale.com/docs/reference/route-injection), [key expiry](https://tailscale.com/docs/features/access-control/key-expiry), [grants](https://tailscale.com/docs/reference/syntax/grants), [policy file](https://tailscale.com/docs/reference/syntax/policy-file), [client preferences](https://tailscale.com/docs/features/client/manage-preferences), [CLI](https://tailscale.com/docs/reference/tailscale-cli).
+Tailscale, read 2026-12-14: [subnet routers](https://tailscale.com/docs/features/subnet-routers), [quick guide](https://tailscale.com/docs/features/subnet-routers/how-to/setup), [macOS variants](https://tailscale.com/docs/concepts/macos-variants), [Apple TV](https://tailscale.com/docs/install/appletv), [route injection](https://tailscale.com/docs/reference/route-injection), [key expiry](https://tailscale.com/docs/features/access-control/key-expiry), [grants](https://tailscale.com/docs/reference/syntax/grants), [policy file](https://tailscale.com/docs/reference/syntax/policy-file), [client preferences](https://tailscale.com/docs/features/client/manage-preferences), [CLI](https://tailscale.com/docs/reference/tailscale-cli).
 
 This project: the [design](superpowers/specs/2026-11-18-macmosh-v1-design.md), sections 5.5 and 7.9, and the words in `Sources/MacMoshKit`.

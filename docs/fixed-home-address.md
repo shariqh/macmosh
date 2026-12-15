@@ -106,8 +106,10 @@ Nothing in this guide has been tried in this project: no reservation on any rout
 
 ## Sources
 
-Apple, read 2026-11-26: [private Wi-Fi addresses](https://support.apple.com/en-us/102509), [Wi-Fi settings](https://support.apple.com/guide/mac-help/wi-fi-settings-on-mac-mh11935/mac), [Ethernet settings](https://support.apple.com/guide/mac-help/ethernet-settings-on-mac-mh11939/mac), [a manual IP address](https://support.apple.com/guide/mac-help/use-dhcp-or-a-manual-ip-address-on-mac-mchlp2718/mac), [address conflicts](https://support.apple.com/guide/mac-help/resolve-ip-address-conflicts-on-mac-mh27606/mac), [restart](https://support.apple.com/guide/mac-help/shut-down-or-restart-your-mac-mchlp2522/mac).
+Apple, read 2026-12-14: [private Wi-Fi addresses](https://support.apple.com/en-us/102509), [Ethernet settings](https://support.apple.com/guide/mac-help/ethernet-settings-on-mac-mh11939/mac), [address conflicts](https://support.apple.com/guide/mac-help/resolve-ip-address-conflicts-on-mac-mh27606/mac).
 
-Tailscale, read 2026-11-26: [macOS variants](https://tailscale.com/docs/concepts/macos-variants).
+Apple, read 2026-11-26 and not read again since: [Wi-Fi settings](https://support.apple.com/guide/mac-help/wi-fi-settings-on-mac-mh11935/mac), [a manual IP address](https://support.apple.com/guide/mac-help/use-dhcp-or-a-manual-ip-address-on-mac-mchlp2718/mac), [restart](https://support.apple.com/guide/mac-help/shut-down-or-restart-your-mac-mchlp2522/mac).
+
+Tailscale, read 2026-12-14: [macOS variants](https://tailscale.com/docs/concepts/macos-variants).
 
 This project: the [design](superpowers/specs/2026-11-18-macmosh-v1-design.md), sections 7.6 and 7.9, and the code in `Sources/MacMoshKit`.
