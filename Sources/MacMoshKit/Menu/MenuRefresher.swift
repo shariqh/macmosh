@@ -285,11 +285,16 @@ public final class MenuRefresher: ObservableObject {
     /// (`.line`), which the log says. An action that shows a Mac's page (look step 7) is logged and does nothing
     /// more here: the window shows the page, which shows the notice (so it stays), and a window that opens asks
     /// for a check of its own.
-    public func perform(_ action: MenuAction, title: String, from click: MenuClick, using actions: MenuActionRunner) async {
+    ///
+    /// It gives back this action's own sentence, nil when it said nothing: by the time the check has ended, another
+    /// action may have changed the notice (issue #301).
+    @discardableResult
+    public func perform(_ action: MenuAction, title: String, from click: MenuClick,
+                        using actions: MenuActionRunner) async -> String? {
         if action.shownPage != nil {
             log(MenuLog.asked(action, from: click))
             log(MenuLog.finished(action, summary: "nothing to run"))
-            return
+            return nil
         }
         notice = nil
         log(MenuLog.asked(action, from: click))
@@ -297,6 +302,7 @@ public final class MenuRefresher: ObservableObject {
         log(MenuLog.finished(action, summary: outcome.summary))
         notice = outcome.notice
         await refresh()
+        return outcome.notice
     }
 
     /// A window action on that workhorse ended (main window design, section 7.2): `result` becomes its result
