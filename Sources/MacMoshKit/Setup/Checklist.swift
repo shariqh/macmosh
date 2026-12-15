@@ -217,52 +217,94 @@ public struct Checklist: Sendable {
 
     /// Says each automatic fix through `progress`, then does it, in the checklist's order. Then looks
     /// again and returns the fresh outcomes. A fix that fails is said and the rest go on.
+    ///
+    /// One press is enough (#261 design, task 7). A workhorse with no report, or with an older script, can
+    /// only show some of what it needs once the new script is there: with no report the tools and the desk
+    /// server can't be checked, so they get no automatic fix. So after the script went in on such a
+    /// workhorse, the checklist looks once more and runs the automatic fixes that look finds and that
+    /// weren't run yet. Never more than one extra look, and no fix runs twice in one press.
     public func applyAutomaticFixes(for w: Workhorse, progress: @Sendable (String) -> Void) async -> [CheckOutcome] {
         let before = await look(w)
-        let name = before.workhorse.name
-        var fixed = 0
+        var ran: Set<CheckID> = []
+        var scriptInstalled = false
         for outcome in before.outcomes where outcome.passed == false && outcome.action == .automatic {
-            fixed += 1
-            switch outcome.id {
-            case .moshInstalled:
-                guard let brew = before.brewPath else { continue }
-                progress("Installing mosh on this Mac with Homebrew: brew install mosh")
-                let r = await runner.run(brew, ["install", "mosh"], environment: [:], stdin: nil, timeout: Self.brewTimeLimit)
-                if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
-            case .identityExists:
-                progress("Creating MacMosh's own ssh key: ~/.ssh/macmosh_ed25519")
-                do { try await keys.ensureIdentity() } catch { progress("That didn't work: \(error)") }
-            case .toolsInstalled:
-                guard let address = WorkhorseChecks.signedInAddress(before.result) else { continue }
-                progress("Installing mosh and tmux on \(name) with its Homebrew: brew install mosh tmux. This can take a few minutes.")
-                let r = await ssh(before.workhorse, address, [Self.workhorseBrewCommand], timeout: Self.brewTimeLimit)
-                if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
-            case .hostScriptCurrent:
-                guard let address = WorkhorseChecks.signedInAddress(before.result) else { continue }
-                progress("Installing macmosh-host \(HostScript.version) and its login agent on \(name).")
-                do {
-                    try await HostInstaller(runner: runner, paths: paths).install(on: before.workhorse, address: address)
-                } catch let error as HostInstallerError {
-                    progress("That didn't work. " + error.message)
-                } catch {
-                    progress("That didn't work: \(error)")
-                }
-            case .deskServerAndSignIns:
-                guard let address = WorkhorseChecks.signedInAddress(before.result) else { continue }
-                progress("Starting the desk server on \(name) through its login agent.")
-                let r = await ssh(before.workhorse, address, [Self.kickstartCommand], timeout: Self.shortTimeLimit)
-                if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
-            case .homeAddressRecorded:
-                progress("Saving \(name)'s home address.")
-                do { try store.absorb(before.result) } catch {
-                    progress("That didn't work: \(StatusFormat.storeMessage(error))")
-                }
-            default:
-                fixed -= 1
+            switch await fix(outcome.id, before, progress: progress) {
+            case .notAutomatic: continue
+            case .tried: break
+            case .scriptInstalled: scriptInstalled = true
             }
+            ran.insert(outcome.id)
         }
-        if fixed == 0 { progress("Nothing to fix automatically.") }
+        let report = before.result.status
+        let olderScript = report.map {
+            HostInstaller.decide(installed: $0.scriptVersion, builtIn: HostScript.version) == .replace
+        } ?? false
+        if scriptInstalled && (report == nil || olderScript) {
+            let again = await look(before.workhorse)
+            var ranAgain = false
+            for outcome in again.outcomes
+            where outcome.passed == false && outcome.action == .automatic && !ran.contains(outcome.id) {
+                if await fix(outcome.id, again, progress: progress) != .notAutomatic { ranAgain = true }
+            }
+            // Nothing changed since the extra look, so it is the answer.
+            if !ranAgain { return again.outcomes }
+        }
+        if ran.isEmpty { progress("Nothing to fix automatically.") }
         return await look(before.workhorse).outcomes
+    }
+
+    /// What `fix` did with one outcome.
+    private enum FixRun: Equatable {
+        /// The check has no automatic fix here.
+        case notAutomatic
+        /// The fix was said and tried, or found nothing to act on.
+        case tried
+        /// The script and its login agent went in.
+        case scriptInstalled
+    }
+
+    /// Says the automatic fix for `id` through `progress`, then does it, from what `look` found.
+    private func fix(_ id: CheckID, _ look: Look, progress: @Sendable (String) -> Void) async -> FixRun {
+        let name = look.workhorse.name
+        switch id {
+        case .moshInstalled:
+            guard let brew = look.brewPath else { return .tried }
+            progress("Installing mosh on this Mac with Homebrew: brew install mosh")
+            let r = await runner.run(brew, ["install", "mosh"], environment: [:], stdin: nil, timeout: Self.brewTimeLimit)
+            if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
+        case .identityExists:
+            progress("Creating MacMosh's own ssh key: ~/.ssh/macmosh_ed25519")
+            do { try await keys.ensureIdentity() } catch { progress("That didn't work: \(error)") }
+        case .toolsInstalled:
+            guard let address = WorkhorseChecks.signedInAddress(look.result) else { return .tried }
+            progress("Installing mosh and tmux on \(name) with its Homebrew: brew install mosh tmux. This can take a few minutes.")
+            let r = await ssh(look.workhorse, address, [Self.workhorseBrewCommand], timeout: Self.brewTimeLimit)
+            if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
+        case .hostScriptCurrent:
+            guard let address = WorkhorseChecks.signedInAddress(look.result) else { return .tried }
+            progress("Installing macmosh-host \(HostScript.version) and its login agent on \(name).")
+            do {
+                try await HostInstaller(runner: runner, paths: paths).install(on: look.workhorse, address: address)
+                return .scriptInstalled
+            } catch let error as HostInstallerError {
+                progress("That didn't work. " + error.message)
+            } catch {
+                progress("That didn't work: \(error)")
+            }
+        case .deskServerAndSignIns:
+            guard let address = WorkhorseChecks.signedInAddress(look.result) else { return .tried }
+            progress("Starting the desk server on \(name) through its login agent.")
+            let r = await ssh(look.workhorse, address, [Self.kickstartCommand], timeout: Self.shortTimeLimit)
+            if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
+        case .homeAddressRecorded:
+            progress("Saving \(name)'s home address.")
+            do { try store.absorb(look.result) } catch {
+                progress("That didn't work: \(StatusFormat.storeMessage(error))")
+            }
+        default:
+            return .notAutomatic
+        }
+        return .tried
     }
 
     private static func failed(_ r: CommandResult) -> String {

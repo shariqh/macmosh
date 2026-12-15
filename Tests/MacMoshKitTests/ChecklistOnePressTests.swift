@@ -1,0 +1,159 @@
+import Foundation
+import Testing
+@testable import MacMoshKit
+
+/// Whether the script and its login agent have gone in, shared between a test and its runner's closure.
+private final class InstallState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    var installed: Bool {
+        get { lock.withLock { done } }
+        set { lock.withLock { done = newValue } }
+    }
+}
+
+/// A `Checklist` whose remote Mac answers the status call with `before` until MacMosh has put its script and
+/// login agent there, and with `after` from then on (nil: the shell can't find the script, exit 127). Every
+/// other call succeeds, except the login agent's call when `agentWorks` is false.
+private struct OnePressFixture {
+    let store: WorkhorseStore
+    let runner: FakeRunner
+    let checklist: Checklist
+
+    init(before: HostStatus?, after: HostStatus?, agentWorks: Bool = true,
+         workhorse: Workhorse = .sample()) {
+        let paths: Paths
+        do { paths = try temporaryPaths() } catch { fatalError("could not make temporary paths: \(error)") }
+        store = WorkhorseStore(paths: paths)
+        do { try store.upsert(workhorse) } catch { fatalError("could not save the remote Mac: \(error)") }
+        let state = InstallState()
+        let statusCall = SSHInvocation.hostCommand(["status"])
+        let versionCall = SSHInvocation.hostCommand(["version"])
+        runner = FakeRunner { argv in
+            guard argv.first == "ssh" else { return FakeRunner.ok() }
+            let remote = sshRemote(argv)
+            if remote == [HostInstaller.agentCommand] {
+                guard agentWorks else { return FakeRunner.failed(1, stderr: "Load failed: 5: Input/output error\n") }
+                state.installed = true
+                return FakeRunner.ok()
+            }
+            if remote == statusCall || remote == versionCall {
+                guard let report = state.installed ? after : before else {
+                    return FakeRunner.failed(127, stderr: "zsh:1: no such file or directory: /Users/alex/.macmosh/macmosh-host\n")
+                }
+                return FakeRunner.ok(remote == statusCall ? report.reportText : report.scriptVersion + "\n")
+            }
+            return FakeRunner.ok()
+        }
+        let hints = FixedHints(.allFine)
+        checklist = Checklist(runner: runner, paths: paths, store: store,
+                              checker: StatusChecker(runner: runner, paths: paths, hints: hints),
+                              keys: KeyManager(paths: paths, runner: runner), hints: hints,
+                              local: fakeLocalMac(programs: ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"]))
+    }
+
+    /// How many times the status was asked for: one per look at the remote Mac.
+    var looks: Int {
+        runner.calls.filter { sshRemote($0.argv) == SSHInvocation.hostCommand(["status"]) }.count
+    }
+
+    /// Where the first call whose remote command is `remote` came, in call order.
+    func position(of remote: String) -> Int? {
+        runner.calls.firstIndex { sshRemote($0.argv) == [remote] }
+    }
+
+    func count(of remote: String) -> Int {
+        runner.calls.filter { sshRemote($0.argv) == [remote] }.count
+    }
+}
+
+/// A report from the current script: Homebrew there, mosh-server and tmux missing, the desk server down
+/// with somebody logged in, and a home address not saved yet.
+private var currentScriptNeedingTools: HostStatus {
+    var s = HostStatus.everythingRight
+    s.serverUp = false
+    s.tools = [HostStatus.Tool(name: "brew", path: "/opt/homebrew/bin/brew", version: nil),
+               HostStatus.Tool(name: "mosh-server", path: nil, version: nil),
+               HostStatus.Tool(name: "tmux", path: nil, version: nil)]
+    return s
+}
+
+private let brewCommand = "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; brew install mosh tmux"
+private let kickstart = "launchctl kickstart \"gui/$(id -u)/io.github.shariqh.macmosh.host\""
+
+/// #261 design, task 7: one press of the fix. After the script fix on a remote Mac that had no report or an
+/// older script, the checklist looks again once and runs the automatic fixes that look finds and the first
+/// pass didn't run.
+@Suite struct ChecklistOnePressTests {
+    @Test func aRemoteMacSetUpForTheFirstTimeGetsItsToolsInTheSamePress() async throws {
+        let f = OnePressFixture(before: nil, after: currentScriptNeedingTools)
+        let said = ProgressLines()
+        _ = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { said.add($0) })
+        #expect(f.count(of: HostInstaller.agentCommand) == 1)
+        let agent = try #require(f.position(of: HostInstaller.agentCommand))
+        let brew = try #require(f.position(of: brewCommand))
+        let start = try #require(f.position(of: kickstart))
+        #expect(agent < brew)
+        #expect(brew < start)
+        #expect(try f.store.find("mbp").homeAddress == "192.168.1.20")
+        // The look before, the one extra look, and the look after the fixes.
+        #expect(f.looks == 3)
+        #expect(!said.all.contains("Nothing to fix automatically."))
+    }
+
+    @Test func anOlderScriptIsLookedAtAgainOnceAndTheRestIsFixed() async throws {
+        // An older script that reports no tools: its tools row offers the Homebrew tab, not an automatic fix.
+        var older = HostStatus.everythingRight
+        older.scriptVersion = "0.0.1"
+        older.tools = []
+        var current = currentScriptNeedingTools
+        current.serverUp = true
+        let saved = Workhorse.sample(homeAddress: "192.168.1.20")
+        let f = OnePressFixture(before: older, after: current, workhorse: saved)
+        _ = await f.checklist.applyAutomaticFixes(for: saved, progress: { _ in })
+        let agent = try #require(f.position(of: HostInstaller.agentCommand))
+        let brew = try #require(f.position(of: brewCommand))
+        #expect(agent < brew)
+        #expect(f.looks == 3)
+    }
+
+    @Test func aFixTheFirstPassRanIsNotRunAgain() async {
+        var older = HostStatus.everythingWrong
+        older.scriptVersion = "0.0.1"
+        var current = HostStatus.everythingWrong
+        current.scriptVersion = HostScript.version
+        current.agentInstalled = true
+        let f = OnePressFixture(before: older, after: current)
+        _ = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { _ in })
+        #expect(f.count(of: brewCommand) == 1)
+        #expect(f.count(of: kickstart) == 1)
+        #expect(f.count(of: HostInstaller.agentCommand) == 1)
+    }
+
+    @Test func neverMoreThanOneExtraLook() async {
+        // The script still can't be found after it went in: the second look offers the script fix again,
+        // and it isn't run twice. With nothing left to run, the second look is the last.
+        let f = OnePressFixture(before: nil, after: nil)
+        let outcomes = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { _ in })
+        #expect(f.count(of: HostInstaller.agentCommand) == 1)
+        #expect(f.count(of: HostInstaller.copyCommand) == 1)
+        #expect(f.looks == 2)
+        #expect(outcome(.hostScriptCurrent, in: outcomes)?.passed == false)
+    }
+
+    @Test func aScriptFixThatFailedGetsNoExtraLook() async {
+        let f = OnePressFixture(before: nil, after: currentScriptNeedingTools, agentWorks: false)
+        _ = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { _ in })
+        #expect(f.count(of: brewCommand) == 0)
+        #expect(f.looks == 2)
+    }
+
+    @Test func aCurrentScriptGetsNoExtraLook() async {
+        let f = OnePressFixture(before: currentScriptNeedingTools, after: currentScriptNeedingTools)
+        _ = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { _ in })
+        #expect(f.count(of: HostInstaller.agentCommand) == 0)
+        #expect(f.count(of: brewCommand) == 1)
+        #expect(f.looks == 2)
+    }
+}
