@@ -10,7 +10,7 @@ enum HostScriptSource {
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.3
+MACMOSH_HOST_VERSION=0.15.0
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -898,12 +898,14 @@ cmd_desk_new() {
     return 0
 }
 
+# After --, every argument is a name, so a desk whose name starts with - can be given (issue #155, 0.15.0).
 cmd_desk_remove() {
-    local name="" kill=0 npos=0 had_def=0 had_session=0 sid
+    local name="" kill=0 npos=0 had_def=0 had_session=0 sid ended=0
     while [ $# -gt 0 ]; do
-        case "$1" in
-            --kill) kill=1 ;;
-            --*) mm_usage_error desk-remove "unknown option $1" ;;
+        case "$ended:$1" in
+            0:--) ended=1 ;;
+            0:--kill) kill=1 ;;
+            0:--*) mm_usage_error desk-remove "unknown option $1" ;;
             *)
                 npos=$((npos + 1))
                 [ "$npos" -le 1 ] || mm_usage_error desk-remove "too many arguments"
@@ -961,8 +963,11 @@ cmd_desk_remove() {
 # With the desk server up, the new name is taken by an open desk or a permanent one, as for desk-new,
 # and a line that is neither is left over from an exit and is replaced. With no server, any line takes
 # it, because the desk waits to reopen at the next login.
+# A leading -- is skipped only when a third argument follows it, so a desk called -- itself keeps the
+# meaning it had before 0.15.0 (issue #155). window-new and window-name do the same.
 cmd_desk_rename() {
     local old new taken file tmp up sid line
+    if [ $# -eq 3 ] && [ "$1" = -- ]; then shift; fi
     [ $# -eq 2 ] || mm_usage_error desk-rename "usage: desk-rename <name> <new name>"
     old="$1"
     new="$2"
@@ -1120,6 +1125,7 @@ cmd_desk_closed() {
 
 cmd_window_new() {
     local name sid
+    if [ $# -eq 2 ] && [ "$1" = -- ]; then shift; fi
     [ $# -eq 1 ] || mm_usage_error window-new "usage: window-new <desk>"
     name="$1"
     if ! mm_valid_desk_name "$name"; then
@@ -1169,6 +1175,7 @@ MM_WINDOW_NAME_RULE="a window name is 1 to 32 characters, each a letter, a digit
 
 cmd_window_name() {
     local name wid wanted sid now auto=0
+    if [ $# -eq 4 ] && [ "$1" = -- ]; then shift; fi
     [ $# -eq 3 ] || mm_usage_error window-name "usage: window-name <desk> <window id> <name> | --auto"
     name="$1"
     wid="$2"
@@ -1659,26 +1666,28 @@ MM_LABEL_RULE="--label needs a word of 4 to 32 characters, each a digit or a let
 
 # attach --label gives the tab's view a label (see mm_open_view). With --window or --new-window it goes
 # on that view; with neither, the tab gets a view on the window the desk shows now, not the desk's own
-# session. A dry run checks the label as it checks the window, and makes no view.
+# session. A dry run checks the label as it checks the window, and makes no view. After --, every argument
+# is a name, as in desk-remove.
 cmd_attach() {
-    local name="" cc=0 dry=0 npos=0 line sid window="" newwin=0 vid="" code label="" labelled=0
+    local name="" cc=0 dry=0 npos=0 line sid window="" newwin=0 vid="" code label="" labelled=0 ended=0
     while [ $# -gt 0 ]; do
-        case "$1" in
-            --cc) cc=1 ;;
-            --dry-run) dry=1 ;;
-            --window)
+        case "$ended:$1" in
+            0:--) ended=1 ;;
+            0:--cc) cc=1 ;;
+            0:--dry-run) dry=1 ;;
+            0:--window)
                 [ $# -ge 2 ] || mm_usage_error attach "--window needs a window id, such as @3"
                 window="$2"
                 shift
                 ;;
-            --new-window) newwin=1 ;;
-            --label)
+            0:--new-window) newwin=1 ;;
+            0:--label)
                 [ $# -ge 2 ] || mm_usage_error attach "$MM_LABEL_RULE"
                 label="$2"
                 labelled=1
                 shift
                 ;;
-            --*) mm_usage_error attach "unknown option $1" ;;
+            0:--*) mm_usage_error attach "unknown option $1" ;;
             *)
                 npos=$((npos + 1))
                 [ "$npos" -le 1 ] || mm_usage_error attach "too many arguments"
