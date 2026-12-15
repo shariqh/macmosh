@@ -20,7 +20,7 @@ struct ToolFetcherTests {
         return ToolPin(name: "tmux", version: "3.8a",
                        archive: PinnedFile(address: URL(string: Self.archiveAddress)!, size: archive.count,
                                            sha256: ToolArchives.sha256(archive)),
-                       member: ToolArchives.member(program), versionLine: "tmux 3.8a",
+                       members: [ToolArchives.member(program)], versionLine: "tmux 3.8a",
                        licences: PinnedFile(address: URL(string: Self.licencesAddress)!, size: licences.count,
                                             sha256: ToolArchives.sha256(licences)))
     }
@@ -45,7 +45,7 @@ struct ToolFetcherTests {
     @Test func theExactBytesGiveTheProgramAndTheLicences() async throws {
         let net = network(archive: .ok([archive.prefix(100), archive.dropFirst(100)]))
         let fetched = try await ToolFetcher(network: net).fetch(pin())
-        #expect(fetched.program == program)
+        #expect(fetched.programs == ["tmux": program])
         #expect(fetched.licences == licences)
         #expect(net.requests.map(\.url) == [Self.archiveAddress, Self.licencesAddress])
     }
@@ -91,7 +91,7 @@ struct ToolFetcherTests {
         let asset = "https://objects.githubusercontent.com/tools/tmux.tar.gz"
         let net = network(archive: .redirect(asset), more: [asset: .ok([archive])])
         let fetched = try await ToolFetcher(network: net).fetch(pin())
-        #expect(fetched.program == program)
+        #expect(fetched.programs == ["tmux": program])
         #expect(net.requests.map(\.url) == [Self.archiveAddress, asset, Self.licencesAddress])
     }
 
@@ -125,7 +125,7 @@ struct ToolFetcherTests {
         pin.licences.address = URL(string: StandInProtocol.address("tool-fetcher/LICENSES.tar.gz"))!
         let net = URLSessionUpdateNetwork(protocolClasses: [StandInProtocol.self])
         let fetched = try await ToolFetcher(network: net).fetch(pin)
-        #expect(fetched == FetchedTool(program: program, licences: licences))
+        #expect(fetched == FetchedTool(programs: ["tmux": program], licences: licences))
         let agent = ["User-Agent": "MacMosh/\(MacMoshInfo.version)"]
         #expect(book.seen("tool-fetcher/tmux.tar.gz")?.requests == [agent])
         #expect(book.seen("tool-fetcher/LICENSES.tar.gz")?.requests == [agent])
@@ -137,8 +137,14 @@ struct ToolUnpackTests {
     let program = ToolArchives.program()
     var member: PinnedMember { ToolArchives.member(program) }
 
-    func unpack(_ entries: [Data], member: PinnedMember? = nil) throws -> Data {
-        try ToolFetcher.unpack(ToolArchives.gzip(ToolArchives.tar(entries)), member: member ?? self.member)
+    func unpack(_ entries: [Data], member: PinnedMember? = nil) throws -> Data? {
+        let member = member ?? self.member
+        return try ToolFetcher.unpack(ToolArchives.gzip(ToolArchives.tar(entries)), members: [member])[member.path]
+    }
+
+    /// The one pinned member of `archive`, unpacked.
+    func unpack(_ archive: Data, member: PinnedMember) throws -> Data? {
+        try ToolFetcher.unpack(archive, members: [member])[member.path]
     }
 
     @Test func aPlainArchiveGivesTheProgram() throws {
@@ -150,36 +156,36 @@ struct ToolUnpackTests {
         let archive = ToolArchives.gzip(tar, name: "tmux-X.Y.Z-macos-arm64.tar", extra: Data("AB\u{4}\0Loft".utf8),
                                         comment: "made on Attic", headerCRC: true)
         #expect(archive[3] == 0x1e)
-        #expect(try ToolFetcher.unpack(archive, member: member) == program)
+        #expect(try unpack(archive, member: member) == program)
         let named = ToolArchives.gzip(tar, name: "tmux.tar", extra: Data([1, 2, 0, 0]))
-        #expect(try ToolFetcher.unpack(named, member: member) == program)
+        #expect(try unpack(named, member: member) == program)
     }
 
     @Test func somethingThatIsNotGzipIsRefused() {
         let tar = ToolArchives.tar([ToolArchives.entry("tmux", body: program)])
-        #expect(throws: ToolFetchProblem.mismatch) { try ToolFetcher.unpack(tar, member: member) }
-        #expect(throws: ToolFetchProblem.mismatch) { try ToolFetcher.unpack(Data(), member: member) }
+        #expect(throws: ToolFetchProblem.mismatch) { try unpack(tar, member: member) }
+        #expect(throws: ToolFetchProblem.mismatch) { try unpack(Data(), member: member) }
         let stored = ToolArchives.gzip(tar, method: 0)
-        #expect(throws: ToolFetchProblem.mismatch) { try ToolFetcher.unpack(stored, member: member) }
+        #expect(throws: ToolFetchProblem.mismatch) { try unpack(stored, member: member) }
     }
 
     @Test func aWrongLengthInTheTrailerIsRefused() {
         var archive = ToolArchives.gzip(ToolArchives.tar([ToolArchives.entry("tmux", body: program)]))
         archive[archive.count - 4] ^= 0x01
-        #expect(throws: ToolFetchProblem.mismatch) { try ToolFetcher.unpack(archive, member: member) }
+        #expect(throws: ToolFetchProblem.mismatch) { try unpack(archive, member: member) }
     }
 
     /// The CRC-32 is not checked: the member's SHA-256 covers the bytes that matter (design #261, step 2.3).
     @Test func aWrongCRCInTheTrailerIsNotChecked() throws {
         var archive = ToolArchives.gzip(ToolArchives.tar([ToolArchives.entry("tmux", body: program)]))
         archive[archive.count - 8] ^= 0x01
-        #expect(try ToolFetcher.unpack(archive, member: member) == program)
+        #expect(try unpack(archive, member: member) == program)
     }
 
     @Test func aCutShortArchiveIsRefused() {
         let archive = ToolArchives.gzip(ToolArchives.tar([ToolArchives.entry("tmux", body: program)]))
         for cut in [archive.prefix(9), archive.prefix(30), archive.prefix(archive.count / 2), archive.dropLast(9)] {
-            #expect(throws: ToolFetchProblem.mismatch) { try ToolFetcher.unpack(Data(cut), member: member) }
+            #expect(throws: ToolFetchProblem.mismatch) { try unpack(Data(cut), member: member) }
         }
     }
 
@@ -246,9 +252,55 @@ struct ToolUnpackTests {
         #expect(throws: ToolFetchProblem.mismatch) { try unpack([ToolArchives.entry("tmux", type: "2")]) }
     }
 
-    @Test func theFirstTmuxDecidesAndAWrongOneIsRefused() {
-        let entries = [ToolArchives.entry("tmux", body: ToolArchives.program(9)), ToolArchives.entry("tmux", body: program)]
-        #expect(throws: ToolFetchProblem.mismatch) { try unpack(entries) }
+    /// A pinned name stored twice refuses the archive, whichever copy is the right one (design #261, step 2.4).
+    @Test func aPinnedNameTwiceIsRefused() {
+        let wrong = ToolArchives.entry("tmux", body: ToolArchives.program(9))
+        let right = ToolArchives.entry("tmux", body: program)
+        for entries in [[wrong, right], [right, wrong], [right, right]] {
+            #expect(throws: ToolFetchProblem.mismatch) { try unpack(entries) }
+        }
+    }
+
+    /// mosh's archive holds three programs (design #261, step 1 and "How it is tested", In-memory unpacking).
+    static let moshNames = ["mosh-server", "mosh-client", "mosh"]
+    var moshPrograms: [String: Data] {
+        Dictionary(uniqueKeysWithValues: Self.moshNames.enumerated().map {
+            ($1, ToolArchives.program(UInt8($0 + 11), count: 2_000 + 500 * $0))
+        })
+    }
+    var moshMembers: [PinnedMember] { Self.moshNames.map { ToolArchives.member(moshPrograms[$0]!, path: $0) } }
+
+    @Test func threeMembersAreAllFound() throws {
+        let entries = [ToolArchives.entry("._mosh", body: Data("apple double".utf8))]
+            + Self.moshNames.reversed().map { ToolArchives.entry($0, body: moshPrograms[$0]!) }
+        let archive = ToolArchives.gzip(ToolArchives.tar(entries))
+        #expect(try ToolFetcher.unpack(archive, members: moshMembers) == moshPrograms)
+    }
+
+    @Test(arguments: moshNames) func oneOfThreeMembersMissingIsRefused(_ missing: String) {
+        let entries = Self.moshNames.filter { $0 != missing }.map { ToolArchives.entry($0, body: moshPrograms[$0]!) }
+        let archive = ToolArchives.gzip(ToolArchives.tar(entries))
+        #expect(throws: ToolFetchProblem.mismatch) { try ToolFetcher.unpack(archive, members: moshMembers) }
+    }
+
+    @Test func oneWrongMemberOfThreeIsRefused() {
+        let entries = Self.moshNames.map {
+            ToolArchives.entry($0, body: $0 == "mosh-client" ? ToolArchives.program(99) : moshPrograms[$0]!)
+        }
+        let archive = ToolArchives.gzip(ToolArchives.tar(entries))
+        #expect(throws: ToolFetchProblem.mismatch) { try ToolFetcher.unpack(archive, members: moshMembers) }
+    }
+
+    /// With several members the inflated archive may be all their pinned sizes together plus 64 KiB, and no more,
+    /// so 60 KiB of other entries fit beside three programs that one program's room would not hold.
+    @Test func theRoomIsEveryMembersSizePlus64KiB() throws {
+        let members = Self.moshNames.map { ToolArchives.entry($0, body: moshPrograms[$0]!) }
+        let fits = ToolArchives.gzip(ToolArchives.tar([ToolArchives.entry("filler", body: Data(count: 60 * 1024))]
+            + members))
+        #expect(try ToolFetcher.unpack(fits, members: moshMembers) == moshPrograms)
+        let over = ToolArchives.gzip(ToolArchives.tar([ToolArchives.entry("filler", body: Data(count: 64 * 1024))]
+            + members))
+        #expect(throws: ToolFetchProblem.mismatch) { try ToolFetcher.unpack(over, members: moshMembers) }
     }
 
     @Test func aWrongMemberHashOrSizeIsRefused() {
@@ -270,7 +322,7 @@ struct ToolUnpackTests {
         let whole = ToolArchives.entry("tmux", body: program)
         let tar = whole.prefix(512 + program.count / 2)
         #expect(throws: ToolFetchProblem.mismatch) {
-            try ToolFetcher.unpack(ToolArchives.gzip(Data(tar)), member: member)
+            try unpack(ToolArchives.gzip(Data(tar)), member: member)
         }
     }
 
@@ -293,6 +345,6 @@ struct ToolUnpackTests {
         tar.waitUntilExit()
         #expect(tar.terminationStatus == 0)
         let archive = try Data(contentsOf: out)
-        #expect(try ToolFetcher.unpack(archive, member: member) == program)
+        #expect(try unpack(archive, member: member) == program)
     }
 }

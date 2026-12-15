@@ -26,7 +26,7 @@ public struct PinnedFile: Sendable, Equatable {
     }
 }
 
-/// The program inside an archive.
+/// A program inside an archive.
 public struct PinnedMember: Sendable, Equatable {
     /// The exact stored path, compared byte for byte (so `./tmux` is not `tmux`).
     public var path: String
@@ -43,23 +43,25 @@ public struct PinnedMember: Sendable, Equatable {
 
 /// Everything MacMosh needs to fetch one tool and to know it is the right one.
 public struct ToolPin: Sendable, Equatable {
-    /// The program's name, also its file name on the remote Mac.
+    /// The tool's name. For tmux it is also the program's file name on the remote Mac.
     public var name: String
     public var version: String
-    /// The `.tar.gz` that holds the program.
+    /// The `.tar.gz` that holds the programs.
     public var archive: PinnedFile
-    public var member: PinnedMember
+    /// Every program taken out of the archive, each by its exact stored path: `tmux` alone for tmux; for mosh,
+    /// once its build is published (design #261, step 1), `mosh-server`, `mosh-client` and `mosh`.
+    public var members: [PinnedMember]
     /// What `<name> -V` should print.
     public var versionLine: String
-    /// The licence notices that go beside the program.
+    /// The licence notices that go beside the programs.
     public var licences: PinnedFile
 
-    public init(name: String, version: String, archive: PinnedFile, member: PinnedMember, versionLine: String,
+    public init(name: String, version: String, archive: PinnedFile, members: [PinnedMember], versionLine: String,
                 licences: PinnedFile) {
         self.name = name
         self.version = version
         self.archive = archive
-        self.member = member
+        self.members = members
         self.versionLine = versionLine
         self.licences = licences
     }
@@ -79,11 +81,12 @@ public enum ToolPins {
         version: tmuxVersion,
         archive: PinnedFile(address: tmuxAsset("tmux-\(tmuxVersion)-macos-arm64.tar.gz"), size: 727_056,
                             sha256: "548ea629c0439c44d8fdae413af509aa26e1ede9fc579fd9bdd731ef7d918aa9"),
-        member: PinnedMember(path: "tmux", size: 1_877_800,
-                             sha256: "95d513eecf35282abe3bb32b13d2b4f53f3848f82252c7dfe680ce23f7a74c47"),
+        members: [PinnedMember(path: "tmux", size: 1_877_800,
+                               sha256: "95d513eecf35282abe3bb32b13d2b4f53f3848f82252c7dfe680ce23f7a74c47")],
         versionLine: "tmux \(tmuxVersion)",
         licences: PinnedFile(address: tmuxAsset("LICENSES.tar.gz"), size: 5_923,
                              sha256: "8ca7257508bc598d9688cc1fe86fe50bf22666ebf700eff09bf9ddb293155753"))
 
+    /// tmux's pins only: mosh's come from MacMosh's own build once it is published (design #261, tasks 9 and 10).
     public static let all: [ToolPin] = [tmux]
 }
