@@ -4186,7 +4186,11 @@ saved_state_sample() {
 # open at a quit with windows kept). Then open -n, with the two variables passed as ra_open_again passes them, and the
 # process found by opened_pid. PASS when, within 15 s, the log since the open has window opened and windowtool counts
 # one MacMosh window; FAIL otherwise, saying what was missing; NOT-SHOWN when open exits other than 0 (with its words), or
-# when the first start or its quit did not happen, since then no saved state is known. The process open started is
+# when the first start or its quit did not happen, or the log has no app quitting line from it, since then no saved state
+# is known and nothing is opened. The check never sees the saved state itself: the first start passes
+# -ApplePersistenceIgnoreState YES, as start_app does, and that such a start, then a quit with windows kept, leaves saved
+# state was shown by probe 2's steps H5 then H6 (no window at the next direct start, on both runners), so its PASS says
+# the saved state was inferred from them (issue #325). The process open started is
 # ended with a quit Apple event, and by its id when it still runs 5 s later. Last, opened_pid looks again for any process
 # of this run's app that was not there before the open, and each one found is ended by its id, so none is left running
 # for the steps after this one. start_app names its own two checks after the sample menu it starts, no-workhorses; the
@@ -4213,8 +4217,11 @@ saved_state_steps() {
     fi
     wait "$app_pid" 2>/dev/null
     app_pid=""
-    if wait_log "$since" "app quitting" 5 > /dev/null; then quit="the first start quit (log: app quitting)"
-    else quit="the first start ended within 10 s of a quit event, with no app quitting line"; fi
+    if ! wait_log "$since" "app quitting" 5 > /dev/null; then
+        result NOT-SHOWN "$c" "the first start ended within 10 s of a quit event, with no app quitting line, so no saved state from a quit with windows kept is known; nothing was opened"
+        return 0
+    fi
+    quit="the first start quit (log: app quitting)"
 
     support=$(mktemp -d)
     before=$(pgrep -x MacMosh | tr '\n' ' ' | sed 's/ *$//')
@@ -4269,7 +4276,7 @@ saved_state_steps() {
     [ "$opened" -eq 1 ] || miss="${miss:+$miss; }no 'window opened' line"
     if [ -n "$pid" ] && [ "${n:-0}" != 1 ]; then miss="${miss:+$miss; }windows=${n:-?}"; fi
     if [ -z "$miss" ]; then
-        result PASS "$c" "within 15 s: windows=1; log: window opened; $ended; $quit"
+        result PASS "$c" "within 15 s: windows=1; log: window opened; $ended; $quit; saved state inferred from probe 2 (H5 then H6), not seen"
     else
         result FAIL "$c" "within 15 s: $miss${ended:+; $ended}; $quit"
     fi

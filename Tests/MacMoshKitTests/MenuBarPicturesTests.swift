@@ -47,6 +47,57 @@ import Testing
         #expect(!driver.contains("defaults write") && !driver.contains("defaults delete"))
     }
 
+    /// `saved_state_steps` alone, taken out of drive-window.sh and run by bash with a stand-in for every function and
+    /// tool it calls, so nothing is started, opened or ended. `quit` says whether the log has the first start's
+    /// `app quitting` line; `window` whether the open finds a new process with one window and its `window opened`
+    /// line. It returns the check's result lines and each command passed to `lim`.
+    func savedStateSteps(quit: Bool, window: Bool) throws -> String {
+        let script = try file("scripts/ci/drive-window.sh")
+        let start = try #require(script.range(of: "\nsaved_state_steps() {\n"))
+        let end = try #require(script.range(of: "\n}\n", range: start.upperBound..<script.endIndex))
+        let stubs = """
+            start_app() { return 0; }; moment() { echo 0; }; say() { :; }; app_state() { echo state; }; stop_app() { :; }
+            exec 3>&1; lim() { echo "lim $*" >&3; return 0; }; alive() { return 1; }; sleep() { SECONDS=$((SECONDS + 100)); }
+            wait_log() { \(quit ? "return 0" : "return 1"); }; mktemp() { echo /nonexistent; }; pgrep() { :; }
+            applog() { \(window ? "echo 'window opened'" : ":"); }; windows() { echo 1; }; kill() { :; }; ps() { :; }
+            opened_pid() { \(window ? "case \" $1 \" in *\" 4242 \"*) return 1 ;; esac; echo 4242" : "return 1"); }
+            result() { echo "result $1 | $3"; }
+            bundle_id=io.example.macmosh; APP=/nonexistent/MacMosh.app; app_pid=""; LOG=/dev/null
+
+            """
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("macmosh-325-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let steps = folder.appendingPathComponent("steps.sh")
+        try (stubs + script[script.index(after: start.lowerBound)..<end.upperBound] + "saved_state_steps check\n")
+            .write(to: steps, atomically: true, encoding: .utf8)
+        let run = Process()
+        run.executableURL = URL(fileURLWithPath: "/bin/bash")
+        run.arguments = [steps.path]
+        let pipe = Pipe()
+        run.standardOutput = pipe
+        try run.run()
+        let out = pipe.fileHandleForReading.readDataToEndOfFile()
+        run.waitUntilExit()
+        return String(decoding: out, as: UTF8.self) }
+
+    /// Issue #325: with no `app quitting` line from the first start, no saved state is known, so the check is NOT-SHOWN
+    /// and nothing is opened. With the line it goes on, and its PASS says the saved state was inferred, not seen.
+    @Test func theSavedStateCheckCannotPassBlind() throws {
+        let blind = try savedStateSteps(quit: false, window: true)
+        #expect(blind.contains("lim 20 osascript") && !blind.contains("open -n"), "\(blind)")
+        let results = blind.split(separator: "\n").filter { $0.hasPrefix("result ") }
+        #expect(results.count == 1 && results.allSatisfy {
+            $0.hasPrefix("result NOT-SHOWN | the first start ended within 10 s of a quit event, with no app quitting line") },
+                "\(blind)")
+        let seen = try savedStateSteps(quit: true, window: true)
+        #expect(seen.contains("lim 20 open -n"), "\(seen)")
+        let pass = try #require(seen.split(separator: "\n").first { $0.hasPrefix("result PASS | ") }, "\(seen)")
+        #expect(pass.contains("the first start quit (log: app quitting)") && pass.contains("inferred"), "\(pass)")
+        let fail = try savedStateSteps(quit: true, window: false)
+        #expect(fail.contains("result FAIL | "), "\(fail)")
+    }
+
     /// The driver's verdict for "the system recolours the mark", run as `drive-menu-bar.sh --verdict`.
     func verdict(ours ink: Int, theirs tink: Int, oursFar od: String, theirsFar td: String) throws -> String {
         let run = Process()
