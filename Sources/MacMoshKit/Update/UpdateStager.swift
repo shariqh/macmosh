@@ -114,8 +114,9 @@ public struct UpdateStager: UpdateStaging {
               values.quarantineProperties == nil else { throw UpdateFailure.gatekeeper }
     }
 
-    /// A new `.MacMosh-update-<16 hex>` beside the installed app, at 0700 whatever the umask, set and proved through a
-    /// descriptor (`PrivateFolder.claim`); `.swapFailed` when it cannot be made so, having removed what was made.
+    /// A new `.MacMosh-update-<16 hex>` beside the installed app, at 0700, set and proved through a descriptor
+    /// (`PrivateFolder.claim`); `.swapFailed` when it cannot be made so, having removed what was made. A umask that
+    /// takes away the owner's own read bit ends there too, because `claim` cannot open such a folder.
     private func makeFolder() throws(UpdateFailure) -> StagedUpdate {
         let hex = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
         let folder = installedApp.deletingLastPathComponent()
