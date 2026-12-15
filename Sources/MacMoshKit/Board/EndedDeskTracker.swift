@@ -172,7 +172,7 @@ public struct EndedDeskTracker: Sendable, Equatable {
     }
 
     /// Start again didn't work: the entry stays, with why, in one line.
-    public mutating func failed(workhorse id: String, desk: String, reason: String) {
+    public mutating func failed(workhorse id: String, desk: String, reason: String, unsureSince: Date? = nil) {
         guard let i = ended[id]?.firstIndex(where: { $0.name == desk }) else { return }
         ended[id]?[i].problem = reason
     }
