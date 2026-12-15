@@ -132,6 +132,40 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(script.detail == "This MacMosh is older than the script on the remote Mac. Update MacMosh.")
     }
 
+    /// A shell start-up file on the workhorse that sets the terminal title with no newline after it.
+    @Test func startupTextWithoutANewlineStillGivesTheReport() async {
+        let report = HostStatus.everythingRight
+        let f = ChecklistFixture(report: report, statusText: "\u{1B}]0;alex@Den\u{07}" + report.reportText)
+        let outcomes = await f.checklist.run(for: .sample(homeAddress: "192.168.1.20"))
+        #expect(check(.hostScriptCurrent, outcomes).passed == true)
+        #expect(check(.deskServerAndSignIns, outcomes).passed == true)
+    }
+
+    @Test func theFixUsesTheVersionTheReportsHeaderGave() async {
+        let f = ChecklistFixture(report: .everythingWrong, statusText: "macmosh-host\t1\t0.0.1\n", versionText: "")
+        let script = check(.hostScriptCurrent, await f.checklist.run(for: .sample()))
+        #expect(script.action == .automatic)
+        #expect(script.detail.contains("has version 0.0.1."))
+    }
+
+    /// Without a header, the script is asked for its version, and start-up text may come before it.
+    @Test(arguments: ["Last login: today\n0.0.1\n", "\u{1B}]0;alex@Den\u{07}0.0.1\n", "\u{FEFF}0.0.1\n",
+                      "0.0.1\r\n"])
+    func theVersionCallSkipsStartupText(_ versionText: String) async {
+        let f = ChecklistFixture(report: .everythingWrong, statusText: "Last login: today\n", versionText: versionText)
+        let script = check(.hostScriptCurrent, await f.checklist.run(for: .sample()))
+        #expect(script.action == .automatic)
+        #expect(script.detail.contains("has version 0.0.1."))
+    }
+
+    @Test(arguments: ["", "Last login: today\n", "0.0.1-beta\n", "1..2\n"])
+    func aVersionCallWithNoPlainVersionLeavesTheScriptAlone(_ versionText: String) async {
+        let f = ChecklistFixture(report: .everythingWrong, statusText: "Last login: today\n", versionText: versionText)
+        let script = check(.hostScriptCurrent, await f.checklist.run(for: .sample()))
+        #expect(script.action == nil)
+        #expect(script.detail.contains("couldn't read the version"))
+    }
+
     @Test func restartDeskServerListsDesksAndNeedsTheWord() async {
         let report = with { $0.signIns = .no }.withDesks(["website", "api"])
         let f = ChecklistFixture(report: report)
