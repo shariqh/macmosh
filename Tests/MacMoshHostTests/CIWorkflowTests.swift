@@ -96,7 +96,7 @@ extension HostScriptTests {
 
         /// Each lane copies its part's name file and its list of every host test out of `.build` into a folder under the
         /// runner's temporary folder, and uploads that folder under a name that holds its part, its version and the
-        /// attempt. Both steps run after a failed or timed-out test step too, but not after a cancel.
+        /// attempt. Both steps run after a failed test step too, but not after a cancel.
         @Test func eachLaneUploadsItsNameFiles() throws {
             let file = try CIWorkflow.load()
             for os in CIWorkflow.versions {

@@ -29,7 +29,7 @@ concurrency:
 #
 # Each lane copies its name files out of .build before it uploads them: upload-artifact may leave out a hidden folder
 # such as .build (unverified), and the other workflows here upload a folder under the runner's temporary folder. Both
-# steps run after a failed or timed-out test step too, if the files were written, but not after a cancel.
+# steps run after a failed test step too, if the files were written, but not after a cancel.
 jobs:
   tests-15:
     name: tests and app (macos-15)
