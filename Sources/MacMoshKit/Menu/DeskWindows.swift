@@ -107,7 +107,7 @@ public struct DeskWindows: Sendable, Equatable {
     /// No action opens a tab on a window with a findable tab, except `.focus`'s fallback once that tab has gone.
     public static func of(_ desk: DeskLine, workhorse id: String, records: [TabRecord], now: Date) -> DeskWindows? {
         let name = desk.name
-        func connect(_ rest: [String]) -> [String] { ["connect", id, name] + rest }
+        func connect(_ rest: [String]) -> [String] { DeskArguments.macmosh(["connect", id], desk: name, options: rest) }
         func onWindow(_ w: DeskTabs.WindowTabs) -> [String] { connect(["--window", w.windowId]) }
         let flags = [desk.isKept ? "kept running" : nil, desk.isPermanent ? "permanent" : nil].compactMap { $0 }
         let flagsLine = flags.isEmpty ? nil : flags.joined(separator: ", ")

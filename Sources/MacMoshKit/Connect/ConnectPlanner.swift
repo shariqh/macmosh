@@ -53,14 +53,16 @@ public enum ConnectPlanner {
     // MARK: - The three lines
 
     /// The line from sitting 1: mosh with the pinned-key ssh, the one-week timeout and the script's
-    /// `attach`. The desk name is passed as `$1`, never pasted into the remote shell's text. With `tab`, the
-    /// label, the option and the desk name are passed as `"$@"`, each its own argument.
+    /// `attach`. The desk name is passed as `$1`, never pasted into the remote shell's text. With `tab`, or for a
+    /// name that starts with `--` (`DeskArguments.script`), the label, the option, `--` and the desk name are passed
+    /// as `"$@"`, each its own argument.
     private static func mosh(_ w: Workhorse, desk: DeskName, address: String, paths: Paths, moshPath: String,
                              localeEnvironment: [String: String], path: String?, tab: TabRequest?) -> ConnectPlan {
         let remote: [String]
-        if let tab {
+        let name = DeskArguments.script(desk.value)
+        if tab != nil || name.count > 1 {
             remote = ["/bin/sh", "-c", "exec \"$HOME/.macmosh/macmosh-host\" attach \"$@\"", "macmosh-host"]
-                + tab.attachArguments + [desk.value]
+                + (tab?.attachArguments ?? []) + name
         } else {
             remote = ["/bin/sh", "-c", "exec \"$HOME/.macmosh/macmosh-host\" attach \"$1\"", "macmosh-host", desk.value]
         }
@@ -84,7 +86,8 @@ public enum ConnectPlanner {
     /// Tabs (`--cc`, iTerm2's control mode, with the retry loop) and plain ssh share one shape.
     private static func ssh(_ w: Workhorse, desk: DeskName, address: String, paths: Paths, control: Bool,
                             tab: TabRequest?, intro: String) -> ConnectPlan {
-        let attach = (control ? ["attach", "--cc"] : ["attach"]) + (tab?.attachArguments ?? []) + [desk.value]
+        let attach = (control ? ["attach", "--cc"] : ["attach"]) + (tab?.attachArguments ?? [])
+            + DeskArguments.script(desk.value)
         let argv = SSHInvocation.argv(for: w, address: address, paths: paths, batch: false, tty: true,
                                       extraOptions: SSHInvocation.noPasswordOptions + keepAliveOptions,
                                       remote: SSHInvocation.hostCommand(attach))

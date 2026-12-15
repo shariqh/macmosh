@@ -72,7 +72,7 @@ public struct MenuActionRunner: Sendable {
 
     /// The desk for `connect <id> <desk>`, otherwise the subcommand, so a tab is named for what it does.
     public static func tabTitle(for arguments: [String]) -> String {
-        if arguments.first == "connect", arguments.count >= 3 { return arguments[2] }
+        if arguments.first == "connect", let read = DeskArguments.read(Array(arguments.dropFirst(2))) { return read.desk }
         return arguments.first ?? "macmosh"
     }
 
@@ -99,8 +99,9 @@ public struct MenuActionRunner: Sendable {
     /// terminal tab's; the newest such. The menu shows such a tab only once a check has seen it, and the tab
     /// writes its record only after its own check, so a second click in between would open a second tab.
     private func freshTab(for arguments: [String]) -> TabRecord? {
-        guard arguments.count >= 4, arguments[0] == "connect" else { return nil }
-        let (id, desk, option) = (arguments[1], arguments[2], Array(arguments.dropFirst(3)))
+        guard arguments.count >= 4, arguments[0] == "connect",
+              let read = DeskArguments.read(Array(arguments.dropFirst(2))) else { return nil }
+        let (id, desk, option) = (arguments[1], read.desk, read.options)
         let same: (TabRecord) -> Bool
         if option.count == 2, option[0] == "--window", HostStatus.isWindowId(option[1]) {
             same = { $0.askedWindow == option[1] }
