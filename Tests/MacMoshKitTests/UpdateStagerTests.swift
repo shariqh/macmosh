@@ -322,7 +322,10 @@ import Testing
         #expect(!StagedCopy.hasAccessList(file.path))
 
         try TestFiles.setMode(0o000, of: folder)
-        defer { _ = chmod(folder.path, 0o755) }
+        defer {
+            _ = chmod(folder.path, 0o755)
+            try? fm.removeItem(at: folder)
+        }
         #expect(StagedCopy.hasAccessList(file.path))
     }
 
@@ -498,9 +501,10 @@ import Testing
         return CraftedZip.make(entries + extra)
     }
 
-    @Test func aLinkInTheAppIsNeitherJudgedByItsOwnModeNorEntered() async throws {
-        // A link at mode 0777 that points out of the app to a folder anyone can write to. The link's own mode means
-        // nothing (`man 7 symlink`), and what it points to is not part of the app, so the walk passes it.
+    @Test func aLinkInTheAppIsNotEntered() async throws {
+        // A link that points out of the app to a folder anyone can write to. What it points to is not part of the
+        // app, so the walk passes it. The zip gives the link mode 0777, but `ditto -x -k` makes it 0755 (seen in
+        // this test on macOS 27.3), so the skip of a link's own mode is pinned by `aLinksOwnModeIsNotJudged`.
         let l = try await layout()
         let open = l.root.appendingPathComponent("open", isDirectory: true)
         try FileManager.default.createDirectory(at: open, withIntermediateDirectories: false)
@@ -516,6 +520,26 @@ import Testing
         #expect(StagedCopy.kind(link) == S_IFLNK)
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == open.path)
         #expect(log.value == [UpdateLog.staged(nil)])
+    }
+
+    @Test func aLinksOwnModeIsNotJudged() throws {
+        // A link's own mode means nothing (`man 7 symlink`), so a link writable by others passes the walk. The link
+        // points at a file that only this user can change, and `lchmod` sets the link's own mode.
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("macmosh-test-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: folder) }
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try TestFiles.setMode(0o755, of: folder)
+        let file = folder.appendingPathComponent("file.txt"), link = folder.appendingPathComponent("link")
+        try Data("x".utf8).write(to: file)
+        try TestFiles.setMode(0o644, of: file)
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: "file.txt")
+        try #require(lchmod(link.path, 0o777) == 0, "lchmod: \(String(cString: strerror(errno)))")
+        var info = stat()
+        try #require(lstat(link.path, &info) == 0 && info.st_mode & S_IFMT == S_IFLNK && info.st_mode & S_IWOTH != 0,
+                     "the link's mode is \(String(info.st_mode & 0o7777, radix: 8))")
+
+        #expect(StagedCopy.onlyThisUserCanChange(folder))
     }
 
     @Test func anAppWithOrdinaryModesIsStaged() async throws {
