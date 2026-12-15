@@ -254,7 +254,8 @@ versions). So stage 2 has to make the tests themselves finish sooner.
 
 **Rounds that start together.** Issue #274 says the repository gets "one of the five macOS jobs that GitHub runs at a
 time". A merge to `main` starts a push round (`ci.yml:5-6`) while each open pull request needs a new round. These
-are estimates from the lane times above, assuming the 5 are not shared with other repositories (unverified):
+are estimates from the lane times above, assuming the 5 are not shared with other repositories (unverified; see the
+measurement below):
 
 | Rounds at once | Today (2 jobs of 55 min each) | Stage 1 (4 of 30) | Stage 2 (4 of 20) |
 |---|---|---|---|
@@ -268,6 +269,28 @@ pull request's round already tested the tree the merge makes; and a `concurrency
 pull request rounds would free the runners of a superseded commit (how `concurrency:` behaves is unverified here). If
 that group is adopted, a cancelled lane is an expected result, and the gate's red check for `cancelled` is then the
 normal end of a superseded round, not a fault.
+
+**Measured on 15 December 2026.** At 06:54 UTC the jobs of this repository's 45 newest workflow runs were read from
+GitHub's API: 121 jobs, 116 of them on macOS. Every number below is recomputed from that list; times are UTC.
+
+- The most macOS jobs of this repository that ran at one moment was 5, reached on 9, 10, 14 and 15 December. Left
+  out: 28 cancelled jobs whose start time equals their creation time to the second. Every queued job in the list
+  shows that too, so those times do not show that the job ran.
+- One push to one pull request that touched paths the picture workflows watch: the runs of branch
+  `fix/238-shellcheck-pipefail` created at 03:24:09 started 13 macOS jobs, CI 2, Menu pictures 4, Disk image
+  pictures 3, Terminal scripts 2 and Icon pictures 2. They ran 266 job minutes in all (each rounded: CI 119, Menu
+  pictures 118, Terminal scripts 15, Disk image pictures 7, Icon pictures 6). The two CI jobs waited 9 and 11
+  minutes and ran 59 and 61. The last job, Menu pictures' `pictures (macos-15)`, waited 58 minutes and ended 88
+  minutes after the runs were created. The push itself is not in the list.
+- The push round on `main`, run 49466530208, created at 04:53:00: `check (macos-15)` waited 9 min 35 s before it
+  started, `check (macos-26)` 66 min 37 s.
+- The newest pull request round that had not started, run 49468713517 (branch `test/250-socket-rule-full-path`),
+  created at 05:09:36: both its jobs had been queued for 104 minutes when the list was read.
+- At 06:54, 3 jobs were running and 7 were queued, all on macOS. From 04:53:59, when the oldest of the 7 was
+  created, until 06:54, no more than 4 of this repository's jobs ran at one moment (the same 28 left out).
+
+What the list does not show: why fewer than 5 ran while jobs waited. It holds this repository's jobs only. Other
+repositories of the same account may hold the rest of the 5 (unverified).
 
 Taken from A: the release filter and its complement instead of C's hand-kept list of suites, and A's
 `ReleaseHarness(inherited:)` fix, landed first as a safety fix. A's in-process route stays as the alternative for
@@ -513,7 +536,7 @@ Tasks in build order. "Before" means it can be built and merged before the owner
 
 | # | Task | Size | When |
 |---|---|---|---|
-| 0 | Make lint pass again: SC2337 at `scripts/sign-app.sh:77`, in its own issue (question 4). Without it every trial round goes red for an unrelated reason. | S | After question 4 |
+| 0 | Make lint pass again: SC2337 at `scripts/sign-app.sh:77`, in its own issue (question 4). Without it every trial round goes red for an unrelated reason. Settled on 14 December 2026 by pull request #283 (commit 2147a66), which rewrote that line in the form SC2337 asks for; it needs no answer. | S | After question 4 |
 | 1 | `ReleaseHarness(inherited:)`; `ReleaseHarnessTests` stops calling `setenv`. | S | Before |
 | 2 | Stages in `check.sh`, lint first, unindented stage bodies; the stand-in test; rewrite of `checkRunsEachTestTargetInAProcessOfItsOwn`. | M | Before |
 | 3 | Parts in `test-target.sh`; the `list` stand-in; name files; try `--skip` once, else the computed filter; compare the run count with `swift test list`; failure summary; the coverage scan. | M | Before |
@@ -522,12 +545,67 @@ Tasks in build order. "Before" means it can be built and merged before the owner
 | 6 | Record the stage 1 lane times in `docs/build-log.md`, and set the lanes' limit from them. | S | After task 5 |
 | 7 | Stage 2 trial branch: two processes per lane, longest-first halves, prefixed lines; measure on both OS versions. | M | After question 3 |
 | 8 | Stage 2 pull request, merged after the agreed green rounds. | M | After task 7 |
+| 9 | The documents-only path ("A pull request that changes only documents"), built on the stages of task 2: the step that lists the changed files in both required jobs, the rule with a test for each way it falls back to the full round, a stage that runs the suites that read documents; one trial round on a documents-only pull request and one on a mixed one. | M | After question 6 |
 
 `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1` on the kit stage is #279's own "done when", so it lands in #279's pull
 request, set only on the kit line inside `check.sh`'s `kit` stage
 (`LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 scripts/test-target.sh MacMoshKitTests`), never on a workflow step, so the
 host part never inherits it. The rewritten pinned test accepts that line (How it is tested). #270 needs nothing from
 this design.
+
+## A pull request that changes only documents (question 6)
+
+Today such a pull request runs the full round: CI starts both jobs, about an hour each. None of the four picture
+workflows starts, because no `paths:` list of theirs names `docs/` or a `.md` file (`disk-image-pictures.yml:23-32`,
+`icon-pictures.yml:8-10`, `menu-pictures.yml:59-65`, `terminal-scripts.yml:13-20`).
+
+**What reads documents.** These read `README.md`, a file under `docs/`, or every tracked file, so a short path must
+still run them:
+
+| What | Where | Reads |
+|---|---|---|
+| `AppBundleTests` | `Tests/MacMoshKitTests/AppBundleTests.swift:103` | every tracked file (`git ls-files`, `:107`) |
+| `MarketingPageTests` | `Tests/MacMoshKitTests/MarketingPageTests.swift:112` and `:159` | `docs/images/*.png` (`:113-114`), `README.md` (`:160`) |
+| `ScriptLinesTests` | `Tests/MacMoshKitTests/ScriptLinesTests.swift:19` | `README.md` (`:20`) |
+| `UpdateRowsTests` | `Tests/MacMoshKitTests/UpdateRowsTests.swift:42` | `README.md` (`:43`) |
+| `ReleaseRunbookTests` | `Tests/MacMoshHostTests/ReleaseRunbookTests.swift:10` | `docs/releasing.md` (`:12`, `:36`, `:85`) and two designs (`:116`, `:122`) |
+| `scripts/embed-dot-art.sh --check` | `scripts/check.sh:21`, the `rules` stage | `docs/superpowers/specs/look-2026-11-25/dotted-mountain.svg`, the source of `MountainArtTable.swift` |
+
+`ReleaseRunbookTests` is in the slow `MacMoshHostTests` target, but it is a top-level suite of 0.05 to 0.08 s. So
+the short path still builds both test bundles, then runs only these five suites. With the `rules` and `lint` stages
+of task 2 that is about 3 minutes on a runner, from the phases in "What the logs measured" (13 + 6 + 46 + 104 + 2 s,
+plus the suites): an estimate, unverified until a trial round. The queue comes on top.
+
+**What GitHub documents.** A workflow skipped by a path filter leaves its checks "Pending" and blocks merging, and
+a job skipped by a condition reports "Success" (Sources 3, 9 and 15). So neither a `paths:` filter nor a job-level
+`if:` can carry the rule: the first blocks every documents-only pull request, the second lets one merge with no test
+run. Both required jobs start, and a step inside each decides, so a failing suite still turns the check red. A second
+workflow that reports the same two names for such pull requests is ruled out too: job names should be unique across
+all workflows (Sources 7).
+
+**How a job learns the changed files.** For a pull request, `GITHUB_SHA` is the merge commit and `actions/checkout`
+checks it out (Source 16). By default checkout fetches a single commit; its README reaches `HEAD^` with
+`fetch-depth: 2` (Source 17). `github.event` is the event's webhook payload (Source 18); a pull request's `base.sha`
+appears in GitHub's REST example of a pull request (Source 19), but that the `pull_request` event's payload holds
+it is unverified. GitHub's own path filters compare a pull request by a three-dot diff (Source 20). The design uses
+checkout with `fetch-depth: 2`, then `git diff --name-only --no-renames HEAD^1 HEAD`. `--no-renames` turns rename
+detection off (Source 21). A run of git 2.54.0 on a Mac on 14 December 2026 showed why it matters: a file moved from
+`Sources/` to `docs/` is listed only as its `docs/` path without the option, and as both paths with it. Unverified
+until task 9's trial round: that the merge commit's first parent is the tip of the base branch, and that the list
+equals the pull request's own list of changed files. The trial prints the list in the log, on a documents-only
+pull request and on a mixed one.
+
+**The rule falls back to the full round.** The step chooses the short path only when all three hold; anything else
+runs the full round:
+
+- the event is `pull_request`. The push round to `main` is not changed by this question; question 5 covers it.
+- `git diff` exited 0 and the list is not empty. A git error, a missing parent or an empty list gives the full round.
+- every path in the list is under `docs/` or ends in `.md`. One path elsewhere, `.github/`, `scripts/`, `Sources/`,
+  `Tests/` or `marketing/` included, gives the full round.
+
+Each of these is a separate exit in the step's script, with a test of its own (task 9). In the stage 1 layout the
+step runs in each lane; a documents-only `release-*` lane runs no test, so its gate needs one more rule: it accepts
+that only when both lanes of its OS report the short path. That rule and its tests are part of task 9.
 
 ## Questions for the owner
 
@@ -547,12 +625,20 @@ this design.
    Build job. (c) Stop at stage 1, about 30 minutes for a round that runs alone.
 4. **How should lint pass again?** (a) Fix the one line in `sign-app.sh`, which runs in the guarded Sign job, in its
    own pull request. Recommended. (b) Hold shellcheck at 0.11.0 (how, with brew, is unverified). (c) Leave it: the
-   lane now fails in a minute.
+   lane now fails in a minute. Settled on 14 December 2026 by pull request #283 (commit 2147a66), which fixed that
+   line in its own pull request, as (a) proposes; this question needs no answer.
 5. **How should the rounds a merge starts be kept from queueing?** First, which GitHub plan applies, and do your other
    repositories share its 5 macOS jobs (Sources 8)? Then: (a) keep "Require branches to be up to date"; the push
    round to `main` runs only the rules and lint, since the pull request's round tested the same tree (expected, but
    unverified); pull request rounds cancel a superseded commit's round. Recommended. (b) As (a), but the push round to `main` keeps all four
    lanes. (c) Turn "up to date" off: fewer rounds, but a merge is not retested on the latest `main` (Sources 14).
+6. **What must a pull request that changes only documents run?** (a) Both required jobs still start and read the
+   pull request's changed files. When every one is under `docs/` or is a `.md` file, each runs the `rules` and
+   `lint` stages and the five suites that read documents, about 3 minutes (estimate); anything else runs the full
+   round. Recommended. (b) As today: every pull request runs the full round, about an hour on each OS. (c) As (a),
+   but only `check (macos-15)` runs the short path, and `check (macos-26)` passes once it has read the list. That
+   saves one short job of about 3 minutes per such round, but a green `check (macos-26)` then means no test ran on
+   that version.
 
 ## Sources
 
@@ -615,6 +701,32 @@ All read on 14 December 2026 between 19:20 and 19:23 PST. Sources 4, 6, 8, 12 an
     branch."
     https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets
 
+Sources 15 to 21 were read on 14 December 2026 between 22:58 and 23:01 PST. Sources 3 and 9 were read again then and
+say the same.
+
+15. The page's table "Handling skipped but required checks". Row "A workflow is skipped by path filtering, branch
+    filtering, or a commit message": "Associated checks stay in a "Pending" state and block merging" and "Avoid
+    requiring workflows that can be skipped." Row "A job is skipped by a conditional": "The job reports "Success"".
+    And: "Successful check statuses are `success`, `skipped`, and `neutral`."
+    https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks
+16. For the `pull_request` event: "`GITHUB_SHA` is the SHA of the merge commit on the merge branch" and "Because
+    `actions/checkout` uses `GITHUB_REF` by default, it checks out the merge branch."
+    https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows
+17. `actions/checkout` at commit 3d3c42e5aac5ba805825da76410c181273ba90b1, the v7.0.1 that `ci.yml` pins: "Only a
+    single commit is fetched by default, for the ref/SHA that triggered the workflow." Its example "Checkout HEAD^"
+    sets `fetch-depth: 2` and runs `git checkout HEAD^`.
+    https://raw.githubusercontent.com/actions/checkout/3d3c42e5aac5ba805825da76410c181273ba90b1/README.md
+18. `github.event`: "The full event webhook payload."
+    https://docs.github.com/en/actions/reference/workflows-and-actions/contexts
+19. The example response of "Get a pull request" holds `"base": { "label": "octocat:master", "ref": "master", "sha":
+    "6dcb09b5b57875f334f61aebed695e2e4193db5e", …`.
+    https://docs.github.com/en/rest/pulls/pulls
+20. "Pull requests: Three-dot diffs are a comparison between the most recent version of the topic branch and the
+    commit where the topic branch was last synced with the base branch."
+    https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+21. `--no-renames`: "Turn off rename detection, even when the configuration file gives the default to do so."
+    https://git-scm.com/docs/git-diff
+
 Not found in any source, so marked unverified above: whether `swift test --skip` applies to Swift Testing; whether
 `swift test list` prints a parameterised test once; the SwiftPM flags `swift build --build-tests` and
 `swift test --skip-build`, and whether the second reuses the first's build; whether two `swift test` runs can share
@@ -627,6 +739,11 @@ whether same-name artifact uploads collide in `actions/upload-artifact` v7.0.2, 
 caches a pull request can restore; how to hold a brew formula at an older version; the owner's GitHub plan and
 whether its macOS job limit is shared with other repositories; that this repository is owned by a personal account;
 that a squash merge after an up-to-date round gives the tree that round tested.
+
+Added for the measurement and question 6, also unverified: whether other repositories held macOS jobs while this
+repository's jobs waited on 15 December; whether the `pull_request` event's payload holds `base.sha`; that the merge
+commit's first parent is the tip of the base branch; that `git diff` against that parent lists exactly the pull
+request's changed files; how long the short path takes on a hosted runner.
 
 Not read for this draft: issue #278's text (its record is `scripts/test-target.sh:6-9`), the
 bodies of most host tests, `build-app.sh`, and the release Build job's logs (so the release lane's build time of
