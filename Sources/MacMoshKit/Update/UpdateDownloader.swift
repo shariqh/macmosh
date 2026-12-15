@@ -63,22 +63,23 @@ public struct UpdateDownloader: UpdateDownloading {
         }
     }
 
-    /// `updatesDir` at 0700 (set again when it already existed), and in it a new `download-<16 hex>` at 0700.
+    /// `updatesDir` at 0700 (set again when it already existed), and in it a new `download-<16 hex>` at 0700. Each is
+    /// set and proved through a descriptor (`PrivateFolder.claim`), so a link in the place of either is refused, not
+    /// followed.
     private func makeFolder() throws -> URL {
         let fm = FileManager.default
-        let owner: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
         let hex = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
         let folder = paths.updatesDir.appendingPathComponent("download-\(hex)", isDirectory: true)
         do {
-            try fm.createDirectory(at: paths.updatesDir, withIntermediateDirectories: true, attributes: owner)
-            try fm.setAttributes(owner, ofItemAtPath: paths.updatesDir.path)
-            try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: owner)
+            try fm.createDirectory(at: paths.updatesDir, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
         } catch {
             throw UpdateFailure.downloadStopped
         }
-        do {
-            try fm.setAttributes(owner, ofItemAtPath: folder.path)
-        } catch {
+        guard PrivateFolder.claim(paths.updatesDir), mkdir(folder.path, 0o700) == 0 else {
+            throw UpdateFailure.downloadStopped
+        }
+        guard PrivateFolder.claim(folder) else {
             try? fm.removeItem(at: folder)
             throw UpdateFailure.downloadStopped
         }

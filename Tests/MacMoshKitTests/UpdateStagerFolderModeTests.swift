@@ -69,4 +69,59 @@ import Testing
             #expect(log.value == [UpdateLog.staged(.mismatch)], "\(ending)")
         }
     }
+
+    // MARK: PrivateFolder.claim
+
+    /// A fresh temporary folder, removed by the caller's `defer`.
+    func scratch() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("macmosh-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        return folder
+    }
+
+    func mode(_ url: URL) -> mode_t? {
+        var info = stat()
+        return lstat(url.path, &info) == 0 ? info.st_mode & 0o7777 : nil
+    }
+
+    @Test func aFolderIsSetTo0700AndProved() throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for start: mode_t in [0o755, 0o777, 0o500, 0o700] {
+            let folder = root.appendingPathComponent("Attic-\(String(start, radix: 8))")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            try TestFiles.setMode(start, of: folder)
+            #expect(PrivateFolder.claim(folder), "\(String(start, radix: 8))")
+            #expect(mode(folder) == 0o700, "\(String(start, radix: 8))")
+        }
+    }
+
+    @Test func aLinkInTheFolderPlaceIsRefusedAndNotFollowed() throws {
+        // `O_NOFOLLOW`: the link points at a folder of this user's that `claim` would accept, so only the link itself
+        // can be what refuses it, and the folder keeps its mode.
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("Den"), link = root.appendingPathComponent("Loft")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        try TestFiles.setMode(0o755, of: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        #expect(!PrivateFolder.claim(link))
+        #expect(mode(target) == 0o755)
+        #expect(StagedCopy.kind(link) == S_IFLNK)
+        #expect(PrivateFolder.claim(target))
+    }
+
+    @Test func aFileInTheFolderPlaceIsRefusedAndKeepsItsMode() throws {
+        // `O_DIRECTORY`: without it the file would open, and `fchmod` would set it to 0700 before `fstat` refused it.
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("Shed")
+        try Data("x".utf8).write(to: file)
+        try TestFiles.setMode(0o644, of: file)
+
+        #expect(!PrivateFolder.claim(file))
+        #expect(mode(file) == 0o644)
+        #expect(!PrivateFolder.claim(root.appendingPathComponent("missing")))
+    }
 }

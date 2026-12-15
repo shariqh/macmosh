@@ -88,14 +88,15 @@ public struct UpdateStager: UpdateStaging {
                                         ["-x", "-k", "--norsrc", "--noextattr", "--noacl", "--noqtn",
                                          zip.path, staged.folder.path],
                                         environment: [:], stdin: nil, timeout: Self.dittoTimeout)
-        guard unpacked.exitCode == 0, !unpacked.timedOut else { throw UpdateFailure.mismatch }
         // Rule 5 again, before anything reads the copy: a zip entry `./` sets the folder's own mode (`ditto` on
         // macOS 27.3 makes it 0777), so the folder must still be as `makeFolder` made it. One that changed is set back
-        // to 0700, so the removal that follows can empty it, and refused.
+        // to 0700, so the removal that follows can empty it, and refused. This comes before `ditto`'s exit decides,
+        // because an unpack that fails or runs out of time may already have changed it.
         guard Self.isPrivateFolder(staged.folder) else {
             Self.closeAgain(staged.folder)
             throw UpdateFailure.mismatch
         }
+        guard unpacked.exitCode == 0, !unpacked.timedOut else { throw UpdateFailure.mismatch }
 
         try StagedCopy.check(folder: staged.folder, bundleID: bundleID, version: offer.version, signature: signature)
 
@@ -113,20 +114,14 @@ public struct UpdateStager: UpdateStaging {
               values.quarantineProperties == nil else { throw UpdateFailure.gatekeeper }
     }
 
-    /// A new `.MacMosh-update-<16 hex>` beside the installed app, at 0700 whatever the umask; `.swapFailed` when it
-    /// cannot be made so, having removed what was made.
+    /// A new `.MacMosh-update-<16 hex>` beside the installed app, at 0700 whatever the umask, set and proved through a
+    /// descriptor (`PrivateFolder.claim`); `.swapFailed` when it cannot be made so, having removed what was made.
     private func makeFolder() throws(UpdateFailure) -> StagedUpdate {
-        let fm = FileManager.default
         let hex = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
         let folder = installedApp.deletingLastPathComponent()
             .appendingPathComponent(Self.folderPrefix + hex, isDirectory: true)
-        do {
-            try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        } catch {
-            throw UpdateFailure.swapFailed
-        }
-        guard (try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)) != nil,
-              Self.isPrivateFolder(folder) else {
+        guard mkdir(folder.path, 0o700) == 0 else { throw UpdateFailure.swapFailed }
+        guard PrivateFolder.claim(folder), !StagedCopy.hasAccessList(folder.path) else {
             Self.removeOwnedFolder(folder, isOurs: Self.isStagedName)
             throw UpdateFailure.swapFailed
         }
