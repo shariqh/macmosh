@@ -45,7 +45,8 @@ public struct Removal: Sendable {
 
     /// Lists what goes, asks for the word `remove`, runs the uninstall on the workhorse (unless
     /// `forgetOnly`), prints the power changes and deletes the workhorse from the list. Any stop
-    /// along the way leaves it in the list, says why, and throws `RemovalError.stopped`.
+    /// along the way leaves it in the list, says why, and throws `RemovalError.stopped`. A removal
+    /// that asked ends by waiting for a key, as a stop does.
     /// `ui` is asked nothing when `skipQuestion` is true (a program started the command).
     public func remove(_ w: Workhorse, forgetOnly: Bool, skipQuestion: Bool = false, ui: Interaction) async throws {
         var blob = ""
@@ -111,6 +112,9 @@ public struct Removal: Sendable {
             throw stop(ui, "MacMosh is off the remote Mac, but couldn't change its list: \(StatusFormat.storeMessage(error))")
         }
         ui.say("\(w.name) is no longer in your list.")
+        // The app runs this in a tab, and the list of power changes printed above is gone from this
+        // Mac once the record is deleted: the tab waits for a key so it can be read (issue 292).
+        if !skipQuestion { _ = ui.finishTab(0, reason: nil) }
     }
 
     /// The states in which the key works and the script can be run. Without a script on it

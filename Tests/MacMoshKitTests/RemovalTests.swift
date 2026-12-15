@@ -75,6 +75,30 @@ private let uninstallRemote = "~/.macmosh/macmosh-host uninstall --key \(sampleK
         #expect(!f.stillListed)
     }
 
+    // The app runs remove in a tab, and the record of power changes is gone once it ends:
+    // the tab stays open until a key is pressed, so the list can be read (issue 292).
+    @Test func aRemovalThatAskedWaitsForAKeyAtTheEnd() async throws {
+        let changes = ["sudo pmset -a disablesleep 1"]
+        for forgetOnly in [false, true] {
+            let f = try RemovalFixture(answers: ["remove"], workhorse: .sample(id: "mbp", powerChanges: changes))
+            try await f.removal.remove(.sample(id: "mbp", powerChanges: changes), forgetOnly: forgetOnly, ui: f.ui)
+            #expect(!f.stillListed)
+            #expect(f.ui.waits == 1)
+            #expect(f.ui.events.last == .waited)
+            let listed = try #require(f.ui.indexOfSaid(changes[0]))
+            let waited = try #require(f.ui.firstIndex { $0 == .waited })
+            #expect(listed < waited)
+        }
+    }
+
+    @Test func yesDoesNotWaitForAKey() async throws {
+        let f = try RemovalFixture(workhorse: .sample(id: "mbp", powerChanges: ["sudo pmset -a disablesleep 1"]))
+        try await f.removal.remove(.sample(id: "mbp", powerChanges: ["sudo pmset -a disablesleep 1"]),
+                                   forgetOnly: false, skipQuestion: true, ui: f.ui)
+        #expect(!f.stillListed)
+        #expect(f.ui.waits == 0)
+    }
+
     @Test func removeListsPowerChanges() async throws {
         let changes = ["sudo pmset -c sleep 0 womp 1", "sudo pmset -a autorestart 1"]
         let f = try RemovalFixture(answers: ["remove"], workhorse: .sample(id: "mbp", powerChanges: changes))
