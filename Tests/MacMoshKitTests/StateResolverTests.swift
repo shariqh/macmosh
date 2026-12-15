@@ -264,3 +264,75 @@ private let silence = ProbeSet(main: .timedOut, home: .timedOut, local: nil)
         #expect(resolve(probes) == .cantReach(.nothingAnswers))
     }
 }
+
+/// A workhorse saved as a Linux server.
+private func server(lastKeyAccepted: Date? = nil) -> Workhorse {
+    var w = Workhorse.sample(id: "shed", name: "Shed", lastKeyAccepted: lastKeyAccepted)
+    w.system = "linux"
+    return w
+}
+
+/// A server's report: no `signins` record, so its sign-ins are unknown.
+private func serverReport(console: String? = "alex", serverUp: Bool = true, system: String? = "linux") -> HostStatus {
+    var s = HostStatus()
+    s.system = system
+    s.consoleUser = console
+    s.serverUp = serverUp
+    return s
+}
+
+private let answered = ProbeSet(main: .ok(stdout: ""), home: nil, local: nil)
+
+/// The rules for a Linux server (issue #225, design section 3). The kind is the report's, else the saved one.
+@Suite struct StateResolverSystemTests {
+    @Test func aServerIsNeverWaitingForLogin() {
+        #expect(resolve(answered, status: .success(serverReport(console: nil))) == .ready(signIns: true))
+        // The report has no record: the saved kind decides.
+        #expect(resolve(answered, status: .success(serverReport(console: nil, system: nil)), workhorse: server())
+                == .ready(signIns: true))
+        // A Mac still waits.
+        #expect(resolve(answered, status: .success(serverReport(console: nil, system: nil))) == .waitingForLogin)
+        #expect(resolve(answered, status: .success(serverReport(console: nil, system: "darwin"))) == .waitingForLogin)
+    }
+
+    @Test func aServersDeskServerDownNeedsSettingUp() {
+        for console in ["alex", nil] as [String?] {
+            #expect(resolve(answered, status: .success(serverReport(console: console, serverUp: false)))
+                    == .notSetUp(.deskServerDown))
+        }
+    }
+
+    @Test func aServerIsReadyWithoutASignInCheck() {
+        #expect(resolve(answered, status: .success(serverReport())) == .ready(signIns: true))
+        // A Mac with the same report reads sign-ins off.
+        #expect(resolve(answered, status: .success(serverReport(system: nil))) == .ready(signIns: false))
+        #expect(resolve(answered, status: .success(serverReport(system: "darwin"))) == .ready(signIns: false))
+    }
+
+    @Test func theReportsKindWinsOverTheSavedOne() {
+        #expect(resolve(answered, status: .success(serverReport(console: nil, system: "darwin")), workhorse: server())
+                == .waitingForLogin)
+        #expect(resolve(answered, status: .success(serverReport(system: "linux")), workhorse: .sample())
+                == .ready(signIns: true))
+    }
+
+    @Test func aServerWithNoKeySignInIsNotPairedNotLocked() {
+        // Rule 8: an address that offers no key sign-in.
+        let probes = ProbeSet(main: .timedOut, home: .authDenied(methods: ["password", "keyboard-interactive"]), local: nil)
+        #expect(resolve(probes, workhorse: server(lastKeyAccepted: someTimeAgo)) == .notSetUp(.notPaired))
+        #expect(resolve(probes, workhorse: .sample(lastKeyAccepted: someTimeAgo)) == .locked)
+    }
+
+    @Test func aServerThatRefusesAKeyThatWorkedIsNotPairedNotLocked() {
+        // Rule 10: a refusal of a key that worked before.
+        let probes = ProbeSet(main: .timedOut, home: .authDenied(methods: keysOffered), local: nil)
+        #expect(resolve(probes, workhorse: server(lastKeyAccepted: someTimeAgo)) == .notSetUp(.notPaired))
+        #expect(resolve(probes, workhorse: .sample(lastKeyAccepted: someTimeAgo)) == .locked)
+    }
+
+    @Test func aServerKeepsTheOtherRules() {
+        #expect(resolve(ProbeSet(main: .hostKeyChanged), workhorse: server()) == .cantVerify)
+        #expect(resolve(silence, workhorse: server()) == .cantReach(.nothingAnswers))
+        #expect(resolve(answered, status: .failure(.truncated), workhorse: server()) == .notSetUp(.unreadableReport))
+    }
+}

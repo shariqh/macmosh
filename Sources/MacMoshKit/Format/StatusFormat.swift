@@ -125,7 +125,11 @@ public enum StatusFormat {
     }
 
     /// The facts `summaryLine` joins, one each, in its order: what the menu draws one per line (issue #124).
+    /// A Linux server has one: its system and version, such as "Ubuntu 24.04" (issue #225).
     public static func summaryFacts(_ s: HostStatus) -> [String] {
+        if MachineSystem.isLinux(s.system) {
+            return [s.osVersion.isEmpty ? systemName(s.systemID) : "\(systemName(s.systemID)) \(s.osVersion)"]
+        }
         var parts: [String] = [s.signIns == .yes ? "Sign-ins working" : "Sign-ins off"]
         parts.append(s.power.sleepOnPower == 0 ? "Awake on power" : "Sleeps on power")
         if s.isLaptop { parts.append(s.power.disableSleep == 1 ? "Lid-closed mode on" : "Lid-closed mode off") }
@@ -136,6 +140,17 @@ public enum StatusFormat {
             parts.append("On power")
         }
         return parts
+    }
+
+    /// A Linux server's system as a person reads it, from its os-release ID: a known ID by its name, any other as it
+    /// is, and "Linux" without one (os-release(5): "If not set, a default of "ID=linux" may be used",
+    /// https://manpages.ubuntu.com/manpages/noble/en/man5/os-release.5.html, read 14 December 2026).
+    static func systemName(_ id: String?) -> String {
+        switch id {
+        case nil: return "Linux"
+        case "ubuntu"?: return "Ubuntu"
+        case let other?: return other
+        }
     }
 
     // MARK: Desks

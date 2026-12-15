@@ -11,11 +11,12 @@ public enum HostStatusError: Error, Equatable {
 
 /// Whether a workhorse can be unlocked over ssh after a restart: Apple silicon and macOS 26 or later
 /// (design 5.5, 7.12). A value that is missing or can't be read counts as able, so the button is not
-/// hidden on a guess.
+/// hidden on a guess. A Linux server never can: the unlock is a Mac's FileVault (issue #225).
 public enum OSSupport {
     public static let firstMacOSWithSSHUnlock = 26
 
-    public static func canUnlockOverSSH(osVersion: String?, arch: String?) -> Bool {
+    public static func canUnlockOverSSH(osVersion: String?, arch: String?, system: String? = nil) -> Bool {
+        if MachineSystem.isLinux(system) { return false }
         if let arch, !arch.isEmpty, arch != "arm64" { return false }
         if let osVersion, let major = Int(osVersion.split(separator: ".").first ?? "") {
             return major >= firstMacOSWithSSHUnlock
@@ -124,14 +125,20 @@ public struct HostStatus: Sendable, Equatable {
     public var tools: [Tool] = []
     public var desks: [Desk] = []
     public var definitions: [Definition] = []
+    /// The `system` record (issue #225): `MachineSystem.darwin` or `.linux`, nil when the report has none or names
+    /// another kind. A script from before the record sends none.
+    public var system: String?
+    /// A Linux server's os-release `ID`, such as `ubuntu`; nil without one, or when it has a character os-release
+    /// doesn't allow.
+    public var systemID: String?
 
     /// A workhorse with a battery is a laptop.
     public var isLaptop: Bool { battery.present }
 
-    /// `OSSupport` with this report's macOS version and chip.
+    /// `OSSupport` with this report's macOS version, chip and kind.
     public var canUnlockOverSSH: Bool {
         OSSupport.canUnlockOverSSH(osVersion: osVersion.isEmpty ? nil : osVersion,
-                                   arch: arch.isEmpty ? nil : arch)
+                                   arch: arch.isEmpty ? nil : arch, system: system)
     }
 
     /// The report's lines, each split at tabs. "\r\n" is one Character in Swift, so it is turned into "\n" first.
@@ -242,10 +249,26 @@ public struct HostStatus: Sendable, Equatable {
                 }
             case "def":
                 if let definition = definition(f) { s.definitions.append(definition) }
+            case "system":
+                // `darwin`, or `linux` and the os-release ID. Any other kind is one this version doesn't know.
+                switch field(f, 1) {
+                case MachineSystem.darwin:
+                    s.system = MachineSystem.darwin
+                    s.systemID = nil
+                case MachineSystem.linux:
+                    s.system = MachineSystem.linux
+                    s.systemID = isOSReleaseValue(field(f, 2)) ? field(f, 2) : nil
+                default:
+                    break
+                }
             default:
                 break   // a record type from a later version
             }
         }
+
+        // A server's version is os-release's VERSION_ID, held to the characters that page allows. The `os` line may
+        // come before the `system` line, so this waits until both are read. A Mac's version is read as before.
+        if s.system == MachineSystem.linux, !isOSReleaseValue(s.osVersion) { s.osVersion = "" }
 
         // A window line may come before its desk's line, so windows are attached once all are read.
         s.desks = s.desks.map { desk in
@@ -276,6 +299,14 @@ public struct HostStatus: Sendable, Equatable {
         case yes: return .yes
         case no: return .no
         default: return .unknown
+        }
+    }
+
+    /// An os-release `ID` or `VERSION_ID`: "no spaces or other characters outside of 0–9, a–z, ".", "_" and "-""
+    /// (os-release(5), https://manpages.ubuntu.com/manpages/noble/en/man5/os-release.5.html, read 14 December 2026).
+    static func isOSReleaseValue(_ value: String) -> Bool {
+        !value.isEmpty && value.unicodeScalars.allSatisfy { c in
+            ("0"..."9").contains(c) || ("a"..."z").contains(c) || c == "." || c == "_" || c == "-"
         }
     }
 

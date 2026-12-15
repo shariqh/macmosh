@@ -3,6 +3,16 @@ import Foundation
 public enum ConnectionMode: String, Codable, Sendable, CaseIterable { case mosh, tabs, ssh }
 public enum Prediction: String, Codable, Sendable, CaseIterable { case adaptive, always, never, experimental }
 
+/// The kind of machine a workhorse is, as the `system` record of its report and the saved `system` field spell it
+/// (issue #225, design section 1). nil and `darwin` mean a Mac, which is what a record saved before the field
+/// existed is.
+public enum MachineSystem {
+    public static let darwin = "darwin"
+    public static let linux = "linux"
+
+    public static func isLinux(_ system: String?) -> Bool { system == linux }
+}
+
 public struct Workhorse: Codable, Sendable, Identifiable, Equatable {
     public var id: String                 // slug: a-z, 0-9, "-"; the ssh host-key alias is "macmosh-<id>"
     public var name: String               // shown in the menu
@@ -26,6 +36,8 @@ public struct Workhorse: Codable, Sendable, Identifiable, Equatable {
     /// default; nil the first time, or after a desk with a plain shell (main window design, section 7.3).
     /// A setting, never written to a log.
     public var lastDeskCommand: String?
+    /// `MachineSystem`: learned at pairing and from each report that has the record. nil means a Mac.
+    public var system: String?
 
     public init(id: String, name: String, user: String, mainAddress: String,
                 homeAddress: String? = nil, homePrefix: Int? = nil, localName: String? = nil,
@@ -34,7 +46,7 @@ public struct Workhorse: Codable, Sendable, Identifiable, Equatable {
                 projectsFolder: String? = nil, identityFile: String? = nil,
                 osVersion: String? = nil, arch: String? = nil,
                 lastSeen: Date? = nil, lastKeyAccepted: Date? = nil,
-                powerChanges: [String] = [], lastDeskCommand: String? = nil) {
+                powerChanges: [String] = [], lastDeskCommand: String? = nil, system: String? = nil) {
         self.id = id
         self.name = name
         self.user = user
@@ -54,6 +66,7 @@ public struct Workhorse: Codable, Sendable, Identifiable, Equatable {
         self.lastKeyAccepted = lastKeyAccepted
         self.powerChanges = powerChanges
         self.lastDeskCommand = lastDeskCommand
+        self.system = system
     }
 
     // Only the five fields a record can't do without are required when decoding. The optional
@@ -80,6 +93,7 @@ public struct Workhorse: Codable, Sendable, Identifiable, Equatable {
         lastKeyAccepted = try c.decodeIfPresent(Date.self, forKey: .lastKeyAccepted)
         powerChanges = try c.decodeIfPresent([String].self, forKey: .powerChanges) ?? []
         lastDeskCommand = try c.decodeIfPresent(String.self, forKey: .lastDeskCommand)
+        system = try c.decodeIfPresent(String.self, forKey: .system)
     }
 }
 
@@ -105,6 +119,9 @@ extension Workhorse {
         while existing.contains("\(base)-\(n)") { n += 1 }
         return "\(base)-\(n)"
     }
+
+    /// A Linux server, not a Mac.
+    public var isLinux: Bool { MachineSystem.isLinux(system) }
 
     /// The name ssh looks the pinned key up under, whichever address is used.
     public var hostKeyAlias: String { "macmosh-" + id }

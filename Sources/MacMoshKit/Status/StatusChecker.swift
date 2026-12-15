@@ -29,6 +29,9 @@ public struct CheckResult: Sendable, Equatable {
         self.reportedScriptVersion = reportedScriptVersion
             ?? status.map(\.scriptVersion).flatMap { HostStatus.isPlainVersion($0) ? $0 : nil }
     }
+
+    /// A Linux server: the report's kind, else the saved one (issue #225, design section 1).
+    public var isLinux: Bool { MachineSystem.isLinux(status?.system ?? workhorse.system) }
 }
 
 /// Checks workhorses: the ssh status call at each address, then the state worked out from the answers.
@@ -198,6 +201,8 @@ public struct StatusChecker: Sendable {
         if let v = report.home.localName, !v.isEmpty { w.localName = v }
         if !report.osVersion.isEmpty { w.osVersion = report.osVersion }
         if !report.arch.isEmpty { w.arch = report.arch }
+        // A report from a script older than the record says nothing, so the kind learned at pairing stays.
+        if let v = report.system { w.system = v }
         w.lastSeen = time
         w.lastKeyAccepted = time
     }
@@ -205,14 +210,14 @@ public struct StatusChecker: Sendable {
 
 extension Workhorse {
     /// Whether the unlock over ssh can work (macOS 26 or later on Apple silicon), by the saved
-    /// version and chip. A workhorse not checked yet counts as able.
+    /// version, chip and kind. A workhorse not checked yet counts as able; a Linux server never can.
     public var canUnlockOverSSH: Bool {
-        OSSupport.canUnlockOverSSH(osVersion: osVersion, arch: arch)
+        OSSupport.canUnlockOverSSH(osVersion: osVersion, arch: arch, system: system)
     }
 }
 
 extension WorkhorseStore {
-    /// Saves what a check learned: the seven fields a report fills, and nothing else, through
+    /// Saves what a check learned: the eight fields a report fills, and nothing else, through
     /// `update(id:)` so a change another process made in between survives. Nothing is saved when
     /// the check produced no report. A workhorse removed during the check is not brought back.
     public func absorb(_ result: CheckResult) throws {
@@ -225,6 +230,7 @@ extension WorkhorseStore {
                 saved.localName = learned.localName
                 saved.osVersion = learned.osVersion
                 saved.arch = learned.arch
+                saved.system = learned.system
                 saved.lastSeen = learned.lastSeen
                 saved.lastKeyAccepted = learned.lastKeyAccepted
             }

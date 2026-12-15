@@ -493,3 +493,85 @@ private func versionLine(in text: String) -> String {
         #expect(s.battery.percent == nil)
     }
 }
+
+/// The machine's kind (issue #225, design section 1): a `system` record, which a reader from before it skips.
+@Suite struct HostStatusSystemTests {
+    @Test func aReportWithoutTheRecordHasNoKind() throws {
+        let s = try HostStatus.parse(fullReport())
+        #expect(s.system == nil && s.systemID == nil)
+    }
+
+    @Test func aMacSaysDarwin() throws {
+        let s = try HostStatus.parse(report([["os", "27.3", "arm64"], ["system", "darwin"]]))
+        #expect(s.system == "darwin" && s.systemID == nil)
+        #expect(s.osVersion == "27.3" && s.arch == "arm64")
+    }
+
+    @Test func aDarwinRecordHasNoID() throws {
+        let s = try HostStatus.parse(report([["system", "darwin", "macos"]]))
+        #expect(s.system == "darwin" && s.systemID == nil)
+    }
+
+    @Test func aServerSaysLinuxAndItsID() throws {
+        let s = try HostStatus.parse(report([["os", "24.04", "x86_64"], ["system", "linux", "ubuntu"]]))
+        #expect(s.system == "linux" && s.systemID == "ubuntu")
+        #expect(s.osVersion == "24.04" && s.arch == "x86_64")
+    }
+
+    @Test func aServerWithNoIDHasOnlyItsKind() throws {
+        for record in [["system", "linux"], ["system", "linux", ""]] {
+            let s = try HostStatus.parse(report([record]))
+            #expect(s.system == "linux" && s.systemID == nil, "\(record)")
+        }
+    }
+
+    @Test func anUnknownKindCountsAsMissing() throws {
+        for record in [["system", "freebsd", "freebsd"], ["system", ""], ["system", "Linux", "ubuntu"], ["system"]] {
+            let s = try HostStatus.parse(report([record]))
+            #expect(s.system == nil && s.systemID == nil, "\(record)")
+        }
+    }
+
+    @Test func anIDWithCharactersOSReleaseDoesNotAllowCountsAsMissing() throws {
+        // os-release: lower-case, no spaces or other characters outside of 0–9, a–z, ".", "_" and "-".
+        for id in ["Ubuntu", "ubuntu linux", "ubu$ntu", "ubuntu\u{1b}[31m", "übuntu", "\"ubuntu\""] {
+            let s = try HostStatus.parse(report([["system", "linux", id]]))
+            #expect(s.system == "linux" && s.systemID == nil, "\(id)")
+        }
+        for id in ["ubuntu", "opensuse-leap", "rhel_9", "debian.12", "0"] {
+            let s = try HostStatus.parse(report([["system", "linux", id]]))
+            #expect(s.systemID == id, "\(id)")
+        }
+    }
+
+    @Test func aServersVersionWithOtherCharactersCountsAsMissing() throws {
+        for version in ["24.04 LTS", "24.04\"", "Noble", "24.04\u{1b}"] {
+            let s = try HostStatus.parse(report([["os", version, "x86_64"], ["system", "linux", "ubuntu"]]))
+            #expect(s.osVersion == "", "\(version)")
+            #expect(s.arch == "x86_64")
+        }
+        // The record may come before the os line.
+        let first = try HostStatus.parse(report([["system", "linux", "ubuntu"], ["os", "24.04 LTS", "x86_64"]]))
+        #expect(first.osVersion == "")
+        let good = try HostStatus.parse(report([["system", "linux", "ubuntu"], ["os", "24.04", "x86_64"]]))
+        #expect(good.osVersion == "24.04")
+    }
+
+    @Test func aMacsVersionIsReadAsBefore() throws {
+        for records in [[["os", "27.3 beta", "arm64"]], [["os", "27.3 beta", "arm64"], ["system", "darwin"]]] {
+            let s = try HostStatus.parse(report(records))
+            #expect(s.osVersion == "27.3 beta", "\(records)")
+        }
+    }
+
+    @Test func aServerCannotBeUnlockedOverSSH() throws {
+        #expect(!OSSupport.canUnlockOverSSH(osVersion: "27.3", arch: "arm64", system: "linux"))
+        #expect(!OSSupport.canUnlockOverSSH(osVersion: nil, arch: nil, system: "linux"))
+        #expect(OSSupport.canUnlockOverSSH(osVersion: "27.3", arch: "arm64", system: "darwin"))
+        #expect(OSSupport.canUnlockOverSSH(osVersion: "27.3", arch: "arm64", system: nil))
+        let server = try HostStatus.parse(report([["os", "26.0", "arm64"], ["system", "linux", "ubuntu"]]))
+        #expect(!server.canUnlockOverSSH)
+        let mac = try HostStatus.parse(report([["os", "26.0", "arm64"], ["system", "darwin"]]))
+        #expect(mac.canUnlockOverSSH)
+    }
+}

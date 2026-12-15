@@ -341,3 +341,44 @@ private func report(replacing target: String? = nil, with new: String = "") thro
         #expect(rows.count == 1 && rows[0].keys.sorted() == ["attached", "name", "windows"])
     }
 }
+
+/// A server's report with the given os-release ID and version.
+private func serverStatus(id: String?, version: String) -> HostStatus {
+    var s = HostStatus.sampleReady
+    s.system = "linux"
+    s.systemID = id
+    s.osVersion = version
+    s.arch = "x86_64"
+    s.signIns = .unknown
+    s.battery = HostStatus.Battery(present: true, onAC: false, percent: 40)
+    s.power = HostStatus.Power(sleepOnPower: 0, wakeForNetwork: 1, autoRestart: 1, disableSleep: 1)
+    return s
+}
+
+/// A Linux server's facts line (issue #225, design section 3): its system and version, nothing about power.
+@Suite struct StatusFormatSystemTests {
+    @Test func aServersFactsAreItsSystemAndVersion() {
+        #expect(StatusFormat.summaryFacts(serverStatus(id: "ubuntu", version: "24.04")) == ["Ubuntu 24.04"])
+        #expect(StatusFormat.summaryLine(serverStatus(id: "ubuntu", version: "24.04")) == "Ubuntu 24.04")
+    }
+
+    @Test func anotherIDIsShownAsItIs() {
+        #expect(StatusFormat.summaryFacts(serverStatus(id: "debian", version: "12")) == ["debian 12"])
+    }
+
+    @Test func noIDIsLinux() {
+        #expect(StatusFormat.summaryFacts(serverStatus(id: nil, version: "24.04")) == ["Linux 24.04"])
+    }
+
+    @Test func noVersionLeavesOnlyTheName() {
+        #expect(StatusFormat.summaryFacts(serverStatus(id: "ubuntu", version: "")) == ["Ubuntu"])
+        #expect(StatusFormat.summaryFacts(serverStatus(id: nil, version: "")) == ["Linux"])
+    }
+
+    @Test func aMacsFactsAreAsBefore() throws {
+        var darwin = try report()
+        darwin.system = "darwin"
+        #expect(StatusFormat.summaryFacts(darwin) == ["Sign-ins working", "Awake on power", "Lid-closed mode off", "On power, 82%"])
+        #expect(StatusFormat.summaryFacts(try report()) == StatusFormat.summaryFacts(darwin))
+    }
+}

@@ -297,3 +297,87 @@ private let fullyNamed = Workhorse.sample(mainAddress: "workhorse", homeAddress:
         #expect(Workhorse.sample().canUnlockOverSSH)         // nothing saved yet counts as able
     }
 }
+
+/// A report as an Ubuntu server's script sends it (issue #225, design section 2): no sign-in, power, battery or
+/// FileVault records.
+private let linuxReport = """
+macmosh-host\t1\t0.1.0
+os\t24.04\tx86_64
+system\tlinux\tubuntu
+console\talex
+server\tup
+linger\tyes
+tool\tmosh-server\t/usr/bin/mosh-server\t1.4.0
+tool\ttmux\t/usr/bin/tmux\t3.4
+end
+
+"""
+
+/// The machine's kind: what a check learns from the report and saves (issue #225, design section 1).
+@Suite struct StatusCheckerSystemTests {
+    @Test func aLinuxReportIsSavedThroughAbsorb() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "shed", name: "Shed")])
+        let runner = sshRunner(["alex@workhorse": FakeRunner.ok(linuxReport)])
+        let r = await checker(runner, paths: paths).check(try store.find("shed"))
+        #expect(r.workhorse.system == "linux")
+        #expect(r.state == .ready(signIns: true))
+        try store.absorb(r)
+        let saved = try store.find("shed")
+        #expect(saved.system == "linux")
+        #expect(saved.osVersion == "24.04" && saved.arch == "x86_64")
+    }
+
+    @Test func aReportWithoutTheRecordLeavesASavedKindAlone() async throws {
+        // A script older than the record, on a server paired as Linux: the kind learned at pairing stays.
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        var shed = Workhorse.sample(id: "shed", name: "Shed")
+        shed.system = "linux"
+        try store.save([shed])
+        let runner = sshRunner(["alex@workhorse": try fullReport()])
+        let r = await checker(runner, paths: paths).check(try store.find("shed"))
+        #expect(r.status?.system == nil)
+        #expect(r.workhorse.system == "linux")
+        try store.absorb(r)
+        #expect(try store.find("shed").system == "linux")
+    }
+
+    @Test func theReportsKindWinsOverTheSavedOne() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        var attic = Workhorse.sample(id: "attic", name: "Attic")
+        attic.system = "linux"
+        try store.save([attic])
+        let darwin = try fixture("status/full.txt").replacingOccurrences(of: "console\t", with: "system\tdarwin\nconsole\t")
+        let r = await checker(sshRunner(["alex@workhorse": FakeRunner.ok(darwin)]), paths: paths)
+            .check(try store.find("attic"))
+        #expect(r.workhorse.system == "darwin")
+        try store.absorb(r)
+        #expect(try store.find("attic").system == "darwin")
+    }
+
+    @Test func aMacsSavedRecordGetsNoKindFromAnOlderReport() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "attic", name: "Attic")])
+        let r = await checker(sshRunner(["alex@workhorse": try fullReport()]), paths: paths).check(try store.find("attic"))
+        try store.absorb(r)
+        #expect(try store.find("attic").system == nil)
+    }
+
+    @Test func theResultKnowsItsKind() {
+        var shed = Workhorse.sample(id: "shed", name: "Shed")
+        shed.system = "linux"
+        var linux = HostStatus.sampleReady
+        linux.system = "linux"
+        var darwin = HostStatus.sampleReady
+        darwin.system = "darwin"
+        #expect(CheckResult.sample(.ready(signIns: true), workhorse: shed).isLinux)
+        #expect(CheckResult.sample(.ready(signIns: true), workhorse: shed, status: .sampleReady).isLinux)
+        #expect(CheckResult.sample(.ready(signIns: true), status: linux).isLinux)
+        #expect(!CheckResult.sample(.ready(signIns: true), workhorse: shed, status: darwin).isLinux)
+        #expect(!CheckResult.sample(.ready(signIns: true), status: .sampleReady).isLinux)
+    }
+}

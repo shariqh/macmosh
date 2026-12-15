@@ -487,3 +487,42 @@ func boardFor(_ input: SampleMenuInput) -> Board {
                             ended: Dictionary(order.map { ($0.id, [shop]) }, uniquingKeysWith: { a, _ in a }),
                             results: [:], now: input.now, timeZone: input.timeZone)
 }
+
+/// A Linux server's buttons (issue #225, design section 3): none of the Mac-only ones.
+@Suite struct ButtonRulesSystemTests {
+    private func server() -> Workhorse {
+        var w = Workhorse.sample(id: "shed", name: "Shed", osVersion: "24.04", arch: "x86_64")
+        w.system = "linux"
+        return w
+    }
+
+    private var laptopReport: HostStatus {
+        var s = HostStatus.sampleWithDesk
+        s.system = "linux"
+        return s
+    }
+
+    @Test func aServerHasNoHeadlineButtons() {
+        #expect(ButtonRules.forHeadline(.sample(.ready(signIns: true), workhorse: server(), status: laptopReport)).isEmpty)
+        // The report's kind is enough.
+        #expect(ButtonRules.forHeadline(.sample(.ready(signIns: true), status: laptopReport)).isEmpty)
+        // The saved kind is enough when the report has no record.
+        #expect(ButtonRules.forHeadline(.sample(.ready(signIns: true), workhorse: server(), status: .sampleWithDesk)).isEmpty)
+    }
+
+    @Test func aReadyServerHasOnlyNewDesk() {
+        let r = CheckResult.sample(.ready(signIns: true), workhorse: server(), status: laptopReport)
+        #expect(ButtonRules.forReady(r) == [ButtonRules.newDesk("shed")])
+    }
+
+    @Test func aServerIsNeverOfferedUnlock() {
+        #expect(ButtonRules.forState(.sample(.locked, workhorse: server())).isEmpty)
+    }
+
+    @Test func aMacKeepsItsHeadlineButtons() {
+        var darwin = HostStatus.sampleWithDesk
+        darwin.system = "darwin"
+        let titles = ButtonRules.forHeadline(.sample(.ready(signIns: true), status: darwin)).map(\.title)
+        #expect(titles == ["Share screen", "Turn on lid-closed mode…", "Restart…"])
+    }
+}

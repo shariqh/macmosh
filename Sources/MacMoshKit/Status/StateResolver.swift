@@ -59,17 +59,24 @@ public enum StateResolver {
         }
 
         if case .success(let report) = status {
+            // A Linux server (issue #225): the report's kind, else the one saved at pairing. It has no login
+            // window and no keychain, so rule 5 doesn't apply and rule 7 has no sign-ins to check.
+            let linux = MachineSystem.isLinux(report.system ?? workhorse.system)
             // Rule 5: a report, and nobody logged in at the screen.
-            if report.consoleUser == nil { return .waitingForLogin }
+            if !linux, report.consoleUser == nil { return .waitingForLogin }
             // Rule 6: somebody logged in, desk server down.
             if !report.serverUp { return .notSetUp(.deskServerDown) }
             // Rule 7: server up. Only a sign-in check that said "ok" counts as working.
-            return .ready(signIns: report.signIns == .yes)
+            return .ready(signIns: linux || report.signIns == .yes)
         }
+
+        // Without a report only the saved kind is known. A Linux server has no locked disk to wait on, so a refused
+        // key there is Not paired (rules 8 and 10).
+        let locked: WorkhorseState = workhorse.isLinux ? .notSetUp(.notPaired) : .locked
 
         // Rule 8: an address that offers no key sign-in at all: the locked screen (design 7.6).
         if all.contains(where: { deniedMethods($0).map { !$0.contains("publickey") } ?? false }) {
-            return .locked
+            return locked
         }
 
         // Rule 9: a refusal at a Tailscale main address. Tailscale only runs after login, so this
@@ -82,7 +89,7 @@ public enum StateResolver {
 
         // Rule 10: any other refusal of a key that worked before: the fallback signal for Locked.
         if refused, workhorse.lastKeyAccepted != nil {
-            return .locked
+            return locked
         }
 
         // Rule 11: any other refusal of a key that never worked.
