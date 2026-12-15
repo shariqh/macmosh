@@ -236,10 +236,32 @@ private func report(replacing target: String? = nil, with new: String = "") thro
     private static let gib = 1_073_741_824
     private static let kibPerGib = 1_048_576
 
-    @Test func theGlanceHasLoadMemoryAndDiskInThatOrder() throws {
-        let s = try Self.glance()
-        #expect(StatusFormat.glanceParts(s) == ["Load 12.8 on 8 cores", "Memory 10 of 16 GB", "739 GB free"])
-        #expect(StatusFormat.glanceLine(s) == "Load 12.8 on 8 cores · Memory 10 of 16 GB · 739 GB free")
+    /// The cells of `recorded`: a picture, a number and a one-word label each, and the value VoiceOver reads.
+    private static let loadCell = GlanceCell(part: .load, symbol: "cpu", number: "12.8", label: "Load", mark: .ink3,
+                                             spoken: "12.8 on 8 cores")
+    private static let memoryCell = GlanceCell(part: .memory, symbol: "memorychip", number: "10/16 GB", label: "Memory",
+                                               mark: .ink3, spoken: "10 of 16 GB used")
+    private static let diskCell = GlanceCell(part: .disk, symbol: "internaldrive", number: "739 GB", label: "Free",
+                                             mark: .ink3, spoken: "739 GB")
+
+    @Test func theGlanceHasLoadMemoryAndDiskCellsInThatOrder() throws {
+        let cells = StatusFormat.glanceCells(try Self.glance())
+        #expect(cells == [Self.loadCell, Self.memoryCell, Self.diskCell])
+        #expect(cells.map(\.symbol) == ["cpu", "memorychip", "internaldrive"])
+        #expect(cells.map(\.label) == ["Load", "Memory", "Free"])
+        #expect(cells.map(\.number) == ["12.8", "10/16 GB", "739 GB"])
+        #expect(cells.map(\.spoken) == ["12.8 on 8 cores", "10 of 16 GB used", "739 GB"])
+    }
+
+    /// Load, memory and free disk keep one colour, the faintest grey, whatever their numbers.
+    @Test func theirPicturesStayTheFaintestGreyWhateverTheNumbers() throws {
+        let busy = try Self.glance {
+            $0.load = 9999.9; $0.active = 16 * Self.gib / 16384; $0.wired = 0; $0.compressed = 0; $0.diskfree = 0
+        }
+        let cells = StatusFormat.glanceCells(busy)
+        #expect(cells.map(\.number) == ["9999.9", "16/16 GB", "<1 GB"])
+        #expect(cells.allSatisfy { $0.mark == .ink3 })
+        #expect(StatusFormat.glanceCells(try Self.glance()).allSatisfy { $0.mark == .ink3 })
     }
 
     /// The glance is not one of the summary's facts, so nothing the summary says moves.
@@ -249,52 +271,62 @@ private func report(replacing target: String? = nil, with new: String = "") thro
         #expect(StatusFormat.summaryLine(s) == "Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%")
     }
 
-    @Test func noGlanceRecordGivesNoParts() throws {
+    @Test func noGlanceRecordGivesNoCells() throws {
         let s = try report()
         #expect(s.glance == nil)
-        #expect(StatusFormat.glanceParts(s).isEmpty)
-        #expect(StatusFormat.glanceLine(s) == nil)
+        #expect(StatusFormat.glanceCells(s).isEmpty)
         let empty = try Self.glance { $0 = HostStatus.Glance() }
-        #expect(StatusFormat.glanceParts(empty).isEmpty)
-        #expect(StatusFormat.glanceLine(empty) == nil)
+        #expect(StatusFormat.glanceCells(empty).isEmpty)
     }
 
-    @Test func theLoadHasOneDecimalPlaceAndNamesTheCoresWhenItKnowsThem() throws {
-        let cases: [(Double, Int?, String)] = [
-            (12.84, 8, "Load 12.8 on 8 cores"), (2.31, 10, "Load 2.3 on 10 cores"), (0, 8, "Load 0.0 on 8 cores"),
-            (110.61, 10, "Load 110.6 on 10 cores"), (2, 1, "Load 2.0 on 1 core"),
-            (2.31, nil, "Load 2.3"), (2.31, 0, "Load 2.3"),
+    /// The number is the 1-minute load with one decimal place; VoiceOver also names the cores when it knows them.
+    @Test func theLoadHasOneDecimalPlaceAndVoiceOverNamesTheCores() throws {
+        let cases: [(Double, Int?, String, String)] = [
+            (12.84, 8, "12.8", "12.8 on 8 cores"), (2.31, 10, "2.3", "2.3 on 10 cores"), (0, 8, "0.0", "0.0 on 8 cores"),
+            (110.61, 10, "110.6", "110.6 on 10 cores"), (2, 1, "2.0", "2.0 on 1 core"),
+            (2.31, nil, "2.3", "2.3"), (2.31, 0, "2.3", "2.3"), (9999.9, 8, "9999.9", "9999.9 on 8 cores"),
         ]
-        for (load, cpus, words) in cases {
+        for (load, cpus, number, spoken) in cases {
             let s = try Self.glance { $0.load = load; $0.cpus = cpus }
-            #expect(StatusFormat.glanceParts(s).first == words, "load \(load), cpus \(String(describing: cpus))")
+            let cell = StatusFormat.glanceCells(s).first
+            #expect(cell == GlanceCell(part: .load, symbol: "cpu", number: number, label: "Load", mark: .ink3,
+                                       spoken: spoken), "load \(load), cpus \(String(describing: cpus))")
         }
     }
 
-    @Test func withoutALoadThereIsNoLoadPart() throws {
+    /// A load of 10,000 or more is left out, so a forged report cannot make the cell hundreds of characters wide.
+    @Test(arguments: [10_000.0, 10_000.01, 123_456.7, 1e300])
+    func aLoadOf10000OrMoreIsLeftOut(_ load: Double) throws {
+        let s = try Self.glance { $0.load = load }
+        #expect(StatusFormat.glanceCells(s) == [Self.memoryCell, Self.diskCell], "load \(load)")
+    }
+
+    @Test func withoutALoadThereIsNoLoadCell() throws {
         let s = try Self.glance { $0.load = nil }
-        #expect(StatusFormat.glanceParts(s) == ["Memory 10 of 16 GB", "739 GB free"])
+        #expect(StatusFormat.glanceCells(s) == [Self.memoryCell, Self.diskCell])
     }
 
     /// Used is (active + wired + compressed) × page size, rounded to the nearest whole GB, as is the total.
     @Test func memoryRoundsToTheNearestGB() throws {
         let pages = Self.gib / 16384
-        let cases: [(Int, Int, String)] = [
-            (11 * pages + pages / 4, 16 * Self.gib, "Memory 11 of 16 GB"),
-            (11 * pages + pages * 3 / 4, 16 * Self.gib, "Memory 12 of 16 GB"),
-            (pages / 4, 8 * Self.gib, "Memory 0 of 8 GB"),
-            (16 * pages, 16 * Self.gib, "Memory 16 of 16 GB"),
+        let cases: [(Int, Int, String, String)] = [
+            (11 * pages + pages / 4, 16 * Self.gib, "11/16 GB", "11 of 16 GB used"),
+            (11 * pages + pages * 3 / 4, 16 * Self.gib, "12/16 GB", "12 of 16 GB used"),
+            (pages / 4, 8 * Self.gib, "0/8 GB", "0 of 8 GB used"),
+            (16 * pages, 16 * Self.gib, "16/16 GB", "16 of 16 GB used"),
         ]
-        for (used, memsize, words) in cases {
+        for (used, memsize, number, spoken) in cases {
             let s = try Self.glance { $0.active = used; $0.wired = 0; $0.compressed = 0; $0.memsize = memsize }
-            #expect(StatusFormat.glanceParts(s) == ["Load 12.8 on 8 cores", words, "739 GB free"], "\(words)")
+            let memory = GlanceCell(part: .memory, symbol: "memorychip", number: number, label: "Memory", mark: .ink3,
+                                    spoken: spoken)
+            #expect(StatusFormat.glanceCells(s) == [Self.loadCell, memory, Self.diskCell], "\(number)")
         }
     }
 
-    /// A memory part that would be wrong is left out, and so is one with a missing number.
+    /// A memory cell that would be wrong is left out, and so is one with a missing number.
     @Test(arguments: ["no memsize", "no pagesize", "no active", "no wired", "no compressed", "memsize 0",
                       "pagesize 0", "used more than memsize", "the sum overflows", "the product overflows"])
-    func aMemoryPartThatCannotBeRightIsLeftOut(_ name: String) throws {
+    func aMemoryCellThatCannotBeRightIsLeftOut(_ name: String) throws {
         let s = try Self.glance { g in
             switch name {
             case "no memsize": g.memsize = nil
@@ -311,23 +343,25 @@ private func report(replacing target: String? = nil, with new: String = "") thro
             default: Issue.record("no case \(name)")
             }
         }
-        #expect(StatusFormat.glanceParts(s) == ["Load 12.8 on 8 cores", "739 GB free"], "\(name)")
+        #expect(StatusFormat.glanceCells(s) == [Self.loadCell, Self.diskCell], "\(name)")
     }
 
-    /// Free space is rounded down, so it is never more than there is, and under one GB says so.
-    @Test func diskSaysWholeGBFreeRoundedDown() throws {
-        let cases: [(Int, String)] = [
-            (775_727_182, "739 GB free"), (Self.kibPerGib, "1 GB free"), (2 * Self.kibPerGib - 1, "1 GB free"),
-            (Self.kibPerGib - 1, "Under 1 GB free"), (0, "Under 1 GB free"),
+    /// Free space is rounded down, so it is never more than there is; under one GB is "<1 GB".
+    @Test func diskShowsWholeGBFreeRoundedDown() throws {
+        let cases: [(Int, String, String)] = [
+            (775_727_182, "739 GB", "739 GB"), (Self.kibPerGib, "1 GB", "1 GB"), (2 * Self.kibPerGib - 1, "1 GB", "1 GB"),
+            (Self.kibPerGib - 1, "<1 GB", "under 1 GB"), (0, "<1 GB", "under 1 GB"),
         ]
-        for (free, words) in cases {
+        for (free, number, spoken) in cases {
             let s = try Self.glance { $0.diskfree = free }
-            #expect(StatusFormat.glanceParts(s).last == words, "\(free) KiB")
+            #expect(StatusFormat.glanceCells(s).last == GlanceCell(part: .disk, symbol: "internaldrive", number: number,
+                                                                   label: "Free", mark: .ink3, spoken: spoken),
+                    "\(free) KiB")
         }
     }
 
     @Test(arguments: ["no diskfree", "no disksize", "disksize 0", "free more than size"])
-    func aDiskPartThatCannotBeRightIsLeftOut(_ name: String) throws {
+    func aDiskCellThatCannotBeRightIsLeftOut(_ name: String) throws {
         let s = try Self.glance { g in
             switch name {
             case "no diskfree": g.diskfree = nil
@@ -337,16 +371,16 @@ private func report(replacing target: String? = nil, with new: String = "") thro
             default: Issue.record("no case \(name)")
             }
         }
-        #expect(StatusFormat.glanceParts(s) == ["Load 12.8 on 8 cores", "Memory 10 of 16 GB"], "\(name)")
+        #expect(StatusFormat.glanceCells(s) == [Self.loadCell, Self.memoryCell], "\(name)")
     }
 
-    @Test func eachPartStandsAlone() throws {
+    @Test func eachCellStandsAlone() throws {
         let onlyDisk = try Self.glance { $0.load = nil; $0.memsize = nil }
-        #expect(StatusFormat.glanceLine(onlyDisk) == "739 GB free")
+        #expect(StatusFormat.glanceCells(onlyDisk) == [Self.diskCell])
         let onlyMemory = try Self.glance { $0.load = nil; $0.diskfree = nil }
-        #expect(StatusFormat.glanceLine(onlyMemory) == "Memory 10 of 16 GB")
+        #expect(StatusFormat.glanceCells(onlyMemory) == [Self.memoryCell])
         let onlyLoad = try Self.glance { $0.memsize = nil; $0.disksize = nil }
-        #expect(StatusFormat.glanceLine(onlyLoad) == "Load 12.8 on 8 cores")
+        #expect(StatusFormat.glanceCells(onlyLoad) == [Self.loadCell])
     }
 
     // MARK: the whole text
