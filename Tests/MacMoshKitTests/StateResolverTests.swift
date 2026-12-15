@@ -135,6 +135,25 @@ private let silence = ProbeSet(main: .timedOut, home: .timedOut, local: nil)
         #expect(resolve(probes, status: .success(report)) == .waitingForLogin)
     }
 
+    @Test func anotherAccountAtTheConsoleWithTheServerDownIsWaitingForLogin() {
+        var report = HostStatus.sampleReady
+        report.consoleUser = "alex"
+        report.consoleIsAnotherAccount = true
+        report.serverUp = false
+        report.signIns = .unknown
+        let probes = ProbeSet(main: .ok(stdout: ""), home: nil, local: nil)
+        #expect(resolve(probes, status: .success(report)) == .waitingForLogin)
+    }
+
+    @Test func anotherAccountAtTheConsoleWithTheServerUpIsReady() {
+        // The desk server runs, so this account may be logged in behind the other one (unverified).
+        var report = HostStatus.sampleReady
+        report.consoleUser = "alex"
+        report.consoleIsAnotherAccount = true
+        let probes = ProbeSet(main: .ok(stdout: ""), home: nil, local: nil)
+        #expect(resolve(probes, status: .success(report)) == .ready(signIns: true))
+    }
+
     @Test func serverDownWhileLoggedIn() {
         var report = HostStatus.sampleReady
         report.serverUp = false

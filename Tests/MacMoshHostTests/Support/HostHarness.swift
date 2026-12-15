@@ -6,7 +6,7 @@ import Testing
 /// Safety rules, kept in one place:
 /// - the socket name always starts with `macmosh-test-`, and `init` fails otherwise;
 /// - `TMUX`, `TMUX_PANE`, `XDG_CONFIG_HOME` and `MACMOSH_HOME` are removed from the environment;
-/// - `launchctl` and `stat` are stand-ins from the start, so nothing reaches the real ones.
+/// - `launchctl` and `stat` are stand-ins from the start, so nothing reaches the real ones; so is `id -un`.
 final class HostHarness {
     struct Output {
         var exitCode: Int32
@@ -55,6 +55,14 @@ final class HostHarness {
                 exit 0
             fi
             exec /usr/bin/stat "$@"
+            """)
+        // The account the script runs as is tester too, so the account at the screen is this one.
+        try stub("id", script: """
+            if [ "$1" = "-un" ]; then
+                echo tester
+                exit 0
+            fi
+            exec /usr/bin/id "$@"
             """)
     }
 

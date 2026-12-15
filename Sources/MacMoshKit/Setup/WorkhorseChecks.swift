@@ -198,7 +198,7 @@ enum WorkhorseChecks {
                            "The desk server is running, but tools that keep logins in the keychain look signed out in it. Restarting it through the login agent fixes that, and closes the open desks.",
                            .tab(["prepare", c.id, "--restart-desk-server"]))
         }
-        if s.consoleUser != nil {
+        if s.consoleUser != nil && !s.consoleIsAnotherAccount {
             return outcome(.deskServerAndSignIns, false, .auto, title,
                            "The desk server isn't running. MacMosh asks the login agent to start it.", .automatic)
         }

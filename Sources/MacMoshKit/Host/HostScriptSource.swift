@@ -76,6 +76,18 @@ mm_console_user() {
     printf '%s' "$who"
 }
 
+# Whose the screen is: "self" for the account this script runs as (id(1): -u with -n prints its name), "other"
+# for another account, or nothing when nobody is logged in there. $1, when given, is the user already read with
+# mm_console_user, so one answer is used for both. Another account at the screen may leave this one with no login
+# session to start its desk server in (issue 294; unverified). Whether /dev/console always belongs to the
+# account in front, with fast user switching, is unverified.
+mm_console_whose() {
+    local who
+    if [ $# -gt 0 ]; then who="$1"; else who=$(mm_console_user); fi
+    [ -n "$who" ] || return 0
+    if [ "$who" = "$(id -un 2>/dev/null)" ]; then printf 'self'; else printf 'other'; fi
+}
+
 # ---------------------------------------------------------------- start
 
 # The file tmux itself would read: ~/.tmux.conf, otherwise the XDG one.
@@ -562,14 +574,15 @@ mm_release_lock() {
 }
 
 # If the desk server is down: with nobody logged in at the screen, exit 3. Otherwise ask macOS to
-# run the login agent, wait up to 5 seconds, and exit 5 if the server is still down.
+# run the login agent, wait up to 5 seconds, and exit 5 if the server is still down, or 3 if another
+# account is at the screen (this one may still be logged in behind it, so the agent is asked all the same).
 # This is the only way these subcommands get a server. They never start one themselves, because a
 # tmux server started from an ssh login can't read the keychain.
 mm_require_server() {
     # $1 the subcommand, for the log
     local who n=0
     if mm_server_up; then return 0; fi
-    who=$(mm_console_user)
+    who=$(mm_console_whose)
     if [ -z "$who" ]; then
         echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
         mm_log "$1" "nobody logged in"
@@ -582,6 +595,11 @@ mm_require_server() {
         n=$((n + 1))
     done
     if mm_server_up; then return 0; fi
+    if [ "$who" = other ]; then
+        echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
+        mm_log "$1" "another account at the screen"
+        exit 3
+    fi
     echo "The desk server didn't start." >&2
     mm_log "$1" "server did not start"
     exit 5
@@ -2054,7 +2072,10 @@ cmd_restart_server() {
     done
     [ "$yes" = 1 ] || mm_usage_error restart-server "restart-server closes every desk: add --yes to confirm"
 
-    # Check first: with nobody at the screen the server could not come back, so close nothing.
+    # Check first: with nobody at the screen the server could not come back, so close nothing. With another
+    # account there, a running server is a sign this one may be logged in behind it (unverified), and the app
+    # offers this restart then, so it goes ahead; with the server down there is nothing to close, and
+    # mm_require_server exits 3 if the server does not come back.
     if [ -z "$(mm_console_user)" ]; then
         echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
         mm_log restart-server "nobody logged in"
@@ -2535,7 +2556,12 @@ cmd_status() {
         printf 'macmosh-host\t%s\t%s\n' "$MACMOSH_PROTOCOL" "$MACMOSH_HOST_VERSION"
         printf 'os\t%s\t%s\n' "$(mm_clean "$os_version")" "$(mm_clean "$arch")"
         console=$(mm_console_user)
-        printf 'console\t%s\n' "$(mm_clean "$console")"
+        # A third field from 0.14.4: self or other (mm_console_whose). Older apps read only the second.
+        if [ -n "$console" ]; then
+            printf 'console\t%s\t%s\n' "$(mm_clean "$console")" "$(mm_console_whose "$console")"
+        else
+            printf 'console\t\n'
+        fi
         printf 'server\t%s\n' "$server"
         printf 'signins\t%s\n' "$signins"
         printf 'filevault\t%s\n' "$fv"

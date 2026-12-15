@@ -59,7 +59,7 @@ extension HostStatus {
         var lines = [
             "macmosh-host\t1\t\(scriptVersion)",
             "os\t\(osVersion)\t\(arch)",
-            "console\t\(consoleUser ?? "")",
+            consoleUser.map { "console\t\($0)\t\(consoleIsAnotherAccount ? "other" : "self")" } ?? "console\t",
             "server\t\(serverUp ? "up" : "down")",
             "signins\t\(tri(signIns, "ok", "off"))",
             "filevault\t\(tri(fileVault, "on", "off"))",

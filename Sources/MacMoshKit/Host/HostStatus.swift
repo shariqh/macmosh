@@ -111,6 +111,9 @@ public struct HostStatus: Sendable, Equatable {
     public var arch: String = ""
     /// nil: nobody is logged in at the screen.
     public var consoleUser: String?
+    /// true: the user at the screen is another account than the one MacMosh signs in as, so this account may have
+    /// no login session to start its desk server in (issue 294). A script before 0.14.4 never says so.
+    public var consoleIsAnotherAccount: Bool = false
     public var serverUp: Bool = false
     public var signIns: Tri = .unknown
     public var fileVault: Tri = .unknown
@@ -197,6 +200,7 @@ public struct HostStatus: Sendable, Equatable {
             case "console":
                 let user = field(f, 1)
                 s.consoleUser = user.isEmpty ? nil : user
+                s.consoleIsAnotherAccount = !user.isEmpty && field(f, 2) == "other"
             case "server": s.serverUp = field(f, 1) == "up"
             case "signins": s.signIns = tri(field(f, 1), yes: "ok", no: "off")
             case "filevault": s.fileVault = tri(field(f, 1), yes: "on", no: "off")
