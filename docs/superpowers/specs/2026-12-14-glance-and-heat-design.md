@@ -1,6 +1,6 @@
 # A glance at the remote Mac, and when it runs hot (#135, #91): design
 
-Draft written on 14 December 2026 for the owner's review. Nothing here is approved.
+Written on 14 December 2026. Answered on 15 December 2026: 1 (d) a panel of its own in the window; 2 pictures and numbers with a short label, not sentences; 3 no "Running hot" words, the numbers change colour instead; 4 (a); 5 (b) not in `macmosh status`. The design is not yet amended to these answers.
 
 Written against `main` at 03ee659. Three approaches were compared (see Approaches). This draft recommends C
 and takes parts from the others. It would become two pull requests: one says "Part of #135", the other "Part
