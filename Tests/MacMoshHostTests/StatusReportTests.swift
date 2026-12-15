@@ -451,7 +451,7 @@ extension HostScriptTests {
         let version = h.run(["version"])
         #expect(version.exitCode == 0)
         #expect(version.stdout == h.scriptVersion + "\n")
-        #expect(version.stdout == "0.14.4\n")
+        #expect(version.stdout == "0.14.5\n")
         let usage = h.run([])
         #expect(usage.exitCode == 2)
         #expect(usage.stderr.contains("attach [--cc] [--window @<id> | --new-window] [--label <word>] [--dry-run] <desk>"))
@@ -487,13 +487,27 @@ extension HostScriptTests {
         #expect(text.contains("mm_tmux() { command tmux -u -L \"$MACMOSH_SOCKET\" \"$@\"; }"))
         // The two lines that hand the terminal over are the only `exec tmux` in the script.
         #expect(text.components(separatedBy: #"exec tmux -L "$MACMOSH_SOCKET""#).count - 1 == 2)
-        // Only `start` starts the desk server, so tmux's start-server appears once, inside `cmd_start`.
-        // (The subcommand `restart-server` ends in the same letters, so it is not counted.)
+        // Only `start` starts the desk server (issue #225). tmux's start-server appears on two lines: the plain
+        // start in mm_start_server_process, a remote Mac's and a Linux server's fallback, and the start through
+        // systemd-run in mm_linux_start_server. Each names the socket, and cmd_start is the only caller of the
+        // helper. (The subcommand `restart-server` ends in the same letters, so it is not counted.)
         let startServer = try Regex(#"(^|[^A-Za-z0-9_-])start-server"#)
-        #expect(text.matches(of: startServer).count == 1)
-        let startBody = try #require(text.components(separatedBy: "cmd_start() {\n").last?
-            .components(separatedBy: "\n}\n").first)
-        #expect(startBody.contains(startServer))
+        let code = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }
+        let starts = code.filter { $0.contains(startServer) }
+        #expect(starts.count == 2, "start-server lines: \(starts)")
+        for line in starts {
+            #expect(line.contains("mm_tmux ") || line.contains(#"-L "$MACMOSH_SOCKET""#), "no socket: \(line)")
+        }
+        func body(_ name: String) throws -> String {
+            try #require(text.components(separatedBy: "\n\(name)() {\n").dropFirst().first?
+                .components(separatedBy: "\n}\n").first, "no function \(name)")
+        }
+        #expect(try body("mm_start_server_process").contains(startServer))
+        #expect(try body("mm_linux_start_server").contains(startServer))
+        let callers = code.filter { $0.contains("mm_start_server_process") && !$0.contains("mm_start_server_process() {") }
+        #expect(callers.count == 1, "callers: \(callers)")
+        #expect(try body("cmd_start").contains("mm_start_server_process"))
     }
 
     /// The script names a session to tmux by its id, never by "=name": when no session has the name,
