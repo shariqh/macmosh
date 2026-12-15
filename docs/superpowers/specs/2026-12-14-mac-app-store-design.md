@@ -1,6 +1,6 @@
 # Mac App Store: a written answer, proven by one sandboxed trial (#213): design
 
-Draft written on 14 December 2026 for the owner's review. Nothing here is approved.
+Written on 14 December 2026. Approved on 15 December 2026 with the recommended answer to every question. A store edition counts only with the same features as the download (question 2 (a)).
 
 Written against `main` at 03ee659. Three approaches were compared (see Approaches). This draft recommends A
 and takes parts from the others. A pull request built from it says "Part of #213".
