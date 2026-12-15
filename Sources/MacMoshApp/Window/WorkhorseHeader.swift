@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The top of a workhorse's page (look design 6.3): the name and its state pill as one headline, "Checking…" in a
 /// place of its own so Check now never moves, the time and Check now; under them the hint, the summary, the glance
-/// when there is one, and the result slot, which is always two lines high so the list under it never moves.
+/// when there is one, and the result slot, which is always two lines high so a result that comes or goes never
+/// moves the list under it. A page with a glance has one more line, so its list sits one line lower.
 struct WorkhorseHeader: View {
     let page: WorkhorsePage
     let notice: String?
@@ -56,7 +57,7 @@ struct WorkhorseHeader: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             // The slot keeps its two lines; its own 4 points above went in look step 4, so the band from the summary to
-            // Desks is 4 points shorter and the list still never moves.
+            // Desks is 4 points shorter and a result still never moves the list.
             ResultSlotView(slot: page.resultSlot(notice: notice))
         }
         .font(.system(size: LookSize.bodyFont))
