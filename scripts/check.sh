@@ -70,6 +70,8 @@ shellcheck scripts/embed-host-script.sh scripts/embed-dot-art.sh
 
 echo "check.sh: shellcheck scripts/test-target.sh"
 shellcheck scripts/test-target.sh
+echo "check.sh: shellcheck scripts/ci-gate.sh"
+shellcheck scripts/ci-gate.sh
 echo "check.sh: shellcheck scripts/build-app.sh"
 shellcheck scripts/build-app.sh
 echo "check.sh: shellcheck scripts/sign-app.sh"
