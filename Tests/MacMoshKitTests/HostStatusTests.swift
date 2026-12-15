@@ -589,7 +589,7 @@ private func versionLine(in text: String) -> String {
     }
 
     /// The raw number is kept whatever its range, so a value of the header's other numbering (0 to 50 in steps of 10)
-    /// can still be read in the parsed report. Judging it is `StatusFormat.isHot`'s job.
+    /// can still be read in the parsed report. Judging it is `StatusFormat.heatLevel`'s job.
     @Test func aPressureOutsideZeroToFourIsKeptAsItIs() throws {
         for pressure in [5, 10, 20, 50, 255] {
             let s = try HostStatus.parse(report([["heat", "pressure=\(pressure)"]]))

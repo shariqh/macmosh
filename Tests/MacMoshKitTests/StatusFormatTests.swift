@@ -181,7 +181,7 @@ private func report(replacing target: String? = nil, with new: String = "") thro
     }
 
     /// The menu draws the summary one fact per line (issue #124): the same words the line joins, split where it
-    /// joins them. None of these reports has a heat record; a hot one adds "Running hot" in front of the facts.
+    /// joins them.
     @Test func theSummarysFactsAreTheWordsItsLineJoins() throws {
         let full = try report()
         #expect(StatusFormat.summaryFacts(full) == ["Sign-ins working", "Awake on power", "Lid-closed mode off", "On power, 82%"])
@@ -385,84 +385,98 @@ private func report(replacing target: String? = nil, with new: String = "") thro
 
     // MARK: heat (issue #91)
 
-    /// The design's question 3, answer (a): Moderate (1) or more, up to Sleeping (4), the macOS levels in the SDK header
-    /// libkern/OSThermalNotification.h. No record, no value, Nominal (0) and anything above 4 are "not hot". Above 4
-    /// is the header's other numbering (0 to 50 in steps of 10) or a value nobody documents, and is not guessed at.
-    @Test(arguments: [(nil, false), (0, false), (1, true), (2, true), (3, true), (4, true), (5, false), (10, false),
-                      (20, false), (255, false)] as [(Int?, Bool)])
-    func isHotIsModerateToSleepingOnly(_ pressure: Int?, _ hot: Bool) {
-        #expect(StatusFormat.isHot(HostStatus.Heat(pressure: pressure)) == hot, "\(String(describing: pressure))")
-    }
-
-    @Test func noHeatRecordIsNotHot() {
-        #expect(!StatusFormat.isHot(nil))
-    }
-
-    @Test func theHotFactIsRunningHotOnlyWhenHot() throws {
+    /// The macOS thermal pressure levels in the SDK header libkern/OSThermalNotification.h: Nominal 0, Moderate 1,
+    /// Heavy 2, Trapping 3, Sleeping 4. The thermometer fills higher and turns amber at Moderate and red at Heavy and
+    /// above, on any remote Mac (answered questions 1 and 3). Above 4 is the header's other numbering (0 to 50 in
+    /// steps of 10) or a value nobody documents: it is not guessed at, and shows a grey slashed thermometer.
+    @Test(arguments: [
+        (0, "thermometer.low", .ink3, "nominal"),
+        (1, "thermometer.medium", .amber, "moderate"),
+        (2, "thermometer.high", .red, "heavy"),
+        (3, "thermometer.high", .red, "trapping"),
+        (4, "thermometer.high", .red, "sleeping"),
+        (5, "thermometer.medium.slash", .ink3, "unknown"),
+        (10, "thermometer.medium.slash", .ink3, "unknown"),
+        (20, "thermometer.medium.slash", .ink3, "unknown"),
+        (255, "thermometer.medium.slash", .ink3, "unknown"),
+    ] as [(Int, String, LookToken, String)])
+    func theHeatLevelPicksThePictureItsColourAndItsWord(_ pressure: Int, _ symbol: String, _ mark: LookToken,
+                                                         _ spoken: String) throws {
+        let level = try #require(StatusFormat.heatLevel(pressure), "\(pressure)")
+        #expect(level.rawValue == spoken && level.symbol == symbol && level.mark == mark, "\(pressure)")
         var s = try report()
-        #expect(StatusFormat.hotFact(s) == nil)
-        for pressure in [1, 2, 3, 4] {
+        s.heat = HostStatus.Heat(pressure: pressure)
+        #expect(StatusFormat.glanceCells(s) == [GlanceCell(part: .heat, symbol: symbol, number: nil, label: "Heat",
+                                                           mark: mark, spoken: spoken)], "\(pressure)")
+    }
+
+    /// Each colour step is also a different picture, so colour is never the only sign.
+    @Test func everyColourStepIsAlsoADifferentPicture() throws {
+        let levels = [0, 1, 2, 5].compactMap(StatusFormat.heatLevel)
+        #expect(levels.map(\.mark) == [.ink3, .amber, .red, .ink3])
+        #expect(Set(levels.map(\.symbol)).count == levels.count)
+    }
+
+    /// No heat record (a script older than 0.16.0), or no value: no heat cell.
+    @Test func noPressureGivesNoHeatCell() throws {
+        #expect(StatusFormat.heatLevel(nil) == nil)
+        var s = try Self.glance()
+        #expect(StatusFormat.glanceCells(s) == [Self.loadCell, Self.memoryCell, Self.diskCell])
+        s.heat = HostStatus.Heat(pressure: nil)
+        #expect(StatusFormat.glanceCells(s) == [Self.loadCell, Self.memoryCell, Self.diskCell])
+    }
+
+    /// The heat cell comes last, after load, memory and free disk, and their pictures stay the faintest grey at any
+    /// heat (answered question 2).
+    @Test func theHeatCellComesLastAndOnlyItChangesColour() throws {
+        var s = try Self.glance()
+        for (pressure, mark) in [(0, LookToken.ink3), (1, .amber), (2, .red), (4, .red)] {
             s.heat = HostStatus.Heat(pressure: pressure)
-            #expect(StatusFormat.hotFact(s) == "Running hot", "\(pressure)")
-        }
-        for pressure in [nil, 0, 5, 20] as [Int?] {
-            s.heat = HostStatus.Heat(pressure: pressure)
-            #expect(StatusFormat.hotFact(s) == nil, "\(String(describing: pressure))")
+            let cells = StatusFormat.glanceCells(s)
+            #expect(cells.map(\.part) == [.load, .memory, .disk, .heat], "\(pressure)")
+            #expect(Array(cells.prefix(3)) == [Self.loadCell, Self.memoryCell, Self.diskCell], "\(pressure)")
+            #expect(cells.last?.mark == mark && cells.last?.number == nil && cells.last?.label == "Heat", "\(pressure)")
         }
     }
 
-    /// Question 3, answer (a): any remote Mac, the same rule for a laptop and a desktop.
-    @Test func aDesktopRunsHotByTheSameRule() throws {
+    /// Question 3: any remote Mac, the same rule for a laptop and a desktop.
+    @Test func aDesktopHasTheSameHeatCell() throws {
         var s = try report()
         s.battery = .init(present: false, onAC: nil, percent: nil)
         #expect(!s.isLaptop)
         s.heat = HostStatus.Heat(pressure: 1)
-        #expect(StatusFormat.hotFact(s) == "Running hot")
-        #expect(StatusFormat.summaryLine(s) == "Running hot · Sign-ins working · Awake on power · On power")
+        #expect(StatusFormat.glanceCells(s).last?.mark == .amber)
     }
 
-    /// "Running hot" comes first in the summary line when hot, and is not one of `summaryFacts`, so the facts the menu
-    /// numbers stay as they are.
-    @Test func theSummaryLineStartsWithRunningHotOnlyWhenHot() throws {
-        var s = try report()
+    /// No words for heat anywhere: the summary's line and facts are the same at every pressure.
+    @Test func theSummaryIsTheSameAtEveryPressure() throws {
+        var s = try Self.glance()
         let facts = ["Sign-ins working", "Awake on power", "Lid-closed mode off", "On power, 82%"]
-        #expect(StatusFormat.summaryLine(s) == "Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%")
-        s.heat = HostStatus.Heat(pressure: 2)
-        #expect(StatusFormat.summaryLine(s)
-                == "Running hot · Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%")
-        #expect(StatusFormat.summaryFacts(s) == facts)
-        for pressure in [nil, 0, 20] as [Int?] {
+        for pressure in [nil, 0, 1, 2, 4, 20] as [Int?] {
             s.heat = HostStatus.Heat(pressure: pressure)
             #expect(StatusFormat.summaryLine(s) == "Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%")
-            #expect(StatusFormat.summaryFacts(s) == facts)
+            #expect(StatusFormat.summaryFacts(s) == facts, "\(String(describing: pressure))")
         }
     }
 
     // MARK: the whole text
 
-    /// Issue #91: "Running hot" first in the summary line of `macmosh status` when hot.
-    @Test func readyAndHotPrintsRunningHotFirstInTheSummary() throws {
-        var status = try report()
-        status.heat = HostStatus.Heat(pressure: 1)
-        status.glance = .sample
-        let r = CheckResult.sample(.ready(signIns: true), workhorse: .sample(name: "MacBook Pro"), status: status)
-        let text = StatusFormat.text([r], now: formatNow, timeZone: formatZone)
-        #expect(text == """
-        MacBook Pro · Ready
-          website  2 windows  1 tab attached
-          Running hot · Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%
-          Load 12.8 on 8 cores · Memory 10 of 16 GB · 739 GB free
-
-        """)
-    }
-
-    /// A heat record that is not hot prints nothing new.
-    @Test func readyAndNotHotPrintsTheSummaryAsBefore() throws {
-        var status = try report()
-        status.heat = HostStatus.Heat(pressure: 0)
-        let r = CheckResult.sample(.ready(signIns: true), workhorse: .sample(name: "MacBook Pro"), status: status)
-        let text = StatusFormat.text([r], now: formatNow, timeZone: formatZone)
-        #expect(text == """
+    /// Answers 3 and 5: `macmosh status` has no heat word and no glance. A Ready Mac's text with a glance and a pressure
+    /// of 2 is the same as without either.
+    @Test func readyTextIsTheSameWhenHot() throws {
+        let plain = try report()
+        let mbp = Workhorse.sample(name: "MacBook Pro")
+        let without = StatusFormat.text([.sample(.ready(signIns: true), workhorse: mbp, status: plain)],
+                                        now: formatNow, timeZone: formatZone)
+        for pressure in [0, 1, 2] {
+            var status = plain
+            status.glance = .sample
+            status.heat = HostStatus.Heat(pressure: pressure)
+            let text = StatusFormat.text([.sample(.ready(signIns: true), workhorse: mbp, status: status)],
+                                         now: formatNow, timeZone: formatZone)
+            #expect(text == without, "\(pressure)")
+        }
+        #expect(without == """
         MacBook Pro · Ready
           website  2 windows  1 tab attached
           Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%

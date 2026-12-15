@@ -204,15 +204,16 @@ private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title)
         #expect(try #require(board([result(.locked, status: locked)]).workhorses.first).glance.isEmpty)
     }
 
-    /// Issue #91: the window's summary is the block's, so a hot Mac's starts with "Running hot".
-    @Test func aHotReadyWorkhorsesSummaryStartsWithRunningHot() throws {
+    /// Issue #91: a hot Mac's board carries the heat cell from its block, and its summary stays as it was.
+    @Test func aHotReadyWorkhorseCarriesTheHeatCellAndItsSummaryAsItWas() throws {
         var status = try boardReport()
+        status.glance = .sample
         status.heat = HostStatus.Heat(pressure: 1)
-        let w = try #require(board([result(.ready(signIns: true), status: status)]).workhorses.first)
-        #expect(w.summary == "Running hot · Sign-ins working · Awake on power · Lid-closed mode on · On power, 100%")
-        status.heat = HostStatus.Heat(pressure: 0)
-        let cool = try #require(board([result(.ready(signIns: true), status: status)]).workhorses.first)
-        #expect(cool.summary == "Sign-ins working · Awake on power · Lid-closed mode on · On power, 100%")
+        let r = result(.ready(signIns: true), status: status)
+        let w = try #require(board([r]).workhorses.first)
+        #expect(w.glance == WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone).glance)
+        #expect(w.glance.last?.symbol == "thermometer.medium" && w.glance.last?.mark == .amber)
+        #expect(w.summary == "Sign-ins working · Awake on power · Lid-closed mode on · On power, 100%")
     }
 
     @Test func readyWithSignInsOffHasTheHintAndFixFirst() throws {
