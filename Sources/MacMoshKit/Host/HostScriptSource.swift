@@ -2312,8 +2312,8 @@ mm_number() {
     fi
 }
 
-# The number on the vm_stat line named $2 (without its colon), in vm_stat's output $1: "Pages active:   828182."
-# gives 828182. Only spaces and tabs before it and one dot after it are dropped; mm_number judges the rest.
+# The number on the vm_stat line named $2 (without its colon), in vm_stat's output $1: "Pages active:   328182."
+# gives 328182. Only spaces and tabs before it and one dot after it are dropped; mm_number judges the rest.
 mm_vm_pages() {
     printf '%s\n' "${1-}" | LC_ALL=C awk -v key="${2-}:" '
         index($0, key) == 1 { v = substr($0, length(key) + 1); sub(/^[ \t]+/, "", v); sub(/\.$/, "", v); print v; exit }'

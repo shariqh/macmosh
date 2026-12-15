@@ -11,7 +11,7 @@ extension HostScriptTests.StatusReportTests {
 
     /// The record the recorded files give.
     private static let recordedGlance = "glance\tload=12.84\tcpus=8\tmemsize=17179869184\tpagesize=16384"
-        + "\tactive=828182\twired=602874\tcompressed=536028\tdiskfree=775727182\tdisksize=2353602874"
+        + "\tactive=328182\twired=202874\tcompressed=136028\tdiskfree=775727182\tdisksize=2353602874"
 
     /// The record when no tool gave anything.
     private static let emptyGlance = "glance\tload=-\tcpus=-\tmemsize=-\tpagesize=-\tactive=-\twired=-\tcompressed=-"
