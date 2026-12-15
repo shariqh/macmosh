@@ -18,11 +18,17 @@ extension HostScriptTests {
         /// marks before a skipped test are those of `check (macos-15)` and `check (macos-26)` (jobs 151966932860 and
         /// 151966932243). A failed test's and a failed suite's lines are worded as Swift 6.4.2 wrote them on this Mac
         /// (14 December 2026); no CI log has one yet. The times, and the counts of the two parts, are made up.
+        /// `ended-early` is a run that stops before its summary, as a crash would; its exit code is made up. A list
+        /// that `fails` stops on a build error; its wording is made up.
         static let swift = #"""
             #!/bin/bash
             echo "swift $*" >> "$STANDIN_LOG"
             if [ "$*" = "test list" ]; then
                 echo "Building for debugging..."
+                if [ "${STANDIN_LIST:-}" = fails ]; then
+                    echo "error: the stand-in build failed" >&2
+                    exit 1
+                fi
                 echo "[5/6] MacMoshKitTests-product"
                 echo "Build complete! (0.41 sec)"
                 echo "MacMoshKitTests.BoardTests/aTest()"
@@ -62,6 +68,10 @@ extension HostScriptTests {
                     echo "✘ Suite DeskRenameTests failed after 61.003 seconds with 1 issue."
                     echo "✘ Test run with 3 tests failed after 66.000 seconds with 1 issue."
                     exit 1 ;;
+                ended-early)
+                    echo "◇ Test run started."
+                    echo "✔ Test aFailedWriteStillReleasesTheLock() passed after 2.633 seconds."
+                    exit 134 ;;
                 *) echo "stand-in swift: STANDIN_SWIFT is not set" >&2; exit 98 ;;
             esac
 
@@ -208,6 +218,36 @@ extension HostScriptTests {
                 """), "\(out.stderr)")
             #expect(!out.stderr.contains("skipped") && !out.stderr.contains("recorded an issue")) }
 
+        /// A part whose run stops before its summary fails with the run's own exit code, and is not called a run
+        /// without tests: its tests did run.
+        @Test func aPartThatEndsBeforeItsSummaryFails() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["MacMoshHostTests", "other"], script: "test-target.sh", environment: ["STANDIN_SWIFT": "ended-early", "STANDIN_LIST": "all"])
+            #expect(out.exitCode == 134)
+            #expect(out.stdout.contains("✔ Test aFailedWriteStillReleasesTheLock() passed after 2.633 seconds."))
+            #expect(!out.stderr.contains("no test of"))
+            #expect(out.stderr.hasSuffix("""
+                test-target.sh: MacMoshHostTests, other suites: FAILED
+                test-target.sh: the run ended with exit code 134 before its summary.
+                test-target.sh: to run this part on a Mac: scripts/check.sh host-other
+
+                """), "\(out.stderr)") }
+
+        /// A part whose `swift test list` fails passes on the list's own lines, and runs nothing more.
+        @Test func aPartWhoseListFailsRunsNothing() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["MacMoshHostTests", "release"], script: "test-target.sh", environment: ["STANDIN_SWIFT": "release", "STANDIN_LIST": "fails"])
+            #expect(out.exitCode == 1)
+            #expect(h.calls == ["swift test list"])
+            #expect(out.stderr.contains("Building for debugging..."))
+            #expect(out.stderr.contains("error: the stand-in build failed"))
+            #expect(out.stderr.hasSuffix("""
+                test-target.sh: MacMoshHostTests, release suites: FAILED
+                test-target.sh: swift test list failed.
+                test-target.sh: to run this part on a Mac: scripts/check.sh host-release
+
+                """), "\(out.stderr)") }
+
         /// Every host suite, inside `HostScriptTests` or top-level like `ReleaseRunbookTests`, is in exactly one part in
         /// both name shapes, and the run of each part selects what its name file holds. The patterns are read from the
         /// script: the release suites are those of the release Build job's filter, `ReleaseWorkflows.testFilter`.
@@ -226,9 +266,10 @@ extension HostScriptTests {
             let files = try #require(FileManager.default.enumerator(at: tests, includingPropertiesForKeys: nil))
             for case let url as URL in files where url.pathExtension == "swift" {
                 var rest = Substring(try String(contentsOf: url, encoding: .utf8))
-                while let range = rest.range(of: #"(?m)^[ \t]*(@Suite(\([^\n]*\))?[ \t]+)?((final|private)[ \t]+)?(struct|class|enum|actor)[ \t]+[A-Za-z0-9_]+"#,
+                while let range = rest.range(of: #"(?m)^[ \t]*(@[A-Za-z]+(\([^\n]*\))?[ \t]+)*((final|private|fileprivate|public|internal|indirect)[ \t]+)*(struct|class|enum|actor)[ \t]+[A-Za-z0-9_]+"#,
                                              options: .regularExpression) {
-                    suites.insert(rest[range].split(separator: " ").last.map(String.init) ?? ""); rest = rest[range.upperBound...] } }
+                    suites.insert(rest[range].split(whereSeparator: { $0 == " " || $0 == "\t" }).last.map(String.init) ?? "")
+                    rest = rest[range.upperBound...] } }
             #expect(suites.count >= 40, "\(suites.sorted())")
             for known in ["HostScriptTests", "ReleaseRunbookTests", "ReleaseApproveTests", "TestTargetScriptTests", "DeskTests"] {
                 #expect(suites.contains(known), "\(known)") }
