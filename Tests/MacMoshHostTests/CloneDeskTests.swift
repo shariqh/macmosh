@@ -605,10 +605,11 @@ extension HostScriptTests {
         #expect(!hostLog(h).contains("secret") && !(desksFile(h) ?? "").contains("secret"))
     }
 
-    /// A clone cut off by the desk server's end (a restart, or the remote Mac going down) leaves a half-made folder.
-    /// The desk comes back in that folder, and the clone is not run again. The stand-in writes one file into the
-    /// folder and then waits; `exec` keeps its process number, so the test can see whether it outlives the server.
-    /// What real git leaves behind when cut off is for the sitting (unverified here).
+    /// A clone cut off by the desk server's end (a restart, or the remote Mac going down): here the stand-in leaves a
+    /// half-made folder. The desk comes back in that folder, and the clone is not run again. The stand-in writes one
+    /// file into the folder and then waits; `exec` keeps its process number (`man bash`, `exec`: "If command is
+    /// specified, it replaces the shell. No new process is created."), so the test can see whether it outlives the
+    /// server. What real git leaves behind when cut off is for the sitting (unverified here).
     @Test func aCloneCutOffPartWayComesBackInTheHalfMadeFolder() throws {
         let h = try harness(); defer { h.cleanUp() }
         try fakeGit(h, "echo run >> \"$HOME/git-runs\"; echo $$ > \"$HOME/git-pid\"; mkdir -p \"$4\"; echo x > \"$4/half\"; exec sleep 60")
