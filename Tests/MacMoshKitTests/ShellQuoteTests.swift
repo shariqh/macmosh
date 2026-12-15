@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import MacMoshKit
 
@@ -20,6 +21,53 @@ import Testing
         #expect(ShellQuote.posix("$HOME") == "'$HOME'")
         #expect(ShellQuote.posix("é") == "'é'")
         #expect(ShellQuote.posix("~") == "'~'")
+    }
+
+    // Issue #148: fish reads a backslash inside single quotes as the start of an escape, so a backslash is
+    // written outside the quotes, the way a single quote already is.
+    @Test func backslashIsClosedEscapedAndReopened() {
+        #expect(ShellQuote.posix(#"a\b"#) == #"'a'\\'b'"#)
+        #expect(ShellQuote.posix(#"a\"#) == #"'a'\\''"#)
+        #expect(ShellQuote.posix(#"\'"#) == #"''\\''\'''"#)
+        #expect(ShellQuote.posix(#"a\'b"#) == #"'a'\\''\''b'"#)
+    }
+
+    /// Texts with backslashes and single quotes in every position, and the shell's other special characters.
+    static let awkwardTexts: [String] = [
+        "", "plain", "a b", "it's", "'", "''", #"\"#, #"\\"#, #"a\b"#, #"a\"#, #"\a"#, #"\'"#, #"'\"#,
+        #"a\'b"#, #"a\\'b"#, #"echo '\' \\ done"#, "say \"hi\"", #"say \"hi\""#, "$HOME", #"\$HOME"#,
+        "`id`", "a;b|c&d", "é ☕", #"C:\Users\alex"#, "-n", "\\\u{301}",
+    ]
+
+    @Test(arguments: awkwardTexts)
+    func shComesBackWithTheSameText(_ s: String) async {
+        let r = await ProcessRunner().run("/bin/sh", ["-c", "printf %s " + ShellQuote.posix(s)],
+                                          environment: [:], stdin: nil, timeout: .seconds(5))
+        #expect(r.exitCode == 0 && r.stdout == s, "stderr: \(r.stderr)")
+    }
+
+    /// The only text inside single quotes that fish reads differently from a POSIX shell is a backslash or a
+    /// quote, so no single-quoted part of the result holds a backslash.
+    @Test(arguments: awkwardTexts)
+    func noSingleQuotedPartHoldsABackslash(_ s: String) {
+        #expect(!Self.singleQuotedParts(of: ShellQuote.posix(s)).contains { $0.unicodeScalars.contains("\\") })
+    }
+
+    /// The parts of `quoted` between single quotes, read the POSIX way: outside quotes a backslash takes the next
+    /// character as it is.
+    static func singleQuotedParts(of quoted: String) -> [String] {
+        var parts: [String] = []
+        var part = ""
+        var inQuotes = false
+        var escaped = false
+        for c in quoted.unicodeScalars {
+            if escaped { escaped = false }
+            else if inQuotes {
+                if c == "'" { parts.append(part); part = ""; inQuotes = false } else { part.unicodeScalars.append(c) }
+            } else if c == "'" { inQuotes = true }
+            else if c == "\\" { escaped = true }
+        }
+        return parts
     }
 
     @Test func joinQuotesEachArgument() {
