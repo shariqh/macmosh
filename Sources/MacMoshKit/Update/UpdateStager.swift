@@ -5,7 +5,7 @@ import Foundation
 // volume so the install can be a rename, at mode 0700 so nothing else can change the copy while it is checked (rule
 // 5). The checks run on that copy, never the zip, in this order, and the first refusal decides the outcome:
 //   1. the folder can be made at 0700                                         else .swapFailed
-//   2. `/usr/bin/ditto -x -k <zip> <folder>` exits 0, and the folder is still
+//   2. `/usr/bin/ditto -x -k --norsrc --noextattr --noacl --noqtn <zip> <folder>` exits 0, and the folder is still
 //      as made (a zip can set its mode)                                        else .mismatch
 //   3. the folder holds exactly one item, a real directory `MacMosh.app`      else .mismatch
 //   4. its Info.plist names the running app's identifier and the offered version   else .mismatch
@@ -77,7 +77,14 @@ public struct UpdateStager: UpdateStaging {
 
     /// Steps 2 to 7 of the order above, on the copy in `staged`.
     private func check(_ staged: StagedUpdate, zip: URL, offer: UpdateOffer) async throws(UpdateFailure) {
-        let unpacked = await runner.run("/usr/bin/ditto", ["-x", "-k", zip.path, staged.folder.path],
+        // Only the files: `ditto` otherwise puts back the resource forks, extended attributes, access lists and
+        // quarantine marks a zip carries (`man ditto`, macOS 27.3: `--acl`, `--extattr` and `--qtn` are the
+        // defaults; seen restoring an access list in `UpdateStagerTests`), and an access list could let other users
+        // change the app once it is installed (issue #233). A release zip is made with
+        // `--norsrc --noextattr --noacl`, so a genuine one loses nothing.
+        let unpacked = await runner.run("/usr/bin/ditto",
+                                        ["-x", "-k", "--norsrc", "--noextattr", "--noacl", "--noqtn",
+                                         zip.path, staged.folder.path],
                                         environment: [:], stdin: nil, timeout: Self.dittoTimeout)
         guard unpacked.exitCode == 0, !unpacked.timedOut else { throw UpdateFailure.mismatch }
         // Rule 5 again, before anything reads the copy: a zip entry `./` sets the folder's own mode (`ditto` on

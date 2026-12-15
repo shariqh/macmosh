@@ -143,7 +143,7 @@ Each step names the type that owns it (section 7).
 ### 4.3 Stage and verify
 
 1. Make a folder beside the running app, on the same volume: `<folder of the app>/.MacMosh-update-<16 random hex>`, mode 0700.
-2. Unpack with `/usr/bin/ditto -x -k <zip> <folder>` [S10]. Then check the folder itself again, as when it was made: a real directory, this user's, mode 0700. A zip can carry an entry for `./` whose mode `ditto` applies to the target (seen on macOS 27.3: 0700 became 0777), so a folder that changed is set back and the update refused before anything in it is read. The folder must then hold exactly one item, a real directory named `MacMosh.app`, not a link.
+2. Unpack with `/usr/bin/ditto -x -k --norsrc --noextattr --noacl --noqtn <zip> <folder>` [S10]. Without these flags `ditto` puts back the extended attributes, access lists and quarantine marks a zip carries (seen restoring an access list on macOS 27.3, issue #233); a release zip is made with `--norsrc --noextattr --noacl`, so a genuine one loses nothing. Then check the folder itself again, as when it was made: a real directory, this user's, mode 0700. A zip can carry an entry for `./` whose mode `ditto` applies to the target (seen on macOS 27.3: 0700 became 0777), so a folder that changed is set back and the update refused before anything in it is read. The folder must then hold exactly one item, a real directory named `MacMosh.app`, not a link.
 3. Read its `Info.plist`: `CFBundleIdentifier` must equal the running app's, and `CFBundleShortVersionString` must equal the offered version.
 4. The signature (section 5, rules 2 and 3).
 5. Gatekeeper (section 5, rule 4).
@@ -271,7 +271,7 @@ Read on 3 December 2026.
 - [S7] `man spctl`, macOS 27.3: "`-a, --assess` Requests that spctl perform an assessment on the files given."; "If an assessment operation results in denial but no other problem has occurred, the exit code is three."
 - [S8] GitHub, REST API, "Get the latest release": "The latest release is the most recent non-prerelease, non-draft release"; usable "without authentication … if only public resources are requested"; an asset carries `name`, `size`, `browser_download_url` and `digest` (`sha256:…`, which may be null). https://docs.github.com/en/rest/releases/releases
 - [S9] GitHub, rate limits: "The primary rate limit for unauthenticated requests is 60 requests per hour." https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
-- [S10] `man ditto`, macOS 27.3: `-x -k` extracts a PKZip archive; "`--qtn` Preserve quarantine information. As of Mac OS X 10.5, `--qtn` is the default."
+- [S10] `man ditto`, macOS 27.3: `-x -k` extracts a PKZip archive; "`--qtn` Preserve quarantine information. As of Mac OS X 10.5, `--qtn` is the default."; "`--acl` Preserve Access Control Lists (ACLs). As of Mac OS X 10.5, `--acl` is the default."; "`--noextattr` Do not preserve extended attributes (requires `--norsrc`)."
 - [S11] `man rename`, macOS 27.3: `RENAME_SWAP` "will cause the source and target to be atomically swapped", "on file systems that support it"; `[ENOTSUP] flags has a value that is not supported by the file system`.
 - [S12] `man open`, macOS 27.3.
 - [S13] Apple Developer Forums, thread 724969, "App Translocation Notes": "There is no supported way to detect if your app is being run translocated." https://developer.apple.com/forums/thread/724969
