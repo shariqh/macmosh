@@ -217,6 +217,138 @@ private func report(replacing target: String? = nil, with new: String = "") thro
         #expect(StatusFormat.summaryLine(s) == "Sign-ins off · Sleeps on power · On power")
     }
 
+    // MARK: the glance (issue #135)
+
+    /// The record the script prints from the fixture files (the layout of macOS 27.3, made-up numbers): 16 GiB of memory, 16 KiB pages,
+    /// (328182 + 202874 + 136028) pages in use, which is 10.18 GiB, and 775727182 KiB free, which is 739.8 GiB.
+    private static let recorded = HostStatus.Glance(load: 12.84, cpus: 8, memsize: 17_179_869_184, pagesize: 16384,
+                                                     active: 328_182, wired: 202_874, compressed: 136_028,
+                                                     diskfree: 775_727_182, disksize: 2_353_602_874)
+
+    private static func glance(_ change: (inout HostStatus.Glance) -> Void = { _ in }) throws -> HostStatus {
+        var s = try report()
+        var g = recorded
+        change(&g)
+        s.glance = g
+        return s
+    }
+
+    private static let gib = 1_073_741_824
+    private static let kibPerGib = 1_048_576
+
+    @Test func theGlanceHasLoadMemoryAndDiskInThatOrder() throws {
+        let s = try Self.glance()
+        #expect(StatusFormat.glanceParts(s) == ["Load 12.8 on 8 cores", "Memory 10 of 16 GB", "739 GB free"])
+        #expect(StatusFormat.glanceLine(s) == "Load 12.8 on 8 cores · Memory 10 of 16 GB · 739 GB free")
+    }
+
+    /// The glance is not one of the summary's facts, so nothing the summary says moves.
+    @Test func theGlanceLeavesTheSummaryAsItWas() throws {
+        let s = try Self.glance()
+        #expect(StatusFormat.summaryFacts(s) == ["Sign-ins working", "Awake on power", "Lid-closed mode off", "On power, 82%"])
+        #expect(StatusFormat.summaryLine(s) == "Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%")
+    }
+
+    @Test func noGlanceRecordGivesNoParts() throws {
+        let s = try report()
+        #expect(s.glance == nil)
+        #expect(StatusFormat.glanceParts(s).isEmpty)
+        #expect(StatusFormat.glanceLine(s) == nil)
+        let empty = try Self.glance { $0 = HostStatus.Glance() }
+        #expect(StatusFormat.glanceParts(empty).isEmpty)
+        #expect(StatusFormat.glanceLine(empty) == nil)
+    }
+
+    @Test func theLoadHasOneDecimalPlaceAndNamesTheCoresWhenItKnowsThem() throws {
+        let cases: [(Double, Int?, String)] = [
+            (12.84, 8, "Load 12.8 on 8 cores"), (2.31, 10, "Load 2.3 on 10 cores"), (0, 8, "Load 0.0 on 8 cores"),
+            (110.61, 10, "Load 110.6 on 10 cores"), (2, 1, "Load 2.0 on 1 core"),
+            (2.31, nil, "Load 2.3"), (2.31, 0, "Load 2.3"),
+        ]
+        for (load, cpus, words) in cases {
+            let s = try Self.glance { $0.load = load; $0.cpus = cpus }
+            #expect(StatusFormat.glanceParts(s).first == words, "load \(load), cpus \(String(describing: cpus))")
+        }
+    }
+
+    @Test func withoutALoadThereIsNoLoadPart() throws {
+        let s = try Self.glance { $0.load = nil }
+        #expect(StatusFormat.glanceParts(s) == ["Memory 10 of 16 GB", "739 GB free"])
+    }
+
+    /// Used is (active + wired + compressed) × page size, rounded to the nearest whole GB, as is the total.
+    @Test func memoryRoundsToTheNearestGB() throws {
+        let pages = Self.gib / 16384
+        let cases: [(Int, Int, String)] = [
+            (11 * pages + pages / 4, 16 * Self.gib, "Memory 11 of 16 GB"),
+            (11 * pages + pages * 3 / 4, 16 * Self.gib, "Memory 12 of 16 GB"),
+            (pages / 4, 8 * Self.gib, "Memory 0 of 8 GB"),
+            (16 * pages, 16 * Self.gib, "Memory 16 of 16 GB"),
+        ]
+        for (used, memsize, words) in cases {
+            let s = try Self.glance { $0.active = used; $0.wired = 0; $0.compressed = 0; $0.memsize = memsize }
+            #expect(StatusFormat.glanceParts(s) == ["Load 12.8 on 8 cores", words, "739 GB free"], "\(words)")
+        }
+    }
+
+    /// A memory part that would be wrong is left out, and so is one with a missing number.
+    @Test(arguments: ["no memsize", "no pagesize", "no active", "no wired", "no compressed", "memsize 0",
+                      "pagesize 0", "used more than memsize", "the sum overflows", "the product overflows"])
+    func aMemoryPartThatCannotBeRightIsLeftOut(_ name: String) throws {
+        let s = try Self.glance { g in
+            switch name {
+            case "no memsize": g.memsize = nil
+            case "no pagesize": g.pagesize = nil
+            case "no active": g.active = nil
+            case "no wired": g.wired = nil
+            case "no compressed": g.compressed = nil
+            case "memsize 0": g.memsize = 0
+            case "pagesize 0": g.pagesize = 0
+            case "used more than memsize": g.memsize = 16 * Self.gib; g.active = 16 * Self.gib / 16384 + 1
+                g.wired = 0; g.compressed = 0
+            case "the sum overflows": g.active = Int.max; g.wired = 1
+            case "the product overflows": g.active = Int.max / 2; g.wired = 0; g.compressed = 0; g.memsize = Int.max
+            default: Issue.record("no case \(name)")
+            }
+        }
+        #expect(StatusFormat.glanceParts(s) == ["Load 12.8 on 8 cores", "739 GB free"], "\(name)")
+    }
+
+    /// Free space is rounded down, so it is never more than there is, and under one GB says so.
+    @Test func diskSaysWholeGBFreeRoundedDown() throws {
+        let cases: [(Int, String)] = [
+            (775_727_182, "739 GB free"), (Self.kibPerGib, "1 GB free"), (2 * Self.kibPerGib - 1, "1 GB free"),
+            (Self.kibPerGib - 1, "Under 1 GB free"), (0, "Under 1 GB free"),
+        ]
+        for (free, words) in cases {
+            let s = try Self.glance { $0.diskfree = free }
+            #expect(StatusFormat.glanceParts(s).last == words, "\(free) KiB")
+        }
+    }
+
+    @Test(arguments: ["no diskfree", "no disksize", "disksize 0", "free more than size"])
+    func aDiskPartThatCannotBeRightIsLeftOut(_ name: String) throws {
+        let s = try Self.glance { g in
+            switch name {
+            case "no diskfree": g.diskfree = nil
+            case "no disksize": g.disksize = nil
+            case "disksize 0": g.disksize = 0
+            case "free more than size": g.diskfree = 100; g.disksize = 99
+            default: Issue.record("no case \(name)")
+            }
+        }
+        #expect(StatusFormat.glanceParts(s) == ["Load 12.8 on 8 cores", "Memory 10 of 16 GB"], "\(name)")
+    }
+
+    @Test func eachPartStandsAlone() throws {
+        let onlyDisk = try Self.glance { $0.load = nil; $0.memsize = nil }
+        #expect(StatusFormat.glanceLine(onlyDisk) == "739 GB free")
+        let onlyMemory = try Self.glance { $0.load = nil; $0.diskfree = nil }
+        #expect(StatusFormat.glanceLine(onlyMemory) == "Memory 10 of 16 GB")
+        let onlyLoad = try Self.glance { $0.memsize = nil; $0.disksize = nil }
+        #expect(StatusFormat.glanceLine(onlyLoad) == "Load 12.8 on 8 cores")
+    }
+
     // MARK: the whole text
 
     @Test func readyShowsItsDesksAndTheSummary() throws {

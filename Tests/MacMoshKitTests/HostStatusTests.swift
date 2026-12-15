@@ -492,4 +492,74 @@ private func versionLine(in text: String) -> String {
         #expect(!s.isLaptop)
         #expect(s.battery.percent == nil)
     }
+
+    // MARK: the glance record (script 0.15.0, issue #135)
+
+    /// The record the script prints from the fixture files (the layout of macOS 27.3, made-up numbers)
+    /// (`Tests/MacMoshHostTests/GlanceRecordTests.swift`).
+    private static let recordedGlance = ["glance", "load=12.84", "cpus=8", "memsize=17179869184", "pagesize=16384",
+                                         "active=328182", "wired=202874", "compressed=136028",
+                                         "diskfree=775727182", "disksize=2353602874"]
+
+    @Test func theGlanceRecordIsRead() throws {
+        let s = try HostStatus.parse(report([Self.recordedGlance]))
+        #expect(s.glance == HostStatus.Glance(load: 12.84, cpus: 8, memsize: 17_179_869_184, pagesize: 16384,
+                                              active: 328_182, wired: 202_874, compressed: 136_028,
+                                              diskfree: 775_727_182, disksize: 2_353_602_874))
+    }
+
+    /// An older script sends no glance record, and nothing new is made up.
+    @Test func aReportWithoutTheGlanceRecordHasNoGlance() throws {
+        #expect(try HostStatus.parse(fullReport()).glance == nil)
+    }
+
+    /// The new record leaves every other field as it was.
+    @Test func theGlanceRecordChangesNoOtherField() throws {
+        let text = try fullReport()
+        let withGlance = text.replacingOccurrences(of: "\nend\n",
+                                                   with: "\n" + Self.recordedGlance.joined(separator: "\t") + "\nend\n")
+        #expect(withGlance != text)
+        var s = try HostStatus.parse(withGlance)
+        #expect(s.glance != nil)
+        s.glance = nil
+        #expect(s == (try HostStatus.parse(text)))
+    }
+
+    /// What the script prints when no tool gave anything: every field "-". The record is there, its values are not.
+    @Test func dashesAndMissingFieldsAreNil() throws {
+        let dashes = ["glance", "load=-", "cpus=-", "memsize=-", "pagesize=-", "active=-", "wired=-", "compressed=-",
+                      "diskfree=-", "disksize=-"]
+        for record in [dashes, ["glance"], ["glance", "load", "cpus=", "=10", "colour=blue"]] {
+            let s = try HostStatus.parse(report([record]))
+            #expect(s.glance == HostStatus.Glance(), "\(record)")
+        }
+    }
+
+    /// Only plain digits, with at most one dot and digits on both sides of it, as the script's mm_number lets
+    /// through. Whatever else Swift's own number parsing would take is nil.
+    @Test(arguments: ["", "-", "2.", ".5", "-1", "+1", "-0", "nan", "NaN", "inf", "infinity", "1e999", "1e3", "0x10",
+                      "1,5", " 1", "1 ", "1.2.3", "\u{0663}", "\u{FF11}", "1\u{0301}", "1_000", "two"])
+    func aValueThatIsNotAPlainNumberIsNil(_ value: String) throws {
+        let s = try HostStatus.parse(report([["glance", "load=\(value)", "cpus=\(value)", "memsize=\(value)",
+                                              "pagesize=\(value)", "active=\(value)", "wired=\(value)",
+                                              "compressed=\(value)", "diskfree=\(value)", "disksize=\(value)"]]))
+        #expect(s.glance == HostStatus.Glance())
+    }
+
+    /// The load may have a fraction; every other field counts something and must be a whole number that fits in Int.
+    @Test func wholeNumberFieldsTakeNoFractionAndMustFitInInt() throws {
+        let s = try HostStatus.parse(report([["glance", "load=2", "cpus=10.0", "memsize=9223372036854775807",
+                                              "pagesize=9223372036854775808", "active=99999999999999999999",
+                                              "wired=007", "compressed=0", "diskfree=1.5", "disksize=0.0"]]))
+        #expect(s.glance == HostStatus.Glance(load: 2, memsize: Int.max, wired: 7, compressed: 0))
+    }
+
+    /// A load too long for a Double is infinite, and is nil like "inf".
+    @Test func aLoadTooLargeForADoubleIsNil() throws {
+        let huge = "1" + String(repeating: "0", count: 400)
+        let s = try HostStatus.parse(report([["glance", "load=\(huge)", "cpus=8"]]))
+        #expect(s.glance == HostStatus.Glance(cpus: 8))
+        let large = try HostStatus.parse(report([["glance", "load=110.61"]]))
+        #expect(large.glance?.load == 110.61)
+    }
 }

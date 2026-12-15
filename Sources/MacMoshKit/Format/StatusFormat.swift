@@ -138,6 +138,61 @@ public enum StatusFormat {
         return parts
     }
 
+    // MARK: The glance (issue #135)
+
+    /// 1 GB here is 1,073,741,824 bytes, the unit df(1) calls "1 Gibibyte" for `-g`, for memory and disk alike.
+    private static let bytesPerGB = 1_073_741_824
+    private static let kibPerGB = 1_048_576
+
+    /// "Load 2.3 on 10 cores", "Memory 11 of 16 GB" and "210 GB free", in that order, from the report's `glance`
+    /// record. A part with a missing number, or numbers that cannot be right, is left out. None of them is one of
+    /// `summaryFacts`, so the summary's words and the menu's summary ids stay as they are.
+    public static func glanceParts(_ s: HostStatus) -> [String] {
+        guard let g = s.glance else { return [] }
+        return [loadPart(g), memoryPart(g), diskPart(g)].compactMap { $0 }
+    }
+
+    /// The glance parts joined with " · ", or nil when there is none.
+    public static func glanceLine(_ s: HostStatus) -> String? {
+        let parts = glanceParts(s)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// The 1-minute load average with one decimal place. It is a load, not a percentage, so it says so, and names
+    /// the cores it is shared by when the report gives them.
+    private static func loadPart(_ g: HostStatus.Glance) -> String? {
+        guard let load = g.load else { return nil }
+        let words = "Load " + String(format: "%.1f", load)
+        guard let cpus = g.cpus, cpus > 0 else { return words }
+        return words + (cpus == 1 ? " on 1 core" : " on \(cpus) cores")
+    }
+
+    /// Used is (active + wired + compressed) × page size: our choice of formula; whether it matches Activity Monitor
+    /// is unverified. Used and total are rounded to the nearest whole GB. Left out when a sum overflows, when the
+    /// memory or the page size is 0, or when used is more than there is.
+    private static func memoryPart(_ g: HostStatus.Glance) -> String? {
+        guard let memsize = g.memsize, let pagesize = g.pagesize, let active = g.active, let wired = g.wired,
+              let compressed = g.compressed, memsize > 0, pagesize > 0 else { return nil }
+        let (pages1, o1) = active.addingReportingOverflow(wired)
+        let (pages, o2) = pages1.addingReportingOverflow(compressed)
+        let (used, o3) = pages.multipliedReportingOverflow(by: pagesize)
+        guard !o1, !o2, !o3, used <= memsize else { return nil }
+        return "Memory \(nearestGB(used)) of \(nearestGB(memsize)) GB"
+    }
+
+    /// Free space rounded down, so it never says there is more than there is. Left out when the size is 0 or free
+    /// is more than the size.
+    private static func diskPart(_ g: HostStatus.Glance) -> String? {
+        guard let free = g.diskfree, let size = g.disksize, size > 0, free <= size else { return nil }
+        let gb = free / kibPerGB
+        return gb == 0 ? "Under 1 GB free" : "\(gb) GB free"
+    }
+
+    /// Bytes to whole GB, half a GB and more rounding up. Not `(bytes + half) / bytesPerGB`, which could overflow.
+    private static func nearestGB(_ bytes: Int) -> Int {
+        bytes / bytesPerGB + (bytes % bytesPerGB >= bytesPerGB / 2 ? 1 : 0)
+    }
+
     // MARK: Desks
 
     /// One line per desk, names lined up: "website  2 windows  1 tab attached".
