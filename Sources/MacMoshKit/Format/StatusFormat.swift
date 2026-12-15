@@ -169,12 +169,15 @@ public enum StatusFormat {
 
     /// The glance panel's cells, load, memory and free disk from the report's `glance` record, then heat from its
     /// `heat` record (issue #91), in that order. A part with a missing number, or numbers that cannot be right, is left
-    /// out and the others stay; no readable part gives no cells. None of them is one of `summaryFacts`, so the
+    /// out and the others stay. Heat joins only beside load, memory or free disk: alone, a grey thermometer would state
+    /// the normal case, so with none of them there are no cells. None of them is one of `summaryFacts`, so the
     /// summary's words and the menu's summary ids stay as they are. Load, memory and disk pictures are the faintest
     /// grey, whatever the numbers; only heat's changes colour.
     public static func glanceCells(_ s: HostStatus) -> [GlanceCell] {
-        let parts = s.glance.map { g in [loadCell(g), memoryCell(g), diskCell(g)] } ?? []
-        return (parts + [heatCell(s.heat)]).compactMap { $0 }
+        guard let g = s.glance else { return [] }
+        let parts = [loadCell(g), memoryCell(g), diskCell(g)].compactMap { $0 }
+        guard !parts.isEmpty else { return [] }
+        return parts + [heatCell(s.heat)].compactMap { $0 }
     }
 
     /// A load of this or more is left out, so a forged report cannot make the cell hundreds of characters wide.
