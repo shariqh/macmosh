@@ -99,7 +99,7 @@ macOS asks once per terminal app, the first time MacMosh opens a tab there, and 
 - **macOS asks for the permissions again**: `build-app.sh` warns that this happens after every rebuild. Choose Allow again.
 - **A desk won't open with mosh** and the checklist says the firewall is on: switch that Mac to Plain ssh in Settings, or allow mosh-server in the firewall's options at the remote Mac.
 - **Selecting text in a desk doesn't copy it**: in iTerm2, turn on "Applications in terminal may access clipboard" under Settings > General > Selection.
-- **A tab stops answering after Ctrl-b then Ctrl-z**: those keys suspend tmux in the tab, and the tab closes when MacMosh next checks the remote Mac. The desk and its programs keep running, and the menu opens it again in a new tab.
+- **A tab stops answering after Ctrl-b then Ctrl-z**: those keys suspend tmux in the tab. Close the tab. The desk and its programs keep running, and the menu opens it again in a new tab.
 
 ## How it is built
 
