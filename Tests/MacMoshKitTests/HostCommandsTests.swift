@@ -175,7 +175,6 @@ private func desksListing(_ names: [String]) -> FakeRunner {
         let cases: [(CommandResult, String)] = [
             (CommandResult(exitCode: 1, stdout: "", stderr: "macmosh-host: could not create the desk\n", timedOut: false),
              "could not create the desk"),
-            (CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true), "didn't answer"),
             (FakeRunner.failed(255, stderr: sshRefusal), "key"),
             (FakeRunner.failed(255, stderr: "Host key verification failed.\n"), "different"),
             (FakeRunner.failed(255, stderr: "ssh: connect to host x port 22: Connection refused\n"), "refused"),
@@ -191,6 +190,15 @@ private func desksListing(_ names: [String]) -> FakeRunner {
             } catch {
                 Issue.record("wrong error \(error)")
             }
+        }
+    }
+
+    /// A call that passed the time limit is a case of its own (issue #99), not a plain failure, so a program
+    /// can tell it apart without reading the words.
+    @Test func aTimeoutIsNoAnswer() async {
+        let runner = FakeRunner { _ in CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true) }
+        await #expect(throws: HostCommandError.noAnswer) {
+            try await commands(runner).newWindow(on: .sample(), address: "workhorse", desk: web)
         }
     }
 
@@ -232,6 +240,9 @@ private func desksListing(_ names: [String]) -> FakeRunner {
         let projects = DeskFormat.message(.noProjectsFolder, workhorse: w)
         #expect(projects == "No projects folder is set for MacBook Pro. Set one with: macmosh set mbp projects-folder <path>")
         #expect(DeskFormat.message(.failed(exitCode: 1, message: "It broke."), workhorse: w) == "It broke.")
+        // No answer names no remote Mac, in either wording: the words are the ones a timeout always had.
+        #expect(DeskFormat.message(.noAnswer, workhorse: w, for: .terminal) == HostCommands.noAnswer)
+        #expect(DeskFormat.message(.noAnswer, workhorse: w, for: .window) == HostCommands.noAnswer)
     }
 
     // MARK: not Ready

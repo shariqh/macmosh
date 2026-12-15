@@ -9,7 +9,7 @@ import Testing
 
     @Test func noWindowSentenceNamesTheMacmoshCommand() {
         let errors: [HostCommandError] = [
-            .badInput, .alreadyExists, .noSuchDesk, .noProjectsFolder, .nobodyLoggedIn, .serverDidNotStart,
+            .badInput, .alreadyExists, .noSuchDesk, .noProjectsFolder, .nobodyLoggedIn, .serverDidNotStart, .noAnswer,
             .failed(exitCode: 255, message: "Your ssh key is locked: MacMosh can't use its key file. Run: macmosh status attic"),
             .failed(exitCode: 255, message: "The remote Mac turned MacMosh's key down. Check it with: macmosh status"),
             .failed(exitCode: 255, message: "MacMosh has no saved host key for this remote Mac. Pair it again with: macmosh pair"),
