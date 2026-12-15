@@ -74,7 +74,7 @@ if [ "$keychain_given" -eq 1 ]; then
     if [ ! -f "$keychain" ]; then
         fail "the keychain $keychain does not exist."
     fi
-    if ! printf '%s\n' "$identity" | grep -Eq '^[0-9A-Fa-f]{40}$'; then
+    if ! grep -Eq '^[0-9A-Fa-f]{40}$' <<<"$identity"; then
         fail "with --keychain the identity is the certificate's SHA-1 (40 hexadecimal digits)."
     fi
 fi
