@@ -264,6 +264,39 @@ private func report(replacing target: String? = nil, with new: String = "") thro
         """)
     }
 
+    /// Issue #197: Ready, Locked after a restart and Can't reach it end with the home line when the home
+    /// address was tried; Can't verify does not.
+    @Test func theHomeLineFollowsTheHintOrTheSummary() throws {
+        let results = [
+            CheckResult.sample(.locked, workhorse: .sample(id: "attic", name: "Attic", osVersion: "27.3", arch: "arm64"),
+                               homeReachable: true),
+            CheckResult.sample(.cantReach(.nothingAnswers), workhorse: .sample(id: "den", name: "Den"),
+                               homeReachable: false),
+            CheckResult.sample(.cantVerify, workhorse: .sample(id: "loft", name: "Loft"), homeReachable: true),
+            CheckResult.sample(.ready(signIns: true), workhorse: .sample(id: "shed", name: "Shed"),
+                               status: try report(), homeReachable: true),
+        ]
+        let text = StatusFormat.text(results, now: formatNow, timeZone: formatZone)
+        #expect(text == """
+        Attic · Locked after a restart
+          The disk is locked until someone types the Mac's password.
+          Home address reachable from here: yes
+
+        Den · Can't reach it
+          Nothing answers at either address: it is off, asleep or disconnected. If it just restarted, its home address may have changed.
+          Home address reachable from here: no
+
+        Loft · Can't verify it
+          Something answers at its address with a different key. Stop. Don't type a password. Check or unlock at the Mac.
+
+        Shed · Ready
+          website  2 windows  1 tab attached
+          Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%
+          Home address reachable from here: yes
+
+        """)
+    }
+
     @Test func noWorkhorsesSaysHowToStart() {
         #expect(StatusFormat.text([], now: formatNow, timeZone: formatZone) == "No remote Macs yet. Run: macmosh pair <user@address>\n")
         #expect(StatusFormat.listText([]) == "No remote Macs yet. Run: macmosh pair <user@address>\n")

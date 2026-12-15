@@ -162,6 +162,12 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
         #expect(repository.title == "Clone Repository…" && !repository.isEnabled)
     }
 
+    /// Issue #197: a Locked page's foot has the home line, as a Ready page's does.
+    @Test func aLockedPageHasTheHomeLine() throws {
+        let p = try page(.sample(.locked, workhorse: attic, homeReachable: true, checkedAt: checkedAt))
+        #expect(p.home == "Home address reachable from here: yes")
+    }
+
     @Test func aPageThatIsNotReadyHasNoRepositoryButton() throws {
         let p = try page(result(.locked, status: nil))
         #expect(!(p.underHint + p.deskButtons + p.foot).contains { $0.title == "Clone Repository…" })

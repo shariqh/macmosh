@@ -165,7 +165,23 @@ import Testing
         #expect(block.kind == .other)
         #expect(titles(block.buttons) == ["Unlock disk…  (you type the Mac's password)", "Run the checklist…"])
         #expect(block.desks.isEmpty && block.newDesk == nil && block.rareButtons.isEmpty)
-        #expect(block.summary == nil && block.homeReachable == nil)
+        // Issue #197: Locked after a restart keeps the home light, since that is when a person wants it.
+        #expect(block.summary == nil && block.homeReachable == true)
+    }
+
+    /// Issue #197: Ready, Locked after a restart and Can't reach it carry the home light; every other
+    /// state drops it, whatever the check found.
+    @Test func onlyReadyLockedAndCantReachCarryTheHomeLight() {
+        func light(_ s: WorkhorseState, _ reachable: Bool?) -> Bool? {
+            WorkhorseBlock.of(.sample(s, homeReachable: reachable), waitingForDeskServer: [], now: formatNow,
+                              timeZone: formatZone).homeReachable
+        }
+        #expect(light(.cantReach(.nothingAnswers), false) == false)
+        #expect(light(.cantReach(.awayAndOffline), false) == false)
+        #expect(light(.locked, nil) == nil)
+        for s in [WorkhorseState.waitingForLogin, .cantVerify, .notSetUp(.notPaired), .notSetUp(.deskServerDown)] {
+            #expect(light(s, true) == nil, "\(s)")
+        }
     }
 
     /// Waiting for the desk server: its own headline and hint, and only the checklist; only when the

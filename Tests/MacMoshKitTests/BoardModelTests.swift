@@ -224,6 +224,14 @@ private func titles(_ buttons: [BoardButton]) -> [String] { buttons.map(\.title)
         #expect(greyed.allSatisfy { $0.buttons.isEmpty && $0.open == nil })
     }
 
+    /// Issue #197: Locked after a restart and Can't reach it keep whether this Mac can reach the home address.
+    @Test func lockedAndCantReachKeepTheHomeLight() throws {
+        let locked = try #require(board([result(.locked, status: nil, homeReachable: true)]).workhorses.first)
+        #expect(locked.homeReachable == true)
+        let away = try #require(board([result(.cantReach(.nothingAnswers), status: nil, homeReachable: false)]).workhorses.first)
+        #expect(away.homeReachable == false)
+    }
+
     @Test func lockedOnAMacThatCantBeUnlockedOverSSHHasNoUnlockButton() throws {
         let old = Workhorse.sample(id: "attic", name: "Attic", user: "alex", osVersion: "15.6", arch: "arm64")
         let w = try #require(board([result(.locked, workhorse: old, status: nil)]).workhorses.first)
