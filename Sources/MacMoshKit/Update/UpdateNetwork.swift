@@ -130,7 +130,7 @@ public final class URLSessionUpdateNetwork: UpdateNetwork, @unchecked Sendable {
         let (body, feed) = AsyncThrowingStream<Data, Error>.makeStream()
         // One session per request: the session holds its delegate until `finishTasksAndInvalidate` lets the
         // task end, so nothing outlives the request.
-        let delegate = RequestDelegate(feed: feed)
+        let delegate = RequestDelegate(feed: feed, byteLimit: byteLimit)
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         let task = session.dataTask(with: request)
         feed.onTermination = { _ in task.cancel() }
@@ -173,9 +173,13 @@ private final class RequestDelegate: NSObject, URLSessionDataDelegate, Sendable 
 
     private let answer = OSAllocatedUnfairLock<Answer>(initialState: .notYet)
     private let feed: AsyncThrowingStream<Data, Error>.Continuation
+    private let byteLimit: Int64?
+    /// The body's bytes handed to the stream so far.
+    private let delivered = OSAllocatedUnfairLock<Int64>(initialState: 0)
 
-    init(feed: AsyncThrowingStream<Data, Error>.Continuation) {
+    init(feed: AsyncThrowingStream<Data, Error>.Continuation, byteLimit: Int64?) {
         self.feed = feed
+        self.byteLimit = byteLimit
     }
 
     func awaitHead(_ continuation: CheckedContinuation<ResponseHead, Error>) {
@@ -247,7 +251,20 @@ private final class RequestDelegate: NSObject, URLSessionDataDelegate, Sendable 
         completionHandler(isRedirect ? .cancel : .allow)
     }
 
+    /// The stream buffers whatever is not read yet, without a limit of its own, so the byte limit is applied here,
+    /// before a piece goes in: the piece that would pass it is never handed over, and the transfer ends.
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let fits = delivered.withLock { total in
+            guard let byteLimit else { return true }
+            guard Int64(data.count) <= byteLimit - total else { return false }
+            total += Int64(data.count)
+            return true
+        }
+        guard fits else {
+            feed.finish(throwing: FetchProblem.tooLong)
+            dataTask.cancel()
+            return
+        }
         feed.yield(data)
     }
 

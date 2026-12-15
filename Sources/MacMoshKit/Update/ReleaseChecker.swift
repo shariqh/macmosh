@@ -29,7 +29,8 @@ public struct ReleaseChecker: UpdateChecking {
     public func check(running: UpdateVersion, highestVerified: UpdateVersion?) async -> UpdateCheckOutcome {
         guard let response = try? await network.get(ReleaseFeed.latestAddress,
                                                      headers: ReleaseFeed.headers(appVersion: appVersion),
-                                                     timeout: ReleaseFeed.checkTimeout),
+                                                     timeout: ReleaseFeed.checkTimeout,
+                                                     byteLimit: Int64(ReleaseFeed.answerLimit)),
               response.status == 200,
               let body = await Self.read(response.body, limit: ReleaseFeed.answerLimit) else { return .failed }
 
@@ -44,7 +45,8 @@ public struct ReleaseChecker: UpdateChecking {
             guard let address = offer.checksumAddress,
                   let stream = try? await UpdateFetch.follow(address, network: network,
                                                              headers: ["User-Agent": "MacMosh/\(appVersion)"],
-                                                             timeout: ReleaseFeed.checkTimeout),
+                                                             timeout: ReleaseFeed.checkTimeout,
+                                                             byteLimit: Int64(ReleaseFeed.checksumLimit)),
                   let file = await Self.read(stream, limit: ReleaseFeed.checksumLimit),
                   let sha256 = ReleaseFeed.checksum(fromFile: file) else { return .failed }
             offer.sha256 = sha256

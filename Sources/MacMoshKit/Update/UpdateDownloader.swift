@@ -101,14 +101,15 @@ public struct UpdateDownloader: UpdateDownloading {
     }
 
     /// Writes the body to `part` and returns its byte count and lower-case hex SHA-256. Throws `.mismatch` at the
-    /// first piece that would go past `offer.size`, `.downloadStopped` when the fetch, the stream or a write fails,
-    /// and `CancellationError` when the task is cancelled.
+    /// first piece that would go past `offer.size`, here or in the network, `.downloadStopped` when the fetch, the
+    /// stream or a write fails, and `CancellationError` when the task is cancelled.
     private func stream(_ offer: UpdateOffer, into part: URL,
                         progress: @escaping @Sendable (Double) -> Void) async throws -> (Int64, String) {
         let body: AsyncThrowingStream<Data, Error>
         do {
             body = try await UpdateFetch.follow(offer.zipAddress, network: network,
-                                                headers: ["User-Agent": "MacMosh/\(appVersion)"], timeout: Self.idleTimeout)
+                                                headers: ["User-Agent": "MacMosh/\(appVersion)"], timeout: Self.idleTimeout,
+                                                byteLimit: offer.size)
         } catch {
             try Task.checkCancellation()
             throw UpdateFailure.downloadStopped
@@ -131,6 +132,9 @@ public struct UpdateDownloader: UpdateDownloading {
             }
         } catch let failure as UpdateFailure {
             throw failure
+        } catch FetchProblem.tooLong {
+            // The network stopped the body at the same size the guard above refuses, so it is the same mismatch.
+            throw UpdateFailure.mismatch
         } catch {
             try Task.checkCancellation()
             throw UpdateFailure.downloadStopped
