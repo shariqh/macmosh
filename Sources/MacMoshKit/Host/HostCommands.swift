@@ -87,9 +87,12 @@ public struct HostCommands: Sendable {
                                                             windowName: windowName, clone: clone))
     }
 
-    /// Removes the desk's definition. Its open session is closed only with `kill`.
+    /// Removes the desk's definition. Its open session is closed only with `kill`. A name that starts with `--`
+    /// goes after `--kill` and `--` (`DeskArguments.script`); any other goes first, as before.
     public func removeDesk(on w: Workhorse, address: String, name: DeskName, kill: Bool) async throws {
-        _ = try await run(w, address, ["desk-remove", name.value] + (kill ? ["--kill"] : []))
+        let kill = kill ? ["--kill"] : []
+        let desk = DeskArguments.script(name.value)
+        _ = try await run(w, address, desk.count > 1 ? ["desk-remove"] + kill + desk : ["desk-remove", name.value] + kill)
     }
 
     /// Renames a desk. It keeps its windows, what runs in them and the rest of its definition.

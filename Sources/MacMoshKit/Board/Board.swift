@@ -256,15 +256,21 @@ public enum BoardAction: Sendable, Equatable {
 
     /// The menu's action, except for the three the window does in place of a terminal tab (main
     /// window design, section 7.3): `desk new` is the window's New desk form, `desk rename` its Rename
-    /// form, and `desk remove --ask` its Remove confirmation.
+    /// form, and `desk remove --ask` its Remove confirmation. A desk whose name starts with a dash comes after `--`
+    /// (`DeskArguments`).
     public init(_ action: MenuAction) {
         switch action {
         case .tab(let args) where args.count == 3 && args[0] == "desk" && args[1] == "new":
             self = .window(.newDesk(workhorse: args[2]))
-        case .tab(let args) where args.count == 4 && args[0] == "desk" && args[1] == "rename":
-            self = .window(.rename(workhorse: args[2], desk: args[3]))
-        case .tab(let args) where args.count == 5 && args[0] == "desk" && args[1] == "remove" && args[4] == "--ask":
-            self = .window(.remove(workhorse: args[2], desk: args[3]))
+        case .tab(let args) where args.count >= 4 && args[0] == "desk":
+            let read = DeskArguments.read(Array(args.dropFirst(3)))
+            if args[1] == "rename", let read, read.options.isEmpty {
+                self = .window(.rename(workhorse: args[2], desk: read.desk))
+            } else if args[1] == "remove", let read, read.options == ["--ask"] {
+                self = .window(.remove(workhorse: args[2], desk: read.desk))
+            } else {
+                self = .menu(action)
+            }
         default:
             self = .menu(action)
         }
