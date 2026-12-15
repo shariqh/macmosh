@@ -212,6 +212,27 @@ extension HostScriptTests {
             #expect(nextLine(status) == nil)
         }
 
+        /// A `tools/bin` the move cannot write to (read-only here, through its mode in the temporary home): the move
+        /// fails, says so in the log, and `start` goes on with the tmux on `PATH`.
+        @Test func aMoveThatFailsIsLoggedAndStartGoesOn() throws {
+            let h = try HostHarness(); defer { h.cleanUp() }
+            let real = tmuxOnPath(h)
+            try #require(real.hasPrefix("/"))
+            let own = try ownTmuxAndNext(h)
+            let bin = own.tmux.deletingLastPathComponent()
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: bin.path)
+            // Runs before cleanUp, so the folder can be removed.
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path) }
+
+            #expect(h.run(["start"]).exitCode == 0)
+            #expect(text(own.tmux) == "#!/bin/sh\necho 'tmux 3.8a'\n")
+            #expect(text(own.next) == "#!/bin/sh\necho 'tmux 3.9'\n")
+            let log = text(file(h, "host.log")) ?? ""
+            #expect(log.contains("\tstart\tcould not move tmux.next into place\n"), "\(log)")
+            #expect(text(file(h, "tmux-in-use")) == real + "\n")
+            #expect(h.run(["status"]).stdout.contains("\nserver\tup\n"))
+        }
+
         /// A desk server that is up keeps the tmux it started with; the newer one waits for the next start.
         @Test func theWaitingTmuxStaysWhileTheServerIsUpAndIsReported() throws {
             let h = try HostHarness(); defer { h.cleanUp() }

@@ -165,11 +165,14 @@ mm_record_tmux() {
 
 # A newer tmux that a later MacMosh release brought waits at tools/bin/tmux.next, never over the tmux in place, which
 # may run the desk server (issue #261, "Later: new pins"). The server is down, so it goes into place before the tmux in
-# use is recorded. Only MacMosh's own file is moved; when the move fails, the tmux in place stays.
+# use is recorded. Only MacMosh's own file is moved; when the move fails, the log says so, the tmux in place stays and
+# start goes on.
 mm_take_next_tmux() {
     local next="$MACMOSH_HOME/tools/bin/tmux.next"
     if [ -f "$next" ]; then
-        mv -f "$next" "$MACMOSH_HOME/tools/bin/tmux" 2>/dev/null || :
+        if ! mv -f "$next" "$MACMOSH_HOME/tools/bin/tmux" 2>/dev/null; then
+            mm_log start "could not move tmux.next into place"
+        fi
     fi
     return 0
 }
