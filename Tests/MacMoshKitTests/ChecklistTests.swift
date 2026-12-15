@@ -482,6 +482,22 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(check(.homeAddressRecorded, answered(.everythingRight), saved: .sample(homeAddress: "192.168.1.20")).passed == true)
     }
 
+    @Test func theRecordedHomeAddressLineShowsTheAddressAndItsRange() {
+        let o = check(.homeAddressRecorded, answered(.everythingRight),
+                      saved: .sample(homeAddress: "192.168.1.20", homePrefix: 24))
+        let lines = ChecklistFormat.text([o]).split(separator: "\n").map(String.init)
+        #expect(lines.contains("✓ The home address is recorded: 192.168.1.20/24"))
+    }
+
+    @Test func theRecordedHomeAddressLineShowsTheAddressAloneWithoutARange() {
+        for prefix in [nil, 0, 33] as [Int?] {
+            let o = check(.homeAddressRecorded, answered(.everythingRight),
+                          saved: .sample(homeAddress: "192.168.1.20", homePrefix: prefix))
+            let lines = ChecklistFormat.text([o]).split(separator: "\n").map(String.init)
+            #expect(lines.contains("✓ The home address is recorded: 192.168.1.20"))
+        }
+    }
+
     @Test func aHomeAddressNotSavedYetIsRecordedAutomatically() {
         let o = check(.homeAddressRecorded, answered(.everythingRight), saved: .sample())
         #expect(o.passed == false)

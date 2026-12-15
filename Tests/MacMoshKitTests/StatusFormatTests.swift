@@ -323,13 +323,23 @@ private func report(replacing target: String? = nil, with new: String = "") thro
 
     @Test func listJSONHasAStableShape() throws {
         let w = Workhorse.sample(id: "mbp", name: "MacBook Pro", mainAddress: "workhorse", homeAddress: "192.168.1.20",
-                                 localName: "workhorse.local", lastSeen: seenToday)
+                                 homePrefix: 24, localName: "workhorse.local", lastSeen: seenToday)
         let text = try StatusFormat.listJSON([w])
         let rows = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])
-        let keys = ["homeAddress", "id", "lastSeen", "localName", "mainAddress", "mode", "name", "paired", "user"]
+        let keys = ["homeAddress", "homePrefix", "id", "lastSeen", "localName", "mainAddress", "mode", "name", "paired", "user"]
         #expect(rows[0].keys.sorted() == keys)
+        #expect(rows[0]["homeAddress"] as? String == "192.168.1.20")
+        #expect(rows[0]["homePrefix"] as? Int == 24)
         #expect(rows[0]["lastSeen"] as? String == "2027-01-15T14:02:00Z")
         #expect(rows[0]["paired"] as? Bool == true)
+    }
+
+    @Test func listJSONWritesNullWhenNoReportGaveAHomePrefix() throws {
+        let w = Workhorse.sample(id: "mbp", homeAddress: "192.168.1.20")
+        let text = try StatusFormat.listJSON([w])
+        let rows = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])
+        #expect(rows[0].keys.contains("homePrefix"))
+        #expect(rows[0]["homePrefix"] is NSNull)
     }
 
     // MARK: desks
