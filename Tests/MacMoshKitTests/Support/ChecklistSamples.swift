@@ -101,7 +101,7 @@ func fakeLocalMac(programs: Set<String>, iTerm: Bool = true) -> LocalMac {
 /// The runner answers the status call with `report` (with no report, the shell can't find the script:
 /// exit 127), the script's `version` call with the report's version, every other ssh call with `remote`'s answer
 /// to its remote command when it gives one, and every other call with success. Tools for a remote Mac without
-/// Homebrew come from `network` (nothing by default), checked against `pin`, and `token` names the copies' files.
+/// Homebrew come from `network` (nothing by default), checked against `pins`, and `token` names the copies' files.
 struct ChecklistFixture {
     let paths: Paths
     let store: WorkhorseStore
@@ -111,7 +111,8 @@ struct ChecklistFixture {
 
     init(report: HostStatus?, hints: Hints = .allFine,
          programs: Set<String> = ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"],
-         workhorse: Workhorse = .sample(), network: UpdateNetwork = FakeNetwork([:]), pin: ToolPin = ToolPins.tmux,
+         workhorse: Workhorse = .sample(), network: UpdateNetwork = FakeNetwork([:]),
+         pins: [ToolPin] = ToolPins.all,
          token: @escaping @Sendable () -> String = HostInstaller.newToken,
          remote answer: (@Sendable ([String]) -> CommandResult?)? = nil) {
         let paths: Paths
@@ -137,7 +138,7 @@ struct ChecklistFixture {
         checklist = Checklist(runner: runner, paths: paths, store: store,
                               checker: StatusChecker(runner: runner, paths: paths, hints: fixedHints),
                               keys: KeyManager(paths: paths, runner: runner), hints: fixedHints,
-                              network: network, local: fakeLocalMac(programs: programs), pin: pin, token: token)
+                              network: network, local: fakeLocalMac(programs: programs), pins: pins, token: token)
     }
 
     /// Every call's argv, one per line, for looking for words.

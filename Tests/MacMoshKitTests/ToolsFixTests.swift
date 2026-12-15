@@ -3,57 +3,94 @@ import Testing
 @testable import MacMoshKit
 
 /// Design #261, step 5 and "How it is tested", The fix: what `prepare --fix` does about the tools row. With Homebrew,
-/// `brew install` of the missing tools; without it, tmux fetched on this Mac, checked, and copied with its licences
-/// into `~/.macmosh/tools` on the remote Mac. The network is always a stand-in and ssh a `FakeRunner`.
+/// `brew install` of the missing tools; without it, tmux and mosh-server fetched on this Mac, checked, and copied
+/// with their licences into `~/.macmosh/tools` on the remote Mac. Until task 11 no row asks for the fetch
+/// (`ToolsStayAsTodayTests`), so these tests call it directly. The network is always a stand-in and ssh a
+/// `FakeRunner`.
 struct ToolsFixTests {
     static let attic = Workhorse.sample(id: "attic", name: "Attic", homeAddress: "192.168.1.20")
+    static let address = "192.168.1.20"
     static let token = "0123456789abcdef"
 
-    let program = ToolArchives.program()
-    let licences = Data("ISC licence text, as a stand-in".utf8)
-    var archive: Data { ToolArchives.gzip(ToolArchives.tar([ToolArchives.entry("tmux", body: program)])) }
+    let tmuxProgram = ToolArchives.program()
+    let tmuxLicences = Data("ISC licence text, as a stand-in".utf8)
+    var tmuxArchive: Data { ToolArchives.gzip(ToolArchives.tar([ToolArchives.entry("tmux", body: tmuxProgram)])) }
+
+    /// The three programs of MacMosh's mosh build, made up.
+    var moshPrograms: [String: Data] {
+        ["mosh-server": ToolArchives.program(21, count: 2_500), "mosh-client": ToolArchives.program(22, count: 2_200),
+         "mosh": ToolArchives.program(23, count: 900)]
+    }
+    let moshLicences = Data("GPL version 3 and the rest, as a stand-in".utf8)
+    var moshArchive: Data {
+        ToolArchives.gzip(ToolArchives.tar(["mosh-server", "mosh-client", "mosh"].map {
+            ToolArchives.entry($0, body: moshPrograms[$0]!)
+        }))
+    }
 
     /// tmux's real pin, at its real addresses, with the sizes and digests of this test's stand-in files.
-    var pin: ToolPin {
+    var tmuxPin: ToolPin {
         var pin = ToolPins.tmux
-        pin.archive.size = archive.count
-        pin.archive.sha256 = ToolArchives.sha256(archive)
-        pin.member = ToolArchives.member(program)
-        pin.licences.size = licences.count
-        pin.licences.sha256 = ToolArchives.sha256(licences)
+        pin.archive.size = tmuxArchive.count
+        pin.archive.sha256 = ToolArchives.sha256(tmuxArchive)
+        pin.members = [ToolArchives.member(tmuxProgram)]
+        pin.licences.size = tmuxLicences.count
+        pin.licences.sha256 = ToolArchives.sha256(tmuxLicences)
         return pin
     }
 
-    static var archiveAddress: String { ToolPins.tmux.archive.address.absoluteString }
-    static var licencesAddress: String { ToolPins.tmux.licences.address.absoluteString }
+    static let moshArchiveAddress =
+        "https://github.com/shariqh/macmosh/releases/download/mosh-1.4.0-macmosh.1/mosh-1.4.0-macmosh.1-macos-arm64.tar.gz"
+    static let moshLicencesAddress =
+        "https://github.com/shariqh/macmosh/releases/download/mosh-1.4.0-macmosh.1/mosh-1.4.0-macmosh.1-LICENSES.tar.gz"
 
-    func network(archive: FakeNetwork.Reply? = nil, licences: FakeNetwork.Reply? = nil) -> FakeNetwork {
-        FakeNetwork([Self.archiveAddress: archive ?? .ok([self.archive]),
-                     Self.licencesAddress: licences ?? .ok([self.licences])])
+    /// A stand-in for mosh's pin, which comes with task 10, on the MacMosh repository's releases (design #261, step 1).
+    var moshPin: ToolPin {
+        ToolPin(name: "mosh", version: "1.4.0",
+                archive: PinnedFile(address: URL(string: Self.moshArchiveAddress)!, size: moshArchive.count,
+                                    sha256: ToolArchives.sha256(moshArchive)),
+                members: ["mosh-server", "mosh-client", "mosh"].map { ToolArchives.member(moshPrograms[$0]!, path: $0) },
+                versionLine: "mosh-server (mosh 1.4.0) [build mosh-1.4.0]",
+                licences: PinnedFile(address: URL(string: Self.moshLicencesAddress)!, size: moshLicences.count,
+                                     sha256: ToolArchives.sha256(moshLicences)))
     }
 
-    /// A remote Mac that fits, with the built-in script, no Homebrew and none of the tools.
-    static func bare(serverUp: Bool = true, tools: [HostStatus.Tool]? = nil) -> HostStatus {
-        var s = HostStatus.everythingRight
-        s.tools = tools ?? [HostStatus.Tool(name: "mosh-server", path: nil, version: nil),
-                            HostStatus.Tool(name: "tmux", path: nil, version: nil)]
-        s.serverUp = serverUp
-        s.signIns = serverUp ? .yes : .unknown
-        return s
+    static var tmuxArchiveAddress: String { ToolPins.tmux.archive.address.absoluteString }
+    static var tmuxLicencesAddress: String { ToolPins.tmux.licences.address.absoluteString }
+
+    func network(tmux: FakeNetwork.Reply? = nil, tmuxLicences: FakeNetwork.Reply? = nil,
+                 mosh: FakeNetwork.Reply? = nil, moshLicences: FakeNetwork.Reply? = nil) -> FakeNetwork {
+        FakeNetwork([Self.tmuxArchiveAddress: tmux ?? .ok([tmuxArchive]),
+                     Self.tmuxLicencesAddress: tmuxLicences ?? .ok([self.tmuxLicences]),
+                     Self.moshArchiveAddress: mosh ?? .ok([moshArchive]),
+                     Self.moshLicencesAddress: moshLicences ?? .ok([self.moshLicences])])
     }
 
-    var licenceCommand: String { Checklist.licenceCopyCommand(token: Self.token, byteCount: licences.count) }
-    var tmuxCommand: String { Checklist.toolCopyCommand(token: Self.token, byteCount: program.count, version: "tmux 3.8a") }
+    var tmuxLicenceCommand: String {
+        Checklist.licenceCopyCommand(name: "tmux", token: Self.token, byteCount: tmuxLicences.count)
+    }
+    var tmuxCommand: String {
+        Checklist.toolCopyCommand(name: "tmux", token: Self.token, byteCount: tmuxProgram.count,
+                                  versionTest: "-V | grep -qx 'tmux 3.8a'")
+    }
+    var moshLicenceCommand: String {
+        Checklist.licenceCopyCommand(name: "mosh", token: Self.token, byteCount: moshLicences.count)
+    }
+    var moshServerCommand: String {
+        Checklist.toolCopyCommand(name: "mosh-server", token: Self.token, byteCount: moshPrograms["mosh-server"]!.count,
+                                  versionTest: "--version | grep -q '(mosh 1.4.0)'")
+    }
 
-    func fixture(_ report: HostStatus, network: FakeNetwork, pin: ToolPin? = nil,
+    func fixture(_ report: HostStatus = .everythingRight, network: FakeNetwork, pins: [ToolPin]? = nil,
                  remote: (@Sendable ([String]) -> CommandResult?)? = nil) -> ChecklistFixture {
-        ChecklistFixture(report: report, workhorse: Self.attic, network: network, pin: pin ?? self.pin,
+        ChecklistFixture(report: report, workhorse: Self.attic, network: network, pins: pins ?? [tmuxPin, moshPin],
                          token: { Self.token }, remote: remote)
     }
 
-    func fix(_ f: ChecklistFixture) async -> [String] {
+    /// The fetch and the copies for these programs, called directly, and the lines they said.
+    func fetch(_ programs: [String], _ f: ChecklistFixture) async -> [String] {
         let said = ProgressLines()
-        _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { said.add($0) })
+        await f.checklist.fetchTools(programs, for: Self.attic, address: Self.address, progress: { said.add($0) })
         return said.all
     }
 
@@ -66,60 +103,57 @@ struct ToolsFixTests {
 
     // MARK: The good case
 
-    @Test func theLicenceThenTmuxGoToTheRemoteMacWithTheirBytes() async throws {
+    @Test func eachLicenceThenItsProgramGoToTheRemoteMacTmuxFirst() async throws {
         let net = network()
-        let f = fixture(Self.bare(), network: net)
-        let said = await fix(f)
+        let f = fixture(network: net)
+        let said = await fetch(["tmux", "mosh-server"], f)
         let copies = copies(f)
-        #expect(copies.map { sshRemote($0.argv) } == [[licenceCommand], [tmuxCommand]])
-        #expect(copies.map(\.stdin) == [licences, program])
+        #expect(copies.map { sshRemote($0.argv) }
+            == [[tmuxLicenceCommand], [tmuxCommand], [moshLicenceCommand], [moshServerCommand]])
+        #expect(copies.map(\.stdin) == [tmuxLicences, tmuxProgram, moshLicences, moshPrograms["mosh-server"]])
         #expect(copies.allSatisfy { $0.timeout == .seconds(120) })
         #expect(copies.allSatisfy { $0.argv.contains("BatchMode=yes") })
-        #expect(net.requests.map(\.url) == [Self.archiveAddress, Self.licencesAddress])
-        #expect(said.contains("Getting tmux 3.8a from github.com/tmux/tmux-builds."))
-        #expect(said.contains("Copying tmux to Attic."))
-        #expect(!said.contains { $0.hasPrefix("Or install Homebrew") })
-        #expect(!f.allCalls.contains("brew install"))
+        #expect(net.requests.map(\.url)
+            == [Self.tmuxArchiveAddress, Self.tmuxLicencesAddress, Self.moshArchiveAddress, Self.moshLicencesAddress])
+        #expect(said == ["Getting tmux 3.8a from github.com/tmux/tmux-builds.",
+                         "Copying tmux to Attic.",
+                         "Getting mosh 1.4.0 from MacMosh's releases on GitHub.",
+                         "Copying mosh-server to Attic."])
+    }
+
+    @Test func onlyTheProgramsAskedForAreFetched() async {
+        let net = network()
+        let f = fixture(network: net)
+        let said = await fetch(["mosh-server"], f)
+        #expect(net.requests.map(\.url) == [Self.moshArchiveAddress, Self.moshLicencesAddress])
+        #expect(copies(f).map { sshRemote($0.argv) } == [[moshLicenceCommand], [moshServerCommand]])
+        #expect(said == ["Getting mosh 1.4.0 from MacMosh's releases on GitHub.", "Copying mosh-server to Attic."])
     }
 
     @Test func eachCopyHasItsOwnToken() async throws {
         let counter = Counter()
-        let f = ChecklistFixture(report: Self.bare(), workhorse: Self.attic, network: network(), pin: pin,
-                                 token: { "000000000000000\(counter.next())" })
-        _ = await fix(f)
+        let f = ChecklistFixture(report: .everythingRight, workhorse: Self.attic, network: network(),
+                                 pins: [tmuxPin, moshPin], token: { "000000000000000\(counter.next())" })
+        _ = await fetch(["tmux", "mosh-server"], f)
         let remotes = copies(f).map { sshRemote($0.argv).joined() }
         // A #require, so too few copies stops this test before the indexes below, not the whole test process.
-        try #require(remotes.count == 2)
+        try #require(remotes.count == 4)
         #expect(remotes[0].contains("tmux-LICENSES.tar.gz.new-0000000000000001"))
         #expect(remotes[1].contains("tmux.new-0000000000000002"))
+        #expect(remotes[2].contains("mosh-LICENSES.tar.gz.new-0000000000000003"))
+        #expect(remotes[3].contains("mosh-server.new-0000000000000004"))
     }
 
-    /// The fix goes in the checklist's order: the tools, then the desk server's start, which then runs this tmux.
-    @Test func tmuxIsCopiedBeforeTheDeskServerStarts() async {
-        let f = fixture(Self.bare(serverUp: false), network: network())
-        let said = await fix(f)
-        let getting = said.firstIndex(of: "Getting tmux 3.8a from github.com/tmux/tmux-builds.")
-        let copying = said.firstIndex(of: "Copying tmux to Attic.")
-        let starting = said.firstIndex(of: "Starting the desk server on Attic through its login agent.")
-        #expect(getting != nil && copying != nil && starting != nil)
-        if let getting, let copying, let starting { #expect(getting < copying && copying < starting) }
-        let order = f.runner.calls.compactMap { call -> String? in
-            let remote = sshRemote(call.argv).joined()
-            if remote == licenceCommand { return "licence" }
-            if remote == tmuxCommand { return "tmux" }
-            if remote.contains("launchctl kickstart") { return "kickstart" }
-            return nil
-        }
-        #expect(order == ["licence", "tmux", "kickstart"])
-    }
-
-    /// The real pin is the one `prepare` uses: a file that is not tmux-builds' own is refused.
-    @Test func theRealPinIsUsedByDefault() async {
+    /// The real pins are the ones `prepare` uses: a file that is not tmux-builds' own is refused, and mosh, which has
+    /// no pin until task 10, is not fetched at all.
+    @Test func theRealPinsAreUsedByDefault() async {
         let net = network()
-        let f = ChecklistFixture(report: Self.bare(), workhorse: Self.attic, network: net, token: { Self.token })
-        let said = await fix(f)
-        #expect(net.requests.map(\.url) == [Self.archiveAddress])
-        #expect(said.contains("The tmux file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed."))
+        let f = ChecklistFixture(report: .everythingRight, workhorse: Self.attic, network: net, token: { Self.token })
+        let said = await fetch(["tmux", "mosh-server"], f)
+        #expect(net.requests.map(\.url) == [Self.tmuxArchiveAddress])
+        #expect(said == ["Getting tmux 3.8a from github.com/tmux/tmux-builds.",
+                         "The tmux file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed.",
+                         Self.offer])
         #expect(copies(f).isEmpty)
     }
 
@@ -136,147 +170,165 @@ struct ToolsFixTests {
         (.ok([Data("not the archive".utf8)]),
          "The tmux file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed."),
     ])
-    func eachDownloadProblemHasOneLineThenTheHomebrewOffer(reply: FakeNetwork.Reply, line: String) async {
-        let f = fixture(Self.bare(), network: network(archive: reply))
-        let said = await fix(f)
-        let at = said.firstIndex(of: line)
-        #expect(at != nil)
-        if let at { #expect(said.dropFirst(at + 1).first == Self.offer) }
-        #expect(!said.contains("Copying tmux to Attic."))
-        #expect(copies(f).isEmpty)
-        #expect(!f.runner.calls.contains { $0.stdin != nil })
+    func eachTmuxDownloadProblemHasOneLineThenTheHomebrewOfferAndMoshStillComes(reply: FakeNetwork.Reply,
+                                                                                line: String) async {
+        let f = fixture(network: network(tmux: reply))
+        let said = await fetch(["tmux", "mosh-server"], f)
+        #expect(said == ["Getting tmux 3.8a from github.com/tmux/tmux-builds.", line, Self.offer,
+                         "Getting mosh 1.4.0 from MacMosh's releases on GitHub.", "Copying mosh-server to Attic."])
+        #expect(copies(f).map { sshRemote($0.argv) } == [[moshLicenceCommand], [moshServerCommand]])
+    }
+
+    @Test(arguments: [
+        (FakeNetwork.Reply.transportError, "Couldn't reach github.com from this Mac. Nothing changed."),
+        (.status(404), "GitHub answered 404 for the mosh file. Nothing changed."),
+        (.redirect("https://example.com/mosh.tar.gz"),
+         "GitHub sent the mosh file from a place MacMosh doesn't trust. Nothing changed."),
+        (.breaksAfter([Data([0x1f, 0x8b])]), "The mosh download stopped partway. Nothing changed."),
+        (.ok([Data("not the archive".utf8)]),
+         "The mosh file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed."),
+    ])
+    func eachMoshDownloadProblemHasOneLineThenTheHomebrewOffer(reply: FakeNetwork.Reply, line: String) async {
+        let f = fixture(network: network(mosh: reply))
+        let said = await fetch(["tmux", "mosh-server"], f)
+        #expect(said == ["Getting tmux 3.8a from github.com/tmux/tmux-builds.", "Copying tmux to Attic.",
+                         "Getting mosh 1.4.0 from MacMosh's releases on GitHub.", line, Self.offer])
+        #expect(copies(f).map { sshRemote($0.argv) } == [[tmuxLicenceCommand], [tmuxCommand]])
     }
 
     @Test func tooManyRedirectsIsAPlaceMacMoshDoesntTrust() async {
         let loop = "https://objects.githubusercontent.com/loop"
-        let net = FakeNetwork([Self.archiveAddress: .redirect(loop), loop: .redirect(loop)])
-        let said = await fix(fixture(Self.bare(), network: net))
+        let net = FakeNetwork([Self.tmuxArchiveAddress: .redirect(loop), loop: .redirect(loop)])
+        let said = await fetch(["tmux"], fixture(network: net))
         #expect(said.contains("GitHub sent the tmux file from a place MacMosh doesn't trust. Nothing changed."))
     }
 
     @Test func oneChangedByteIsRefusedWithNoSSHCall() async {
-        var changed = archive
+        var changed = moshArchive
         changed[changed.count / 2] ^= 0x01
-        let f = fixture(Self.bare(), network: network(archive: .ok([changed])))
-        let said = await fix(f)
-        #expect(said.contains("The tmux file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed."))
-        #expect(said.contains(Self.offer))
+        let f = fixture(network: network(mosh: .ok([changed])))
+        let said = await fetch(["mosh-server"], f)
+        #expect(said.contains("The mosh file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed."))
+        #expect(said.last == Self.offer)
         #expect(copies(f).isEmpty)
     }
 
-    @Test func aLicenceFileThatFailsItsCheckStopsToo() async {
-        let f = fixture(Self.bare(), network: network(licences: .status(503)))
-        let said = await fix(f)
+    @Test func aLicenceFileThatFailsItsCheckStopsItsProgram() async {
+        let f = fixture(network: network(tmuxLicences: .status(503)))
+        let said = await fetch(["tmux"], f)
         #expect(said.contains("GitHub answered 503 for the tmux file. Nothing changed."))
-        #expect(said.contains(Self.offer))
+        #expect(said.last == Self.offer)
         #expect(copies(f).isEmpty)
     }
 
     // MARK: A copy that goes wrong
 
-    @Test func aFailedLicenceCopyStopsBeforeTmux() async {
-        let licenceCommand = licenceCommand
-        let f = fixture(Self.bare(), network: network(), remote: { remote in
-            remote == [licenceCommand] ? FakeRunner.failed(1, stderr: "mkdir: /Users/alex/.macmosh/tools: Permission denied\n") : nil
+    @Test func aFailedLicenceCopyStopsBeforeItsProgramButNotTheOther() async {
+        let tmuxLicenceCommand = tmuxLicenceCommand
+        let f = fixture(network: network(), remote: { remote in
+            remote == [tmuxLicenceCommand]
+                ? FakeRunner.failed(1, stderr: "mkdir: /Users/alex/.macmosh/tools: Permission denied\n") : nil
         })
-        let said = await fix(f)
-        #expect(copies(f).map { sshRemote($0.argv) } == [[licenceCommand]])
-        let line = "tmux didn't go into place on Attic, so MacMosh removed it: mkdir: /Users/alex/.macmosh/tools: Permission denied"
-        let at = said.firstIndex(of: line)
-        #expect(at != nil)
-        if let at { #expect(said.dropFirst(at + 1).first == Self.offer) }
+        let said = await fetch(["tmux", "mosh-server"], f)
+        #expect(copies(f).map { sshRemote($0.argv) } == [[tmuxLicenceCommand], [moshLicenceCommand], [moshServerCommand]])
+        #expect(said == ["Getting tmux 3.8a from github.com/tmux/tmux-builds.", "Copying tmux to Attic.",
+                         "tmux didn't go into place on Attic, so MacMosh removed it: mkdir: /Users/alex/.macmosh/tools: Permission denied",
+                         Self.offer,
+                         "Getting mosh 1.4.0 from MacMosh's releases on GitHub.", "Copying mosh-server to Attic."])
     }
 
-    @Test func aFailedTmuxCopySaysTheLastLine() async {
+    @Test func aFailedTmuxCopySaysTheLastLineAndMoshServerStillGoes() async {
         let tmuxCommand = tmuxCommand
-        let f = fixture(Self.bare(), network: network(), remote: { remote in
-            remote == [tmuxCommand] ? FakeRunner.failed(1, stderr: "first line\nzsh: killed     ~/.macmosh/tools/bin/tmux.new-x -V\n") : nil
+        let f = fixture(network: network(), remote: { remote in
+            remote == [tmuxCommand]
+                ? FakeRunner.failed(1, stderr: "first line\nzsh: killed     ~/.macmosh/tools/bin/tmux.new-x -V\n") : nil
         })
-        let said = await fix(f)
-        #expect(copies(f).count == 2)
+        let said = await fetch(["tmux", "mosh-server"], f)
+        #expect(copies(f).count == 4)
         let line = "tmux didn't go into place on Attic, so MacMosh removed it: zsh: killed     ~/.macmosh/tools/bin/tmux.new-x -V"
         let at = said.firstIndex(of: line)
         #expect(at != nil)
         if let at { #expect(said.dropFirst(at + 1).first == Self.offer) }
+        #expect(said.last == "Copying mosh-server to Attic.")
     }
 
     /// The cleanup always exits 1, so the exit code says nothing and is not shown.
-    @Test func aFailedTmuxCopyWithNothingOnStderr() async {
-        let tmuxCommand = tmuxCommand
-        let f = fixture(Self.bare(), network: network(), remote: { remote in
-            remote == [tmuxCommand] ? FakeRunner.failed(1) : nil
+    @Test func aFailedMoshServerCopyWithNothingOnStderr() async {
+        let moshServerCommand = moshServerCommand
+        let f = fixture(network: network(), remote: { remote in
+            remote == [moshServerCommand] ? FakeRunner.failed(1) : nil
         })
-        let said = await fix(f)
-        #expect(said.contains("tmux didn't go into place on Attic, so MacMosh removed it."))
+        let said = await fetch(["tmux", "mosh-server"], f)
+        #expect(Array(said.suffix(2)) == ["mosh-server didn't go into place on Attic, so MacMosh removed it.", Self.offer])
         #expect(!said.contains { $0.contains("exit code") })
-        #expect(said.contains(Self.offer))
     }
 
-    @Test func aCopyThatRunsOutOfTimeSaysSo() async {
-        let tmuxCommand = tmuxCommand
-        let f = fixture(Self.bare(), network: network(), remote: { remote in
-            remote == [tmuxCommand] ? CommandResult(exitCode: 15, stdout: "", stderr: "", timedOut: true) : nil
+    @Test(arguments: ["tmux", "mosh-server"]) func aCopyThatRunsOutOfTimeSaysSo(program: String) async {
+        let command = program == "tmux" ? tmuxCommand : moshServerCommand
+        let f = fixture(network: network(), remote: { remote in
+            remote == [command] ? CommandResult(exitCode: 15, stdout: "", stderr: "", timedOut: true) : nil
         })
-        let said = await fix(f)
-        let at = said.firstIndex(of: "Copying tmux to Attic didn't finish in 120 seconds.")
-        #expect(at != nil)
-        if let at { #expect(said.dropFirst(at + 1).first == Self.offer) }
+        let said = await fetch([program], f)
+        #expect(Array(said.suffix(2)) == ["Copying \(program) to Attic didn't finish in 120 seconds.", Self.offer])
     }
 
-    // MARK: Which path
+    // MARK: Which programs
 
-    /// MacMosh's own tmux that no longer runs is fetched again, even where Homebrew is installed (row 2). The
-    /// Homebrew offer is not made on a Mac that has Homebrew.
-    @Test func macMoshsTmuxThatDoesntRunIsFetchedAgain() async {
-        let tools = [HostStatus.Tool(name: "brew", path: "/opt/homebrew/bin/brew", version: nil),
-                     HostStatus.Tool(name: "mosh-server", path: "/opt/homebrew/bin/mosh-server", version: "1.4.0"),
-                     HostStatus.Tool(name: "tmux", path: "/Users/alex/.macmosh/tools/bin/tmux", version: nil)]
-        let good = fixture(Self.bare(tools: tools), network: network())
-        _ = await fix(good)
-        #expect(copies(good).map { sshRemote($0.argv) } == [[licenceCommand], [tmuxCommand]])
-        #expect(!good.allCalls.contains("brew install"))
+    static let homebrew = HostStatus.Tool(name: "brew", path: "/opt/homebrew/bin/brew", version: nil)
+    static let noBrew = HostStatus.Tool(name: "brew", path: nil, version: nil)
+    static let noMosh = HostStatus.Tool(name: "mosh-server", path: nil, version: nil)
+    static let noTmux = HostStatus.Tool(name: "tmux", path: nil, version: nil)
 
-        let bad = fixture(Self.bare(tools: tools), network: network(archive: .status(404)))
-        let said = await fix(bad)
-        #expect(said.contains("GitHub answered 404 for the tmux file. Nothing changed."))
-        #expect(!said.contains(Self.offer))
+    static func report(_ tools: [HostStatus.Tool]) -> HostStatus {
+        var s = HostStatus.everythingRight
+        s.tools = tools
+        return s
     }
 
-    /// With an older script nothing is fetched: the script fix runs in this pass, and the next look gets tmux.
-    @Test func withAnOlderScriptNothingIsFetched() async {
-        var s = Self.bare()
-        s.scriptVersion = "0.14.3"
-        let net = network()
-        let f = fixture(s, network: net)
-        let said = await fix(f)
-        #expect(net.requests.isEmpty)
-        #expect(copies(f).isEmpty)
-        #expect(!said.contains { $0.hasPrefix("Getting tmux") })
-        #expect(said.contains("Installing macmosh-host \(HostScript.version) and its login agent on Attic."))
+    static func ours(_ name: String, _ version: String?) -> HostStatus.Tool {
+        HostStatus.Tool(name: name, path: "/Users/alex/.macmosh/tools/bin/\(name)", version: version)
     }
 
-    /// A Mac that doesn't fit keeps the Homebrew tab: --fix does nothing about its tools.
-    @Test func aMacThatDoesntFitIsLeftToTheHomebrewTab() async {
-        var s = Self.bare()
-        s.osVersion = "14.7"
-        let net = network()
-        let f = fixture(s, network: net)
-        _ = await fix(f)
-        #expect(net.requests.isEmpty)
-        #expect(copies(f).isEmpty)
-        #expect(!f.allCalls.contains("brew install"))
+    static func brews(_ name: String, _ version: String?) -> HostStatus.Tool {
+        HostStatus.Tool(name: name, path: "/opt/homebrew/bin/\(name)", version: version)
     }
 
-    // MARK: With Homebrew, as before
+    func toolsFix(_ tools: [HostStatus.Tool]) -> WorkhorseChecks.ToolsFix? {
+        WorkhorseChecks.toolsFix(Self.report(tools), pins: [tmuxPin, moshPin])
+    }
+
+    /// With Homebrew, `brew install` of the missing ones only, in today's order; nothing when none is missing.
+    @Test func withHomebrewOnlyTheMissingFormulas() {
+        #expect(toolsFix([Self.homebrew, Self.noMosh, Self.noTmux]) == .homebrew(["mosh", "tmux"]))
+        #expect(toolsFix([Self.homebrew, Self.noMosh, Self.brews("tmux", "3.8")]) == .homebrew(["mosh"]))
+        #expect(toolsFix([Self.homebrew, Self.brews("mosh-server", "1.4.0"), Self.noTmux]) == .homebrew(["tmux"]))
+        #expect(toolsFix([Self.homebrew, Self.brews("mosh-server", "1.4.0"), Self.brews("tmux", "3.8")]) == nil)
+    }
+
+    /// Without Homebrew, the missing programs and MacMosh's own that don't report their pin's version, tmux first.
+    /// A program that is not MacMosh's counts when it has a path, as today.
+    @Test func withoutHomebrewTheMissingAndBrokenPrograms() {
+        #expect(toolsFix([Self.noBrew, Self.noMosh, Self.noTmux]) == .fetch(["tmux", "mosh-server"]))
+        #expect(toolsFix([Self.noMosh, Self.brews("tmux", nil)]) == .fetch(["mosh-server"]))
+        #expect(toolsFix([Self.ours("mosh-server", "1.4.0"), Self.noTmux]) == .fetch(["tmux"]))
+        #expect(toolsFix([Self.ours("mosh-server", nil), Self.ours("tmux", "3.8a")]) == .fetch(["mosh-server"]))
+        #expect(toolsFix([Self.ours("mosh-server", "1.4.0"), Self.ours("tmux", "3.7")]) == .fetch(["tmux"]))
+        #expect(toolsFix([Self.ours("mosh-server", nil), Self.ours("tmux", nil)]) == .fetch(["tmux", "mosh-server"]))
+        #expect(toolsFix([Self.ours("mosh-server", "1.4.0"), Self.ours("tmux", "3.8a")]) == nil)
+        #expect(toolsFix([Self.brews("mosh-server", nil), Self.brews("tmux", nil)]) == nil)
+    }
+
+    // MARK: With Homebrew, through the fix loop
 
     @Test func withHomebrewBothMissingTheFixIsAsBefore() async {
         let net = network()
         let f = fixture(.everythingWrong, network: net)
-        let said = await fix(f)
+        let said = ProgressLines()
+        _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { said.add($0) })
         let brew = f.runner.calls.filter { sshRemote($0.argv).first?.contains("brew install") ?? false }
         #expect(brew.map { sshRemote($0.argv) } == [["PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; brew install mosh tmux"]])
         #expect(brew.first?.timeout == .seconds(600))
-        #expect(said.contains("Installing mosh and tmux on Attic with its Homebrew: brew install mosh tmux. This can take a few minutes."))
+        #expect(said.all.contains("Installing mosh and tmux on Attic with its Homebrew: brew install mosh tmux. This can take a few minutes."))
         #expect(net.requests.isEmpty)
         #expect(copies(f).isEmpty)
     }
@@ -287,17 +339,18 @@ struct ToolsFixTests {
     ])
     func withHomebrewOnlyTheMissingToolIsInstalled(missing: [String], formula: String, line: String) async {
         var s = HostStatus.everythingWrong
-        s.tools = [HostStatus.Tool(name: "brew", path: "/opt/homebrew/bin/brew", version: nil),
+        s.tools = [Self.homebrew,
                    HostStatus.Tool(name: "mosh-server", path: missing.contains("mosh-server") ? nil : "/opt/homebrew/bin/mosh-server",
                                    version: "1.4.0"),
-                   HostStatus.Tool(name: "tmux", path: missing.contains("tmux") ? nil : "/Users/alex/.macmosh/tools/bin/tmux",
-                                   version: "3.8a")]
+                   HostStatus.Tool(name: "tmux", path: missing.contains("tmux") ? nil : "/opt/homebrew/bin/tmux",
+                                   version: "3.8")]
         let net = network()
         let f = fixture(s, network: net)
-        let said = await fix(f)
+        let said = ProgressLines()
+        _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { said.add($0) })
         let brew = f.runner.calls.filter { sshRemote($0.argv).first?.contains("brew install") ?? false }
         #expect(brew.map { sshRemote($0.argv) } == [["PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"; brew install \(formula)"]])
-        #expect(said.contains(line))
+        #expect(said.all.contains(line))
         #expect(net.requests.isEmpty)
         #expect(copies(f).isEmpty)
     }
@@ -306,9 +359,10 @@ struct ToolsFixTests {
         let f = fixture(.everythingWrong, network: network(), remote: { remote in
             remote.first?.contains("brew install") == true ? FakeRunner.failed(1, stderr: "Error: No such formula\n") : nil
         })
-        let said = await fix(f)
-        #expect(said.contains("That didn't work (exit code 1): Error: No such formula"))
-        #expect(!said.contains(Self.offer))
+        let said = ProgressLines()
+        _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { said.add($0) })
+        #expect(said.all.contains("That didn't work (exit code 1): Error: No such formula"))
+        #expect(!said.all.contains(Self.offer))
     }
 }
 
