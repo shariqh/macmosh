@@ -179,6 +179,16 @@ private let contact = "admin@bundleapps.io"
         #expect(readme.contains("`~/.ssh/macmosh_ed25519.pub`"))
     }
 
+    /// The README's security notes say, once, what MacMosh's key without a passphrase means (design 10).
+    @Test func theReadmeSaysTheKeyHasNoPassphraseOnce() throws {
+        let readme = try String(contentsOf: repoRoot().appendingPathComponent("README.md"), encoding: .utf8)
+        let sentence = "MacMosh's own ssh key has no passphrase, so anyone who can use your account on the daily Mac "
+            + "can open a shell on the remote Mac."
+        #expect(readme.contains("## Security and privacy"))
+        #expect(readme.components(separatedBy: sentence).count - 1 == 1)
+        #expect(!readme.contains("No update check"))
+    }
+
     /// The same skeleton as Agent Inbox's page: a title, one h1, a skip link, light appearance unless the scoutTheme
     /// parameter asks for dark, chosen before paint, and a footer button that switches it.
     @Test func thePageHasAgentInboxsSkeleton() throws {

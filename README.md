@@ -135,6 +135,17 @@ What stays on the daily Mac: mosh and Homebrew. If you installed MacMosh with Ho
 
 - **The tab says MacMosh can't reach the remote Mac**: nothing was removed, and the remote Mac stays in your list. Try again when it shows `Ready`. The command the tab names, with `--forget-only`, takes the remote Mac off your list alone and leaves MacMosh's files on it.
 
+## Security and privacy
+
+- **MacMosh's own key.** MacMosh signs in to the remote Mac with an ssh key it makes when you pair, `~/.ssh/macmosh_ed25519`. MacMosh's own ssh key has no passphrase, so anyone who can use your account on the daily Mac can open a shell on the remote Mac. The password of that account is what protects it.
+- **Passwords.** MacMosh keeps no passwords. Where macOS asks for one, you type it into ssh, `sudo` or Screen Sharing, and MacMosh can't see it.
+- **The remote Mac's identity.** When you pair, MacMosh saves the remote Mac's host key, which ssh uses to tell that it is talking to the right Mac. Every connection checks that key, and ssh refuses to connect if it has changed.
+- **No root.** MacMosh never runs as root on either Mac. A few fixes need an administrator, such as keeping the remote Mac awake on power. For those, the tab shows the command first, and you type the password into ssh.
+- **What it keeps on the daily Mac.** The list of remote Macs (names, addresses, user names, host keys and settings), the app's settings and update downloads, all in `~/Library/Application Support/MacMosh`, and its key in `~/.ssh`.
+- **What it keeps on the remote Mac.** The files listed under [Remove MacMosh](#remove-macmosh), all in your home folder. The script is plain shell, so you can read what it does: [host/macmosh-host](host/macmosh-host).
+- **What it writes to the system log.** What the menu and the window did, in fixed words and numbers, under `io.github.shariqh.macmosh`. No names, addresses or user names of your Macs.
+- **What it connects to.** Your remote Macs, with ssh and mosh, and Screen Sharing when you log in after a restart. GitHub, for the daily release check described under [Install](#install) and for an update you choose to download. To see whether a remote Mac is online, it also asks the `tailscale` command on the daily Mac.
+
 ## How it is built
 
 MacMosh is built in the open: every change is a pull request, and most have their own GitHub issue. An AI coding agent does the building under the author's direction. [docs/build-log.md](docs/build-log.md) is the author's build diary. The design is [docs/superpowers/specs/2026-11-18-macmosh-v1-design.md](docs/superpowers/specs/2026-11-18-macmosh-v1-design.md). The landing page is [marketing/index.html](marketing/index.html); section 10 of [docs/releasing.md](docs/releasing.md) says how each release keeps it in step and how to preview it.
