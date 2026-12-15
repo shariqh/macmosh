@@ -82,13 +82,14 @@ struct ToolsFixTests {
         #expect(!f.allCalls.contains("brew install"))
     }
 
-    @Test func eachCopyHasItsOwnToken() async {
+    @Test func eachCopyHasItsOwnToken() async throws {
         let counter = Counter()
         let f = ChecklistFixture(report: Self.bare(), workhorse: Self.attic, network: network(), pin: pin,
                                  token: { "000000000000000\(counter.next())" })
         _ = await fix(f)
         let remotes = copies(f).map { sshRemote($0.argv).joined() }
-        #expect(remotes.count == 2)
+        // A #require, so too few copies stops this test before the indexes below, not the whole test process.
+        try #require(remotes.count == 2)
         #expect(remotes[0].contains("tmux-LICENSES.tar.gz.new-0000000000000001"))
         #expect(remotes[1].contains("tmux.new-0000000000000002"))
     }
