@@ -2359,17 +2359,19 @@ mm_glance_record() {
 
 # The heat record (issue #91): the thermal pressure level, for the app to judge. The script passes any whole number
 # through, so a value of either numbering in the SDK header libkern/OSThermalNotification.h (0 to 4 on macOS, 0 to 50
-# in steps of 10 otherwise) can be read in the report. The key is OSThermalPressureLevelName in Apple's Libc source
-# (sys/OSThermalNotification.c). notifyutil(1): "-g key Get state value for key" prints the key, a space and the value
-# ("foo.bar 0"), and it prints 0 for a key nobody serves; only -w and -# wait. The output must be exactly that one
-# line; anything else, or a failing tool, gives "-", never a stop (set -u). Whether notifyutil answers over a
-# non-interactive ssh session is unverified (#91).
+# in steps of 10 otherwise) can be read in the report. The key is OSThermalPressureLevelName in Apple's Libc source,
+# https://raw.githubusercontent.com/apple-oss-distributions/Libc/Libc-1752.120.2/sys/OSThermalNotification.c line 28
+# (read 14 December 2026). notifyutil(1): "-g key Get state value for key" prints the key, a space and the value
+# ("foo.bar 0"), and it prints 0 for a key nobody serves; only -w and -# wait. The output must be that one line, with
+# digits only after the space (blank lines after it are dropped by the command substitution); anything else, or a
+# failing tool, gives "-", never a stop (set -u). Whether notifyutil answers over a non-interactive ssh session is
+# unverified (#91).
 mm_heat_record() {
     local key="com.apple.system.thermalpressurelevel" text="" pressure=""
 
     text=$(LC_ALL=C notifyutil -g "$key" 2>/dev/null) || text=""
     pressure=$(printf '%s\n' "$text" | LC_ALL=C awk -v key="$key " '
-        NR == 1 && index($0, key) == 1 { v = substr($0, length(key) + 1) } END { if (NR == 1) print v }')
+        NR == 1 && index($0, key) == 1 { v = substr($0, length(key) + 1) } END { if (NR == 1 && v ~ /^[0-9]+$/) print v }')
     pressure=$(mm_number "$pressure")
 
     printf 'heat\tpressure=%s\n' "$pressure"
