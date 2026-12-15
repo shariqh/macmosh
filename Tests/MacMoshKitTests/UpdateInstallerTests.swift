@@ -286,7 +286,9 @@ import Testing
         #expect(renamer.swapCount == 0)
         #expect(launcher.launches.isEmpty)
         #expect(TestApps.version(of: l.installed) == "1.0.0" && TestApps.version(of: l.staged.app) == staged)
-        if change == .signatureRefused { #expect(signature.asked == [l.staged.app]) }
+        // Only a copy that passed every other check reaches the signature: the walk over modes and access lists runs
+        // before it.
+        #expect(signature.asked == (change == .signatureRefused ? [l.staged.app] : []))
     }
 
     @Test func theStagedCopyIsAskedAboutBeforeAGoodInstall() async throws {

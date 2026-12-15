@@ -211,9 +211,12 @@ enum StagedCopy {
         return names.allSatisfy { onlyThisUserCanChange(url.appendingPathComponent($0)) }
     }
 
-    /// Whether `path` itself, a link not followed, carries an access list with at least one entry.
+    /// Whether `path` itself, a link not followed, carries an access list with at least one entry. A list that cannot
+    /// be read counts as one. `man acl_get_file` (macOS 27.3) lists the errors but not which one means "no list";
+    /// ENOENT is the one seen for items with none, in `UpdateStagerTests` on macOS 27.3 (every caller has just read
+    /// the item with `lstat`, so ENOENT cannot mean it is missing there).
     static func hasAccessList(_ path: String) -> Bool {
-        guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return false }
+        guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return errno != ENOENT }
         defer { acl_free(UnsafeMutableRawPointer(acl)) }
         var entry: acl_entry_t?
         return acl_get_entry(acl, ACL_FIRST_ENTRY.rawValue, &entry) == 0
