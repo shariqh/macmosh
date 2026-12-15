@@ -124,7 +124,8 @@ public final class WindowActionRunner: ObservableObject {
     /// A fresh New desk form for that workhorse, from its last check and its saved record; nil when it has
     /// not answered yet or is not on the saved list.
     public func newDeskForm(_ id: String) async -> NewDeskForm? {
-        guard let check = refresher.latest[id], let saved = await saved(id) else { return nil }
+        guard let saved = await saved(id), var check = refresher.latest[id] else { return nil }
+        check.workhorse.name = saved.name
         return NewDeskForm(check: check, saved: saved)
     }
 
@@ -132,7 +133,7 @@ public final class WindowActionRunner: ObservableObject {
     /// before any Save in the form, so the folder comes from the form (section 7.5).
     public func folders(for form: NewDeskForm) async -> NewDeskForm.Folders {
         guard let projects = form.projectsFolder else { return .noProjectsFolder }
-        guard var check = refresher.latest[form.workhorseID] else { return .failed(Self.noCheck(form.workhorseName)) }
+        guard var check = await latestWithSavedName(form.workhorseID) else { return .failed(Self.noCheck(form.workhorseName)) }
         check.workhorse.projectsFolder = projects
         let result = await flow.folders(check)
         if result.code == 0 { return .listed(result.output) }
@@ -163,11 +164,12 @@ public final class WindowActionRunner: ObservableObject {
     /// with "Open it in a tab now", the menu's open action for the new desk runs.
     public func newDesk(_ form: NewDeskForm) async -> WindowActionResult {
         let id = form.workhorseID
+        let found = await latestWithSavedName(id)
         if making.contains(id) { return .failed("A new desk is being made on \(form.workhorseName). Wait for it to finish.") }
         guard let request = form.request, let name = DeskName(form.name) else {
             return .failed(form.problems.first ?? DeskFormat.nameRule)
         }
-        guard let check = refresher.latest[id] else { return .failed(Self.noCheck(form.workhorseName)) }
+        guard let check = found else { return .failed(Self.noCheck(form.workhorseName)) }
         making.insert(id)
         let result = await flow.newDesk(check, request: request, ui: QuietInteraction())
         making.remove(id)
@@ -201,11 +203,12 @@ public final class WindowActionRunner: ObservableObject {
     public func newDeskFromRepository(_ form: RepositoryDeskForm) async -> RepositoryDeskResult {
         guard let mac = form.chosenMac else { return .failed(form.makeReason ?? RepositoryDeskForm.Words.chooseAMacFirst) }
         let id = mac.id
+        let found = await latestWithSavedName(id)
         if making.contains(id) { return .failed("A new desk is being made on \(mac.name). Wait for it to finish.") }
         guard let request = form.request, let name = DeskName(form.name) else {
             return .failed(form.problems.first ?? DeskFormat.nameRule)
         }
-        guard let check = refresher.latest[id] else { return .failed(Self.noCheck(mac.name)) }
+        guard let check = found else { return .failed(Self.noCheck(mac.name)) }
         making.insert(id)
         let result = await flow.newDesk(check, request: request, ui: QuietInteraction())
         making.remove(id)
@@ -233,9 +236,10 @@ public final class WindowActionRunner: ObservableObject {
 
     public func rename(_ form: RenameForm) async -> WindowActionResult {
         let id = form.workhorseID, desk = form.desk
+        let found = await latestWithSavedName(id)
         if let refused = startRefused(id, desk) { return refused }
         guard let new = form.newName else { return .failed(form.problem ?? DeskFormat.nameRule) }
-        guard let check = refresher.latest[id], let old = DeskName(desk) else { return .failed(Self.noCheck(form.workhorseName)) }
+        guard let check = found, let old = DeskName(desk) else { return .failed(Self.noCheck(form.workhorseName)) }
         busy[id, default: [:]][desk] = .rename
         // Before the call, so a check that lands while it runs doesn't count the old name as ended.
         refresher.expectGone(id: id, desk: desk)
@@ -260,8 +264,9 @@ public final class WindowActionRunner: ObservableObject {
     /// in it). The window is the form's by its id; its number is only in the words.
     public func nameWindow(_ form: WindowNameForm, to naming: WindowNaming) async -> WindowActionResult {
         let id = form.workhorseID, desk = form.desk
+        let found = await latestWithSavedName(id)
         if let refused = startRefused(id, desk) { return refused }
-        guard let check = refresher.latest[id], let name = DeskName(desk) else { return .failed(Self.noCheck(form.workhorseName)) }
+        guard let check = found, let name = DeskName(desk) else { return .failed(Self.noCheck(form.workhorseName)) }
         let wanted: WantedWindowName
         switch naming {
         case .named(let given): wanted = .name(given.value)
@@ -326,8 +331,9 @@ public final class WindowActionRunner: ObservableObject {
     /// failed, the entry stays with the reason in one line; after a timeout the reason is the unsure one, and the
     /// entry stays until a check shows the desk open.
     public func startAgain(_ id: String, desk: String, keepIt: Bool) async -> WindowActionResult {
+        let found = await latestWithSavedName(id)
         if let refused = startRefused(id, desk) { return refused }
-        guard let check = refresher.latest[id] else { return .failed(Self.noCheck(refresher.lastReady[id]?.workhorse.name ?? id)) }
+        guard let check = found else { return .failed(Self.noCheck(refresher.lastReady[id]?.workhorse.name ?? id)) }
         let w = check.workhorse
         guard let entry = refresher.ended[id]?.first(where: { $0.name == desk }), let name = DeskName(desk) else {
             return .failed("\(desk) is no longer among the ended desks of \(w.name).")
@@ -454,6 +460,16 @@ public final class WindowActionRunner: ObservableObject {
     private func saved(_ id: String) async -> Workhorse? {
         let store = self.store
         return await Task.detached { try? store.load().first { $0.id == id } }.value
+    }
+
+    /// The workhorse's last check with the name as saved, as the board shows it (BoardModel's overlay, issue 160): a
+    /// rename on the Settings page asks for no check. Only the name is taken; the address and the rest are the check's.
+    /// An action reads it before its test of `busy` or `making`, so that nothing waits between the test and the mark.
+    private func latestWithSavedName(_ id: String) async -> CheckResult? {
+        let saved = await saved(id)
+        guard var check = refresher.latest[id] else { return nil }
+        if let saved { check.workhorse.name = saved.name }
+        return check
     }
 
     private static func noCheck(_ name: String) -> String {
