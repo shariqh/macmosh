@@ -363,6 +363,48 @@ private func report(replacing target: String? = nil, with new: String = "") thro
         """)
     }
 
+    /// Issue #135, the design's question 5, answer (a): the glance line under the summary line, indented the same way.
+    @Test func readyWithAGlancePrintsItUnderTheSummary() throws {
+        var status = try report()
+        status.glance = .sample
+        let r = CheckResult.sample(.ready(signIns: true), workhorse: .sample(name: "MacBook Pro"), status: status)
+        let text = StatusFormat.text([r], now: formatNow, timeZone: formatZone)
+        #expect(text == """
+        MacBook Pro · Ready
+          website  2 windows  1 tab attached
+          Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%
+          Load 12.8 on 8 cores · Memory 10 of 16 GB · 739 GB free
+
+        """)
+    }
+
+    /// A glance record with no part that can be read prints no line, not an empty one.
+    @Test func aGlanceWithNoPartPrintsNoLine() throws {
+        var status = try report()
+        status.glance = HostStatus.Glance()
+        let r = CheckResult.sample(.ready(signIns: true), workhorse: .sample(name: "MacBook Pro"), status: status)
+        let text = StatusFormat.text([r], now: formatNow, timeZone: formatZone)
+        #expect(text == """
+        MacBook Pro · Ready
+          website  2 windows  1 tab attached
+          Sign-ins working · Awake on power · Lid-closed mode off · On power, 82%
+
+        """)
+    }
+
+    /// Only a Ready Mac shows its report, so a glance on any other state prints nothing.
+    @Test func aMacThatIsNotReadyPrintsNoGlance() throws {
+        var status = try report()
+        status.glance = .sample
+        let r = CheckResult.sample(.waitingForLogin, workhorse: .sample(name: "MacBook Pro"), status: status)
+        let text = StatusFormat.text([r], now: formatNow, timeZone: formatZone)
+        #expect(text == """
+        MacBook Pro · Waiting for login
+          It is on and unlocked, but nobody has logged in.
+
+        """)
+    }
+
     @Test func readyWithNoDesksSaysSo() throws {
         var status = try report()
         status.desks = []
