@@ -27,10 +27,26 @@ import Testing
             return text.split(separator: "\n").map(String.init)
         }
 
-        func run(_ args: [String], exitPolls: Int = 4, markerPolls: Int = 4) async -> CommandResult {
-            let script = UpdateWaiter.script(open: open, exitPolls: exitPolls, markerPolls: markerPolls)
-            return await ProcessRunner().run("/bin/sh", ["-c", script, "waiter"] + args,
-                                             environment: UpdateWaiter.environment, stdin: nil, timeout: .seconds(30))
+        /// Runs the waiter as `ProcessWaiterLauncher` starts it: `/bin/sh` with exactly `UpdateWaiter.environment`,
+        /// the folder `/` and no terminal, and returns its exit code. Not through `ProcessRunner`, which merges in the
+        /// environment of the process that runs the tests: a script that needed `HOME` would pass there and fail
+        /// for a user. Its end comes through the end handler (see `Sleeper`); after 30 seconds it is ended.
+        func run(_ args: [String], exitPolls: Int = 4, markerPolls: Int = 4) async throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", UpdateWaiter.script(open: open, exitPolls: exitPolls, markerPolls: markerPolls),
+                                 "macmosh-update-waiter"] + args
+            process.environment = UpdateWaiter.environment
+            process.currentDirectoryURL = URL(fileURLWithPath: "/")
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            return try await withCheckedThrowingContinuation { done in
+                process.terminationHandler = { done.resume(returning: $0.terminationStatus) }
+                do { try process.run() } catch { done.resume(throwing: error); return }
+                nonisolated(unsafe) let started = process
+                DispatchQueue.global().asyncAfter(deadline: .now() + 30) { if started.isRunning { started.terminate() } }
+            }
         }
 
         /// Waits up to `seconds` for `opened.txt` to have `count` lines.
@@ -106,16 +122,16 @@ import Testing
         defer { box.remove() }
         let sleeper = try Sleeper()
         defer { #expect(sleeper.end()) }
-        let result = await box.run([String(sleeper.pid), box.installed, "-", "-"], exitPolls: 4)
-        #expect(result.exitCode == 75)
+        let code = try await box.run([String(sleeper.pid), box.installed, "-", "-"], exitPolls: 4)
+        #expect(code == 75)
         #expect(!FileManager.default.fileExists(atPath: box.opened.path))
     }
 
     @Test func aMarkerAlreadyGoneOpensOnlyTheNewApp() async throws {
         let box = try Sandbox()
         defer { box.remove() }
-        let result = await box.run([try endedPid(), box.installed, box.marker.path, box.old])
-        #expect(result.exitCode == 0)
+        let code = try await box.run([try endedPid(), box.installed, box.marker.path, box.old])
+        #expect(code == 0)
         #expect(try String(contentsOf: box.opened, encoding: .utf8) == "\(box.installed)\n")
     }
 
@@ -124,12 +140,12 @@ import Testing
         defer { box.remove() }
         try Data().write(to: box.marker)
         let pid = try endedPid()
-        let running = Task { await box.run([pid, box.installed, box.marker.path, box.old], markerPolls: 40) }
+        let running = Task { try await box.run([pid, box.installed, box.marker.path, box.old], markerPolls: 40) }
         let opened = await box.waitForLines(1)
         try? FileManager.default.removeItem(at: box.marker)
-        let result = await running.value
+        let code = try await running.value
         #expect(opened)
-        #expect(result.exitCode == 0)
+        #expect(code == 0)
         #expect(box.lines == [box.installed])
     }
 
@@ -137,16 +153,16 @@ import Testing
         let box = try Sandbox()
         defer { box.remove() }
         try Data().write(to: box.marker)
-        let result = await box.run([try endedPid(), box.installed, box.marker.path, box.old], markerPolls: 4)
-        #expect(result.exitCode == 0)
+        let code = try await box.run([try endedPid(), box.installed, box.marker.path, box.old], markerPolls: 4)
+        #expect(code == 0)
         #expect(try String(contentsOf: box.opened, encoding: .utf8) == "\(box.installed)\n\(box.old)\n")
     }
 
     @Test func noMarkerStepWithADash() async throws {
         let box = try Sandbox()
         defer { box.remove() }
-        let result = await box.run([try endedPid(), box.installed, "-", "-"])
-        #expect(result.exitCode == 0)
+        let code = try await box.run([try endedPid(), box.installed, "-", "-"])
+        #expect(code == 0)
         #expect(box.lines == [box.installed])
     }
 
@@ -154,8 +170,8 @@ import Testing
     func badArgumentsChangeNothing(_ args: [String]) async throws {
         let box = try Sandbox()
         defer { box.remove() }
-        let result = await box.run(args)
-        #expect(result.exitCode == 64)
+        let code = try await box.run(args)
+        #expect(code == 64)
         #expect(!FileManager.default.fileExists(atPath: box.opened.path))
     }
 
