@@ -52,14 +52,17 @@ final class ReleaseHarness {
     /// `scripts` names files under the real `scripts/`, copied into `repo/scripts/` with their mode; `standInBuild`
     /// writes the stand-in `scripts/build-app.sh`; `diskImageLayout` writes the made-up files of the disk image
     /// (`scripts/disk-image/layout.DS_Store` and `background.tiff`, and `App/Info.plist` with a made-up bundle
-    /// identifier), which only the disk image tests ask for (issue #246).
-    init(scripts: [String] = ["release.sh"], standInBuild: Bool = true, diskImageLayout: Bool = false) throws {
+    /// identifier), which only the disk image tests ask for (issue #246). `inherited` is the environment the harness
+    /// starts from; a test that needs other inherited values passes them here instead of calling `setenv`, which would
+    /// change the environment of every test in the process (issue #274).
+    init(scripts: [String] = ["release.sh"], standInBuild: Bool = true, diskImageLayout: Bool = false,
+         inherited: [String: String] = ProcessInfo.processInfo.environment) throws {
         self.scripts = scripts
         self.standInBuild = standInBuild
         self.diskImageLayout = diskImageLayout
         let hex = (0..<4).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("macmosh-release-test-" + hex)
-        var env = ProcessInfo.processInfo.environment
+        var env = inherited
         for name in env.keys where ["APPLE_", "MACMOSH_", "GH_", "GITHUB_", "RUNNER_", "STANDIN_", "GIT_"].contains(where: { name.hasPrefix($0) }) {
             env.removeValue(forKey: name)
         }
