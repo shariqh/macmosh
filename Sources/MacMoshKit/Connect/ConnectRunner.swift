@@ -10,14 +10,20 @@ public struct ConnectRunner: Sendable {
 
     private let interactive: InteractiveRunner
     private let sleep: @Sendable (Duration) async -> Void
-    private let stateNow: @Sendable () async -> WorkhorseState
+    private let checkNow: @Sendable () async -> CheckResult
 
-    /// `stateNow` is a fresh check of the workhorse; `sleep` waits between tries (tests pass one that returns at once).
+    /// `checkNow` is a fresh check of the workhorse; `sleep` waits between tries (tests pass one that returns at once).
     public init(interactive: InteractiveRunner, sleep: @escaping @Sendable (Duration) async -> Void,
-                stateNow: @escaping @Sendable () async -> WorkhorseState) {
+                checkNow: @escaping @Sendable () async -> CheckResult) {
         self.interactive = interactive
         self.sleep = sleep
-        self.stateNow = stateNow
+        self.checkNow = checkNow
+    }
+
+    /// For a fresh check that gives only the state, so it names no address that answered.
+    public init(interactive: InteractiveRunner, sleep: @escaping @Sendable (Duration) async -> Void,
+                stateNow: @escaping @Sendable () async -> WorkhorseState) {
+        self.init(interactive: interactive, sleep: sleep, checkNow: { Self.result(await stateNow(), nil) })
     }
 
     // MARK: - run
@@ -39,7 +45,7 @@ public struct ConnectRunner: Sendable {
         while plan.retryOnDrop, code == Self.connectionLost {
             ui.say("Connection lost. Trying again in 3 seconds…")
             await sleep(Self.retryAfter)
-            let state = await stateNow()
+            let state = await checkNow().state
             switch state {
             case .ready, .cantReach:
                 code = await interactive.runAttached(plan.argv, environment: plan.environment)
