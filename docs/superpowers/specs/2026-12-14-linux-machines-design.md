@@ -1,6 +1,6 @@
 # Linux servers next to remote Macs (#225): design
 
-Draft written on 14 December 2026 for the owner's review. Nothing here is approved.
+Written on 14 December 2026. Approved on 15 December 2026: questions 2 to 5 are answered (a). Question 1 stands at (a), any Ubuntu release on any chip, tested on the runners' 24.04.
 
 Written against `main` at 03ee659. Three approaches were compared (see Approaches). This draft recommends C
 and takes parts from the others. Each pull request built from it says "Part of #N", where N is its own child
