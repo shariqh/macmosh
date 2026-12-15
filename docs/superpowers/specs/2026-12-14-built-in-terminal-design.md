@@ -1,6 +1,6 @@
 # Desk windows in a MacMosh window (#217): design
 
-Draft written on 14 December 2026 for the owner's review. Nothing here is approved.
+Written on 14 December 2026. Set aside on 15 December 2026: not a priority now. Nothing here is approved.
 
 Written against `main` at 03ee659. Three approaches were compared (see Approaches). This draft recommends
 approach 2 and takes parts from the others. A pull request built from it says "Part of #217".
