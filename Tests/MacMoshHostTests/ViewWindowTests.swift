@@ -285,7 +285,8 @@ extension HostScriptTests {
     /// tmux's own swap-window (also on Ctrl-click in the status bar) changes the window a view shows
     /// without telling the view. A tab whose window never closed must not close on a later switch:
     /// when the window a view remembers leaves the group, the view takes up the window it shows. The
-    /// view that was shown the closed window by the swap keeps today's behaviour (a known limit).
+    /// view that was shown the closed window by the swap ends with it (tmux 3.8 tells its hook the
+    /// window it showed).
     @Test func aSwapOfWindowsNeverClosesATabWhoseWindowStaysOpen() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         _ = h.run(["start"])
@@ -302,12 +303,11 @@ extension HostScriptTests {
         #expect(h.currentWindow(a) == ids[2])
         #expect(h.currentWindow(b) == ids[1])
 
-        // The window tab a shows now closes. Tab b, which remembered it, takes up the window it shows.
+        // The window tab a shows now closes, and tab a with it. Tab b, which remembered it, takes up the
+        // window it shows.
         typeExit(h, ids[2])
         try wait(h) { h.sessionFormat(b, "#{@macmosh-window}") == ids[1] }
-        try wait(h) { h.currentWindow(a) != ids[2] }
-        Thread.sleep(forTimeInterval: 0.5)
-        #expect(exists(h, a) && hasClient(h, a))
+        try wait(h) { !exists(h, a) && !hasClient(h, a) }
 
         // A switch in tab b is a switch: its window never closed.
         #expect(h.tmux(["next-window", "-t", b]).exitCode == 0)
@@ -349,7 +349,7 @@ extension HostScriptTests {
     }
 
     /// After `closed` has closed: the tab whose window stays open (`stale`) survives a switch of
-    /// windows, and the tab that showed the closed window (`shown`) moves on to another window.
+    /// windows, and the tab that showed the closed window (`shown`) ends with it.
     private func afterTheClose(_ h: HostHarness, _ desk: String, closed: String, stale: String, shown: String) throws {
         try wait(h) { !windowIDs(h, desk).contains(closed) }
         Thread.sleep(forTimeInterval: 0.5)
@@ -364,8 +364,7 @@ extension HostScriptTests {
         let now = h.currentWindow(stale)
         #expect(now != nil && now != before, "it showed \(before ?? "nil"), now \(now ?? "nil"); it remembered \(remembered)")
 
-        try wait(h) { let w = h.currentWindow(shown); return w != nil && w != closed }
-        #expect(exists(h, shown) && hasClient(h, shown))
+        try wait(h) { !exists(h, shown) && !hasClient(h, shown) }
     }
 
     /// The fault of issue 142: after the swap, kill-window on the window b shows. Tab a, which joined
