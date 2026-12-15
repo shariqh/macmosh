@@ -17,16 +17,26 @@ extension HostScriptTests {
             #expect(try FileManager.default.contentsOfDirectory(atPath: d.repo.appendingPathComponent("scripts").path).sorted() == ["build-app.sh", "release.sh"])
             #expect(throws: ReleaseHarnessError.self) { _ = try ReleaseHarness(scripts: ["no-such-script.sh"], standInBuild: false) } }
 
+        /// The inherited values are handed to the harness, not set with `setenv`: that would change the environment of
+        /// every other test running in the same process (issue #274).
         @Test func theHarnessDropsTheInheritedAppleValues() throws {
-            setenv("APPLE_TEAM_ID", "INHERITED", 1)
-            setenv("GH_TOKEN", "INHERITED", 1)
-            defer { unsetenv("APPLE_TEAM_ID"); unsetenv("GH_TOKEN") }
-            let h = try ReleaseHarness(); defer { h.cleanUp() }
+            let inherited = ProcessInfo.processInfo.environment.merging(
+                ["APPLE_TEAM_ID": "INHERITED", "GH_TOKEN": "INHERITED"]) { _, new in new }
+            let h = try ReleaseHarness(inherited: inherited); defer { h.cleanUp() }
             try ReleaseHarness.write("#!/bin/bash\nenv\n", to: h.repo.appendingPathComponent("scripts/print-env.sh"), executable: true)
             let out = h.run([], script: "print-env.sh")
             #expect(out.exitCode == 0)
             #expect(!out.stdout.contains("INHERITED"))
             #expect(out.stdout.contains("RUNNER_TEMP=\(h.root.path)/runner-temp\n")) }
+
+        /// A name outside the dropped prefixes comes through, so the harness reads the values it is handed.
+        @Test func theHarnessKeepsTheOtherInheritedValues() throws {
+            let inherited = ProcessInfo.processInfo.environment.merging(["HARNESS_INHERITED": "kept"]) { _, new in new }
+            let h = try ReleaseHarness(inherited: inherited); defer { h.cleanUp() }
+            try ReleaseHarness.write("#!/bin/bash\nenv\n", to: h.repo.appendingPathComponent("scripts/print-env.sh"), executable: true)
+            let out = h.run([], script: "print-env.sh")
+            #expect(out.exitCode == 0)
+            #expect(out.stdout.contains("\nHARNESS_INHERITED=kept\n") || out.stdout.hasPrefix("HARNESS_INHERITED=kept\n")) }
 
         @Test func theStandInSignsOnlyMadeUpIdentities() throws {
             let h = try ReleaseHarness(); defer { h.cleanUp() }
