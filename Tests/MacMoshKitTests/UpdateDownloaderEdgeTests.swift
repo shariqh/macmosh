@@ -35,10 +35,6 @@ import Testing
         (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
     }
 
-    func mode(_ url: URL) throws -> Int {
-        try #require(FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int)
-    }
-
     /// Calls `before` on each request, then answers as `fake` does.
     struct HookedNetwork: UpdateNetwork {
         let fake: FakeNetwork
@@ -112,36 +108,17 @@ import Testing
         return info.st_mode & S_IFMT
     }
 
-    @Test func aLinkedUpdatesFolderIsFollowedAndClosed() async throws {
-        let (paths, root, target) = try linkedUpdates()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let log = Box<[String]>([])
-        let zip = try await downloader(FakeNetwork([zipAddress: .ok(chunks)]), paths, log: log)
-            .download(offer, progress: { _ in })
-
-        // The link stays a link, and what it points to is set to 0700 and holds the download.
-        #expect(kind(paths.updatesDir) == S_IFLNK)
-        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: paths.updatesDir.path) == target.path)
-        #expect(try mode(target) == 0o700)
-        let folder = zip.deletingLastPathComponent()
-        #expect(names(target) == [folder.lastPathComponent])
-        let landed = target.appendingPathComponent(folder.lastPathComponent)
-        #expect(kind(landed) == S_IFDIR)
-        #expect(try mode(landed) == 0o700)
-        #expect(try Data(contentsOf: landed.appendingPathComponent("MacMosh-1.1.0.zip")) == body)
-        #expect(log.value == [UpdateLog.downloadStarted, UpdateLog.downloadEnded(nil)])
-    }
-
     @Test func aFailureThroughALinkedFolderLeavesNothingThere() async throws {
+        // A linked `Updates` folder is refused before anything is fetched (UpdateDownloaderFolderModeTests).
         let (paths, root, target) = try linkedUpdates()
         defer { try? FileManager.default.removeItem(at: root) }
         let log = Box<[String]>([])
-        await #expect(throws: UpdateFailure.mismatch) {
+        await #expect(throws: UpdateFailure.downloadStopped) {
             _ = try await downloader(FakeNetwork([zipAddress: .ok([body.dropLast()])]), paths, log: log)
                 .download(offer, progress: { _ in })
         }
         #expect(kind(paths.updatesDir) == S_IFLNK)
         #expect(names(target).isEmpty)
-        #expect(log.value == [UpdateLog.downloadStarted, UpdateLog.downloadEnded(.mismatch)])
+        #expect(log.value == [UpdateLog.downloadStarted, UpdateLog.downloadEnded(.downloadStopped)])
     }
 }
