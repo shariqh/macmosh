@@ -39,8 +39,8 @@ public enum WindowNameError: Error, Equatable {
 }
 
 /// The desk commands, run on a workhorse through the workhorse script. Every call is one batch ssh
-/// to `address`, which is where a status check just got its answer. Nothing here is checked for
-/// readiness: `DeskFlow` does that first.
+/// to `address`, which is where a status check just got its answer; for This Mac it runs the script here
+/// instead, with no ssh and no key (`callHere`). Nothing here is checked for readiness: `DeskFlow` does that first.
 public struct HostCommands: Sendable {
     /// One call gets this long. ssh's own connect limit is 5 seconds (`SSHInvocation`); the script
     /// may wait up to 5 more for the desk server.
@@ -129,7 +129,8 @@ public struct HostCommands: Sendable {
     // MARK: - One call
 
     /// Key first: with the key unusable no ssh runs at all (ssh would only warn, then quietly try the
-    /// user's own keys). Returns the script's standard output.
+    /// user's own keys). This Mac has no key to check, as its script runs here (`callHere`). Returns the script's
+    /// standard output.
     private func run(_ w: Workhorse, _ address: String, _ arguments: [String]) async throws -> String {
         let outcome = try await call(w, address, arguments)
         if case .ok(let stdout) = outcome { return stdout }
@@ -166,6 +167,8 @@ public struct HostCommands: Sendable {
     public static let noAnswer = "The remote Mac didn't answer within \(Int(timeLimit.components.seconds)) seconds."
     /// This Mac's words for the same: the script here was stopped at the limit, and may have done its work first.
     public static let thisMacNoAnswer = "MacMosh's script on \(ThisMac.name) didn't finish within \(Int(LocalInvocation.deskTimeLimit.components.seconds)) seconds."
+    /// Whether `reason` is the time-out's sentence, a remote Mac's or This Mac's: either may come after the work was done.
+    public static func isNoAnswer(_ reason: String) -> Bool { reason == noAnswer || reason == thisMacNoAnswer }
     static let thisMacScriptMissing = "MacMosh's script on \(ThisMac.name) is missing."
 
     private static func error(for outcome: ProbeOutcome, on w: Workhorse) -> HostCommandError {

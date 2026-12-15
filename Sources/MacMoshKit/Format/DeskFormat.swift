@@ -222,7 +222,7 @@ public enum DeskFormat {
         }
     }
 
-    /// The window's line when the workhorse didn't answer within the limit (`HostCommands.noAnswer`). ssh here
+    /// The window's line when the workhorse didn't answer within the limit (`HostCommands.isNoAnswer`). ssh here
     /// was stopped, but the script there may still have finished, so the line claims neither outcome.
     public static func windowUnsure(_ kind: WindowActionKind, desk: String, on w: Workhorse) -> String {
         let seconds = Int(HostCommands.timeLimit.components.seconds)

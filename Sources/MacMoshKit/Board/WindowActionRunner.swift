@@ -388,7 +388,7 @@ public final class WindowActionRunner: ObservableObject {
     private func failed(_ kind: WindowActionKind, id: String, desk: String, reason: String?, on w: Workhorse) -> WindowActionResult {
         let why = reason ?? "It didn't work."
         let marked = kind == .rename || kind == .remove ? desk : nil
-        if why == HostCommands.noAnswer {
+        if HostCommands.isNoAnswer(why) {
             let unsure = DeskFormat.windowUnsure(kind, desk: desk, on: w)
             // It may have worked there: neither done nor failed until the next check shows which.
             refresher.finishWindowAction(id: id, result: unsure, kind: .unknown)

@@ -83,9 +83,11 @@ private func board() throws -> HostStatus {
     let lines: Lines
     let runner: WindowActionRunner
 
+    /// With `thisMac` the refresher lists This Mac alone, and the paths hold a script file for it (never run here).
     init(ssh: CommandRunner, projects: String? = "~/Development", last: String? = nil,
-         state: WorkhorseState = .ready(signIns: true), tabs: RecordingTabs = RecordingTabs()) async throws {
-        paths = try temporaryPaths()
+         state: WorkhorseState = .ready(signIns: true), tabs: RecordingTabs = RecordingTabs(),
+         thisMac: Bool = false) async throws {
+        paths = thisMac ? try ThisMacStatusTests.pathsWithScript() : try temporaryPaths()
         store = WorkhorseStore(paths: paths)
         var attic = Workhorse.sample(id: "attic", name: "Attic", user: "alex", projectsFolder: projects)
         attic.lastDeskCommand = last
@@ -95,7 +97,8 @@ private func board() throws -> HostStatus {
         let lines = Lines()
         self.lines = lines
         let store = self.store
-        refresher = MenuRefresher(load: { try store.load() }, gather: { checks.gather($0) }, save: { _ in },
+        let listed: [Workhorse]? = thisMac ? [.thisMac] : nil
+        refresher = MenuRefresher(load: { try listed ?? store.load() }, gather: { checks.gather($0) }, save: { _ in },
                                   log: { lines.add($0) }, pause: { _ in })
         self.tabs = tabs
         let menuActions = MenuActionRunner(macmoshPath: "/Applications/MacMosh.app/Contents/Helpers/macmosh", tabs: tabs,
@@ -277,6 +280,21 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(rig.refresher.notice == unsure)
         #expect(rig.lines.all.contains("window action: remove failed"))
         #expect(try rig.store.load().first?.lastDeskCommand == nil)
+    }
+
+    /// This Mac's script stopped at the limit has its own sentence (issue #136), and it may still have done its work
+    /// first, so the window is just as unsure: the row waits for the check, as for a remote Mac.
+    @Test func aTimedOutCallOnThisMacDoesNotClaimTheActionFailed() async throws {
+        let slow = FakeRunner { _ in CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true) }
+        let rig = try await Rig(ssh: slow, thisMac: true)
+        let remove = try #require(rig.runner.removeConfirmation(ThisMac.id, desk: "website"))
+        let unsure = "MacMosh didn't hear back from This Mac about website within 15 seconds. The next check shows whether it was removed."
+        #expect(await rig.runner.remove(remove) == .failed(unsure))
+        #expect(slow.calls.first?.argv.first == "/bin/bash")
+        #expect(rig.runner.activity(ThisMac.id).updating == ["website"])
+        await rig.runner.idle()
+        #expect(rig.refresher.results[ThisMac.id] == unsure)
+        #expect(rig.refresher.resultKinds[ThisMac.id] == .unknown)
     }
 
     // MARK: Remove hits only the desk the confirmation named

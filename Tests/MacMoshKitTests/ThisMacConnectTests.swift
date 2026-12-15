@@ -79,26 +79,33 @@ import Testing
         }
     }
 
-    /// Tabs mode refuses a window option on a remote Mac; This Mac has no Tabs mode, so the option goes through.
+    /// Tabs mode refuses a window option on a remote Mac; This Mac has no Tabs mode, so the option goes through. The
+    /// tab's record is there while it is open, as for a remote Mac, so "Go to" finds it, and gone after.
     @Test func aWindowOptionInTabsModeStillOpensHere() async throws {
         let paths = try temporaryPaths()
-        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        let seen = Box<[TabRecord]>([])
+        let interactive = FakeInteractive(onRun: { _ in seen.value = TabRecordStore(paths: paths).records() })
+        let ui = ScriptedInteraction()
         let code = await Self.runner(interactive).connect(Self.ready(), desk: Self.den, requestedMode: .tabs, paths: paths,
                                                           environment: ["TERM_PROGRAM": "iTerm.app"], findMosh: { nil },
                                                           ui: ui, tab: .window("@3"), noting: Self.noting(paths))
         #expect(code == 0)
         #expect(interactive.calls.first?.suffix(6) == ["attach", "--label", Self.label, "--window", "@3", "Den"])
         #expect(ui.said == [TabTitle.escape("Den")])
+        #expect(seen.value.map { [$0.workhorse, $0.desk, $0.askedWindow] } == [[ThisMac.id, "Den", "@3"]])
         #expect(TabRecordStore(paths: paths).records().isEmpty)
     }
 
     /// The desk server being off still lets the attach through, as for a remote Mac: the script asks the agent.
     @Test func aDeskServerThatIsOffIsLetThrough() async throws {
+        let paths = try temporaryPaths()
+        let script = try #require(LocalInvocation.script(paths))
         let interactive = FakeInteractive()
         let code = await Self.runner(interactive).connect(Self.ready(.notSetUp(.deskServerDown)), desk: Self.den,
-                                                          requestedMode: nil, paths: try temporaryPaths(), environment: [:],
+                                                          requestedMode: nil, paths: paths, environment: [:],
                                                           findMosh: { nil }, ui: ScriptedInteraction())
-        #expect(code == 0 && interactive.calls.count == 1)
+        #expect(code == 0)
+        #expect(interactive.calls == [["/bin/bash", script.path, "attach", "Den"]])
     }
 
     @Test func thisMacThatIsntReadyGoesNowhere() async throws {
