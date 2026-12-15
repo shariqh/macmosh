@@ -132,6 +132,7 @@ public struct HostInstaller: Sendable {
     /// Two batch ssh calls to `address`: the script, then its login agent. Key first: with MacMosh's
     /// key unusable no ssh runs (ssh would only warn, then quietly try the user's own keys).
     public func install(on w: Workhorse, address: String) async throws {
+        guard !w.isThisMac else { throw ThisMacError.notOnThisMac }
         guard KeyManager(paths: paths, runner: runner).identityState(for: w) == .usable else {
             throw HostInstallerError.identityUnusable
         }
@@ -148,6 +149,7 @@ public struct HostInstaller: Sendable {
     /// The automatic update: key first (`.noKey`, no ssh), then one batch ssh call to `address` with the script on
     /// standard input. Never the agent's call, so nothing running is reloaded (design rule 3).
     public func replaceScript(on w: Workhorse, address: String) async -> ScriptCopyOutcome {
+        guard !w.isThisMac else { return .failed(exitCode: 1) }
         guard KeyManager(paths: paths, runner: runner).identityState(for: w) == .usable else { return .noKey }
         let command = Self.updateCommand(token: token(), byteCount: HostScript.source.utf8.count)
         let result = await ssh(w, address, command, stdin: Data(HostScript.source.utf8))

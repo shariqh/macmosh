@@ -48,6 +48,8 @@ public struct Removal: Sendable {
     /// along the way leaves it in the list, says why, and throws `RemovalError.stopped`.
     /// `ui` is asked nothing when `skipQuestion` is true (a program started the command).
     public func remove(_ w: Workhorse, forgetOnly: Bool, skipQuestion: Bool = false, ui: Interaction) async throws {
+        // This Mac is never in the saved list, and an uninstall here would take this Mac's own script and agent.
+        guard !w.isThisMac else { throw ThisMacError.notOnThisMac }
         var blob = ""
         if !forgetOnly {
             // Key first: with a missing `-i` file ssh would quietly try the user's own keys.

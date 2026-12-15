@@ -58,6 +58,7 @@ public struct Recovery: Sendable {
     /// key. The fresh check still needs the key, and without it reads "Your ssh key is locked", which
     /// stops the unlock below: without a check, nothing shows the host key is the pinned one.
     public func unlock(_ w: Workhorse, ui: Interaction) async -> Int32 {
+        guard !w.isThisMac else { return ui.finish(1, reason: ThisMac.refusal) }
         let r = await checker.check(w)
         switch r.state {
         case .cantVerify:
@@ -153,6 +154,7 @@ public struct Recovery: Sendable {
     /// Restarts a workhorse that is up: lists the desks that will close, says what the restart will do,
     /// asks for the word `restart`, and only then hands the terminal to ssh with `sudo` and the command.
     public func restart(_ w: Workhorse, full: Bool, ui: Interaction) async -> Int32 {
+        guard !w.isThisMac else { return ui.finish(1, reason: ThisMac.refusal) }
         // Key first: with a missing `-i` file ssh would quietly try the user's own keys.
         guard KeyManager(paths: paths, runner: NoCommands()).identityState(for: w) == .usable else {
             let r = CheckResult(workhorse: w, state: .notSetUp(.identityUnusable), status: nil, probes: ProbeSet(),
@@ -217,9 +219,9 @@ public struct Recovery: Sendable {
 
     /// `vnc://<user>@<address>`, with the address that answered the check. Built with `URLComponents`,
     /// so an odd user name stays inside the user part. nil when no address answered, and always when
-    /// the host key differs: Screen Sharing asks for a password too.
+    /// the host key differs: Screen Sharing asks for a password too. Never for This Mac, the Mac you sit at.
     public static func screenSharingURL(for result: CheckResult) -> URL? {
-        guard result.state != .cantVerify, let address = result.answeredAt, !address.isEmpty else { return nil }
+        guard !result.workhorse.isThisMac, result.state != .cantVerify, let address = result.answeredAt, !address.isEmpty else { return nil }
         var parts = URLComponents()
         parts.scheme = "vnc"
         // Encoded here, not through `parts.user`: older Foundation leaves a `:` in the user as it
@@ -237,6 +239,7 @@ public struct Recovery: Sendable {
 
     /// Checks the workhorse, says the address, and opens Screen Sharing there with `open`.
     public func screen(_ w: Workhorse, runner: CommandRunner, ui: Interaction) async -> Int32 {
+        guard !w.isThisMac else { return ui.finish(1, reason: ThisMac.refusal) }
         let r = await checker.check(w)
         guard let url = Self.screenSharingURL(for: r), let address = r.answeredAt else {
             ui.say(StatusFormat.headline(r))

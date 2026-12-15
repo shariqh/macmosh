@@ -54,6 +54,8 @@ public struct Pairing: Sendable {
     /// nothing: it returns the saved record when the key is the pinned one and throws `.keyDiffers`
     /// when it isn't. It never replaces a pinned key.
     public func add(target: String, name: String?) async throws -> Workhorse {
+        // This Mac's id has an "@", so `pair` would hand it here as a target.
+        guard !Workhorse.isThisMac(target) else { throw ThisMacError.notOnThisMac }
         let (user, address) = try Self.parse(target)
         let hostKey = try await HostKeys.scan(address: address, runner: runner)
         let list = try store.load()
@@ -79,6 +81,7 @@ public struct Pairing: Sendable {
     /// unless `confirmedFingerprint` is that fingerprint, says who asks for the password, hands the
     /// terminal to `ssh-copy-id`, checks the key now signs in, and only then marks it paired.
     public func pair(_ idOrTarget: String, confirmedFingerprint: String?, ui: Interaction) async throws -> Workhorse {
+        guard !Workhorse.isThisMac(idOrTarget) else { throw ThisMacError.notOnThisMac }
         let w = idOrTarget.contains("@") ? try await add(target: idOrTarget, name: nil) : try store.find(idOrTarget)
 
         // Key first: MacMosh makes only its own key, and never signs in with one it can't use.

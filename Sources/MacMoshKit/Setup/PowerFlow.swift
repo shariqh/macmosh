@@ -25,6 +25,7 @@ public struct PowerFlow: Sendable {
     }
 
     public func power(_ w: Workhorse, setting: PowerSetting, turnOn: Bool = true, ui: Interaction) async -> Int32 {
+        guard !w.isThisMac else { return ui.finish(1, reason: ThisMac.refusal) }
         // Key first: with a missing `-i` file ssh would quietly try the user's own keys.
         guard keys.identityState(for: w) == .usable else {
             let r = CheckResult(workhorse: w, state: .notSetUp(.identityUnusable), status: nil, probes: ProbeSet(),
