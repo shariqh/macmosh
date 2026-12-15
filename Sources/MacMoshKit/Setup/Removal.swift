@@ -25,6 +25,16 @@ public struct Removal: Sendable {
     static let word = "remove"
     static let openDesksKeepRunning = "Desks that are open keep running until you close them."
     static let powerChangesSentence = "Power settings changed through MacMosh, in case you want to put them back:"
+    /// Said in place of the list's last item when the ssh key file setting names a key that isn't
+    /// MacMosh's own: that key may be the person's everyday key, so its line is never removed.
+    static func keyLineStays(name: String) -> String {
+        "~/.ssh/authorized_keys stays as it is: \(name) signs in with a key that isn't MacMosh's own."
+    }
+    static let keyLineLeft = "~/.ssh/authorized_keys was left as it is."
+    /// Said in place of the usual last line when the script found no line holding the key.
+    static func noKeyLine(name: String) -> String {
+        "No line in ~/.ssh/authorized_keys on \(name) held this Mac's MacMosh key, so none was removed. The rest of MacMosh is off \(name)."
+    }
     /// The uninstall is one short ssh call.
     static let uninstallTimeLimit: Duration = .seconds(30)
 
