@@ -139,8 +139,11 @@ import Testing
         #expect(Array(plan(.mosh, "--old", tab: tab).suffix(9))
                 == ["-c", all, "macmosh-host", "--label", "0123456789abcdef", "--window", "@3", "--", "--old"])
         #expect(plan(.ssh, "--old").last == "~/.macmosh/macmosh-host attach -- --old")
-        #expect(plan(.tabs, "--old", tab: tab).last
-                == "~/.macmosh/macmosh-host attach --cc --label 0123456789abcdef --window @3 -- --old")
+        // Tabs mode never carries a tab request (`ConnectRunner` refuses one, and the script refuses --cc with
+        // --label), so the two are pinned apart: the options of a tab over ssh, and --cc alone.
+        #expect(plan(.ssh, "--old", tab: tab).last
+                == "~/.macmosh/macmosh-host attach --label 0123456789abcdef --window @3 -- --old")
+        #expect(plan(.tabs, "--old").last == "~/.macmosh/macmosh-host attach --cc -- --old")
         // One leading dash: as it was, so an older script still opens it.
         #expect(plan(.ssh, "-x").last == "~/.macmosh/macmosh-host attach -x")
         #expect(Array(plan(.mosh, "-x").suffix(3)) == ["exec \"$HOME/.macmosh/macmosh-host\" attach \"$1\"", "macmosh-host", "-x"])
