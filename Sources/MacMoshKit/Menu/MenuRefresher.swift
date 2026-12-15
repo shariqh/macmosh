@@ -295,8 +295,17 @@ public final class MenuRefresher: ObservableObject {
         log(MenuLog.asked(action, from: click))
         let outcome = await actions.outcome(of: action, title: title)
         log(MenuLog.finished(action, summary: outcome.summary))
-        notice = outcome.notice
+        notice = outcome.notice.map { named($0, after: action) }
         await refresh()
+    }
+
+    /// A failed `screen` run's notice, with the name of the remote Mac it is about in front (issue #293): the menu and
+    /// every page of the window show it, so it says which Mac. The log keeps no name. Any other action's notice, or one
+    /// about a Mac the app has no check for, is left as it is.
+    private func named(_ notice: String, after action: MenuAction) -> String {
+        guard case .run(let arguments) = action, arguments.count == 2, arguments[0] == "screen",
+              let name = (latest[arguments[1]] ?? lastReady[arguments[1]])?.workhorse.name else { return notice }
+        return StatusFormat.named(name, notice)
     }
 
     /// A window action on that workhorse ended (main window design, section 7.2): `result` becomes its result
