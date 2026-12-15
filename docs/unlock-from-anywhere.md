@@ -27,10 +27,10 @@ A **route** is a range of home addresses the always-on device offers to your Tai
 
 ## Before you start
 
-1. **On the daily Mac, run `macmosh list --json`.**
-   `macmosh` is the command inside the app: `/Applications/MacMosh.app/Contents/Helpers/macmosh`. The value after `"homeAddress"` is the remote Mac's home address, such as `192.168.1.20`. If it is `null`, see `The home address is recorded` in the checklist (step 2).
+1. **On the daily Mac, open Terminal and run `macmosh list --json`.**
+   Terminal is Apple's app for typing commands: in the Finder, open the /Applications/Utilities folder and double-click Terminal ([Apple](https://support.apple.com/guide/terminal/open-or-quit-terminal-apd5265185d-f365-44cb-8b09-71a064a42125/mac)). `macmosh` is MacMosh's own command, and it lives inside the app, so type its full path: `/Applications/MacMosh.app/Contents/Helpers/macmosh list --json`, then press Return. The value after `"homeAddress"` is the remote Mac's home address, such as `192.168.1.20`. If it is `null`, see `The home address is recorded` in the checklist (step 2).
 
-2. **In the MacMosh menu, open the submenu of the remote Mac's line and click `Run the checklist…`.**
+2. **Open the MacMosh menu and point at the remote Mac's line, `Attic`. A submenu opens: click `Run the checklist…`.**
    The `macOS version and chip` line should end `Restart recovery over ssh is offered.` If it says you unlock it at the Mac, stop: the unlock over ssh needs Apple silicon and macOS 26 or later ([Apple](https://support.apple.com/guide/deployment/intro-to-filevault-dep82064ec40/web)).
 
 ## Set up the always-on device
@@ -69,8 +69,8 @@ A **route** is a range of home addresses the always-on device offers to your Tai
 1. **Leave the home network, with Tailscale on.**
    A phone's hotspot will do.
 
-2. **In the MacMosh menu, open the submenu of the remote Mac's line**, `Attic`, with your Mac's name in place of `Attic`. A ready Mac's line is its name alone.
-   Under the summary it should say `Home address reachable from here: yes`.
+2. **Open the MacMosh menu and point at the remote Mac's line**, `Attic`, with the remote Mac's name in place of `Attic`. A ready Mac's line is its name alone.
+   A submenu opens. Under the summary it should say `Home address reachable from here: yes`. (Clicking the line opens its page in the window instead, which shows the same line at its foot.)
 
 ## After a restart, from away
 
@@ -84,10 +84,10 @@ A **route** is a range of home addresses the always-on device offers to your Tai
    The tab then says `Attic · Waiting for login` and `Next: press Log in…, or run: macmosh screen`, then the remote Mac's id.
 
 4. **On the remote Mac's page, click `Log in…  (opens Screen Sharing)`.**
-   If the window is closed, click the remote Mac's line in the menu, now `Attic · Waiting for login`. Apple's Screen Sharing opens at the home address. Log in as you would at the Mac.
+   The page can take about half a minute, sometimes longer, to show `Log in…` after the tab says `Waiting for login`. If the window is closed, click the remote Mac's line in the menu, now `Attic · Waiting for login`. Apple's Screen Sharing opens at the home address. Log in as you would at the Mac.
 
 5. **Look at the menu.**
-   Tailscale and MacMosh's desk server (it holds your terminal sessions) start by themselves. The remote Mac's line may say `Attic · Waiting for the desk server` for up to a minute, then its name alone, `Attic`.
+   MacMosh's desk server (it holds your terminal sessions) starts by itself after the login. The remote Mac's line may say `Attic · Waiting for the desk server` for up to a minute, then its name alone, `Attic`.
 
 After `Restart…`, if its tab said `The Mac restarts with its disk already unlocked.`, skip to step 4. That path has not been run on a real Mac.
 
@@ -121,10 +121,14 @@ After `Restart…`, if its tab said `The Mac restarts with its disk already unlo
 | `Can't reach it` and `Tailscale says it is offline and you are away from home.` | The route isn't getting through, or the remote Mac is off. If the Machines page shows the device connected, unlock at the Mac. |
 | `Unlock disk…` fails at home while the always-on device is down | Untick **Use Tailscale subnets** on the daily Mac and try again. |
 | `its home address may have changed` | Unlock at the Mac, then advertise and approve the new address. |
+| Terminal says it can't find the command `macmosh` | Type the full path, `/Applications/MacMosh.app/Contents/Helpers/macmosh`, then a space and the rest of the command. |
+| The page still shows `Unlock disk…` after the tab says `Waiting for login` | Wait half a minute, or open the MacMosh menu, which checks again. |
 | `Log in…` fails after the unlock worked | If your rule lists ports, allow all (`"ip": ["*"]`). |
 
 ## Sources
 
 Tailscale, read 2026-12-14: [subnet routers](https://tailscale.com/docs/features/subnet-routers), [quick guide](https://tailscale.com/docs/features/subnet-routers/how-to/setup), [macOS variants](https://tailscale.com/docs/concepts/macos-variants), [Apple TV](https://tailscale.com/docs/install/appletv), [route injection](https://tailscale.com/docs/reference/route-injection), [key expiry](https://tailscale.com/docs/features/access-control/key-expiry), [grants](https://tailscale.com/docs/reference/syntax/grants), [policy file](https://tailscale.com/docs/reference/syntax/policy-file), [client preferences](https://tailscale.com/docs/features/client/manage-preferences), [CLI](https://tailscale.com/docs/reference/tailscale-cli).
+
+Apple, read 2026-12-14: [FileVault](https://support.apple.com/guide/deployment/intro-to-filevault-dep82064ec40/web), [opening Terminal](https://support.apple.com/guide/terminal/open-or-quit-terminal-apd5265185d-f365-44cb-8b09-71a064a42125/mac).
 
 This project: the [design](superpowers/specs/2026-11-18-macmosh-v1-design.md), sections 5.5 and 7.9, and the words in `Sources/MacMoshKit`.

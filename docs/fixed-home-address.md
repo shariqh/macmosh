@@ -1,6 +1,6 @@
 # Giving the remote Mac a fixed home address
 
-This guide is for keeping the remote Mac on the same address on your home network after it restarts. The short answer: if the remote Mac is on Wi-Fi, set its Private Wi-Fi Address to Fixed, then ask your router to reserve the address the remote Mac has now. A **reservation** is a router setting that keeps one address for one device. **Private Wi-Fi Address** is a macOS setting that gives the Mac a different MAC address on each Wi-Fi network; a **MAC address** is the address a device's network connection shows the router. This is advice, not a requirement: in most homes the address survives a restart anyway.
+This guide is for keeping the remote Mac on the same address on your home network after it restarts. The short answer: if the remote Mac is on Wi-Fi, set its Private Wi-Fi Address to Fixed, then ask your router to reserve the address the remote Mac has now. A **reservation** is a router setting that keeps one address for one device. **Private Wi-Fi Address** is a macOS setting that gives the Mac a different MAC address on each Wi-Fi network; a **MAC address** is the address a device's network connection shows the router. This is advice, not a requirement. How often a home router hands out a different address after a restart is unverified; when it does, MacMosh says `Can't reach it`.
 
 **Nobody in this project has followed this guide yet.** Steps marked *(Apple's page)* take their wording from Apple's documentation, not from a try. Section 4 has no vendor page behind it. The other steps come from MacMosh's code.
 
@@ -12,19 +12,21 @@ Two names come up throughout. The **remote Mac** is the Mac that runs your work.
 
 - The **home address** is the remote Mac's address on your home network, such as 192.168.1.20. Every status check reads it and saves it.
 - If you use Tailscale (it is optional), the main address is normally the remote Mac's Tailscale name. Until someone logs in, Tailscale's Mac app (the Standalone and App Store versions) doesn't run, so that address doesn't answer ([Tailscale's page](https://tailscale.com/docs/concepts/macos-variants)). `Unlock disk…` then sends the password to the home address, or to the local name if that is what answered.
-- Your router hands out addresses, and after a restart it may hand out a different one. MacMosh refreshes the home address only while the remote Mac is up, so the old one stops answering. MacMosh then tries the local name, which is your Mac's name followed by `.local`, such as `Attic.local` (whether that answers before the unlock is not known). If neither answers, the menu says `Can't reach it`, and you unlock at the Mac.
+- Your router hands out addresses, and after a restart it may hand out a different one. MacMosh refreshes the home address only while the remote Mac is up, so the old one stops answering. MacMosh then tries the local name: the remote Mac's local host name followed by `.local`. That host name need not match the name MacMosh shows for the Mac. Whether the local name answers before the unlock is not known. If neither answers, the menu says `Can't reach it`, and you unlock at the Mac.
 
 ## Which one do I use?
 
 | Option | What it costs | What is known | Pick it when |
 |---|---|---|---|
-| Do nothing | Nothing | The design: in most homes the address survives a restart. If it changes, you unlock at the Mac. | You have no always-on device, and restart only when you are at home. |
+| Do nothing | Nothing | How often the address changes is unverified. If it changes, MacMosh says `Can't reach it` and you unlock at the Mac. | You have no always-on device, and restart only when you are at home. |
 | Reserve the address on the router | A few minutes in the router's app or page | The design's advice. Not tried here. On Wi-Fi it also needs Private Wi-Fi Address set to Fixed or Off. | You have the always-on device, or the address changed after a restart before. |
 | Set a manual address on the Mac | A few minutes in System Settings | Apple documents `Manually` for an address "your ISP or administrator gave you", and says an address can clash with another device's. Not tried; no steps here. | Someone who runs your network gave you an address. |
 
 ## Before you start
 
-Do this at home, with the remote Mac logged in. Sections 1 and 3 are at the remote Mac, section 2 on the daily Mac, and section 5 uses both. Have your router's app or admin page to hand. `macmosh` below is the command inside the app: `/Applications/MacMosh.app/Contents/Helpers/macmosh`.
+Do this at home, with the remote Mac logged in. Sections 1 and 3 are at the remote Mac, section 2 on the daily Mac, and section 5 uses both. Have your router's app or admin page to hand.
+
+Section 2 and section 5 type commands into Terminal, Apple's app for typing commands. To open it, in the Finder open the /Applications/Utilities folder and double-click Terminal ([Apple](https://support.apple.com/guide/terminal/open-or-quit-terminal-apd5265185d-f365-44cb-8b09-71a064a42125/mac)). `macmosh` is MacMosh's own command, and it lives inside the app, so type its full path each time: where this guide says `macmosh status`, type `/Applications/MacMosh.app/Contents/Helpers/macmosh status`, then press Return.
 
 ## 1. Wi-Fi only: set Private Wi-Fi Address *(Apple's page)*
 
@@ -45,8 +47,8 @@ Choose Fixed unless you have a reason for Off. Fixed still changes in two cases 
 
 ## 2. See the address MacMosh has saved
 
-1. **On the daily Mac, run `macmosh status`.**
-   You should see a line such as `Attic · Ready`, with your Mac's name in place of `Attic`. This check saves the latest home address.
+1. **On the daily Mac, in Terminal, run `macmosh status` (with its full path, as in "Before you start").**
+   You should see a line such as `Attic · Ready`, with the remote Mac's name in place of `Attic`. This check saves the latest home address.
 
 2. **Run `macmosh list --json`.**
    You should see one line of text with `"homeAddress":"192.168.1.20"` in it, with your address in place of 192.168.1.20. Write it down. If it says `"homeAddress":null`, see "If something's off".
@@ -59,7 +61,7 @@ MacMosh saves the address of the connection macOS sends internet traffic through
    Apple's page says Details shows "the IP and router addresses". The IP address should match the one from section 2. Note the **Wi-Fi address** row too: Apple calls it "The current Wi-Fi address." This project hasn't checked that it is the one your router lists.
 
 2. **On Ethernet, or with Off, find the hardware MAC address.**
-   On Ethernet, choose Apple menu > System Settings, click Network, then your Ethernet service; on Wi-Fi, use Details. Click **Hardware**, which lets you "view the hardware MAC address".
+   On Ethernet, choose Apple menu > System Settings, click Network, then your Ethernet service, then click **Details**. On Wi-Fi, use the same Details as in section 1. Then click **Hardware**, which lets you "view the hardware MAC address".
 
 ## 4. Reserve the address on the router
 
@@ -83,16 +85,16 @@ Routers differ, so this guide can't give the clicks; your router's own manual or
    If MacMosh offers `Unlock disk…  (you type the Mac's password)`, use it: click the remote Mac's line in the menu, `Attic · Locked after a restart`, and the button is on its page in the window. Otherwise unlock at the Mac. If FileVault is off, skip this step.
 
 3. **Log in as you usually do.**
-   The remote Mac's line in the menu should then be its name alone, `Attic`. In the submenu that opens from that line, or at the foot of its page in the window, you should see `Home address reachable from here: yes`.
+   The remote Mac's line in the menu should then be its name alone, `Attic`. Point at that line: a submenu opens, and in it you should see `Home address reachable from here: yes`. (Clicking the line opens its page in the window instead, which shows the same line at its foot.)
 
-4. **On the daily Mac, run `macmosh status`, then `macmosh list --json`.**
+4. **On the daily Mac, in Terminal, run `macmosh status`, then `macmosh list --json`.**
    `"homeAddress"` should show the same address as before.
 
 One restart proves little. The menu, the window and the checklist don't show the address itself; `macmosh list --json` does.
 
 ## What was tested, and what was not
 
-Nothing in this guide has been tried in this project: no reservation on any router, no change to Private Wi-Fi Address on a remote Mac, not the check above. Whether `Attic.local` answers before the unlock is not known. MacMosh's words come from its code.
+Nothing in this guide has been tried in this project: no reservation on any router, no change to Private Wi-Fi Address on a remote Mac, not the check above. Whether the local name answers before the unlock is not known. MacMosh's words come from its code.
 
 ## If something's off
 
@@ -100,15 +102,16 @@ Nothing in this guide has been tried in this project: no reservation on any rout
 |---|---|
 | `Can't reach it` after a restart, with `If it just restarted, its home address may have changed.` | Unlock at the Mac. Run `macmosh status` so MacMosh saves the new address, then look at the reservation. |
 | `Tailscale says it is offline and you are away from home.` | A reservation alone doesn't change this: from away you need an always-on device, as in [unlocking from anywhere](unlock-from-anywhere.md). Without one, unlock at the Mac. |
-| `"homeAddress":null` | Run `macmosh status` while the remote Mac is `Ready`, then look again. If the checklist says `Attic didn't report a home address. It may not be on a home network right now.` (with your Mac's name in place of `Attic`), check its network. |
+| `"homeAddress":null` | Run `macmosh status` while the remote Mac is `Ready`, then look again. If the checklist says `Attic didn't report a home address. It may not be on a home network right now.` (with the remote Mac's name in place of `Attic`), check its network. |
+| Terminal says it can't find the command `macmosh` | Type the full path, `/Applications/MacMosh.app/Contents/Helpers/macmosh`, then a space and the rest of the command. If that fails too, check that MacMosh is in your Applications folder. |
 | The address changed although you reserved it | Check that Private Wi-Fi Address isn't Rotating, and whether the Mac forgot the network or had its network settings reset. Reserve again. |
 | The router has no such setting | Do nothing, and unlock at the Mac if the address changes. |
 
 ## Sources
 
-Apple, read 2026-12-14: [private Wi-Fi addresses](https://support.apple.com/en-us/102509), [Ethernet settings](https://support.apple.com/guide/mac-help/ethernet-settings-on-mac-mh11939/mac), [address conflicts](https://support.apple.com/guide/mac-help/resolve-ip-address-conflicts-on-mac-mh27606/mac).
+Apple, read 2026-12-14: [private Wi-Fi addresses](https://support.apple.com/en-us/102509), [Wi-Fi settings](https://support.apple.com/guide/mac-help/wi-fi-settings-on-mac-mh11935/mac), [Ethernet settings](https://support.apple.com/guide/mac-help/ethernet-settings-on-mac-mh11939/mac), [a manual IP address](https://support.apple.com/guide/mac-help/use-dhcp-or-a-manual-ip-address-on-mac-mchlp2718/mac), [address conflicts](https://support.apple.com/guide/mac-help/resolve-ip-address-conflicts-on-mac-mh27606/mac), [opening Terminal](https://support.apple.com/guide/terminal/open-or-quit-terminal-apd5265185d-f365-44cb-8b09-71a064a42125/mac).
 
-Apple, read 2026-11-26 and not read again since: [Wi-Fi settings](https://support.apple.com/guide/mac-help/wi-fi-settings-on-mac-mh11935/mac), [a manual IP address](https://support.apple.com/guide/mac-help/use-dhcp-or-a-manual-ip-address-on-mac-mchlp2718/mac), [restart](https://support.apple.com/guide/mac-help/shut-down-or-restart-your-mac-mchlp2522/mac).
+Apple, read 2026-11-26 and not read again since: [restart](https://support.apple.com/guide/mac-help/shut-down-or-restart-your-mac-mchlp2522/mac).
 
 Tailscale, read 2026-12-14: [macOS variants](https://tailscale.com/docs/concepts/macos-variants).
 
