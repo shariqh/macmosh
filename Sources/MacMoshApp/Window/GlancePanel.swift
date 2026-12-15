@@ -22,12 +22,13 @@ struct GlancePanel: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: Self.cellGap) {
+            EvenColumns(columns: cells.count, gap: Self.cellGap) {
                 ForEach(cells) { GlanceCellView(cell: $0) }
             }
-            Grid(alignment: .topLeading, horizontalSpacing: Self.cellGap, verticalSpacing: Self.rowGap) {
+            // Each row of two takes the whole width, so the two columns are the same width in every row.
+            VStack(alignment: .leading, spacing: Self.rowGap) {
                 ForEach(Array(stride(from: 0, to: cells.count, by: 2)), id: \.self) { i in
-                    GridRow {
+                    EvenColumns(columns: 2, gap: Self.cellGap) {
                         ForEach(cells[i..<min(i + 2, cells.count)]) { GlanceCellView(cell: $0) }
                     }
                 }
@@ -42,6 +43,34 @@ struct GlancePanel: View {
         // child accessibility elements become children of the new accessibility element."
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(WindowMarks.glance)
+    }
+}
+
+/// Cells spaced evenly: `columns` equal shares of the width, at least `gap` apart, each cell at the leading edge of
+/// its share. Its ideal width is every share as wide as the widest cell, plus the gaps, so `ViewThatFits` takes the
+/// rows of two when one row would not fit. Given a width, it fills it.
+///
+/// Apple, Layout (macOS 13.0, https://developer.apple.com/documentation/swiftui/layout): "A type that defines the
+/// geometry of a collection of views."
+private struct EvenColumns: Layout {
+    let columns: Int
+    let gap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let n = CGFloat(max(columns, 1))
+        let ideal = n * (sizes.map(\.width).max() ?? 0) + (n - 1) * gap
+        let width = proposal.width.map { $0.isFinite ? $0 : ideal } ?? ideal
+        return CGSize(width: width, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let n = CGFloat(max(columns, 1))
+        let share = max(0, (bounds.width - (n - 1) * gap) / n)
+        for (i, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: bounds.minX + CGFloat(i) * (share + gap), y: bounds.minY), anchor: .topLeading,
+                          proposal: ProposedViewSize(width: share, height: nil))
+        }
     }
 }
 
