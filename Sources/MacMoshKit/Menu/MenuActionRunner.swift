@@ -33,16 +33,21 @@ public struct MenuActionRunner: Sendable {
     static let tabClosed = "That tab has closed, so MacMosh opened a new one."
 
     /// `macmoshPath` is the command inside the app bundle, `Contents/Helpers/macmosh`. `records` are this
-    /// Mac's tab records, which a focus action reads. `pause` is how the wait between tabs is done; tests
-    /// pass one that doesn't wait. `now` is the clock that says whether a record is fresh.
+    /// Mac's tab records, which a focus action reads. `pause` is how the wait between tabs is done; with none
+    /// it is `Task.sleep`, and tests pass one that doesn't wait. `now` is the clock that says whether a record
+    /// is fresh.
     public init(macmoshPath: String, tabs: TabOpening, runner: CommandRunner, records: TabRecordStore,
-                pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+                pause: (@Sendable (Duration) async -> Void)? = nil,
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.macmoshPath = macmoshPath
         self.tabs = tabs
         self.runner = runner
         self.records = records
-        self.pause = pause
+        // The real wait is written here, not as a default argument, so that only MacMoshKit compiles it. An open
+        // Swift report (swiftlang/swift issue 92017) says each module that leaves out an async closure default
+        // argument gets its own copy, and the copies can disagree. That this caused the abort in #180 is likely,
+        // not proven.
+        self.pause = pause ?? { try? await Task.sleep(for: $0) }
         self.now = now
     }
 

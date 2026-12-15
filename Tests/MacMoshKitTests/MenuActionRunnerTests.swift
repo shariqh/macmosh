@@ -149,6 +149,22 @@ import Testing
         #expect(MenuActionRunner.tabsPause == .milliseconds(400))
     }
 
+    /// With no `pause` given, the runner's own wait runs between two tabs: the real 0.4 seconds (issue #180).
+    @Test func twoTabsWaitTheRealPauseWhenNoPauseIsGiven() async {
+        let tabs = RecordingTabs()
+        let clock = ContinuousClock()
+        let start = clock.now
+        let outcome = await runner(tabs: tabs).outcome(of: .tabs(Array(Self.windows.prefix(2))),
+                                                       title: "Open website in 2 tabs")
+        let elapsed = clock.now - start
+        #expect(outcome == ActionOutcome(summary: "tabs opened: 2", notice: nil))
+        #expect(tabs.events == [
+            "open \(Self.path) connect mbp website --window @1",
+            "open \(Self.path) connect mbp website --window @2",
+        ])
+        #expect(elapsed >= MenuActionRunner.tabsPause)
+    }
+
     @Test func severalTabsStopAtTheFirstThatFailsAndSayHowManyOpened() async {
         let tabs = RecordingTabs(failure: LaunchError.failed("execution error: iTerm2 got an error. (-1728)"), failFrom: 1)
         let outcome = await pausing(tabs).outcome(of: .tabs(Self.windows), title: "Open website in 3 tabs")
