@@ -20,7 +20,7 @@ Only the owner can settle these. Where the outline has to assume an answer, it s
 5. **Whether the video shows the name pun the owner joked about** (18 Nov, 08:45): show it, or say only that one name was taken and one was set aside. The project's writing rules bar puns on the Mac's name. *This outline assumes it is not shown.*
 6. **Which open issues, if any, the post names as what comes next:** for example #99 (a command line and an MCP server so an agent can manage desks), #136 (desks on the daily Mac), #225 (Linux machines) or #241 (a regular app with a Dock icon). None is on main, so each would be said plainly as not built. *This outline assumes none is named.*
 7. **Whether to use the animation** drawn from the icon's own cells (11-26 10:36, 10:44, 11-29 17:12) as the video's opening or closing shot.
-8. **Facts to look up before they go into any public text.** This outline states no outside facts. If the post or the video explains any of these, look them up in the vendor's current documentation first:
+8. **Facts to look up before they go into any public text.** This outline adds no outside facts; where a shot repeats one, it is what the cited log row or pull request recorded. If the post or the video explains any of these, look them up in the vendor's current documentation first:
    - Apple's trademark rules for names that use "Mac" (the log read them on 18 Nov; 18 Nov, 08:45);
    - why mosh keeps a session through a sleep or a network change, and what tmux does when a terminal closes;
    - anything about iTerm2's or Terminal's scripting, Gatekeeper or notarization that a sentence explains rather than shows.
