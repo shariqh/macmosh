@@ -4,9 +4,9 @@ import Foundation
 
 // Design #261, step 2: on the Mac you sit at only, a tool's pinned archive and its licence file are downloaded the
 // updater's way (`UpdateFetch.follow`: https, and redirects only to GitHub's two asset hosts), held in memory, and
-// checked against the pin's size and SHA-256. The program is then taken out of the archive in memory, because the
-// command runner cannot carry binary output (`CommandResult.stdout` is a `String`), and checked against the member's
-// size and SHA-256. Nothing is written to disk on this Mac, so no file here can get a quarantine mark.
+// checked against the pin's size and SHA-256. The programs are then taken out of the archive in memory, because the
+// command runner cannot carry binary output (`CommandResult.stdout` is a `String`), and each is checked against its
+// member's size and SHA-256. Nothing is written to disk on this Mac, so no file here can get a quarantine mark.
 //
 // The archive is gzip around tar. Neither layout was read from its standard for this code: gzip's header (RFC 1952)
 // and the ustar header are as design #261's own parse of the tmux-builds archive found them (its Source 8), and
@@ -20,23 +20,24 @@ public enum ToolFetchProblem: Error, Sendable, Equatable {
     /// The body broke off partway.
     case stoppedPartway
     /// A file that is not the pinned one: too many or too few bytes, another SHA-256, an archive that can't be
-    /// read, or a program that is missing or differs from the pin.
+    /// read, or a program that is missing, stored twice or differs from the pin.
     case mismatch
 }
 
 /// What a fetch brings back, checked, in memory.
 public struct FetchedTool: Sendable, Equatable {
-    public var program: Data
+    /// Each pinned member's bytes, by its stored path.
+    public var programs: [String: Data]
     public var licences: Data
 
-    public init(program: Data, licences: Data) {
-        self.program = program
+    public init(programs: [String: Data], licences: Data) {
+        self.programs = programs
         self.licences = licences
     }
 }
 
 public struct ToolFetcher: Sendable {
-    /// Room in the inflated archive for tar's headers and the entries skipped on the way to the program.
+    /// Room in the inflated archive, besides the pinned members, for tar's headers and the entries it skips.
     static let headroom = 64 * 1024
 
     private let network: UpdateNetwork
@@ -47,13 +48,13 @@ public struct ToolFetcher: Sendable {
         self.appVersion = appVersion
     }
 
-    /// The pin's program and licence file. The archive comes first, so a wrong archive fetches nothing more. Throws
+    /// The pin's programs and licence file. The archive comes first, so a wrong archive fetches nothing more. Throws
     /// `ToolFetchProblem`, or `CancellationError` when the task is cancelled.
     public func fetch(_ pin: ToolPin) async throws -> FetchedTool {
         let archive = try await download(pin.archive)
-        let program = try Self.unpack(archive, member: pin.member)
+        let programs = try Self.unpack(archive, members: pin.members)
         let licences = try await download(pin.licences)
-        return FetchedTool(program: program, licences: licences)
+        return FetchedTool(programs: programs, licences: licences)
     }
 
     /// The file's bytes when they are exactly the pinned size and SHA-256.
@@ -81,13 +82,17 @@ public struct ToolFetcher: Sendable {
         return bytes
     }
 
-    /// The member's bytes from a `.tar.gz` held in memory, when they are exactly the pinned size and SHA-256. Every
-    /// other outcome throws `ToolFetchProblem.mismatch`.
-    public static func unpack(_ archive: Data, member: PinnedMember) throws -> Data {
-        let tar = try gunzip([UInt8](archive), limit: member.size + headroom)
-        let program = try find(member.path, in: tar)
-        guard program.count == member.size, sha256(program) == member.sha256 else { throw ToolFetchProblem.mismatch }
-        return program
+    /// Every member's bytes from a `.tar.gz` held in memory, by stored path, when each is exactly its pinned size and
+    /// SHA-256. Every other outcome throws `ToolFetchProblem.mismatch`.
+    public static func unpack(_ archive: Data, members: [PinnedMember]) throws -> [String: Data] {
+        guard !members.isEmpty else { throw ToolFetchProblem.mismatch }
+        let tar = try gunzip([UInt8](archive), limit: members.map(\.size).reduce(headroom, +))
+        let programs = try find(Set(members.map(\.path)), in: tar)
+        for member in members {
+            guard let program = programs[member.path], program.count == member.size,
+                  sha256(program) == member.sha256 else { throw ToolFetchProblem.mismatch }
+        }
+        return programs
     }
 
     // MARK: - gzip
@@ -145,11 +150,13 @@ public struct ToolFetcher: Sendable {
 
     // MARK: - tar
 
-    /// The data of the first regular file (typeflag `0` or NUL) whose name, a ustar prefix and name joined with
-    /// `/`, equals `path` exactly. Directories, pax headers and entries whose last name part starts with `._` are
-    /// skipped, and so is every other entry; a pax header that sets a `path` or a `size` refuses the whole archive,
-    /// because it would change what the next header means. The end of the archive comes first: a mismatch.
-    static func find(_ path: String, in tar: [UInt8]) throws -> Data {
+    /// The data of each regular file (typeflag `0` or NUL) whose name, a ustar prefix and name joined with `/`,
+    /// equals one of `paths` exactly, by that name. Directories, pax headers and entries whose last name part starts
+    /// with `._` are skipped, and so is every other entry; a pax header that sets a `path` or a `size` refuses the
+    /// whole archive, because it would change what the next header means, and so does a second entry with a name
+    /// already found. The whole archive is read; a name it does not hold is left out, for the caller to refuse.
+    static func find(_ paths: Set<String>, in tar: [UInt8]) throws -> [String: Data] {
+        var found: [String: Data] = [:]
         var at = 0
         while at + 512 <= tar.count {
             let header = tar[at..<(at + 512)]
@@ -164,13 +171,16 @@ public struct ToolFetcher: Sendable {
                 if try paxKeys(data).contains(where: { $0 == "path" || $0 == "size" }) { throw ToolFetchProblem.mismatch }
             case UInt8(ascii: "0"), 0:
                 let last = name.split(separator: "/").last ?? ""
-                if !last.hasPrefix("._") && name == path { return Data(data) }
+                if !last.hasPrefix("._") && paths.contains(name) {
+                    guard found[name] == nil else { throw ToolFetchProblem.mismatch }
+                    found[name] = Data(data)
+                }
             default:
                 break
             }
             at = start + (size + 511) / 512 * 512
         }
-        throw ToolFetchProblem.mismatch
+        return found
     }
 
     /// The name field, with the prefix field before it when the header is POSIX ustar (`ustar\0`).
