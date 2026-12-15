@@ -53,6 +53,7 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
         public static let needsSetup = "needs setup"
         public static let cantReadStatus = "can't read status"
         public static let deskServerOff = "desk server off"
+        public static let needsTmux = "needs tmux"
     }
 
     /// The messages: one short red line under the field it is about, and only while something is wrong. The long
@@ -145,6 +146,7 @@ public struct RepositoryDeskForm: Sendable, Equatable, Identifiable {
                 case .hostScriptOutdated: whyNot = Words.needsUpdate
                 case .unreadableReport: whyNot = Words.cantReadStatus
                 case .deskServerDown: whyNot = Words.deskServerOff
+                case .tmuxMissing: whyNot = Words.needsTmux
                 }
             }
         }

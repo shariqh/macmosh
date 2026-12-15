@@ -123,7 +123,7 @@ public struct Removal: Sendable {
         case .notSetUp(let problem):
             switch problem {
             case .hostScriptOutdated, .unreadableReport, .deskServerDown: return true
-            case .notPaired, .identityUnusable, .hostScriptMissing: return false
+            case .notPaired, .identityUnusable, .hostScriptMissing, .tmuxMissing: return false
             }
         case .locked, .cantVerify, .cantReach: return false
         }

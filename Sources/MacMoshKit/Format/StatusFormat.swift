@@ -43,13 +43,28 @@ public enum StatusFormat {
             case .hostScriptMissing, .hostScriptOutdated: return "Needs setting up"
             case .unreadableReport: return "Couldn't read its status"
             case .deskServerDown: return "Desk server is off"
+            case .tmuxMissing: return "Needs tmux"
             }
         }
     }
 
+    /// This Mac's words for a script newer than the app's. The installer never puts an older script over a newer
+    /// one (`HostInstaller.decide`), so only a newer MacMosh clears it.
+    static let needsNewerMacMosh = "Needs a newer MacMosh"
+
     /// "MacBook Pro · Ready"
     public static func headline(_ r: CheckResult) -> String {
-        "\(r.workhorse.name) · \(title(r.state))"
+        "\(r.workhorse.name) · \(headlineTitle(r))"
+    }
+
+    /// `title`, except for This Mac when the script there speaks another protocol and is newer than the app's.
+    /// The version stands for the protocol: a script with a higher protocol number is a newer one.
+    private static func headlineTitle(_ r: CheckResult) -> String {
+        if r.workhorse.isThisMac, r.state == .notSetUp(.hostScriptOutdated), let version = r.reportedScriptVersion,
+           HostInstaller.decide(installed: version, builtIn: HostScript.version) == .tooNew {
+            return needsNewerMacMosh
+        }
+        return title(r.state)
     }
 
     /// The plain-words line under a state that needs one. `now` and `timeZone` shape the time in
@@ -80,12 +95,15 @@ public enum StatusFormat {
                 return seen + "Nothing answers at either address: it is off, asleep or disconnected. If it just restarted, its home address may have changed."
             }
         case .notSetUp(let problem):
+            // Every hint below points at `prepare` or `pair`, which answer "not found" for This Mac.
+            if w.isThisMac { return nil }
             switch problem {
             case .notPaired: return "Run: macmosh pair \(w.id)"
             case .identityUnusable: return "MacMosh can't use \(identityPath(w))."
             case .hostScriptMissing, .hostScriptOutdated, .deskServerDown: return "Run: \(fix)"
             case .unreadableReport:
                 return "It answered, but its status report was incomplete. MacMosh will try again. If this stays, run: \(fix)"
+            case .tmuxMissing: return nil
             }
         }
     }

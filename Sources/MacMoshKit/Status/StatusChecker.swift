@@ -40,13 +40,18 @@ public struct StatusChecker: Sendable {
     private let paths: Paths
     private let hints: HintsProvider
     private let now: @Sendable () -> Date
+    /// The full path of a program on this Mac, or nil: for This Mac's tmux before its script is there.
+    private let findTool: @Sendable (String) -> String?
 
+    /// `findTool` looks through the app's own `PATH`, then Homebrew's folders (`ToolFinder`); tests give their own.
     public init(runner: CommandRunner, paths: Paths, hints: HintsProvider,
-                now: @escaping @Sendable () -> Date = Date.init) {
+                now: @escaping @Sendable () -> Date = Date.init,
+                findTool: @escaping @Sendable (String) -> String? = { ToolFinder.find($0) }) {
         self.runner = runner
         self.paths = paths
         self.hints = hints
         self.now = now
+        self.findTool = findTool
     }
 
     /// Which address a call went to, for telling the report's source apart.
@@ -56,8 +61,10 @@ public struct StatusChecker: Sendable {
     /// then quietly try the user's own keys). Then the main address, the home address and the local
     /// name, in that order. The check stops at the first address where ssh got through to the
     /// workhorse's shell (`.ok` or `.remoteFailed`), and goes on after any other outcome.
+    /// This Mac is checked by `checkThisMac` instead, before any of that.
     public func check(_ w: Workhorse) async -> CheckResult {
         let checkedAt = now()
+        if w.isThisMac { return await checkThisMac(w, at: checkedAt) }
         guard KeyManager(paths: paths, runner: runner).identityState(for: w) == .usable else {
             return CheckResult(workhorse: w, state: .notSetUp(.identityUnusable), status: nil, probes: ProbeSet(),
                                answeredAt: nil, homeReachable: nil, checkedAt: checkedAt)
@@ -124,6 +131,25 @@ public struct StatusChecker: Sendable {
             for await pair in group { results.append(pair) }
             return results.sorted { $0.0 < $1.0 }.map(\.1)
         }
+    }
+
+    /// This Mac (issue #136, design part 5): one run of the script's `status` on this Mac, read by
+    /// `LocalStateResolver`. No key, no address, no hints and no ssh. Nothing it learns is copied into the record,
+    /// which is never saved, and `answeredAt` stays empty.
+    private func checkThisMac(_ w: Workhorse, at checkedAt: Date) async -> CheckResult {
+        let outcome = await LocalInvocation.run(paths, ["status"], runner: runner,
+                                                timeout: LocalInvocation.statusTimeLimit)
+        var okText: String?
+        if case .ok(let text) = outcome { okText = text }
+        let parsed = okText.map { text in
+            Result { try HostStatus.parse(text) }.mapError { $0 as? HostStatusError ?? .noHeader }
+        }
+        var report: HostStatus?
+        if case .success(let s)? = parsed { report = s }
+        let state = LocalStateResolver.resolve(outcome, status: parsed, tmuxFound: findTool("tmux") != nil)
+        return CheckResult(workhorse: w, state: state, status: report, probes: ProbeSet(), answeredAt: nil,
+                           homeReachable: nil, checkedAt: checkedAt,
+                           reportedScriptVersion: okText.flatMap(HostStatus.headerVersion))
     }
 
     // MARK: - Pieces

@@ -33,6 +33,7 @@ import Testing
         var pairing: Pairing { Pairing(store: store, paths: paths, runner: runner, interactive: interactive, keys: keys) }
         var recovery: Recovery { Recovery(checker: checker, paths: paths, interactive: interactive, sleep: { _ in }) }
         var installer: HostInstaller { HostInstaller(runner: runner, paths: paths, token: { "ab12cd34" }) }
+        var statusChecker: StatusChecker { StatusChecker(runner: runner, paths: paths, hints: FixedHints(.allFine)) }
         var checklist: Checklist {
             Checklist(runner: runner, paths: paths, store: store,
                       checker: StatusChecker(runner: runner, paths: paths, hints: FixedHints(.allFine)),
@@ -148,9 +149,15 @@ import Testing
 
     // MARK: The sweep
 
-    /// Everything above, run one after another on one set of stand-ins: no argument list starts ssh or mosh.
+    /// Everything above, run one after another on one set of stand-ins, and a status check with the script there:
+    /// no argument list starts ssh or mosh.
     @Test func nothingForThisMacStartsSSHOrMosh() async throws {
         let s = try Sweep(answers: Array(repeating: "yes", count: 4) + ["remove", "restart", "restart"])
+        let home = try #require(s.paths.hostHome)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data("#!/bin/bash\n".utf8).write(to: home.appendingPathComponent("macmosh-host"))
+        _ = await s.statusChecker.check(.thisMac)
+        #expect(s.runner.calls.map { $0.argv.first } == ["/bin/bash"])
         _ = try? await s.removal.remove(.thisMac, forgetOnly: false, skipQuestion: true, ui: s.ui)
         for setting in PowerSetting.allCases { _ = await s.power.power(.thisMac, setting: setting, ui: s.ui) }
         _ = try? await s.pairing.add(target: ThisMac.id, name: nil)

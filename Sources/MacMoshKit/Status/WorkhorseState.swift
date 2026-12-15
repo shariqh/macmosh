@@ -14,6 +14,8 @@ public enum SetupProblem: String, Sendable, Codable {
     case unreadableReport
     /// Somebody is logged in, but the desk server isn't running.
     case deskServerDown
+    /// This Mac, the Mac you sit at, has no tmux (issue #136). Never found for a remote Mac.
+    case tmuxMissing
 }
 
 /// The likely reason nothing answers, shown under "Can't reach it".
