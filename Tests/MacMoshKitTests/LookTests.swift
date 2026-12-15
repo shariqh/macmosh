@@ -10,7 +10,7 @@ import Testing
         #expect(abs(Contrast.ratio(LookRGB(0xFFFFFF), LookRGB(0x000000)) - 21) < 0.001)
         #expect(abs(Contrast.ratio(LookRGB(0x767676), LookRGB(0xFFFFFF)) - 4.54) < 0.01)
         #expect(abs(Contrast.ratio(LookRGB(0x777777), LookRGB(0xFFFFFF)) - 4.48) < 0.01)
-        #expect(Contrast.ratio(LookRGB(0x1B1A1F), LookRGB(0xEFEFF2)) == Contrast.ratio(LookRGB(0xEFEFF2), LookRGB(0x1B1A1F)))
+        #expect(Contrast.ratio(LookRGB(0x1B1B1B), LookRGB(0xEFEFEF)) == Contrast.ratio(LookRGB(0xEFEFEF), LookRGB(0x1B1B1B)))
         #expect(Contrast.luminance(LookRGB(0x000000)) == 0 && Contrast.luminance(LookRGB(0xFFFFFF)) == 1)
         // WCAG 2.2's threshold is 0.04045: 10 / 255 (0.0392) is under both it and the older 0.03928, 11 / 255 (0.0431)
         // over both, so the two agree on every 8-bit value. The linear part below it is c / 12.92.
@@ -29,23 +29,47 @@ import Testing
 
     /// The design's values; a value the contrast tests move is changed here too, and listed in the pull request.
     /// No light or dark value moved. These are Borealis (1 December 2026); `art`'s two values were tuned for the quiet
-    /// the art had before (`theArtIsAsQuietOnTheGroundInDarkAsInLight`).
+    /// the art had before (`theArtIsAsQuietOnTheGroundInDarkAsInLight`). The greys, ink to surface-2, the hairline, the
+    /// cells and onPrimary, lost their violet tint on 14 December 2026 (the Bundle suite's base); the rest are Borealis'.
     @Test func theTokensAreTheDesigns() {
         let design: [(LookToken, UInt32, UInt32)] = [
-            (.ink, 0x1B1A1F, 0xF1F0F5), (.ink2, 0x535159, 0xB5B3BD), (.ink3, 0x68666F, 0x99979F),
-            (.ground, 0xEFEFF2, 0x18181C), (.surface, 0xFFFFFF, 0x28272E), (.surface2, 0xF6F6F9, 0x201F25),
-            (.hairline, 0xDDDCE3, 0x38373F), (.accent, 0x6D4FD6, 0xA994FF), (.accentText, 0x5438B8, 0xB7A6FF),
-            (.glow, 0x86F3C4, 0x86F3C4), (.cell, 0xD2D1DA, 0x46454F), (.cellOutline, 0xA6A4AE, 0x8A8792),
+            (.ink, 0x1B1B1B, 0xF1F1F1), (.ink2, 0x525252, 0xB4B4B4), (.ink3, 0x676767, 0x989898),
+            (.ground, 0xEFEFEF, 0x181818), (.surface, 0xFFFFFF, 0x282828), (.surface2, 0xF6F6F6, 0x202020),
+            (.hairline, 0xDDDDDD, 0x383838), (.accent, 0x6D4FD6, 0xA994FF), (.accentText, 0x5438B8, 0xB7A6FF),
+            (.glow, 0x86F3C4, 0x86F3C4), (.cell, 0xD2D2D2, 0x464646), (.cellOutline, 0xA5A5A5, 0x888888),
             (.art, 0x9D90D1, 0x635597), (.green, 0x2A7230, 0x7BC67E), (.amber, 0x8A5300, 0xF0B44C),
-            (.red, 0xB3261E, 0xFF8A7A), (.onPrimary, 0xFFFFFF, 0x18181C)]
+            (.red, 0xB3261E, 0xFF8A7A), (.onPrimary, 0xFFFFFF, 0x181818)]
         #expect(design.map(\.0) == LookToken.allCases)
         for (t, light, dark) in design {
             #expect(Look.value(t, in: .light) == LookRGB(light) && Look.value(t, in: .dark) == LookRGB(dark), "\(t)")
         }
     }
 
+    /// design/look-tokens.json is the Bundle suite's copy of this table, for the other apps: the same tokens, each with
+    /// its four values written as `LookRGB.description` writes them ("#1B1B1B"). It fails on any token, appearance or
+    /// value that is missing, extra or different, so a change made in one place only is caught here.
+    @Test func theSuiteFileHoldsTheSameTable() throws {
+        struct SuiteFile: Decodable {
+            let appearances: [String]
+            let tokens: [String: [String: String]]
+        }
+        let url = repoRoot().appendingPathComponent("design/look-tokens.json")
+        let file = try JSONDecoder().decode(SuiteFile.self, from: Data(contentsOf: url))
+        let names = LookAppearance.allCases.map { "\($0)" }
+        #expect(names == ["light", "dark", "lightIncreased", "darkIncreased"])
+        #expect(file.appearances == names)
+        #expect(Set(file.tokens.keys) == Set(LookToken.allCases.map(\.rawValue)))
+        for token in LookToken.allCases {
+            let values = file.tokens[token.rawValue] ?? [:]
+            #expect(Set(values.keys) == Set(names), "\(token)")
+            for (appearance, name) in zip(LookAppearance.allCases, names) {
+                #expect(values[name] == Look.value(token, in: appearance).description, "\(token) in \(name)")
+            }
+        }
+    }
+
     /// Design 5.1: text greys step up one token, hairlines become ink-3, the rest stay; a moved value replaces its line.
-    /// ink-3 in light with increased contrast is ink-2 moved 2 per cent toward black (#535159 to #514F57), for 7:1 on
+    /// ink-3 in light with increased contrast is ink-2 moved 2 per cent toward black (#525252 to #505050), for 7:1 on
     /// the ground.
     @Test func increasedContrastStepsTextAndHairlinesUp() {
         for (plain, more) in [(LookAppearance.light, LookAppearance.lightIncreased), (.dark, .darkIncreased)] {
@@ -58,7 +82,7 @@ import Testing
                 #expect(Look.value(t, in: more) == Look.value(t, in: plain), "\(t)")
             }
         }
-        #expect(Look.value(.ink3, in: .lightIncreased) == LookRGB(0x514F57))
+        #expect(Look.value(.ink3, in: .lightIncreased) == LookRGB(0x505050))
     }
 
     /// The "builder computes" tokens (design 5.1): each started as its plain value and moved, toward black in light and
@@ -201,10 +225,11 @@ import Testing
     }
 
     /// The art is decoration, not text (design 5.1, "not text"): its contrast to the ground is stated, not held to 4.5:1.
-    /// Dark #635597 is as quiet on the dark ground as the light value is on the light ground.
+    /// Dark #635597 is as quiet on the dark ground as the light value is on the light ground. On the neutral grounds
+    /// (#EFEFEF and #181818, 14 December 2026) the art's own values did not move; dark reads 2.77:1 now, not 2.76:1.
     @Test func theArtIsAsQuietOnTheGroundInDarkAsInLight() {
         let art = LookMark(token: .art, background: .ground)
-        #expect(abs(Look.ratio(art, in: .light) - 2.49) < 0.01 && abs(Look.ratio(art, in: .dark) - 2.76) < 0.01)
+        #expect(abs(Look.ratio(art, in: .light) - 2.49) < 0.01 && abs(Look.ratio(art, in: .dark) - 2.77) < 0.01)
     }
 
     /// A mark on a tile (look step 3): the sidebar tile's state symbol (on surface, or surface-2 on the chosen card), the
