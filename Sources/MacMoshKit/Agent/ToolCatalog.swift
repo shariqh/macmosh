@@ -43,7 +43,8 @@ public struct ToolCatalog: MCPTools {
     }
 
     private static let failed = MCPToolResult(
-        object: .object(["cause": .string(DeskFailure.failed.rawValue), "ok": .bool(false)]), isError: true)
+        object: .object(["cause": .string(DeskFailure.failed.rawValue), "message": .string("The tool failed."),
+                         "ok": .bool(false)]), isError: true)
 
     // MARK: - The entries
 
@@ -82,7 +83,8 @@ public struct ToolCatalog: MCPTools {
     }
 
     /// One tool's entry. Its schema refuses an argument it doesn't name (S5). Removing a desk asks the person every
-    /// time in Claude Code, whatever its permission mode (S7); other clients may not read that key (design 6).
+    /// time in Claude Code, or is denied where nothing can answer the prompt (S7); other clients may not read that key
+    /// (design 6).
     static func entry(_ tool: AgentTool) -> JSONValue {
         var schema: [String: JSONValue] = ["type": .string("object"), "additionalProperties": .bool(false)]
         if !tool.arguments.isEmpty {

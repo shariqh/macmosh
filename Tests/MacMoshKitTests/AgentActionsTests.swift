@@ -358,6 +358,13 @@ private let deskTools: [AgentTool] = [.newDesk, .renameDesk, .addWindow, .remove
         #expect(rig.sent == [remote(["desk-rename", "Loft", "Den"])])
     }
 
+    @Test func aScriptThatGivesNoVersionIsAnOlderOne() async throws {
+        let rig = try rig(check: try readyReport(script: ""))
+        let object = await rig.actions.renameDesk(mac: "Attic", desk: "Loft", newName: "Den")
+        #expect(try object.line() == #"{"cause":"needs-newer-script","message":"Renaming a desk needs the MacMosh script 0.6.0 or newer, and Attic has an older one.","ok":false}"#)
+        #expect(rig.sent.isEmpty)
+    }
+
     @Test func aMacThatIsntReadyIsNotReadyBeforeTheRenameGuard() async throws {
         let rig = try rig(check: lockedAnswer)
         let object = await rig.actions.renameDesk(mac: "Attic", desk: "Loft", newName: "Den")
