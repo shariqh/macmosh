@@ -166,49 +166,24 @@ private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "sp
         #expect(m.entries[2].title == "Add a Mac…" && m.entries[3].title == "Check now")
     }
 
-    /// Issue #135: one grey line per glance part, `<id>:glance:1` to `:3`, after the summary lines and before the home
-    /// line. The summary's ids and words stay as they are.
-    @Test func aReadyMacsSubmenuHasOneGlanceLinePerPartAfterTheSummary() {
+    /// Issue #135: the glance is on the window's page only. A Ready Mac's menu, its submenu included, is the same with
+    /// a glance as without, and so is a Mac's that is not Ready.
+    @Test func theMenuIsTheSameWithAGlanceAsWithout() {
         var status = HostStatus.sampleWithDesk
         status.glance = .sample
-        let r = CheckResult.sample(.ready(signIns: true), workhorse: .sample(id: "mbp", name: "MacBook Pro"),
-                                   status: status, homeReachable: true)
-        let block = MenuModel.build([.checked(r)]).entries[0]
-        #expect(block.submenu.map(\.id) == [
-            "wh:mbp:share", "wh:mbp:lid", "wh:mbp:restart", "wh:mbp:sep1", "wh:mbp:summary:1", "wh:mbp:summary:2",
-            "wh:mbp:summary:3", "wh:mbp:summary:4", "wh:mbp:glance:1", "wh:mbp:glance:2", "wh:mbp:glance:3",
-            "wh:mbp:home", "wh:mbp:sep2", "wh:mbp:checklist",
+        let mbp = Workhorse.sample(id: "mbp", name: "MacBook Pro")
+        let spare = Workhorse.sample(id: "spare", name: "Spare", osVersion: "27.3", arch: "arm64")
+        let with = MenuModel.build([
+            .checked(.sample(.ready(signIns: true), workhorse: mbp, status: status, homeReachable: true)),
+            .checked(.sample(.locked, workhorse: spare, status: status, homeReachable: true)),
         ])
-        let glance = block.submenu.filter { $0.id.contains(":glance:") }
-        #expect(glance.map(\.title) == ["Load 12.8 on 8 cores", "Memory 10 of 16 GB", "739 GB free"])
-        #expect(glance.allSatisfy { $0.action == .none && $0.submenu.isEmpty })
-        #expect(block.submenu.filter { $0.id.contains(":summary:") }.map(\.title)
-                == ["Sign-ins working", "Awake on power", "Lid-closed mode off", "On power, 82%"])
-    }
-
-    /// A part that can't be read leaves no line, the others are numbered from 1, and the summary's ids don't move.
-    @Test func aGlancePartThatIsMissingLeavesNoLine() {
-        var status = HostStatus.sampleWithDesk
-        status.glance = .sample
-        status.glance?.load = nil
-        let r = CheckResult.sample(.ready(signIns: true), workhorse: .sample(id: "mbp", name: "MacBook Pro"),
-                                   status: status, homeReachable: true)
-        let with = MenuModel.build([.checked(r)]).entries[0]
-        let without = MenuModel.build([.checked(.sampleReady(id: "mbp", name: "MacBook Pro"))]).entries[0]
-        #expect(with.submenu.filter { $0.id.contains(":glance:") }.map(\.id) == ["wh:mbp:glance:1", "wh:mbp:glance:2"])
-        #expect(with.submenu.filter { $0.id.contains(":glance:") }.map(\.title) == ["Memory 10 of 16 GB", "739 GB free"])
-        #expect(with.submenu.filter { $0.id.contains(":summary:") } == without.submenu.filter { $0.id.contains(":summary:") })
-        #expect(!allIDs(without.submenu).contains { $0.contains(":glance:") })
-    }
-
-    /// A Mac that is not Ready has no submenu, so its glance shows nowhere in the menu.
-    @Test func aMacThatIsNotReadyShowsNoGlance() {
-        var status = HostStatus.sampleWithDesk
-        status.glance = .sample
-        let locked = CheckResult.sample(.locked, workhorse: .sample(id: "spare", name: "Spare", osVersion: "27.3", arch: "arm64"),
-                                        status: status, homeReachable: true)
-        let m = MenuModel.build([.checked(locked)])
-        #expect(!allIDs(m.entries).contains { $0.contains(":glance:") })
+        let without = MenuModel.build([
+            .checked(.sample(.ready(signIns: true), workhorse: mbp, status: .sampleWithDesk, homeReachable: true)),
+            .checked(.sample(.locked, workhorse: spare, status: .sampleWithDesk, homeReachable: true)),
+        ])
+        #expect(with == without)
+        #expect(with.entries.first { $0.id == "wh:mbp" }?.submenu.isEmpty == false)
+        #expect(!allIDs(with.entries).contains { $0.contains(":glance") })
     }
 
     /// Changed on purpose for issue #107: a desk's actions are in its submenu, which starts with Open.
