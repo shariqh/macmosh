@@ -250,6 +250,20 @@ extension HostScriptTests {
         #expect(h.run(["folders", "~/projects"]).stdout == "api\nsite\n")
     }
 
+    /// A folder the login can't read is not an empty one (issue #295): exit 10, a line on standard error, no list.
+    @Test func foldersSaysWhenItCannotReadTheFolder() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        let projects = try makeFolder(h, "projects")
+        try FileManager.default.createDirectory(at: projects.appendingPathComponent("api"), withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: projects.path)
+        // Runs before cleanUp, so the temporary home can be removed.
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: projects.path) }
+        let r = h.run(["folders", "~/projects"])
+        #expect(r.exitCode == 10)
+        #expect(r.stdout == "")
+        #expect(r.stderr == "macmosh-host: can't read the folder: ~/projects\n")
+    }
+
     @Test func deskNewAcceptsATilde() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         let folder = try makeFolder(h, "projects")

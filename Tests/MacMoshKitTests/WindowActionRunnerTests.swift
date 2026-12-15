@@ -566,6 +566,13 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(!why.contains("macmosh "))
     }
 
+    @Test func aProjectsFolderThatCantBeReadIsAFailureNotAnEmptyList() async throws {   // issue #295
+        let ssh = FakeRunner { _ in FakeRunner.failed(10, stderr: "macmosh-host: can't read the folder: ~/Development\n") }
+        let rig = try await Rig(ssh: ssh)
+        let f = try #require(await rig.runner.newDeskForm("attic"))
+        #expect(await rig.runner.folders(for: f) == .failed("MacMosh can't read ~/Development on Attic."))
+    }
+
     @Test func savingTheProjectsFolderFillsTheList() async throws {
         let ssh = FakeRunner { argv in
             (argv.last ?? "").contains(" folders ") ? FakeRunner.ok("garden-planner\n") : FakeRunner.ok()

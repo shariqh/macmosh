@@ -119,10 +119,15 @@ public struct HostCommands: Sendable {
     }
 
     /// The names of the folders inside the workhorse's projects folder, sorted by the workhorse.
-    /// The folder is sent as saved, so a leading `~` is expanded on the workhorse.
+    /// The folder is sent as saved, so a leading `~` is expanded on the workhorse. Exit code 10 (script 0.14.4,
+    /// issue #295) is a folder the login can't read; an older script lists such a folder as empty.
     public func folders(on w: Workhorse, address: String) async throws -> [String] {
         guard let projects = w.projectsFolder, !projects.isEmpty else { throw HostCommandError.noProjectsFolder }
-        let out = try await run(w, address, ["folders", projects])
+        let outcome = try await call(w, address, ["folders", projects])
+        if case .remoteFailed(10, _) = outcome {
+            throw HostCommandError.failed(exitCode: 10, message: "MacMosh can't read \(projects) on \(w.name).")
+        }
+        guard case .ok(let out) = outcome else { throw Self.error(for: outcome) }
         return out.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
     }
 

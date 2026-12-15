@@ -232,6 +232,14 @@ private func desksListing(_ names: [String]) -> FakeRunner {
         #expect(names == ["alpha", "beta gamma", "é"])
     }
 
+    @Test func aFolderTheScriptCantReadIsSaidInTheAppsWords() async {   // issue #295
+        let runner = scriptEnds(10, stderr: "macmosh-host: can't read the folder: ~/Development\n")
+        let w = Workhorse.sample(name: "Attic", projectsFolder: "~/Development")
+        await #expect(throws: HostCommandError.failed(exitCode: 10, message: "MacMosh can't read ~/Development on Attic.")) {
+            _ = try await commands(runner).folders(on: w, address: "workhorse")
+        }
+    }
+
     @Test func foldersLeavesOutBlankLines() async throws {
         let runner = FakeRunner { _ in FakeRunner.ok("a\n\nb\r\n\n") }
         let names = try await commands(runner).folders(on: .sample(projectsFolder: "/p"), address: "workhorse")
