@@ -8,6 +8,8 @@ import Foundation
 //   2. `/usr/bin/ditto -x -k --norsrc --noextattr --noacl --noqtn <zip> <folder>` exits 0, and the folder is still
 //      as made (a zip can set its mode)                                        else .mismatch
 //   3. the folder holds exactly one item, a real directory `MacMosh.app`      else .mismatch
+//      in which no item is another user's, carries an access list, can be written by the group or others, or has
+//      the setuid, setgid or sticky bit                                        else .mismatch
 //   4. its Info.plist names the running app's identifier and the offered version   else .mismatch
 //   5. its signature satisfies the running app's designated requirement (rule 3)   else .notSigned
 //   6. Gatekeeper accepts it (rule 4)                                          else .gatekeeper
@@ -131,11 +133,11 @@ public struct UpdateStager: UpdateStaging {
         return StagedUpdate(folder: folder)
     }
 
-    /// `lstat` shows a real directory owned by this user at mode exactly 0700 (rule 5).
+    /// `lstat` shows a real directory owned by this user at mode exactly 0700, with no access list (rule 5).
     private static func isPrivateFolder(_ folder: URL) -> Bool {
         var info = stat()
         return lstat(folder.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
-            && info.st_mode & 0o7777 == 0o700 && info.st_uid == getuid()
+            && info.st_mode & 0o7777 == 0o700 && info.st_uid == getuid() && !StagedCopy.hasAccessList(folder.path)
     }
 
     /// Sets `folder` back to 0700 when `lstat` shows a real directory owned by this user; `lchmod` never follows a link.
@@ -171,14 +173,14 @@ public struct UpdateStager: UpdateStaging {
 /// runs them again just before it records the attempt, because `.ready` can stand for days and rule 3 must hold for
 /// the copy that is swapped in, not only for the one that was checked (design 4.4 step 1, section 5 rules 3 and 5).
 enum StagedCopy {
-    /// Throws `.mismatch` unless `folder` holds exactly one item, a real directory `MacMosh.app` whose Info.plist
-    /// names `bundleID` and `version`; then `.notSigned` unless `signature` says it satisfies the running app's
-    /// designated requirement.
+    /// Throws `.mismatch` unless `folder` holds exactly one item, a real directory `MacMosh.app` that only this user
+    /// can change (`onlyThisUserCanChange`) and whose Info.plist names `bundleID` and `version`; then `.notSigned`
+    /// unless `signature` says it satisfies the running app's designated requirement.
     static func check(folder: URL, bundleID: String, version: UpdateVersion,
                       signature: SignatureChecker) throws(UpdateFailure) {
         let app = StagedUpdate(folder: folder).app
         guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["MacMosh.app"],
-              kind(app) == S_IFDIR else { throw .mismatch }
+              kind(app) == S_IFDIR, onlyThisUserCanChange(app) else { throw .mismatch }
         let info = infoPlist(app)
         guard info?["CFBundleIdentifier"] as? String == bundleID,
               info?["CFBundleShortVersionString"] as? String == version.description else { throw .mismatch }
@@ -192,6 +194,29 @@ enum StagedCopy {
         let plist = contents.appendingPathComponent("Info.plist")
         guard kind(contents) == S_IFDIR, kind(plist) == S_IFREG, let data = try? Data(contentsOf: plist) else { return nil }
         return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+    }
+
+    /// The swap moves the app into place with the modes and access lists it has here, so an app another user could
+    /// write to would stay so once installed (issue #233). True when `url` and everything under it is this user's
+    /// and carries no access list, and, links aside, has no write bit for the group or others and no setuid, setgid
+    /// or sticky bit. Read with `lstat`, so a link is never followed or entered. A link's own mode is not looked at:
+    /// "the access permissions are ignored" (`man 7 symlink`, macOS 27.3, read 14 December 2026).
+    static func onlyThisUserCanChange(_ url: URL) -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_uid == getuid(), !hasAccessList(url.path) else { return false }
+        let type = info.st_mode & S_IFMT
+        if type != S_IFLNK, info.st_mode & (S_IWGRP | S_IWOTH | S_ISUID | S_ISGID | S_ISVTX) != 0 { return false }
+        guard type == S_IFDIR else { return true }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return false }
+        return names.allSatisfy { onlyThisUserCanChange(url.appendingPathComponent($0)) }
+    }
+
+    /// Whether `path` itself, a link not followed, carries an access list with at least one entry.
+    static func hasAccessList(_ path: String) -> Bool {
+        guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return false }
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        var entry: acl_entry_t?
+        return acl_get_entry(acl, ACL_FIRST_ENTRY.rawValue, &entry) == 0
     }
 
     /// The file type bits of `url` as `lstat` reports them, a link being a link; nil when it cannot be read.

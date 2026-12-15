@@ -198,7 +198,7 @@ import Testing
         #expect(log.value == [UpdateLog.installing(from: Self.from, to: Self.to), UpdateLog.notRecorded])
     }
 
-    enum Change: CaseIterable { case modeOpened, replacedByALink }
+    enum Change: CaseIterable { case modeOpened, replacedByALink, accessListAdded }
 
     @Test(arguments: Change.allCases)
     func aStagedFolderThatChangedInstallsNothing(_ change: Change) async throws {
@@ -212,6 +212,9 @@ import Testing
             let elsewhere = l.root.appendingPathComponent("elsewhere", isDirectory: true)
             try fm.moveItem(at: l.staged.folder, to: elsewhere)
             try fm.createSymbolicLink(at: l.staged.folder, withDestinationURL: elsewhere)
+        case .accessListAdded:
+            // Still 0700 and this user's, but the access list lets everyone add to it.
+            try await TestFiles.addAccessList("everyone allow add_file", to: l.staged.folder)
         }
         let renamer = FailingRenamer(wrapping: SystemRenamer(), swap: nil)
         let launcher = RecordingLauncher(), log = Box<[String]>([])
@@ -231,13 +234,19 @@ import Testing
 
     /// What can change in the staged folder while `.ready` stands, the folder itself still as staged (0700, this
     /// user's): the stager's content checks run again just before the attempt is recorded.
-    enum ContentChange: CaseIterable { case signatureRefused, olderGenuineVersion, twoItems }
+    enum ContentChange: CaseIterable {
+        case signatureRefused, olderGenuineVersion, twoItems
+        // Something in the app that other users could change, or that runs as someone else.
+        case accessListInside, writableByGroup, writableByOthers, setUserID, setGroupID, sticky
+    }
 
     @Test(arguments: ContentChange.allCases)
     func aStagedCopyWhoseContentChangedInstallsNothing(_ change: ContentChange) async throws {
         let l = try await layout()
         let fm = FileManager.default
         var signature = StubSignature()
+        let version = l.staged.app.appendingPathComponent("Contents/Resources/version.txt")
+        let executable = l.staged.app.appendingPathComponent("Contents/MacOS/MacMosh")
         switch change {
         case .signatureRefused:
             // The right identifier and version, but a copy the running app's requirement refuses.
@@ -249,6 +258,18 @@ import Testing
             try await TestApps.make(at: l.staged.app, version: "1.0.5")
         case .twoItems:
             try Data("notes\n".utf8).write(to: l.staged.folder.appendingPathComponent("notes.txt"))
+        case .accessListInside:
+            try await TestFiles.addAccessList("everyone allow write", to: version)
+        case .writableByGroup:
+            try TestFiles.setMode(0o664, of: version)
+        case .writableByOthers:
+            try TestFiles.setMode(0o646, of: version)
+        case .setUserID:
+            try TestFiles.setMode(0o4755, of: executable)
+        case .setGroupID:
+            try TestFiles.setMode(0o2755, of: executable)
+        case .sticky:
+            try TestFiles.setMode(0o1755, of: l.staged.app.appendingPathComponent("Contents/Resources"))
         }
         let staged = TestApps.version(of: l.staged.app)
         let renamer = FailingRenamer(wrapping: SystemRenamer(), swap: nil)

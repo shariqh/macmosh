@@ -432,6 +432,53 @@ import Testing
         #expect(escaped(l).isEmpty)
     }
 
+    /// An app every later step would accept, written entry by entry so each mode is this test's own: directories
+    /// 0755, files 0644, the executable 0755. `change` gives one entry, named as in the zip, another mode.
+    func craftedApp(_ change: (name: String, mode: mode_t)? = nil) throws -> Data {
+        let info = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleIdentifier": Self.bundleID, "CFBundleShortVersionString": "1.1.0",
+        ], format: .xml, options: 0)
+        var entries: [CraftedZip.Entry] = [
+            .init(name: "MacMosh.app/", mode: S_IFDIR | 0o755),
+            .init(name: "MacMosh.app/Contents/", mode: S_IFDIR | 0o755),
+            .init(name: "MacMosh.app/Contents/Info.plist", mode: S_IFREG | 0o644, data: info),
+            .init(name: "MacMosh.app/Contents/MacOS/", mode: S_IFDIR | 0o755),
+            .init(name: "MacMosh.app/Contents/MacOS/MacMosh", mode: S_IFREG | 0o755, data: Data("#!/bin/sh\n".utf8)),
+            .init(name: "MacMosh.app/Contents/Resources/", mode: S_IFDIR | 0o755),
+            .init(name: "MacMosh.app/Contents/Resources/version.txt", mode: S_IFREG | 0o644, data: Data("1.1.0".utf8)),
+        ]
+        if let change {
+            let index = try #require(entries.firstIndex { $0.name == change.name })
+            entries[index].mode = entries[index].mode & S_IFMT | change.mode
+        }
+        return CraftedZip.make(entries)
+    }
+
+    @Test func anAppWithOrdinaryModesIsStaged() async throws {
+        let l = try await layout()
+        try craftedApp().write(to: l.zip)
+        let log = Box<[String]>([])
+
+        let staged = try await stager(l, StubSignature(), StubGatekeeper(), log: log).stage(zip: l.zip, offer: offer)
+
+        #expect(TestApps.version(of: staged.app) == "1.1.0")
+        #expect(try mode(staged.app.appendingPathComponent("Contents/Resources")) == 0o755)
+        #expect(try mode(staged.app.appendingPathComponent("Contents/Resources/version.txt")) == 0o644)
+        #expect(log.value == [UpdateLog.staged(nil)])
+    }
+
+    @Test func anAppOtherUsersCouldChangeIsRefused() async throws {
+        let changes: [(name: String, mode: mode_t)] = [
+            ("MacMosh.app/Contents/Resources/version.txt", 0o666),
+            ("MacMosh.app/Contents/Resources/version.txt", 0o664),
+            ("MacMosh.app/Contents/Resources/", 0o777),
+        ]
+        for change in changes {
+            let l = try await layout()
+            try await refuseCrafted(l, try craftedApp(change), "\(change.name) \(String(change.mode, radix: 8))")
+        }
+    }
+
     @Test func onlyAFolderNamedLikeADownloadIsRemoved() async throws {
         // Success and a refusal alike leave a zip's folder alone unless its name is `download-<16 hex>`.
         for accepts in [true, false] {
