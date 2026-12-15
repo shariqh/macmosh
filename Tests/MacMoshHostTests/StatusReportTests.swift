@@ -460,7 +460,7 @@ extension HostScriptTests {
         let version = h.run(["version"])
         #expect(version.exitCode == 0)
         #expect(version.stdout == h.scriptVersion + "\n")
-        #expect(version.stdout == "0.14.4\n")
+        #expect(version.stdout == "0.15.0\n")
         let usage = h.run([])
         #expect(usage.exitCode == 2)
         #expect(usage.stderr.contains("attach [--cc] [--window @<id> | --new-window] [--label <word>] [--dry-run] <desk>"))
