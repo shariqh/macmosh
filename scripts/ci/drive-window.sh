@@ -4189,8 +4189,10 @@ saved_state_sample() {
 # when the first start or its quit did not happen, or the log has no app quitting line from it, since then no saved state
 # is known and nothing is opened. The check never sees the saved state itself: the first start passes
 # -ApplePersistenceIgnoreState YES, as start_app does, and that such a start, then a quit with windows kept, leaves saved
-# state was shown by probe 2's steps H5 then H6 (no window at the next direct start, on both runners), so its PASS says
-# the saved state was inferred from them (issue #325). The process open started is
+# state is unverified in any tracked file. It rests on the second launch probe, GitHub Actions run 47714713086 on commit
+# 73b9104 (scripts/ci/launch-probe.sh there): step H5 was such a start and quit, and step H6, a direct start after the
+# app's own NSQuitAlwaysKeepsWindows was set to false, is recorded outside the repository as showing no window on both
+# runners. So the PASS says the saved state was inferred, not seen (issue #325). The process open started is
 # ended with a quit Apple event, and by its id when it still runs 5 s later. Last, opened_pid looks again for any process
 # of this run's app that was not there before the open, and each one found is ended by its id, so none is left running
 # for the steps after this one. start_app names its own two checks after the sample menu it starts, no-workhorses; the
@@ -4276,7 +4278,7 @@ saved_state_steps() {
     [ "$opened" -eq 1 ] || miss="${miss:+$miss; }no 'window opened' line"
     if [ -n "$pid" ] && [ "${n:-0}" != 1 ]; then miss="${miss:+$miss; }windows=${n:-?}"; fi
     if [ -z "$miss" ]; then
-        result PASS "$c" "within 15 s: windows=1; log: window opened; $ended; $quit; saved state inferred from probe 2 (H5 then H6), not seen"
+        result PASS "$c" "within 15 s: windows=1; log: window opened; $ended; $quit; saved state inferred, not seen"
     else
         result FAIL "$c" "within 15 s: $miss${ended:+; $ended}; $quit"
     fi
