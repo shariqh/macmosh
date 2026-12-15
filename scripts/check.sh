@@ -102,6 +102,7 @@ shellcheck scripts/ci/icon-pictures.sh
 shellcheck scripts/ci/drive-menu-bar.sh
 shellcheck scripts/ci/disk-image-layout.sh
 shellcheck scripts/ci/disk-image-pictures.sh
+shellcheck scripts/ci/app-starts.sh
 
 echo "check.sh: shellcheck scripts/sitting-2"
 shellcheck scripts/sitting-2/record.sh scripts/sitting-2/start.sh scripts/sitting-2/restart.sh
