@@ -325,6 +325,104 @@ extension HostScriptTests {
         #expect(failures(h).isEmpty, "\(failures(h))")
     }
 
+    // MARK: - Windows swapped, then one closed
+
+    /// Tab a on ids[1] and tab b on ids[2], a opened and attached before b (so b is the session of the
+    /// group used most recently; no keys go through either tab), then the two windows swapped: a shows
+    /// ids[2] and b shows ids[1], and neither was told.
+    private func swappedTabs(_ h: HostHarness) throws -> (desk: String, ids: [String], a: String, b: String) {
+        _ = h.run(["start"])
+        let (desk, ids) = try deskWithWindows(h, "website", 4)
+        try openTab(h, "a", ["--window", ids[1], "website"])
+        try ready(h, desk, views: 1, clients: 1)
+        let a = try view(h, of: desk, on: ids[1])
+        try openTab(h, "b", ["--window", ids[2], "website"])
+        try ready(h, desk, views: 2, clients: 2)
+        let b = try view(h, of: desk, on: ids[2])
+        let index = { (w: String) in
+            h.tmux(["display-message", "-p", "-t", w, "#{window_index}"]).stdout.trimmingCharacters(in: .newlines)
+        }
+        #expect(h.tmux(["swap-window", "-d", "-s", desk + ":" + index(ids[1]), "-t", desk + ":" + index(ids[2])]).exitCode == 0)
+        #expect(h.currentWindow(a) == ids[2])
+        #expect(h.currentWindow(b) == ids[1])
+        return (desk, ids, a, b)
+    }
+
+    /// After `closed` has closed: the tab whose window stays open (`stale`) survives a switch of
+    /// windows, and the tab that showed the closed window (`shown`) moves on to another window.
+    private func afterTheClose(_ h: HostHarness, _ desk: String, closed: String, stale: String, shown: String) throws {
+        try wait(h) { !windowIDs(h, desk).contains(closed) }
+        Thread.sleep(forTimeInterval: 0.5)
+        #expect(exists(h, stale) && hasClient(h, stale), "the tab whose window is open ended at the close")
+        let remembered = h.sessionFormat(stale, "#{@macmosh-window}") ?? "nil"
+        let before = h.currentWindow(stale)
+
+        #expect(h.tmux(["next-window", "-t", stale]).exitCode == 0)
+        Thread.sleep(forTimeInterval: 1)
+        #expect(exists(h, stale) && hasClient(h, stale),
+                "the switch ended the tab whose window is open; it remembered \(remembered), closed was \(closed)")
+        let now = h.currentWindow(stale)
+        #expect(now != nil && now != before, "it showed \(before ?? "nil"), now \(now ?? "nil"); it remembered \(remembered)")
+
+        try wait(h) { let w = h.currentWindow(shown); return w != nil && w != closed }
+        #expect(exists(h, shown) && hasClient(h, shown))
+    }
+
+    /// The fault of issue 142: after the swap, kill-window on the window b shows. Tab a, which joined
+    /// the group first, still shows its window and must not close when the person switches windows in it.
+    @Test func afterASwapKillWindowLeavesTheOtherTabOpenOnASwitch() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        let (desk, ids, a, b) = try swappedTabs(h)
+        #expect(h.tmux(["kill-window", "-t", ids[1]]).exitCode == 0)
+        try afterTheClose(h, desk, closed: ids[1], stale: a, shown: b)
+        #expect(failures(h).isEmpty, "\(failures(h))")
+    }
+
+    /// The mirror: kill-window on the window a shows. Tab b, the newest member, survives its switch.
+    @Test func afterASwapKillWindowOnTheOtherWindowLeavesTheNewerTabOpen() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        let (desk, ids, a, b) = try swappedTabs(h)
+        #expect(h.tmux(["kill-window", "-t", ids[2]]).exitCode == 0)
+        try afterTheClose(h, desk, closed: ids[2], stale: b, shown: a)
+        #expect(failures(h).isEmpty, "\(failures(h))")
+    }
+
+    /// The window b shows closes by its shell exiting: tab a survives its switch.
+    @Test func afterASwapAnExitLeavesTheOtherTabOpenOnASwitch() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        let (desk, ids, a, b) = try swappedTabs(h)
+        typeExit(h, ids[1])
+        try afterTheClose(h, desk, closed: ids[1], stale: a, shown: b)
+        #expect(failures(h).isEmpty, "\(failures(h))")
+    }
+
+    /// A tmux whose session-window-changed carries no old window (before 3.8) runs the view's hook with
+    /// hook_old_window empty, as set-hook -R does (WindowCloseHookTests.aHookRunWithSetHookRHasNoOldWindow).
+    /// Then the rule decides from the window the view remembers: it stays and remembers the window it
+    /// shows while the remembered one is still one of its windows, and it ends when that one is gone.
+    @Test func withNoOldWindowTheRuleDecidesFromTheRememberedWindow() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        let (desk, ids) = try deskWithWindows(h, "website", 3)
+        try openTab(h, "one", ["--window", ids[1], "website"])
+        try ready(h, desk, views: 1, clients: 1)
+        let one = try view(h, of: desk, on: ids[1])
+
+        #expect(h.tmux(["set-option", "-t", one, "@macmosh-window", ids[0]]).exitCode == 0)
+        #expect(h.tmux(["set-hook", "-R", "-t", one, "session-window-changed"]).exitCode == 0)
+        try wait(h) { h.sessionFormat(one, "#{@macmosh-window}") == ids[1] }
+        Thread.sleep(forTimeInterval: 0.5)
+        #expect(exists(h, one) && hasClient(h, one))
+
+        // A window id no window has: the remembered window is gone.
+        #expect(h.tmux(["set-option", "-t", one, "@macmosh-window", "@999"]).exitCode == 0)
+        #expect(h.tmux(["set-hook", "-R", "-t", one, "session-window-changed"]).exitCode == 0)
+        try wait(h) { !exists(h, one) && !hasClient(h, one) }
+        #expect(windowIDs(h, desk) == ids)
+        #expect(defined(h, "website"))
+        #expect(failures(h).isEmpty, "\(failures(h))")
+    }
+
     // MARK: - The last window
 
     /// The desk's last window closing goes as before: every session of the group closes, the definition
