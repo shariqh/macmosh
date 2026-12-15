@@ -4,21 +4,27 @@ This is an outline, not a draft. It turns `docs/build-log.md` into the order of 
 
 How to read the citations:
 
-- A log row is cited by its day and its time as the log's Time column writes them. "11-19 13:57" is the row at 13:57 under 19 November. "The row under 11-19 13:57" is a continuation row with no time of its own.
+- A log row is cited by its day and its time. The log writes the day only on each day's first row, so "11-19 13:57" is the outline's own form: the day heading plus the row's time. It is the row at 13:57 under 19 November. "The row under 11-19 13:57" is a continuation row with no time of its own. Where two rows share a time, the citation says "both rows" or names the one meant.
 - The log's opening section, "How we got here", is cited by the date its bullet gives, such as "17 Nov, 11:36".
 - The log ends with its row at 11-30 03:14. Anything later is cited by merged pull request numbers and release tags from `git log` on main, because the log does not cover that period.
-- Two names for the two Macs: the **remote Mac** runs the work, and the **daily Mac** is the one the owner sits at. People are "the owner" and "the agent" (or "the coordinator", the session that ran the other agents).
+- Words the outline uses without explaining them:
+  - **Desk:** one named terminal session on the remote Mac that keeps running when you disconnect (`README.md`, line 19).
+  - **Sitting:** a test session on the owner's real Macs, run from a written runbook and a helper script (11-19 11:39; 11-20 10:59).
+  - **CI:** the checks GitHub runs on each pull request, on GitHub's Macs (11-19 09:58).
+  - **Picture run:** a CI job that takes pictures of the real app, called "the pictures job" and "picture jobs" in the log (11-25 ≈11:28; 11-28 14:51).
+  - **Keep race:** the bug where a desk's kept command started before its own entry was saved (11-19 13:10, 13:57).
+- Two names for the two Macs: the **remote Mac** runs the work, and the **daily Mac** is the one the owner sits at. The agents ran on the remote Mac (11-18 17:45 and the log's setup section). People are "the owner" and "the agent" (or "the coordinator", the session that ran the other agents).
 
 ## Choices for the owner
 
 Only the owner can settle these. Where the outline has to assume an answer, it says so.
 
 1. **Who the post is for:** developers who run long jobs or agents on a spare Mac, or anyone with a spare Mac. The agent proposed the first as a default and it was never confirmed (11-26 10:52). *This outline assumes developers who run long jobs or agents.*
-2. **Whether the post says openly that an AI agent built the app:** say it openly, mention it in passing, or leave it out. Proposed as "say it openly" and never confirmed (11-26 10:52). *This outline assumes it is said openly, because most of the log's story is how the agents worked.*
+2. **Whether the post says openly that an AI agent built the app:** say it openly, mention it in passing, or leave it out. Proposed as "say openly that an agent built it with him" and never confirmed (11-26 10:52). *This outline assumes it is said openly, because most of the log's story is how the agents worked.*
 3. **Whether the launch material stays in this public repository:** keep this outline here, move it out once read, or keep only the shot list here. The post drafts themselves are in Notion, not here (11-26 10:38, 11-28 12:09).
 4. **Whether to fill in the build log for December from records:** fill it in from merged pull requests and issue comments, write only a short summary row, or leave the log ending on 30 November. *This outline assumes it is not filled in, and cites pull request numbers for December.*
-5. **Whether the video shows the name pun the owner joked about** (18 Nov, 08:45): show it, or say only that one name was taken and one was set aside. The project's writing rules bar puns on the Mac's name. *This outline assumes it is not shown.*
-6. **Which open issues, if any, the post names as what comes next:** for example #99 (a command line and an MCP server so an agent can manage desks), #136 (desks on the daily Mac), #225 (Linux machines) or #241 (a regular app with a Dock icon). None is on main, so each would be said plainly as not built. *This outline assumes none is named.*
+5. **Whether the video shows the name pun the owner joked about** (18 Nov, 08:45): show it, or say only that one name was taken and one was set aside. The project's design bars puns on the Mac's name (`docs/superpowers/specs/2026-11-18-macmosh-v1-design.md`, lines 90 and 581). *This outline assumes it is not shown.*
+6. **Which open issues, if any, the post names as what comes next:** for example #99 (a form of the `macmosh` command that an agent can drive without questions, and an MCP server; the command itself is already on main), #136 (desks on the daily Mac), #225 (Linux machines) or #241 (a regular app with a Dock icon). None of these is on main as described, so each would be said plainly as not built. *This outline assumes none is named.*
 7. **Whether to use the animation** drawn from the icon's own cells (11-26 10:36, 10:44, 11-29 17:12) as the video's opening or closing shot.
 8. **Facts to look up before they go into any public text.** This outline adds no outside facts; where a shot repeats one, it is what the cited log row or pull request recorded. If the post or the video explains any of these, look them up in the vendor's current documentation first:
    - Apple's trademark rules for names that use "Mac" (the log read them on 18 Nov; 18 Nov, 08:45);
@@ -69,7 +75,7 @@ Draws on: 11-19 09:05 to 09:23, 09:24 to 09:33, 09:42 to 09:45, 09:52.
 ### 5. One pull request at a time
 
 - From Task 1 to restart recovery in three hours on 19 November: 2 tests at 09:54, 467 at 12:55.
-- CI caught what the build Mac did not: a desk's command started before its own entry was saved. One screen capture from a failing run found the cause, where a redesign would have hidden it.
+- CI caught what the remote Mac did not: a desk's command started before its own entry was saved. One screen capture from a failing run found the cause, where a redesign would have hidden it.
 - The app and its command had the same name on a case-insensitive disk, and only a look inside the folder showed it.
 - "what swiftbar? i don't want third party dependency can we not make a native menu bar item instead": the prototype's dependency was removed within the hour.
 
@@ -98,7 +104,7 @@ Draws on: 11-22 19:02, 19:33; 11-23 ≈09:40, ≈13:12, 16:38, 18:11, 20:53, ≈
 - The work ran as workflows: several agents side by side, and every serious review finding sent to a second agent told to refute it.
 - The log keeps its corrections: the dark icon the plan had wrong, "the built app holds no home path", the scrolling explanation, and a time limit that never limited anything.
 - The owner's corrections: wait loops left running for up to two days, and a release design that was "the opposite of what he wanted".
-- The cost of running many agents on the owner's own Mac: a load average of 110, and a weekly limit that cut two builds off mid-run.
+- The cost of running many agents on the remote Mac: a load average of 110, and a weekly limit that cut two builds off mid-run.
 - Privacy: scans before the repository went public, and the owner's personal email address found in commit lists.
 
 Draws on: 11-22 19:18, 20:05; 11-26 04:14, 15:48 and the row under it, 15:52 and the row under it; 11-28 14:24 (the first of the two rows at that time); 11-21 19:39; 11-28 08:12; 11-23 14:48, 18:12; 11-28 15:35 to 16:10; 11-19 08:36, 08:50.
@@ -110,16 +116,16 @@ Draws on: 11-22 19:18, 20:05; 11-26 04:14, 15:48 and the row under it, 15:52 and
 - The word change: the owner asked to drop the old term in the README, answered "Everywhere, the app too", and approved a list of every sentence a person reads that changes.
 - One build choice changed the window's frame: the owner chose "The newer macOS frame".
 
-Draws on: 11-25 14:47, 15:26, 15:27, 16:10; 11-26 07:27, 07:30, 08:35; 11-27 07:58, 08:57, 09:00; 11-28 11:00:59, 14:51, 14:24 (the second of the two rows at that time), 15:08:30.
+Draws on: 11-25 14:47, 15:26, 15:27, 16:10 (both rows); 11-26 07:27, 07:30, 08:35; 11-27 07:58, 08:57, 09:00 (the wording workflow row); 11-28 11:00:59, 14:51, 14:24 (the second of the two rows at that time), 15:08:30.
 
 ### 10. Releases that make themselves
 
 - The release script's first rehearsal took 35 seconds and sent nothing to Apple's notary service.
 - The owner's rule: "i really wanted releases to be auto and not need much (if any) manual intervention". The first design was withdrawn and a second one approved.
-- The agent did the one-time setup, each write read back.
-- Two pull requests built the scripts and the workflows; one bug only CI could find. At 11-30 03:12 no release workflow had run yet.
+- The agent did the repository side of the one-time setup (protection, environment, tag rule, plain values), each write read back (11-28 11:05 to 11:08). The secrets waited for the owner's yes (11-29 17:19).
+- Two pull requests built the scripts and the workflows; one bug only CI could find. At 11-30 03:12 (the read-back row) no release workflow had run yet.
 
-Draws on: 11-26 21:10; 11-28 08:12, 08:16, 08:46, 11:04:04, 11:05 to 11:08; 11-29 22:53 and the rows under it; 11-30 03:06, 03:12.
+Draws on: 11-26 21:10; 11-28 08:12, 08:16, 08:46, 11:04:04, 11:05 to 11:08; 11-29 22:53 and the rows under it; 11-30 03:06, 03:12 (both rows).
 
 ### 11. December: from the first release to 1.1.2
 
@@ -135,7 +141,7 @@ Draws on: #216, #220, #221, #222, #226, #228, #229, #234, #235, #236, #237, #248
 
 ### 12. Where it stands
 
-- The latest release is 1.1.2, a disk image of the signed app (#277); the README's install starts with the download (#281).
+- 1.1.2 is the first release with a disk image beside the zip (#271, #277). The repository's own files say a release holds four files, the zip and the disk image among them (`docs/releasing.md`, section on afterwards). The README's install starts with the disk image and also offers Homebrew (#281).
 - Close with the download first and the repository second. Name what comes next only as choice 6 settles.
 
 Draws on: #277, #281; tag v1.1.2.
@@ -157,15 +163,15 @@ Every bullet of the log's "## Shot list (video)" is here, reordered, with names 
 - The lid-closed test on the remote Mac: planned for 15 minutes, it ran 43 because the owner walked away, and the Mac never slept (11-22 10:05, 10:48). *Needs new footage.*
 - The restart that ended every session: the restart test passed, and what it really showed was which desks come back afterwards and which don't (11-22 17:48, 18:01). *Needs new footage.*
 - "ugh sorry i got my agents confused": a flag built from a message meant for another agent, and kept anyway (11-22 18:34). *Needs new footage.*
-- "Roll out now": a signed app packed in advance, copied to the daily Mac in two seconds, and "MacMosh 0.1.0 started" at 07:44:01 (11-27 07:43). *Needs new footage.*
+- "Roll out now": a signed app packed in advance, copied to the daily Mac in two seconds, and "MacMosh 0.1.0 started" at 07:44:01 (11-27 07:43, both rows). *Needs new footage.*
 - "Every agent pane is a full-screen view": a read-only census of nine Claude Code panes showed tmux holds no history to copy, so the in-tab scrolling prototype was not built (11-26 15:52). *Needs new footage.*
 
 ### Building with agents
 
-- Two bugs that only showed somewhere else: the keep race (CI's shell was faster than the build Mac's) and `MacMosh` versus `macmosh` (one name on a case-insensitive disk) (11-19 13:57, 14:20). *Footage exists for the keep race: the screen capture a failing CI run printed (11-19 13:57). Needs new footage for the name.*
+- Two bugs that only showed somewhere else: the keep race (CI's shell was faster than the remote Mac's) and `MacMosh` versus `macmosh` (one name on a case-insensitive disk) (11-19 13:57, 14:20). *Needs new footage for both. The keep race's screen was printed as text in a failing CI run (11-19 13:57), and text in a CI log is not footage.*
 - "The reviewers caught the coordinator": the brief said to clear leftover desks at startup, and five reviewers showed it would have deleted every desk the owner had just made (11-22 20:05). *Needs new footage.*
 - tmux's exact-name target isn't exact: a desk named like a terminal device would have renamed somebody else's desk (11-22 22:08). *Needs new footage.*
-- "desktop app in flight?": thirteen agents on one script change, a menu redesigned in 14 minutes, and a load average of 110 on the Mac that was also doing the owner's real work (11-23 10:38, ≈13:12, 13:17, 14:48). *Needs new footage.*
+- "desktop app in flight?": thirteen agents on one script change, a menu redesigned in 14 minutes, and a load average of 110 on the remote Mac, which was also doing the owner's real work (11-23 10:38, ≈13:12, 13:17, 14:48). *Needs new footage.*
 - "The fact checker caught the coordinator": one line of Terminal's dictionary, read on the wrong Mac (11-23 15:11). *Needs new footage.*
 - "3 did not work": one word, `contents`, that means one thing in AppleScript and another inside iTerm2, in a script nobody could run until it reached the owner's Mac (11-23 20:53, ≈21:00). *Needs new footage.*
 - The fix for the fix: a CI job that installs iTerm2 on GitHub's Macs and runs the script for real, and what it took to make macOS allow that (11-23 23:11). *Needs new footage.*
@@ -188,7 +194,7 @@ Every bullet of the log's "## Shot list (video)" is here, reordered, with names 
 - "The check that could not fail": "the system recolours the mark" read NOT-SHOWN on a mark left black on the dark menu bar, and three reviewers found the same hole (11-26 15:28 and the row under it). *Footage exists: the runners' zooms of the menu-bar mark (11-26 15:29).*
 - "The M that macOS recolours": a template image in the menu-bar label, tried on GitHub's Macs on a light bar, a dark bar and the open item, because Apple's pages do not say (11-26 15:28). *Footage exists: the same zooms (11-26 15:29).*
 - The animation drawn from the icon's own table: 8 seconds of lights in the M's tiles, made by a small Swift program from the same cells and colours as the icon (11-26 10:44). *Footage exists: the 8-second cut, wide and vertical (11-29 17:12).*
-- The word change: the owner asked to drop the old animal name for the remote Mac, then a count of where the word lived: 861 lines of MacMoshKit, 117 of the command and 39 of the app's views (11-27 07:58, 09:00). *Needs new footage.*
+- The word change: the owner asked to drop the old animal name for the remote Mac, then a count of where the word lived: 861 lines of MacMoshKit, 117 of the command and 39 of the app's views (11-27 07:58, 09:00 "Started a wording workflow"). *Needs new footage.*
 - "The newer macOS frame": the same code built with the macOS 15 tools and with the macOS 26 tools drew two different window frames on macOS 26, all 84 window pictures differing by 2% to 13% of their pixels, and the one answer on the board that chose which frame a release would have (11-28 14:24, 14:58, 15:08:30). *Footage exists: the two side-by-side pictures (11-28 14:58).*
 
 ### Releases
@@ -199,7 +205,7 @@ Every bullet of the log's "## Shot list (video)" is here, reordered, with names 
 - "for the secret references, am i creating new stuff?": the answer was "No", read from names only (11-29 17:19). *Needs new footage.*
 - The bug only CI could find: on the macos-15 runner `plutil` writes its parse error on stdout, so the error text was taken for the notary's submission ID and the script carried on (11-29 22:53). *Needs new footage.*
 - Three test gaps where a rule could be removed with every test green, and the one new test that changes a copy of the real workflow in each of those ways: 33 failures before the fix, none after (11-30 03:06). *Needs new footage.*
-- A release pipeline fully built and merged, the scripts in PR #206 and the two workflows in PR #208, and the read-back that follows: "no run of either new workflow" (11-30 03:12). *Needs new footage.*
+- A release pipeline fully built and merged, the scripts in PR #206 and the two workflows in PR #208, and the read-back that follows: "no run of either new workflow" (11-30 03:12, both rows). *Needs new footage.*
 
 ### December (not in the build log)
 
