@@ -185,7 +185,8 @@ public enum StatusFormat {
 
     // MARK: JSON
 
-    private struct DeskRow: Encodable {
+    /// A desk as the JSON gives it. The agent's `list_desks` answer reuses it (`DeskJSON`).
+    struct DeskRow: Encodable, Sendable, Equatable {
         var name: String
         var windows: Int
         var attached: Int
@@ -196,8 +197,9 @@ public enum StatusFormat {
         }
     }
 
-    /// Every key is always there; a value that doesn't apply is `null`, not missing.
-    private struct StatusRow: Encodable {
+    /// Every key is always there; a value that doesn't apply is `null`, not missing. The agent's `list_macs` answer
+    /// reuses it (`DeskJSON`).
+    struct StatusRow: Encodable, Sendable, Equatable {
         var id: String
         var name: String
         var state: String
@@ -255,13 +257,17 @@ public enum StatusFormat {
     /// `hint`, `desks` (each with `name`, `windows`, `attached`), `homeReachable` and `checkedAt`
     /// (ISO 8601, UTC). Keys are sorted, nothing is pretty-printed.
     public static func json(_ results: [CheckResult], now: Date = Date(), timeZone: TimeZone = .current) throws -> String {
-        let rows = results.map { r in
+        try encode(statusRows(results, now: now, timeZone: timeZone))
+    }
+
+    /// The rows `json` prints.
+    static func statusRows(_ results: [CheckResult], now: Date, timeZone: TimeZone) -> [StatusRow] {
+        results.map { r in
             StatusRow(id: r.workhorse.id, name: r.workhorse.name, state: stateName(r.state),
                       reason: reasonName(r.state), hint: hint(r, now: now, timeZone: timeZone),
                       desks: (r.status?.desks ?? []).map(DeskRow.init), homeReachable: r.homeReachable,
                       checkedAt: r.checkedAt)
         }
-        return try encode(rows)
     }
 
     /// For `macmosh list --json`.
@@ -272,7 +278,8 @@ public enum StatusFormat {
         })
     }
 
-    private static func encode<T: Encodable>(_ value: T) throws -> String {
+    /// Sorted keys, no pretty-printing and plain slashes, so a value is one line. `DeskJSON` encodes the same way.
+    static func encode<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
