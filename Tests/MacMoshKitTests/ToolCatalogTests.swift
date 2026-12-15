@@ -55,6 +55,17 @@ private func strings(in value: JSONValue) -> [String] {
         try await transcript("catalog-old-era")
     }
 
+    /// `scripts/check.sh` pipes `smoke-in.jsonl` into the built `macmosh mcp`, with no remote Mac saved, and compares
+    /// what it writes with `smoke-out.jsonl` byte for byte (design, How it is tested). Here the same transcript goes
+    /// through the library, so a change to the answers shows up in this suite before it fails the smoke step.
+    @Test func theSmokeTranscriptOfCheckSh() async throws {
+        try await transcript("smoke")
+        let check = try String(contentsOf: repoRoot().appendingPathComponent("scripts/check.sh"), encoding: .utf8)
+        #expect(check.contains("\nrun_with_deadline Tests/MacMoshKitTests/Fixtures/mcp/smoke-in.jsonl .build/debug/macmosh mcp\n"))
+        #expect(check.contains(" Tests/MacMoshKitTests/Fixtures/mcp/smoke-out.jsonl > \"$smoke/expected\"\n"))
+        #expect(check.contains("\ncmp \"$smoke/expected\" \"$smoke/out\"\n"))
+    }
+
     @Test func theToolsComeInAFixedOrder() throws {
         let (catalog, _) = try emptyCatalog()
         #expect(catalog.entries.map { $0["name"]?.string } == ["list_macs", "list_desks", "new_desk", "rename_desk",
