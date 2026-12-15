@@ -119,12 +119,17 @@ public struct WorkhorseStore: Sendable {
         }
         if header.version > Self.fileVersion { throw StoreError.newerVersion(header.version) }
         if header.version < 1 { throw StoreError.unreadable("\(name): version \(header.version) is not known") }
-        do { return try decoder.decode(Envelope.self, from: data).workhorses } catch {
+        let list: [Workhorse]
+        do { list = try decoder.decode(Envelope.self, from: data).workhorses } catch {
             throw StoreError.unreadable("\(name): \(Self.describe(error))")
         }
+        // This Mac is never saved (issue #136). Leaving its reserved id out here and in `writeList` keeps it out
+        // of every load, find and change, even if a file holds it.
+        return list.filter { !$0.isThisMac }
     }
 
-    private func writeList(_ list: [Workhorse]) throws {
+    private func writeList(_ given: [Workhorse]) throws {
+        let list = given.filter { !$0.isThisMac }
         let data = try Self.makeEncoder().encode(Envelope(version: Self.fileVersion, workhorses: list))
         try writeFile(paths.workhorsesFile, data)
         // One pinned key per workhorse, under its alias. A key with a line break in it would

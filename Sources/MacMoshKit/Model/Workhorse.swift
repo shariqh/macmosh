@@ -5,6 +5,7 @@ public enum Prediction: String, Codable, Sendable, CaseIterable { case adaptive,
 
 public struct Workhorse: Codable, Sendable, Identifiable, Equatable {
     public var id: String                 // slug: a-z, 0-9, "-"; the ssh host-key alias is "macmosh-<id>"
+                                          // one reserved id, ThisMac.id ("@this-mac"), is never saved
     public var name: String               // shown in the menu
     public var user: String
     public var mainAddress: String        // what the user chose, normally the Tailscale name
