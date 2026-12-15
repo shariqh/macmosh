@@ -132,9 +132,12 @@ import Testing
         let loader = downloader(network(.gate([chunks[0]], gate)), paths, log: log)
         let task = Task { try await loader.download(offer, progress: { seen.value.append($0) }) }
 
-        // The first piece is written and the rest is held back by the gate.
-        let deadline = ContinuousClock.now + .seconds(5)
-        while seen.value.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        // The first piece is written and the rest is held back by the gate. The wait counts 500 looks, 10 ms apart,
+        // instead of watching the clock, because a test run can be held up for longer than five seconds (issue #267).
+        for _ in 0..<500 {
+            if !seen.value.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(seen.value.count == 1)
         #expect(await gate.reached())
         #expect(leftovers(paths).count == 1)
