@@ -37,17 +37,24 @@ public struct ConnectRunner: Sendable {
     }
 
     /// `connectionEnded` runs once the connection is over for good, before the tab says why and waits for a key.
+    /// `replan` gives the plan for a fresh check that is Ready, or nil to keep the one in use.
     func run(_ plan: ConnectPlan, title: String, workhorse: Workhorse?, ui: Interaction,
+             replan: (CheckResult) -> ConnectPlan? = { _ in nil },
              connectionEnded: () -> Void = {}) async -> Int32 {
+        var plan = plan
         ui.say(plan.intro)
         ui.say(TabTitle.escape(title))
         var code = await interactive.runAttached(plan.argv, environment: plan.environment)
         while plan.retryOnDrop, code == Self.connectionLost {
             ui.say("Connection lost. Trying again in 3 seconds…")
             await sleep(Self.retryAfter)
-            let state = await checkNow().state
+            let fresh = await checkNow()
+            let state = fresh.state
             switch state {
             case .ready, .cantReach:
+                // A check is Ready at the first address that gets through (issue 290), which need not be
+                // the one this tab dialled before.
+                if case .ready = state, let next = replan(fresh) { plan = next }
                 code = await interactive.runAttached(plan.argv, environment: plan.environment)
             default:
                 connectionEnded()
@@ -128,11 +135,13 @@ public struct ConnectRunner: Sendable {
             }
         }
 
-        let plan = ConnectPlanner.plan(workhorse: w, desk: desk, mode: mode, address: check.answeredAt ?? w.mainAddress,
-                                       paths: paths, moshPath: moshPath, localeEnvironment: environment,
-                                       path: environment["PATH"] ?? ProcessInfo.processInfo.environment["PATH"],
-                                       tab: request)
-        return await run(plan, title: desk.value, workhorse: w, ui: ui,
+        let planAt = { (answered: CheckResult) in
+            ConnectPlanner.plan(workhorse: w, desk: desk, mode: mode, address: answered.answeredAt ?? w.mainAddress,
+                                paths: paths, moshPath: moshPath, localeEnvironment: environment,
+                                path: environment["PATH"] ?? ProcessInfo.processInfo.environment["PATH"],
+                                tab: request)
+        }
+        return await run(planAt(check), title: desk.value, workhorse: w, ui: ui, replan: planAt,
                          connectionEnded: { if let noted { noted.store.remove(label: noted.label) } })
     }
 
