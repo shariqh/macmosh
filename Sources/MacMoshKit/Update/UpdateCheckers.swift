@@ -33,15 +33,20 @@ public struct CodeSignatureChecker: SignatureChecker {
     enum Requirement: Sendable { case runningApp; case text(String) }
 
     private let requirement: Requirement
+    /// Whether the running code passes dynamic validation. Handed in only so a test can see rule 3 refuse running
+    /// code that fails it: a test process cannot make its own signature invalid.
+    private let runningCodeIsValid: @Sendable (SecCode) -> Bool
 
     /// Rule 3 against the running app's own designated requirement, always.
     public init() {
         self.init(requirement: .runningApp)
     }
 
-    /// For tests (`@testable import`): a written requirement in place of the running app's.
-    init(requirement: Requirement) {
+    /// For tests (`@testable import`): a written requirement in place of the running app's, or another validity check.
+    init(requirement: Requirement,
+         runningCodeIsValid: @escaping @Sendable (SecCode) -> Bool = { SecCodeCheckValidity($0, [], nil) == errSecSuccess }) {
         self.requirement = requirement
+        self.runningCodeIsValid = runningCodeIsValid
     }
 
     public func runningIsDeveloperID() -> Bool {
