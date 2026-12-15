@@ -46,7 +46,8 @@ enum PairingSamples {
 
 /// A `Pairing` over a fresh temporary folder with no key in it. `ssh-keyscan` answers with
 /// `scannedKey`, the key-works check (`ssh`) answers with `probe`, and `ssh-copy-id` exits with
-/// `copyExitCodes` (0 once they run out). Only `ssh-keygen` runs for real, in the temporary folder.
+/// `copyExitCodes` (0 once they run out). `probeAnswer`, when given, is asked at each check instead
+/// of `probe`. Only `ssh-keygen` runs for real, in the temporary folder.
 struct PairingFixture {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -60,6 +61,7 @@ struct PairingFixture {
 
     init(answers: [String], scannedKey: String = PairingSamples.hostKey, copyExitCodes: [Int32] = [],
          probe: CommandResult = FakeRunner.ok(PairingSamples.computerName + "\n"),
+         probeAnswer: (@Sendable () -> CommandResult)? = nil,
          onCopy: (@Sendable ([String]) -> Void)? = nil) throws {
         paths = try temporaryPathsWithoutKey()
         store = WorkhorseStore(paths: paths)
@@ -68,7 +70,7 @@ struct PairingFixture {
             case "ssh-keyscan":
                 return FakeRunner.ok("# \(argv.last ?? ""):22 SSH-2.0-OpenSSH_10.5\n\(argv.last ?? "") \(scannedKey)\n")
             case "ssh":
-                return probe
+                return probeAnswer?() ?? probe
             default:
                 return FakeRunner.failed(127, stderr: "not expected in this test: \(argv.first ?? "")\n")
             }
