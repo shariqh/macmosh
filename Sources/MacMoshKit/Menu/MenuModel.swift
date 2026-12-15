@@ -216,18 +216,13 @@ public enum MenuModel {
     }
 
     /// Share screen, a laptop's lid-closed switch, Restart…; then "Running hot" when hot (issue #91), the summary,
-    /// one fact per line (issue #124: the single line was cut in the middle on a small screen), the glance, one part
-    /// per line (issue #135), and the home-address light, as text; then the checklist. A separator between each group
-    /// that has lines.
+    /// one fact per line (issue #124: the single line was cut in the middle on a small screen), and the home-address
+    /// light, as text; then the checklist. A separator between each group that has lines.
     private static func headlineSubmenu(_ block: WorkhorseBlock, under id: String) -> [MenuEntry] {
         // A fixed id, so the summary's ids stay the same whether heat comes or goes.
         var texts: [MenuEntry] = block.hotFact.map { [MenuEntry(id: "\(id):hot", title: $0)] } ?? []
         texts += block.summaryFacts.enumerated().map { i, fact in
             MenuEntry(id: "\(id):summary:\(i + 1)", title: fact)
-        }
-        // Numbered on their own, so the summary's ids stay the same whether a glance is there or not.
-        texts += block.glanceParts.enumerated().map { i, part in
-            MenuEntry(id: "\(id):glance:\(i + 1)", title: part)
         }
         if let reachable = block.homeReachable {
             texts.append(MenuEntry(id: "\(id):home", title: WorkhorseBlock.homeLine(reachable)))

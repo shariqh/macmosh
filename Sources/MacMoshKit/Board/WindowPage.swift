@@ -96,8 +96,8 @@ public struct WorkhorsePage: Sendable, Equatable {
     public var pill: StatePill
     public var hint: String?
     public var summary: String?
-    /// The glance under the summary, "Load 12.8 on 8 cores · …" (issue #135); nil without one.
-    public var glance: String?
+    /// The glance panel's cells under the summary (issue #135); empty without a glance.
+    public var glance: [GlanceCell]
     /// "Checked 14:02"; nil when it has never answered.
     public var checked: String?
     /// "Checking…" while a check runs; nil otherwise. Everything else stays as it was.

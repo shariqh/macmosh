@@ -124,13 +124,16 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
 
     // MARK: A Ready workhorse's page
 
-    /// Issue #135: the page carries the glance beside the summary; nil with no glance record.
+    /// Issue #135: the page carries the glance's cells beside the summary; none with no glance record.
     @Test func aReadyPageHasTheGlanceBesideTheSummary() throws {
         var status = try report()
-        #expect(try page(result(.ready(signIns: true), status: status)).glance == nil)
+        #expect(try page(result(.ready(signIns: true), status: status)).glance.isEmpty)
         status.glance = .sample
         let p = try page(result(.ready(signIns: true), status: status))
-        #expect(p.glance == "Load 12.8 on 8 cores · Memory 10 of 16 GB · 739 GB free")
+        #expect(p.glance == StatusFormat.glanceCells(status))
+        #expect(p.glance.map(\.symbol) == ["cpu", "memorychip", "internaldrive"])
+        #expect(p.glance.map(\.number) == ["12.8", "10/16 GB", "739 GB"])
+        #expect(p.glance.map(\.label) == ["Load", "Memory", "Free"])
         #expect(p.summary == "Sign-ins working · Awake on power · Lid-closed mode on · On power, 100%")
     }
 
