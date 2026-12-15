@@ -110,6 +110,27 @@ private let timeLimitWithRoom: Duration = .seconds(15)
         #expect(r.stdout == "1|set")
     }
 
+    @Test func removingDropsAVariableTheAppsOwnEnvironmentHas() async throws {
+        try #require(ProcessInfo.processInfo.environment["HOME"] != nil)
+        let r = await runner.run("/bin/sh", ["-c", "printf '%s|%s' \"${HOME+set}\" \"${PATH:+set}\""],
+                                 environment: [:], removing: ["HOME"], stdin: nil, timeout: .seconds(5))
+        #expect(r.stdout == "|set")
+    }
+
+    @Test func removingAppliesAfterTheGivenVariablesAreAdded() async {
+        let r = await runner.run("/bin/sh", ["-c", "printf '%s|%s' \"${MM_DROP+set}\" \"$MM_KEEP\""],
+                                 environment: ["MM_DROP": "1", "MM_KEEP": "2"], removing: ["MM_DROP"],
+                                 stdin: nil, timeout: .seconds(5))
+        #expect(r.stdout == "|2")
+    }
+
+    @Test func withoutRemovingTheAppsOwnVariablesStay() async throws {
+        try #require(ProcessInfo.processInfo.environment["HOME"] != nil)
+        let r = await runner.run("/bin/sh", ["-c", "printf '%s' \"${HOME+set}\""],
+                                 environment: [:], stdin: nil, timeout: .seconds(5))
+        #expect(r.stdout == "set")
+    }
+
     @Test func findsBareNamesOnPath() async {
         let r = await runner.run("true", [], environment: [:], stdin: nil, timeout: .seconds(5))
         #expect(r.exitCode == 0)
@@ -160,6 +181,15 @@ private let timeLimitWithRoom: Duration = .seconds(15)
         @Test func runAttachedReturnsOnePlusTheSignalNumberForAKilledChild() async {
             let code = await runner.runAttached(["/bin/sh", "-c", "kill -9 $$"], environment: [:])
             #expect(code == 137)
+        }
+
+        @Test func runAttachedDropsTheVariablesInRemoving() async throws {
+            try #require(ProcessInfo.processInfo.environment["HOME"] != nil)
+            let check = ["/bin/sh", "-c", "test -z \"${HOME+set}\" && test -z \"${MM_DROP+set}\""]
+            let dropped = await runner.runAttached(check, environment: ["MM_DROP": "1"], removing: ["HOME", "MM_DROP"])
+            #expect(dropped == 0)
+            let kept = await runner.runAttached(check, environment: ["MM_DROP": "1"])
+            #expect(kept == 1)
         }
 
         @Test func aMissingProgramReturns127() async {

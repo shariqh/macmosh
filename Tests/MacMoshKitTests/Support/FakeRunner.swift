@@ -6,6 +6,8 @@ final class FakeRunner: CommandRunner, @unchecked Sendable {
     struct Call: Equatable {
         var argv: [String]
         var environment: [String: String]
+        /// The names the call asked to take out of the app's own environment.
+        var removing: Set<String> = []
         var stdin: Data?
         var timeout: Duration
     }
@@ -32,9 +34,14 @@ final class FakeRunner: CommandRunner, @unchecked Sendable {
 
     func run(_ executable: String, _ arguments: [String], environment: [String: String],
              stdin: Data?, timeout: Duration) async -> CommandResult {
+        await run(executable, arguments, environment: environment, removing: [], stdin: stdin, timeout: timeout)
+    }
+
+    func run(_ executable: String, _ arguments: [String], environment: [String: String],
+             removing: Set<String>, stdin: Data?, timeout: Duration) async -> CommandResult {
         let argv = [executable] + arguments
         lock.withLock {
-            recorded.append(Call(argv: argv, environment: environment, stdin: stdin, timeout: timeout))
+            recorded.append(Call(argv: argv, environment: environment, removing: removing, stdin: stdin, timeout: timeout))
         }
         return answer(argv)
     }

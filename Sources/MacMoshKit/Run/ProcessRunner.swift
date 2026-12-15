@@ -14,7 +14,12 @@ public struct ProcessRunner: CommandRunner, InteractiveRunner {
 
     public func run(_ executable: String, _ arguments: [String], environment: [String: String],
                     stdin: Data?, timeout: Duration) async -> CommandResult {
-        let env = Spawn.mergedEnvironment(environment)
+        await run(executable, arguments, environment: environment, removing: [], stdin: stdin, timeout: timeout)
+    }
+
+    public func run(_ executable: String, _ arguments: [String], environment: [String: String],
+                    removing: Set<String>, stdin: Data?, timeout: Duration) async -> CommandResult {
+        let env = Spawn.mergedEnvironment(environment, removing: removing)
         guard let path = Spawn.resolve(executable, environment: env) else {
             return CommandResult(exitCode: 127, stdout: "",
                                  stderr: "macmosh: \(executable): command not found\n", timedOut: false)
@@ -80,7 +85,11 @@ public struct ProcessRunner: CommandRunner, InteractiveRunner {
     // MARK: runAttached
 
     public func runAttached(_ argv: [String], environment: [String: String]) async -> Int32 {
-        let env = Spawn.mergedEnvironment(environment)
+        await runAttached(argv, environment: environment, removing: [])
+    }
+
+    public func runAttached(_ argv: [String], environment: [String: String], removing: Set<String>) async -> Int32 {
+        let env = Spawn.mergedEnvironment(environment, removing: removing)
         guard let first = argv.first, let path = Spawn.resolve(first, environment: env) else {
             FileHandle.standardError.write(Data("macmosh: \(argv.first ?? ""): command not found\n".utf8))
             return 127
@@ -205,8 +214,9 @@ private enum Spawn {
     /// The error number `posix_spawn` gave back.
     struct Failure: Error { var code: Int32 }
 
-    static func mergedEnvironment(_ extra: [String: String]) -> [String: String] {
-        ProcessInfo.processInfo.environment.merging(extra) { _, new in new }
+    /// The app's own environment with `extra` on top, then without the names in `removing`.
+    static func mergedEnvironment(_ extra: [String: String], removing: Set<String>) -> [String: String] {
+        ProcessInfo.processInfo.environment.merging(extra) { _, new in new }.filter { !removing.contains($0.key) }
     }
 
     /// A name with a `/` is used as it stands; a bare name is looked up on `PATH`, then in Homebrew's folders.
