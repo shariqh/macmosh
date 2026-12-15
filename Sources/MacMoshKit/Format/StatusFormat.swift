@@ -144,48 +144,50 @@ public enum StatusFormat {
     private static let bytesPerGB = 1_073_741_824
     private static let kibPerGB = 1_048_576
 
-    /// "Load 2.3 on 10 cores", "Memory 11 of 16 GB" and "210 GB free", in that order, from the report's `glance`
-    /// record. A part with a missing number, or numbers that cannot be right, is left out. None of them is one of
-    /// `summaryFacts`, so the summary's words and the menu's summary ids stay as they are.
-    public static func glanceParts(_ s: HostStatus) -> [String] {
+    /// The glance panel's cells, load, memory and free disk in that order, from the report's `glance` record. A part
+    /// with a missing number, or numbers that cannot be right, is left out and the others stay; no readable part
+    /// gives no cells. None of them is one of `summaryFacts`, so the summary's words and the menu's summary ids stay
+    /// as they are. The pictures are the faintest grey, whatever the numbers.
+    public static func glanceCells(_ s: HostStatus) -> [GlanceCell] {
         guard let g = s.glance else { return [] }
-        return [loadPart(g), memoryPart(g), diskPart(g)].compactMap { $0 }
+        return [loadCell(g), memoryCell(g), diskCell(g)].compactMap { $0 }
     }
 
-    /// The glance parts joined with " · ", or nil when there is none.
-    public static func glanceLine(_ s: HostStatus) -> String? {
-        let parts = glanceParts(s)
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    /// A load of this or more is left out, so a forged report cannot make the cell hundreds of characters wide.
+    static let loadCeiling = 10_000.0
+
+    /// The 1-minute load average with one decimal place, "2.3". It is a load, not a percentage; VoiceOver names the
+    /// cores it is shared by when the report gives them, "2.3 on 10 cores".
+    private static func loadCell(_ g: HostStatus.Glance) -> GlanceCell? {
+        guard let load = g.load, load < loadCeiling else { return nil }
+        let number = String(format: "%.1f", load)
+        var spoken = number
+        if let cpus = g.cpus, cpus > 0 { spoken += cpus == 1 ? " on 1 core" : " on \(cpus) cores" }
+        return GlanceCell(part: .load, symbol: "cpu", number: number, label: "Load", mark: .ink3, spoken: spoken)
     }
 
-    /// The 1-minute load average with one decimal place. It is a load, not a percentage, so it says so, and names
-    /// the cores it is shared by when the report gives them.
-    private static func loadPart(_ g: HostStatus.Glance) -> String? {
-        guard let load = g.load else { return nil }
-        let words = "Load " + String(format: "%.1f", load)
-        guard let cpus = g.cpus, cpus > 0 else { return words }
-        return words + (cpus == 1 ? " on 1 core" : " on \(cpus) cores")
-    }
-
-    /// Used is (active + wired + compressed) × page size: our choice of formula; whether it matches Activity Monitor
-    /// is unverified. Used and total are rounded to the nearest whole GB. Left out when a sum overflows, when the
-    /// memory or the page size is 0, or when used is more than there is.
-    private static func memoryPart(_ g: HostStatus.Glance) -> String? {
+    /// "11/16 GB", read "11 of 16 GB used". Used is (active + wired + compressed) × page size: our choice of formula;
+    /// whether it matches Activity Monitor is unverified. Used and total are rounded to the nearest whole GB. Left out
+    /// when a sum overflows, when the memory or the page size is 0, or when used is more than there is.
+    private static func memoryCell(_ g: HostStatus.Glance) -> GlanceCell? {
         guard let memsize = g.memsize, let pagesize = g.pagesize, let active = g.active, let wired = g.wired,
               let compressed = g.compressed, memsize > 0, pagesize > 0 else { return nil }
         let (pages1, o1) = active.addingReportingOverflow(wired)
         let (pages, o2) = pages1.addingReportingOverflow(compressed)
         let (used, o3) = pages.multipliedReportingOverflow(by: pagesize)
         guard !o1, !o2, !o3, used <= memsize else { return nil }
-        return "Memory \(nearestGB(used)) of \(nearestGB(memsize)) GB"
+        let (u, total) = (nearestGB(used), nearestGB(memsize))
+        return GlanceCell(part: .memory, symbol: "memorychip", number: "\(u)/\(total) GB", label: "Memory",
+                          mark: .ink3, spoken: "\(u) of \(total) GB used")
     }
 
-    /// Free space rounded down, so it never says there is more than there is. Left out when the size is 0 or free
-    /// is more than the size.
-    private static func diskPart(_ g: HostStatus.Glance) -> String? {
+    /// Free space rounded down, so it never shows more than there is: "210 GB", or "<1 GB", read "under 1 GB". Left
+    /// out when the size is 0 or free is more than the size.
+    private static func diskCell(_ g: HostStatus.Glance) -> GlanceCell? {
         guard let free = g.diskfree, let size = g.disksize, size > 0, free <= size else { return nil }
         let gb = free / kibPerGB
-        return gb == 0 ? "Under 1 GB free" : "\(gb) GB free"
+        return GlanceCell(part: .disk, symbol: "internaldrive", number: gb == 0 ? "<1 GB" : "\(gb) GB", label: "Free",
+                          mark: .ink3, spoken: gb == 0 ? "under 1 GB" : "\(gb) GB")
     }
 
     /// Bytes to whole GB, half a GB and more rounding up. Not `(bytes + half) / bytesPerGB`, which could overflow.
