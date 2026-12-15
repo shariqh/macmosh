@@ -33,7 +33,8 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
     public var isWaitingForDeskServer: Bool
     /// The menu's summary line, for a Ready workhorse with a report.
     public var summary: String?
-    /// Whether this Mac can reach its home address; for a Ready workhorse whose home address is known.
+    /// Whether this Mac can reach its home address; for a workhorse in a state of `WorkhorseBlock.showsHomeLine`
+    /// whose home address is known.
     public var homeReachable: Bool?
     /// The desks of a Ready workhorse, in name order, closed permanent desks among them. Empty otherwise.
     public var desks: [BoardDesk]

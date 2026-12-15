@@ -158,8 +158,9 @@ public enum StatusFormat {
 
     // MARK: Text
 
-    /// For a person: a headline per workhorse, the hint under it, and for a workhorse that is Ready
-    /// its desks and the summary line. A blank line between workhorses.
+    /// For a person: a headline per workhorse, the hint under it, for a workhorse that is Ready
+    /// its desks and the summary line, and last the window's home line in the states that show it
+    /// (`WorkhorseBlock.showsHomeLine`). A blank line between workhorses.
     public static func text(_ results: [CheckResult], now: Date = Date(), timeZone: TimeZone = .current) -> String {
         if results.isEmpty { return noWorkhorses + "\n" }
         let blocks = results.map { r -> String in
@@ -169,6 +170,9 @@ public enum StatusFormat {
                 let desks = deskLines(status)
                 lines += desks.isEmpty ? ["  No desks yet."] : desks.map { "  " + $0 }
                 lines.append("  " + summaryLine(status))
+            }
+            if WorkhorseBlock.showsHomeLine(r.state), let reachable = r.homeReachable {
+                lines.append("  " + WorkhorseBlock.homeLine(reachable))
             }
             return lines.joined(separator: "\n") + "\n"
         }

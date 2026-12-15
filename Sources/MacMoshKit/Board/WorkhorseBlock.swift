@@ -2,7 +2,8 @@ import Foundation
 
 /// What one workhorse shows, decided once for the menu (`MenuModel`) and the window's board
 /// (`BoardModel`), so the two can't drift apart (main window design, section 7.2): its headline, its
-/// hint, its buttons in order, its desks, and the summary and home-address light of a Ready workhorse.
+/// hint, its buttons in order, its desks, the summary of a Ready workhorse, and the home-address light of
+/// a workhorse that is Ready, Locked after a restart or Can't reach it.
 /// Each face lays these out its own way; neither decides which there are.
 ///
 /// The buttons come in this order, desks aside: the state's own (under the hint), New desk…, the
@@ -34,7 +35,7 @@ public struct WorkhorseBlock: Sendable, Equatable {
     public var summaryFacts: [String]
     /// The same facts as one line, `StatusFormat.summaryLine`, as the window's board shows them; nil with none.
     public var summary: String? { summaryFacts.isEmpty ? nil : summaryFacts.joined(separator: " · ") }
-    /// Ready only, when a home address is known: whether this Mac can reach it (`homeLine` words it).
+    /// In the states of `showsHomeLine`, when a home address is known: whether this Mac can reach it (`homeLine` words it).
     public var homeReachable: Bool?
     /// Every workhorse has the checklist, last.
     public var checklist: ActionButton
@@ -78,15 +79,24 @@ public struct WorkhorseBlock: Sendable, Equatable {
         var block = WorkhorseBlock(kind: .other, headline: StatusFormat.headline(r),
                                    hint: StatusFormat.hint(r, now: now, timeZone: timeZone),
                                    stateButtons: ButtonRules.forState(r), desks: [], newDesk: nil, rareButtons: [],
-                                   summaryFacts: [], homeReachable: nil, checklist: checklist)
+                                   summaryFacts: [], homeReachable: showsHomeLine(r.state) ? r.homeReachable : nil,
+                                   checklist: checklist)
         guard case .ready = r.state else { return block }
         block.kind = .ready
         block.desks = ButtonRules.desks(r, tabs: tabs, now: now)
         block.newDesk = ButtonRules.newDesk(r.workhorse.id)
         block.rareButtons = ButtonRules.forHeadline(r)
         block.summaryFacts = r.status.map(StatusFormat.summaryFacts) ?? []
-        block.homeReachable = r.homeReachable
         return block
+    }
+
+    /// The states that say whether this Mac can reach the home address (issue #197): Ready, and Locked after a
+    /// restart and Can't reach it, when a person most wants to know.
+    public static func showsHomeLine(_ s: WorkhorseState) -> Bool {
+        switch s {
+        case .ready, .locked, .cantReach: return true
+        case .waitingForLogin, .cantVerify, .notSetUp: return false
+        }
     }
 
     /// A workhorse that hasn't answered yet: its name, "Still checking…", and the checklist.
