@@ -20,9 +20,17 @@ public enum HostInstallerError: Error, Equatable {
 public struct HostInstaller: Sendable {
     public enum Decision: Equatable, Sendable { case install, replace, keep, tooNew }
 
-    /// The remote command of the first call: the script arrives on standard input, goes to a new
-    /// file, and replaces the old one only once it is complete. `~` is left for the remote shell.
-    static let copyCommand = "mkdir -p ~/.macmosh && cat > ~/.macmosh/macmosh-host.new && chmod 755 ~/.macmosh/macmosh-host.new && mv ~/.macmosh/macmosh-host.new ~/.macmosh/macmosh-host"
+    /// The remote command of the checklist's copy, the first call: the script arrives on standard input, goes to a
+    /// new file, and replaces the old one only once it holds exactly `byteCount` bytes, the bytes the app sends
+    /// (issue #254). When any step fails, the new file is removed and the command exits 1. `~` is left for the
+    /// remote shell. The cut-off check, the `&&`/`||` grouping and the `/bin/sh -c '…'` cleanup are the automatic
+    /// copy's, and the comment on `updateCommand` says why each is safe; `ScriptInstallCommandTests` runs this
+    /// command through the same four shells. It keeps `mkdir -p` and has no `ln -f`, because the checklist also
+    /// puts the script on a Mac that has none.
+    public static func copyCommand(byteCount: Int) -> String {
+        let new = "~/.macmosh/macmosh-host.new"
+        return "mkdir -p ~/.macmosh && cat > \(new) && wc -c < \(new) | grep -qx ' *\(byteCount)' && chmod 755 \(new) && mv \(new) ~/.macmosh/macmosh-host || /bin/sh -c 'rm -f \(new); exit 1'"
+    }
     /// The remote command of the second call.
     static let agentCommand = SSHInvocation.remoteScript + " install-agent"
     /// Each call is short; ssh's own connect limit is 5 seconds.
@@ -135,7 +143,8 @@ public struct HostInstaller: Sendable {
         guard KeyManager(paths: paths, runner: runner).identityState(for: w) == .usable else {
             throw HostInstallerError.identityUnusable
         }
-        let copy = await ssh(w, address, Self.copyCommand, stdin: Data(HostScript.source.utf8))
+        let copy = await ssh(w, address, Self.copyCommand(byteCount: HostScript.source.utf8.count),
+                             stdin: Data(HostScript.source.utf8))
         guard copy.exitCode == 0, !copy.timedOut else {
             throw HostInstallerError.copyFailed(Self.reason(copy))
         }
