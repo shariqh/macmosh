@@ -29,6 +29,42 @@ swiftc -typecheck scripts/disk-image/draw-background.swift
 echo "check.sh: swift build"
 swift build
 
+echo "check.sh: macmosh mcp and desk --json on the built binary"
+# Issue #99: the built command, not only the library, speaks the protocol. No remote Mac is saved in the support
+# folder used here, so neither command reaches ssh or a key. The answers on standard output must match the expected
+# file byte for byte, which shows that standard output carries only protocol lines and that the server exits at the
+# end of its input.
+smoke=$(mktemp -d)
+version=$(sed -n 's/^ *public static let version = "\([0-9][0-9.]*\)".*/\1/p' Sources/MacMoshKit/MacMoshKit.swift)
+sed "s/@VERSION@/$version/g" Tests/MacMoshKitTests/Fixtures/mcp/smoke-out.jsonl > "$smoke/expected"
+
+# Runs "$@" with standard input from $1 and a deadline of 30 seconds; its exit status goes in $status, its standard
+# output in $smoke/out. Only the recorded process is stopped, as scripts/ci/drive-window.sh does.
+run_with_deadline() {
+    local input=$1; shift
+    MACMOSH_SUPPORT_DIR="$smoke/support" "$@" < "$input" > "$smoke/out" 2> "$smoke/err" &
+    local pid=$! deadline=$((SECONDS + 30))
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            kill "$pid"
+            echo "check.sh: FAILED: $* did not finish within 30 seconds" >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    status=0
+    wait "$pid" || status=$?
+}
+
+run_with_deadline Tests/MacMoshKitTests/Fixtures/mcp/smoke-in.jsonl .build/debug/macmosh mcp
+[ "$status" -eq 0 ] || { echo "check.sh: FAILED: macmosh mcp exited $status" >&2; exit 1; }
+cmp "$smoke/expected" "$smoke/out"
+
+# shellcheck disable=SC2088 # a folder on the remote Mac, tilde and all
+run_with_deadline /dev/null .build/debug/macmosh desk new Attic Loft --folder '~/x' --json
+[ "$status" -eq 12 ] || { echo "check.sh: FAILED: desk new --json exited $status, expected 12" >&2; exit 1; }
+grep -qx '{"cause":"unknown-mac",.*"ok":false}' "$smoke/out"
+
 echo "check.sh: swift test, a process for each test target"
 # The host tests keep threads of Swift's shared pool that the timed tests of MacMoshKitTests need (issue #278).
 scripts/test-target.sh MacMoshKitTests
