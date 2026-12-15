@@ -242,6 +242,120 @@ extension HostScriptTests {
         #expect(seen.prefix(changed).contains { $0.hasPrefix("WU:\(two):") && $0 != "WU:\(two):\(two)" }, "\(seen)")
     }
 
+    /// session-window-changed carries the window the session showed just before the change, as the format
+    /// hook_old_window: for a switch, a window closed by its shell, by kill-window and by kill-pane, and a
+    /// window that a swap moved the session onto. The format is not in man tmux (3.8); tmux 3.8's source
+    /// has it (session.c, session_fire_window_changed). It expands inside a window loop too: the last
+    /// field says whether the old window is still one of the session's windows. A window the session
+    /// doesn't show runs no hook for it. Each hook adds a word to an option of the session (no process),
+    /// set with -F -t naming it, so the formats are read for that session as the view's if-shell -F -t
+    /// reads them: `SWC:<hook_old_window>:<window_id>:<1 if the old window is still there>`. (A server
+    /// option set with -F and no -t was seen to read #{window_id} of another session of the group when a
+    /// window closed; hook_old_window was the same either way.)
+    @Test func sessionWindowChangedNamesTheWindowShownBefore() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        let desk = try makeDesk(h, "website", windows: 6)
+        let ids = windowIDs(h, desk)
+        let one = try makeView(h, desk: desk, "website+1", on: ids[0])
+        let two = try makeView(h, desk: desk, "website+2", on: ids[4])
+        _ = h.tmux(["set-hook", "-t", one, "session-window-changed[5]",
+                    "set-option -t '\(one)' -F -a @trace 'SWC:#{hook_old_window}:#{window_id}:#{W:#{?#{==:#{window_id},#{hook_old_window}},1,}} '"])
+        let trace = { h.tmux(["show-options", "-t", one, "-v", "@trace"]).stdout.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init) }
+        let clear = { _ = h.tmux(["set-option", "-t", one, "@trace", ""]) }
+        func word(_ step: String) throws -> String {
+            try waitFor(seconds: 30) { !trace().isEmpty }
+            Thread.sleep(forTimeInterval: 0.5)
+            let seen = trace()
+            #expect(seen.count == 1, "\(step): \(seen)")
+            return seen.first ?? ""
+        }
+        var seen = ""
+        let index = { (w: String) in
+            h.tmux(["display-message", "-p", "-t", w, "#{window_index}"]).stdout.trimmingCharacters(in: .newlines)
+        }
+
+        // 1. A switch by select-window.
+        clear()
+        #expect(h.tmux(["select-window", "-t", one + ":" + ids[1]]).exitCode == 0)
+        seen = try word("select-window")
+        #expect(seen == "SWC:\(ids[0]):\(ids[1]):1")
+
+        // 2. A switch by next-window.
+        clear()
+        #expect(h.tmux(["next-window", "-t", one]).exitCode == 0)
+        seen = try word("next-window")
+        #expect(seen == "SWC:\(ids[1]):\(ids[2]):1")
+
+        // 3. The shell of the window it shows exits.
+        clear()
+        _ = h.tmux(["send-keys", "-t", ids[2], "-l", "--", "exit"])
+        _ = h.tmux(["send-keys", "-t", ids[2], "Enter"])
+        seen = try word("exit")
+        var now = try #require(h.currentWindow(one))
+        #expect(now != ids[2])
+        #expect(seen == "SWC:\(ids[2]):\(now):")
+
+        // 4. kill-window on the window it shows.
+        var shown = now
+        clear()
+        #expect(h.tmux(["kill-window", "-t", shown]).exitCode == 0)
+        seen = try word("kill-window")
+        now = try #require(h.currentWindow(one))
+        #expect(now != shown)
+        #expect(seen == "SWC:\(shown):\(now):")
+
+        // 5. kill-pane on the only pane of the window it shows.
+        shown = now
+        let panes = h.tmux(["list-panes", "-t", shown, "-F", "#{pane_id}"]).stdout.split(separator: "\n").map(String.init)
+        try #require(panes.count == 1, "\(panes)")
+        clear()
+        #expect(h.tmux(["kill-pane", "-t", panes[0]]).exitCode == 0)
+        seen = try word("kill-pane")
+        now = try #require(h.currentWindow(one))
+        #expect(now != shown)
+        #expect(seen == "SWC:\(shown):\(now):")
+
+        // 6. A swap moves it onto the window two shows (no word, pinned above), which then closes: the
+        // old window is the one the swap moved it onto.
+        try #require(now != ids[4], "one shows \(now)")
+        clear()
+        #expect(h.tmux(["swap-window", "-d", "-s", desk + ":" + index(now), "-t", desk + ":" + index(ids[4])]).exitCode == 0)
+        #expect(h.currentWindow(one) == ids[4])
+        #expect(h.currentWindow(two) == now)
+        #expect(h.tmux(["kill-window", "-t", ids[4]]).exitCode == 0)
+        seen = try word("swap, then kill-window")
+        now = try #require(h.currentWindow(one))
+        #expect(seen == "SWC:\(ids[4]):\(now):")
+
+        // 7. kill-window on a window it doesn't show: no word.
+        let other = try #require(windowIDs(h, desk).first { $0 != now }, "\(windowIDs(h, desk))")
+        clear()
+        #expect(h.tmux(["kill-window", "-t", other]).exitCode == 0)
+        Thread.sleep(forTimeInterval: 1)
+        #expect(trace().isEmpty, "\(trace())")
+        #expect(h.currentWindow(one) == now)
+    }
+
+    /// set-hook -R runs a session's own session-window-changed hook at once, as a tmux whose hooks carry
+    /// no old window runs it: hook_old_window is empty. man tmux (3.8), set-hook: "With -R, run
+    /// hook-name immediately." What the formats read is what tmux 3.8 was seen to do.
+    @Test func aHookRunWithSetHookRHasNoOldWindow() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        let desk = try makeDesk(h, "website", windows: 2)
+        let ids = windowIDs(h, desk)
+        let one = try makeView(h, desk: desk, "website+1", on: ids[1])
+        _ = h.tmux(["set-hook", "-t", one, "session-window-changed[1089]",
+                    "set-option -s -F -a @trace 'SWC:#{session_id}:#{window_id}:old=#{hook_old_window} '"])
+        let trace = { h.tmux(["show-options", "-sv", "@trace"]).stdout.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init) }
+        let ran = h.tmux(["set-hook", "-R", "-t", one, "session-window-changed"])
+        #expect(ran.exitCode == 0, "\(ran)")
+        try waitFor(seconds: 30) { !trace().isEmpty }
+        Thread.sleep(forTimeInterval: 0.5)
+        #expect(trace() == ["SWC:\(one):\(ids[1]):old="], "\(trace())")
+    }
+
     // MARK: 3. The last window
 
     /// When the group's last window closes, every session closes and none gets session-window-changed.

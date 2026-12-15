@@ -1622,11 +1622,17 @@ mm_view_title() {
 # none; the person switching windows runs it for that session only, and the window left is still one
 # of its windows; the group's last window closing runs it for no session (every session closes, as
 # before).
-# So the view remembers the window it shows (the option @macmosh-window) and has one hook of its own,
-# both set by the view's id: when its current window changes, it ends if the window it remembers is no
-# longer one of its windows, and otherwise remembers the new one. That follows the person when he
-# switches windows inside the tab. The hook decides with tmux's formats alone (if-shell -F runs no
-# shell), so a window switch starts no process.
+# So the view has one hook of its own, set by the view's id: when its current window changes, it ends
+# if the window it showed just before is no longer one of its windows. tmux gives the hook that window
+# as hook_old_window, which is not in man tmux: read in the source at the release tags (session.c,
+# session_fire_window_changed), it is there in 3.8 and 3.8a and missing in 3.4, 3.5a, 3.6, 3.6b, 3.7
+# and 3.7c; seen with tmux 3.8 in WindowCloseHookTests.sessionWindowChangedNamesTheWindowShownBefore.
+# When it is empty (a tmux before 3.8), the view decides as before 0.14.4, from the window it remembers
+# (the option @macmosh-window): it ends if that one is gone, and otherwise remembers the new one. The
+# memory is kept up to date on tmux 3.8 too, but the decision doesn't read it there; the memory and the
+# window-unlinked hook below can go once no tmux before 3.8 has to be served. Either way the hook
+# follows the person when he switches windows inside the tab. It decides with tmux's formats alone
+# (if-shell -F runs no shell), so a window switch starts no process.
 # It ends the view by detaching its tab's client, never with kill-session: a session that a command
 # run from a hook kills runs no session-closed hook (seen with tmux 3.8), so desk-closed would never
 # clear the view's record. Detached, the client exits, the view has no client left, and its own
@@ -1639,30 +1645,36 @@ mm_view_title() {
 # such views on one window, as each read a group of two. A view with no tab is left to the sweep in
 # status. The formats were tried with tmux 3.8 only.
 # tmux's own swap-window (also bound to a Ctrl-click in the status bar) changes the window a grouped
-# session shows without running session-window-changed for it (WindowCloseHookTests), so the window a
-# view remembers can fall behind. A second hook of the view's own, on window-unlinked (which every
-# session of the group gets when a window closes, each after its own session-window-changed), takes
-# up the window the view shows when the window it remembers leaves the view. That covers a window
-# closed by its shell exiting. One case is known to remain (found by the second check of pull request
-# 141, left as it is, issue #142): after a swap, a window closed by a tmux command (kill-window, kill-pane) can
-# leave another tab's memory behind, and that tab then closes on its next window switch although its
-# window is open. Nothing is lost; the menu opens the tab again. It acts only when the hook is run for the view itself
-# (hook_session): after a kill-window, tmux 3.8 was seen to run a session's window-unlinked hook for
-# another session of the group too, before that session's own session-window-changed. A view the swap
-# moved onto a window that then closes still moves on, as before 0.10.0.
+# session shows without running session-window-changed for it (WindowCloseHookTests). The window the
+# hook gets as hook_old_window is the one the view really showed, so on tmux 3.8 nothing falls behind
+# after a swap: a tab whose window is open never closes on a switch, and a tab that a swap moved onto a
+# window that then closes closes with it (ViewWindowTests, afterASwap...). The window a view remembers
+# can fall behind, which matters only before 3.8. A second hook of the view's own, on window-unlinked
+# (which every session of the group gets when a window closes, each after its own
+# session-window-changed), takes up the window the view shows when the window it remembers leaves the
+# view. That covers a window closed by its shell exiting. It acts only when the hook is run for the
+# view itself (hook_session): after a kill-window, tmux 3.8 was seen to run a session's window-unlinked
+# hook for another session of the group too, before that session's own session-window-changed. So on a
+# tmux before 3.8 two cases remain (issue #142): after a swap, a window closed by a tmux command
+# (kill-window, kill-pane) can leave another tab's memory behind, and that tab then closes on its next
+# window switch although its window is open (nothing is lost; the menu opens the tab again); and a view
+# the swap moved onto a window that then closes still moves on, as before 0.10.0.
 # Limits: a hook of the view's own takes the place of the global hook of the same name for that view
 # (seen with tmux 3.8), so a session-window-changed or window-unlinked hook in the person's own tmux
 # settings doesn't run for a tab on one window. A view made by a script before 0.10.0 has no such
-# hooks, and keeps today's behaviour until its tab closes. Errors are ignored: a view without the rule
-# behaves as before.
+# hooks, and keeps today's behaviour until its tab closes; a view made by 0.10.0 to 0.14.3 keeps the
+# hook it was given, which decides from the remembered window alone. Errors are ignored: a view without
+# the rule behaves as before.
 mm_view_rule() {
     local vid="$1" sid="$2" gone
     case "$sid" in
         '$'[0-9]*) ;;
         *) return 0 ;;
     esac
+    # With an old window: the desk's session is there and the old window is not. Without one: the rule
+    # before 0.14.4, on the remembered window.
     # shellcheck disable=SC2016  # the #{...} parts are tmux formats, expanded when the hook runs
-    gone='#{&&:#{@macmosh-window},#{&&:#{S:#{?#{==:#{session_id},'"$sid"'},1,}},#{!:#{W:#{?#{==:#{window_id},#{@macmosh-window}},1,}}}}}'
+    gone='#{?#{hook_old_window},#{&&:#{S:#{?#{==:#{session_id},'"$sid"'},1,}},#{!:#{W:#{?#{==:#{window_id},#{hook_old_window}},1,}}}},#{&&:#{@macmosh-window},#{&&:#{S:#{?#{==:#{session_id},'"$sid"'},1,}},#{!:#{W:#{?#{==:#{window_id},#{@macmosh-window}},1,}}}}}}'
     mm_tmux set-option -F -t "$vid" @macmosh-window '#{window_id}' \; \
         set-hook -t "$vid" 'session-window-changed[1089]' \
         "if-shell -F -t '$vid' '$gone' { detach-client -s '$vid' } { set-option -F -t '$vid' @macmosh-window '#{window_id}' }" \; \
