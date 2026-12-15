@@ -77,6 +77,18 @@ private func versionLine(in text: String) -> String {
         #expect(s.serverUp)
     }
 
+    /// A shell start-up file may print text with no newline at its end, a terminal-title escape sequence or a
+    /// byte-order mark, which then sits in front of the header on the same line.
+    @Test(arguments: ["Welcome back!", "\u{1B}]0;alex@Den\u{07}", "\u{FEFF}", "\u{1B}[?1034h",
+                      "Welcome back!\nLast login: today\u{1B}]0;Den\u{07}"])
+    func startupTextOnTheHeaderLineIsSkipped(_ noise: String) throws {
+        let text = try noise + fullReport()
+        let s = try HostStatus.parse(text)
+        #expect(s.serverUp)
+        #expect(s.scriptVersion == "0.1.0")
+        #expect(HostStatus.headerVersion(text) == "0.1.0")
+    }
+
     @Test func missingEndIsTruncated() throws {
         let cut = try fullReport().replacingOccurrences(of: "end\n", with: "")
         #expect(throws: HostStatusError.truncated) { try HostStatus.parse(cut) }
@@ -113,6 +125,7 @@ private func versionLine(in text: String) -> String {
         #expect(throws: HostStatusError.noHeader) { try HostStatus.parse("") }
         #expect(throws: HostStatusError.noHeader) { try HostStatus.parse("Welcome back!\nLast login: today\n") }
         #expect(throws: HostStatusError.noHeader) { try HostStatus.parse("server\tup\nend\n") }
+        #expect(throws: HostStatusError.noHeader) { try HostStatus.parse("macmosh-hosts\t1\t0.1.0\nend\n") }
     }
 
     @Test func theHeaderGivesTheVersionWhateverFollows() {
