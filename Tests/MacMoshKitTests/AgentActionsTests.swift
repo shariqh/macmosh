@@ -10,10 +10,10 @@ private let checkTime = Date(timeIntervalSince1970: 1_800_000_000)
 
 private let attic = Workhorse.sample(id: "attic", name: "Attic", mainAddress: "192.168.1.20")
 
-/// Attic's report: Ready, from today's script, with the desk Loft open.
-private func readyReport() throws -> CommandResult {
+/// Attic's report: Ready, from today's script unless a test names another version, with the desk Loft open.
+private func readyReport(script: String = HostScript.version) throws -> CommandResult {
     let report = try fixture("status/full.txt")
-        .replacingOccurrences(of: "macmosh-host\t1\t0.1.0", with: "macmosh-host\t1\t\(HostScript.version)")
+        .replacingOccurrences(of: "macmosh-host\t1\t0.1.0", with: "macmosh-host\t1\t\(script)")
         .replacingOccurrences(of: "website", with: "Loft")
     return FakeRunner.ok(report)
 }
@@ -28,6 +28,7 @@ private func isDeskAction(_ argv: [String]) -> Bool {
 private struct Rig {
     let store: WorkhorseStore
     let runner: FakeRunner
+    let checker: StatusChecker
     let warnings: Box<[String]>
     let actions: AgentActions
 
@@ -50,7 +51,7 @@ private func rig(saved: [Workhorse] = [attic], check: CommandResult? = nil,
     let warnings = Box<[String]>([])
     let actions = AgentActions(checker: checker, commands: HostCommands(runner: runner, paths: paths), store: store,
                                warn: { line in warnings.value.append(line) })
-    return Rig(store: store, runner: runner, warnings: warnings, actions: actions)
+    return Rig(store: store, runner: runner, checker: checker, warnings: warnings, actions: actions)
 }
 
 /// What the script is sent for these arguments, quoted as `HostCommands` quotes them.
@@ -256,6 +257,256 @@ private let timedOut = CommandResult(exitCode: -1, stdout: "", stderr: "", timed
         #expect(DeskJSON.flagHelp == "Ask nothing, print the result as one line of JSON for programs, and exit with a code that says what happened.")
         #expect(DeskJSON.notWithClone == "--json can't be used with --clone.")
         #expect(DeskJSON.notWithAsk == "--json can't be used with --ask.")
+    }
+}
+
+/// The check's answer when the remote Mac turns the key down: Locked.
+private let lockedAnswer = FakeRunner.failed(255, stderr: "alex@192.168.1.20: Permission denied (password,keyboard-interactive).\n")
+
+/// Every argument a tool could take, filled in: Attic, the desk Loft in ~/code/Loft, renamed to Den.
+private func allArguments(for tool: AgentTool) -> [String: JSONValue] {
+    let values: [String: String] = ["mac": "Attic", "desk": "Loft", "folder": "~/code/Loft", "newName": "Den"]
+    return Dictionary(uniqueKeysWithValues: tool.arguments.map { ($0, JSONValue.string(values[$0]!)) })
+}
+
+/// The four tools that act on one desk.
+private let deskTools: [AgentTool] = [.newDesk, .renameDesk, .addWindow, .removeDesk]
+
+/// What an agent's tools run (issue #99, design 2): the two lists, the rename guard, and every tool through `run`,
+/// with its arguments checked before anything is checked or sent.
+@Suite struct AgentToolActionsTests {
+    // MARK: list_macs
+
+    @Test func listMacsGivesTheRowsOfStatusJSON() async throws {
+        let rig = try rig()
+        let utc = TimeZone(identifier: "UTC")!
+        let object = await rig.actions.listMacs(now: checkTime, timeZone: utc)
+        let rows = try StatusFormat.json([await rig.checker.check(attic)], now: checkTime, timeZone: utc)
+        #expect(try object.line() == #"{"data":\#(rows),"ok":true}"#)
+        #expect(object.exitCode == 0)
+        #expect(rows.contains(#""desks":[{"attached":1,"name":"Loft","windows":2}]"#))
+        #expect(rig.sent.isEmpty)
+        // What the check learned is saved, as `macmosh status` saves it.
+        #expect(try rig.store.find("attic").lastSeen == checkTime)
+    }
+
+    @Test func listMacsIsNeverAnErrorForAMacsState() async throws {
+        let rig = try rig(check: lockedAnswer)
+        let object = await rig.actions.listMacs()
+        #expect(object.ok)
+        let line = try JSONLine.decode(object.line())
+        guard case .array(let rows)? = line["data"] else { Issue.record("no rows in \(line)"); return }
+        #expect(rows.map { $0["state"] } == [.string("locked")])
+    }
+
+    @Test func listMacsWithNoneSavedIsAnEmptyList() async throws {
+        let rig = try rig(saved: [])
+        #expect(try await rig.actions.listMacs().line() == #"{"data":[],"ok":true}"#)
+        #expect(rig.runner.calls.isEmpty)
+    }
+
+    @Test func listMacsWithAListThatCantBeReadIsExitFifteen() async throws {
+        let rig = try rig()
+        try Data("not a list".utf8).write(to: rig.store.paths.workhorsesFile)
+        let object = await rig.actions.listMacs()
+        #expect(object.cause == .settingsUnreadable)
+        #expect(object.exitCode == 15)
+        #expect(rig.runner.calls.isEmpty)
+    }
+
+    // MARK: list_desks
+
+    @Test func listDesksOnAReadyMacGivesItsDesksBesideItsState() async throws {
+        let rig = try rig()
+        let object = await rig.actions.listDesks(mac: "Attic")
+        #expect(try object.line() == #"{"data":{"desks":[{"attached":1,"name":"Loft","windows":2}],"reason":null,"state":"ready"},"mac":"attic","ok":true}"#)
+        #expect(rig.sent.isEmpty)
+    }
+
+    @Test func listDesksOnALockedMacIsNotReadyWithItsState() async throws {
+        let rig = try rig(check: lockedAnswer)
+        let object = await rig.actions.listDesks(mac: "Attic")
+        #expect(object.cause == .notReady)
+        #expect(object.state == "locked")
+        #expect(object.exitCode == 10)
+        let line = try JSONLine.decode(object.line())
+        #expect(line["data"] == nil)
+        #expect(line["message"]?.string?.hasPrefix("Attic · Locked") == true)
+    }
+
+    @Test func listDesksOnAnUnknownMacIsExitTwelve() async throws {
+        let rig = try rig()
+        let object = await rig.actions.listDesks(mac: "Shed")
+        #expect(object.cause == .unknownMac)
+        #expect(rig.runner.calls.isEmpty)
+    }
+
+    // MARK: the rename guard (design 7)
+
+    @Test func renamingOnAScriptOlderThanSixNeedsANewerOneAndSendsNothing() async throws {
+        let rig = try rig(check: try readyReport(script: "0.5.0"))
+        let object = await rig.actions.renameDesk(mac: "Attic", desk: "Loft", newName: "Den")
+        #expect(try object.line() == #"{"cause":"needs-newer-script","message":"Renaming a desk needs the MacMosh script 0.6.0 or newer, and Attic has 0.5.0.","ok":false}"#)
+        #expect(object.exitCode == 16)
+        #expect(rig.sent.isEmpty)
+    }
+
+    @Test func renamingOnScriptSixIsSent() async throws {
+        let rig = try rig(check: try readyReport(script: "0.6.0"))
+        let object = await rig.actions.renameDesk(mac: "Attic", desk: "Loft", newName: "Den")
+        #expect(object.ok)
+        #expect(rig.sent == [remote(["desk-rename", "Loft", "Den"])])
+    }
+
+    @Test func aMacThatIsntReadyIsNotReadyBeforeTheRenameGuard() async throws {
+        let rig = try rig(check: lockedAnswer)
+        let object = await rig.actions.renameDesk(mac: "Attic", desk: "Loft", newName: "Den")
+        #expect(object.cause == .notReady)
+    }
+
+    // MARK: every tool through run
+
+    @Test func newDeskIsTheDeskOfTheCommandLine() async throws {
+        let rig = try rig()
+        let object = await rig.actions.run(.newDesk, arguments: allArguments(for: .newDesk))
+        // Exactly one sentence: the one that would name a `macmosh` command is gone.
+        #expect(try object.line() == #"{"desk":"Loft","mac":"attic","message":"Created the desk Loft on Attic.","ok":true}"#)
+        // It comes back after a restart, isn't permanent, and with today's script its first window gets its name.
+        #expect(rig.sent == [remote(["desk-new", "Loft", "~/code/Loft", "--reopen", "--window-name", "Loft"])])
+    }
+
+    @Test func renameDeskRenames() async throws {
+        let rig = try rig()
+        let object = await rig.actions.run(.renameDesk, arguments: allArguments(for: .renameDesk))
+        #expect(object.desk == "Den" && object.renamedFrom == "Loft")
+        #expect(rig.sent == [remote(["desk-rename", "Loft", "Den"])])
+    }
+
+    @Test func addWindowAddsOne() async throws {
+        let rig = try rig()
+        let object = await rig.actions.run(.addWindow, arguments: allArguments(for: .addWindow))
+        #expect(object.message == "Added a window to Loft.")
+        #expect(rig.sent == [remote(["window-new", "Loft"])])
+    }
+
+    @Test func removeDeskClosesItsWindows() async throws {
+        let rig = try rig()
+        let object = await rig.actions.run(.removeDesk, arguments: allArguments(for: .removeDesk))
+        #expect(try object.line() == #"{"desk":"Loft","mac":"attic","message":"Removed the desk Loft and closed its windows.","ok":true}"#)
+        #expect(rig.sent == [remote(["desk-remove", "Loft", "--kill"])])
+    }
+
+    @Test func theListsRunThroughRunToo() async throws {
+        let rig = try rig()
+        #expect(await rig.actions.run(.listMacs, arguments: [:]).ok)
+        #expect(await rig.actions.run(.listDesks, arguments: ["mac": .string("Attic")])
+                == (await rig.actions.listDesks(mac: "Attic")))
+    }
+
+    @Test(arguments: deskTools)
+    func aLockedMacIsNotReadyAndNothingIsSent(tool: AgentTool) async throws {
+        let rig = try rig(check: lockedAnswer)
+        let object = await rig.actions.run(tool, arguments: allArguments(for: tool))
+        #expect(object.cause == .notReady)
+        #expect(object.state == "locked")
+        #expect(rig.sent.isEmpty)
+    }
+
+    @Test(arguments: deskTools)
+    func theScriptsOwnRefusalsKeepTheirCauses(tool: AgentTool) async throws {
+        for (code, cause) in [(Int32(4), DeskFailure.noSuchDesk), (6, .badInput), (7, .alreadyExists)] {
+            let rig = try rig(desk: FakeRunner.failed(code))
+            let object = await rig.actions.run(tool, arguments: allArguments(for: tool))
+            #expect(object.cause == cause, "exit \(code)")
+            #expect(object.exitCode == code)
+            #expect(rig.sent.count == 1)
+        }
+    }
+
+    @Test(arguments: deskTools)
+    func noAnswerClaimsNeitherOutcome(tool: AgentTool) async throws {
+        let rig = try rig(desk: timedOut)
+        let object = await rig.actions.run(tool, arguments: allArguments(for: tool))
+        #expect(object.cause == .noAnswer)
+        let words: [AgentTool: String] = [
+            .newDesk: "MacMosh didn't hear back from Attic about Loft within 15 seconds. The next check shows whether it was made.",
+            .renameDesk: "MacMosh didn't hear back from Attic about Loft within 15 seconds. The next check shows whether it was renamed.",
+            .removeDesk: "MacMosh didn't hear back from Attic about Loft within 15 seconds. The next check shows whether it was removed.",
+            .addWindow: HostCommands.noAnswer,
+        ]
+        #expect(object.message == words[tool])
+    }
+
+    // MARK: the arguments, checked before anything is checked or sent
+
+    /// Runs `tool` with `arguments` and checks it stopped with `bad-input` and `message`, with no ssh and no question.
+    private func refused(_ tool: AgentTool, _ arguments: [String: JSONValue], _ message: String,
+                         sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let rig = try rig()
+        let object = await rig.actions.run(tool, arguments: arguments)
+        #expect(try object.line() == JSONLine.encode(.object(["cause": .string("bad-input"), "message": .string(message),
+                                                              "ok": .bool(false)])),
+                sourceLocation: sourceLocation)
+        #expect(object.exitCode == 6, sourceLocation: sourceLocation)
+        #expect(rig.runner.calls.isEmpty, sourceLocation: sourceLocation)
+    }
+
+    @Test(arguments: AgentTool.allCases)
+    func anUnknownArgumentIsRefused(tool: AgentTool) async throws {
+        var arguments = allArguments(for: tool)
+        arguments["colour"] = .string("blue")
+        arguments["zone"] = .string("x")
+        try await refused(tool, arguments, "\(tool.rawValue) has no argument called colour.")
+    }
+
+    @Test(arguments: AgentTool.allCases)
+    func aMissingArgumentIsRefused(tool: AgentTool) async throws {
+        for name in tool.arguments {
+            var arguments = allArguments(for: tool)
+            arguments[name] = nil
+            try await refused(tool, arguments, "\(tool.rawValue) needs a \(name).")
+        }
+    }
+
+    @Test(arguments: AgentTool.allCases)
+    func anEmptyArgumentIsRefused(tool: AgentTool) async throws {
+        for name in tool.arguments {
+            var arguments = allArguments(for: tool)
+            arguments[name] = .string("")
+            try await refused(tool, arguments, "\(tool.rawValue) needs a \(name) that isn't empty.")
+        }
+    }
+
+    @Test(arguments: AgentTool.allCases)
+    func anArgumentThatIsntAStringIsRefused(tool: AgentTool) async throws {
+        for name in tool.arguments {
+            for wrong: JSONValue in [.int(7), .null, .bool(true), .array([.string("Loft")]), .object([:])] {
+                var arguments = allArguments(for: tool)
+                arguments[name] = wrong
+                try await refused(tool, arguments, "\(tool.rawValue) needs a \(name) as a string.")
+            }
+        }
+    }
+
+    @Test(arguments: AgentTool.allCases)
+    func aControlCharacterInAnArgumentIsRefused(tool: AgentTool) async throws {
+        for name in tool.arguments {
+            // NUL, a newline, a tab, escape and DEL: anything below U+0020, and U+007F.
+            for bad in ["Lo\u{0}ft", "Loft\n", "Lo\tft", "\u{1B}[31mLoft", "Loft\u{7F}"] {
+                var arguments = allArguments(for: tool)
+                arguments[name] = .string(bad)
+                try await refused(tool, arguments, "\(tool.rawValue) needs a \(name) without control characters.")
+            }
+        }
+    }
+
+    @Test func aBadDeskNameIsBadNameFromTheDesksOwnRule() async throws {
+        let rig = try rig()
+        var arguments = allArguments(for: .newDesk)
+        arguments["desk"] = .string("no spaces")
+        let object = await rig.actions.run(.newDesk, arguments: arguments)
+        #expect(object.cause == .badName)
+        #expect(rig.sent.isEmpty)
     }
 }
 
