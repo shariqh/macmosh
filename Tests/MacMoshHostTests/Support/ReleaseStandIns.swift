@@ -1009,6 +1009,7 @@ extension ReleaseHarness {
         version=0.1.0
         has home-path && echo "/Users/sample/x" >> "$app/Contents/Helpers/macmosh"
         has sample-menu && echo "MACMOSH_SAMPLE_MENU" >> "$app/Contents/MacOS/MacMosh"
+        has login-trial && echo "MACMOSH_LOGIN_TRIAL" >> "$app/Contents/MacOS/MacMosh"
         has wrong-version && version=0.0.9
         printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \

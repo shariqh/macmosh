@@ -277,6 +277,7 @@ extension HostScriptTests {
             ("intel", "Contents/MacOS/MacMosh is built for x86_64 arm64; the first release is for Apple silicon (arm64) only."),
             ("home-path", "Contents/Helpers/macmosh contains a folder path from the Mac that built it (the text /Users/)."),
             ("sample-menu", "Contents/MacOS/MacMosh contains MACMOSH_SAMPLE_MENU, so it is not a release build."),
+            ("login-trial", "Contents/MacOS/MacMosh contains MACMOSH_LOGIN_TRIAL, so it is not a release build."),
             ("wrong-version", "MacMosh.app says version 0.0.9, not 0.1.0."),
             ("sdk-26", "Contents/MacOS/MacMosh records sdk 26.5, not 15.5; a change of the release's SDK is a decision (issue #203)."),
             ("no-build-version", "could not read the SDK version Contents/MacOS/MacMosh records (otool -l, LC_BUILD_VERSION).")])
@@ -346,6 +347,7 @@ extension HostScriptTests {
             ("intel", "Contents/MacOS/MacMosh is built for x86_64 arm64; the first release is for Apple silicon (arm64) only."),
             ("home-path", "Contents/Helpers/macmosh contains a folder path from the Mac that built it (the text /Users/)."),
             ("sample-menu", "Contents/MacOS/MacMosh contains MACMOSH_SAMPLE_MENU, so it is not a release build."),
+            ("login-trial", "Contents/MacOS/MacMosh contains MACMOSH_LOGIN_TRIAL, so it is not a release build."),
             ("wrong-version", "MacMosh.app says version 0.0.9, not 0.1.0.")])
         func signedStopsOnEachCheck(_ fault: String, _ sentence: String) throws {
             let h = try harness(fault); defer { h.cleanUp() }

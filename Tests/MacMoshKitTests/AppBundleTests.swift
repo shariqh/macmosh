@@ -303,4 +303,63 @@ private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, s
             let text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
             #expect(!text.contains("defaults write"), "\(url.lastPathComponent)") }
     }
+
+    /// Issue #325: the runner's login trial is debug-only code, as the sample menus are. build-app.sh looks for the
+    /// name of its variable in both programs of a release build and in the debug app, as it looks for the sample
+    /// menu's (it is not run here: it builds).
+    @Test func theBuildScriptLooksForTheLoginTrialToo() throws {
+        let script = try String(contentsOf: repoRoot().appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
+        let start = try #require(script.range(of: "sample_variable=MACMOSH_SAMPLE_MENU"))
+        let end = try #require(script.range(of: "# Block B:"))
+        let check = script[start.lowerBound..<end.lowerBound]
+        #expect(check.contains("trial_variable=MACMOSH_LOGIN_TRIAL"))
+        #expect(check.components(separatedBy: "for variable in \"$sample_variable\" \"$trial_variable\"; do").count == 3)
+    }
+
+    /// Issue #325: release-checks.sh's sample-menu check stops on a program that contains either debug-only name, and
+    /// passes one with neither. Run on stand-in programs in a temporary folder.
+    @Test func theReleaseCheckStopsOnTheLoginTrial() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("macmosh-325-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = folder.appendingPathComponent("MacMosh.app")
+        for sub in ["Contents/MacOS", "Contents/Helpers"] {
+            try FileManager.default.createDirectory(at: app.appendingPathComponent(sub), withIntermediateDirectories: true) }
+        for (name, held) in [(nil, nil), ("Contents/MacOS/MacMosh", "MACMOSH_LOGIN_TRIAL"),
+                             ("Contents/Helpers/macmosh", "MACMOSH_LOGIN_TRIAL"), ("Contents/MacOS/MacMosh", "MACMOSH_SAMPLE_MENU")]
+                as [(String?, String?)] {
+            for program in ["Contents/MacOS/MacMosh", "Contents/Helpers/macmosh"] {
+                let text = "stand-in\n" + (program == name ? (held ?? "") + "\n" : "")
+                try text.write(to: app.appendingPathComponent(program), atomically: true, encoding: .utf8) }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
+            process.arguments = [repoRoot().appendingPathComponent("scripts/release-checks.sh").path, "built", "--app", app.path,
+                                 "--version", "0.1.0", "--sdk", "15.5", "--check", "sample-menu"]
+            let out = Pipe(), err = Pipe()
+            process.standardOutput = out
+            process.standardError = err
+            try process.run()
+            let stdout = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let stderr = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            if let name, let held {
+                #expect(process.terminationStatus == 1 && stderr
+                        == "release-checks.sh: FAILED: \(name) contains \(held), so it is not a release build.\n", "\(name) \(held)")
+            } else {
+                #expect(process.terminationStatus == 0 && stdout == "release-checks.sh: built: sample-menu passed\n", "\(stderr)")
+            }
+        }
+    }
+
+    /// Issue #325: CI's login trial registers a real login item, so drive-window.sh starts it only on a GitHub-hosted
+    /// runner: the guard comes first in login_trial and returns before the one line that sets the variable.
+    @Test func theLoginTrialRunsOnlyOnAGitHubHostedRunner() throws {
+        let script = try String(contentsOf: repoRoot().appendingPathComponent("scripts/ci/drive-window.sh"), encoding: .utf8)
+        let body = try #require(script.components(separatedBy: "\nlogin_trial() {\n").dropFirst().first)
+        let guardLine = try #require(body.range(of:
+            "    if [ -z \"${GITHUB_ACTIONS:-}\" ] || [ \"${RUNNER_ENVIRONMENT:-}\" != github-hosted ]; then\n"))
+        let stop = try #require(body.range(of: "        return 0\n    fi\n", range: guardLine.upperBound..<body.endIndex))
+        let start = try #require(body.range(of: "MACMOSH_LOGIN_TRIAL=1 MACMOSH_SUPPORT_DIR="))
+        #expect(!body[..<guardLine.lowerBound].contains("$APP") && stop.upperBound <= start.lowerBound)
+        #expect(script.components(separatedBy: "MACMOSH_LOGIN_TRIAL=1 MACMOSH_SUPPORT_DIR=").count == 2)
+    }
 }

@@ -168,12 +168,15 @@ check_build_paths() {
     done
 }
 
+# Both debug-only variable names: the sample menus' and the runner's login trial's (issue #325).
 check_sample_menu() {
-    local name
+    local name variable
     for name in $programs; do
-        if LC_ALL=C grep -qaF MACMOSH_SAMPLE_MENU "$app/$name"; then
-            fail "$name contains MACMOSH_SAMPLE_MENU, so it is not a release build."
-        fi
+        for variable in MACMOSH_SAMPLE_MENU MACMOSH_LOGIN_TRIAL; do
+            if LC_ALL=C grep -qaF "$variable" "$app/$name"; then
+                fail "$name contains $variable, so it is not a release build."
+            fi
+        done
     done
 }
 

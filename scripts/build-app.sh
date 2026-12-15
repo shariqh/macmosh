@@ -169,21 +169,29 @@ if [ "$config" = release ]; then
     done
 fi
 
-# The sample menus CI takes pictures of are compiled into debug builds only (#if DEBUG in
-# Sources/MacMoshKit/Menu/SampleMenu.swift and the app). A release app must not even contain the name
-# of the variable that picks one; a debug app must, which shows that this search finds it.
+# The sample menus CI takes pictures of, and the runner's login trial (issue #325), are compiled into debug
+# builds only (#if DEBUG in Sources/MacMoshKit/Menu/SampleMenu.swift and the app). A release app must not
+# even contain the name of the variable that picks a sample or starts the trial; a debug app must contain
+# both, which shows that this search finds them.
 sample_variable=MACMOSH_SAMPLE_MENU
+trial_variable=MACMOSH_LOGIN_TRIAL
 if [ "$config" = release ]; then
     for file in "$app/Contents/MacOS/MacMosh" "$app/Contents/Helpers/macmosh"; do
-        if grep -qaF "$sample_variable" "$file"; then
-            echo "build-app.sh: FAILED: the release build $file contains $sample_variable: sample menus must stay in debug builds" >&2
+        for variable in "$sample_variable" "$trial_variable"; do
+            if grep -qaF "$variable" "$file"; then
+                echo "build-app.sh: FAILED: the release build $file contains $variable: sample menus and the login trial must stay in debug builds" >&2
+                exit 1
+            fi
+        done
+    done
+    echo "build-app.sh: no sample menu and no login trial in the release build ($sample_variable and $trial_variable are in neither binary)"
+else
+    for variable in "$sample_variable" "$trial_variable"; do
+        if ! grep -qaF "$variable" "$app/Contents/MacOS/MacMosh"; then
+            echo "build-app.sh: FAILED: the debug app does not contain $variable, so the release check proves nothing" >&2
             exit 1
         fi
     done
-    echo "build-app.sh: no sample menu in the release build ($sample_variable is not in either binary)"
-elif ! grep -qaF "$sample_variable" "$app/Contents/MacOS/MacMosh"; then
-    echo "build-app.sh: FAILED: the debug app does not contain $sample_variable, so the release check proves nothing" >&2
-    exit 1
 fi
 
 # Block B: the icon goes in before signing, so the final verify covers it.
