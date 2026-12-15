@@ -133,6 +133,7 @@ struct ChecklistFixture {
         checklist = Checklist(runner: runner, paths: paths, store: store,
                               checker: StatusChecker(runner: runner, paths: paths, hints: fixedHints),
                               keys: KeyManager(paths: paths, runner: runner), hints: fixedHints,
+                              network: FakeNetwork([:]),
                               local: fakeLocalMac(programs: programs))
     }
 
