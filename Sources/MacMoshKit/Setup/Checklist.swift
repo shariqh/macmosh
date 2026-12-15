@@ -103,8 +103,8 @@ struct LocalMac: Sendable {
 /// fixes, and the two terminal-tab flows the checklist points to.
 ///
 /// What `--fix` may do by itself is fixed here: install mosh on this Mac with Homebrew, create MacMosh's
-/// own key when none is there, install mosh and tmux on the workhorse with its Homebrew, fetch tmux into
-/// MacMosh's folder on the remote Mac when it has no Homebrew, put the script and its login agent there,
+/// own key when none is there, install mosh and tmux on the workhorse with its Homebrew, fetch tmux and
+/// mosh-server into MacMosh's folder on the remote Mac when it has no Homebrew, put the script and its login agent there,
 /// ask the login agent to start a stopped desk server, and save the home address. It never runs `sudo`,
 /// never changes a power, sharing or security setting, and never restarts the desk server (that closes
 /// desks, so it waits for the person to type `restart`).
@@ -119,11 +119,48 @@ public struct Checklist: Sendable {
     }
     /// Asks macOS to run the login agent now, in the login session. Without `-k`, so a running agent is left alone.
     static let kickstartCommand = "launchctl kickstart \"gui/$(id -u)/\(MacMoshInfo.agentLabel)\""
+    /// The remote command that puts a program, checked on this Mac, into MacMosh's own folder on a remote Mac without
+    /// Homebrew (design #261, step 3): `name` is its file name there, `tmux` or `mosh-server`. The program arrives on
+    /// standard input; `token` names this call's one temporary file, `byteCount` is the program's size and
+    /// `versionTest` what follows the program's path in its one run (`versionTest(program:version:)`).
+    ///
+    /// It is built like `HostInstaller.updateCommand`, whose comment gives the source for each step, and like it uses
+    /// only `&&`, `||`, `|` and `<`, so `ToolCopyCommandTests` runs it alike through `/bin/sh`, `/bin/zsh`, `/bin/bash`
+    /// and `/bin/csh`. One step more: the program runs once before it is moved into place, so a program the remote
+    /// Mac will not run is never put there. The run counts by the line it prints, not by its exit code: `man bash`
+    /// says "The return status of a pipeline is the exit status of the last command, unless the pipefail option is
+    /// enabled.", and `man zshoptions` says of PIPE_FAIL "By default, … the exit status … reflects that of the
+    /// rightmost element of a pipeline." A program macOS refuses at start is expected to print nothing on standard
+    /// output (unverified; the tools probe and the sitting check it), so `grep` fails; one that prints the line and
+    /// then fails would pass (no test covers a person's startup files that set pipefail).
+    /// Every failure removes only this call's file, so the program already in place stays.
+    public static func toolCopyCommand(name: String, token: String, byteCount: Int, versionTest: String) -> String {
+        let new = "~/.macmosh/tools/bin/\(name).new-\(token)"
+        return "mkdir -p ~/.macmosh/tools/bin && cat > \(new) && wc -c < \(new) | grep -qx ' *\(byteCount)' && chmod 755 \(new) && \(new) \(versionTest) && mv \(new) ~/.macmosh/tools/bin/\(name) || /bin/sh -c 'rm -f \(new); exit 1'"
+    }
+
+    /// The test run of `toolCopyCommand` (design #261, step 3): tmux's `-V` must print exactly `tmux <version>`, and
+    /// `mosh-server --version` must print `(mosh <version>)` somewhere, as mosh prints "mosh-server (" PACKAGE_STRING
+    /// ") [build " BUILD_VERSION "]" to standard output. Without `-F` (man grep: "Interpret pattern as a set of fixed
+    /// strings"), `grep` reads the line as a pattern, so its dots match any character; the design's exact strings keep
+    /// it so.
+    public static func versionTest(program: String, version: String) -> String {
+        program == "tmux" ? "-V | grep -qx 'tmux \(version)'" : "--version | grep -q '(mosh \(version))'"
+    }
+
+    /// The remote command that puts a tool's licence notices, `<name>-LICENSES.tar.gz` with `name` `tmux` or `mosh`,
+    /// beside its program (design #261, step 3), before the program itself, so a program in place always has them.
+    /// Built like `toolCopyCommand`, without the run.
+    public static func licenceCopyCommand(name: String, token: String, byteCount: Int) -> String {
+        let file = "~/.macmosh/tools/licenses/\(name)-LICENSES.tar.gz"
+        let new = "\(file).new-\(token)"
+        return "mkdir -p ~/.macmosh/tools/licenses && cat > \(new) && wc -c < \(new) | grep -qx ' *\(byteCount)' && chmod 644 \(new) && mv \(new) \(file) || /bin/sh -c 'rm -f \(new); exit 1'"
+    }
     /// Homebrew can take minutes to build or download.
     static let brewTimeLimit: Duration = .seconds(600)
     /// The short ssh calls: the script's version, the kickstart, the desk server's restart.
     static let shortTimeLimit: Duration = .seconds(30)
-    /// Each copy of a fetched tool or its licences: about 1.9 MB for tmux, so more than the short calls get
+    /// Each copy of a fetched program or its licences: about 1.9 MB for tmux, so more than the short calls get
     /// (design #261, step 3).
     static let toolCopyTimeLimit: Duration = .seconds(120)
 
@@ -142,8 +179,8 @@ public struct Checklist: Sendable {
     /// `macmosh prepare`, a stand-in in tests.
     private let network: UpdateNetwork
     private let local: LocalMac
-    /// The tmux it fetches: `ToolPins.tmux`, or a stand-in in tests.
-    private let pin: ToolPin
+    /// What it fetches, tmux first: `ToolPins.all`, or stand-ins in tests.
+    private let pins: [ToolPin]
     /// Names each copy's one temporary file on the remote Mac.
     private let token: @Sendable () -> String
 
@@ -155,7 +192,7 @@ public struct Checklist: Sendable {
 
     init(runner: CommandRunner, paths: Paths, store: WorkhorseStore, checker: StatusChecker,
          keys: KeyManager, hints: HintsProvider, network: UpdateNetwork, local: LocalMac,
-         pin: ToolPin = ToolPins.tmux, token: @escaping @Sendable () -> String = HostInstaller.newToken) {
+         pins: [ToolPin] = ToolPins.all, token: @escaping @Sendable () -> String = HostInstaller.newToken) {
         self.runner = runner
         self.paths = paths
         self.store = store
@@ -164,7 +201,7 @@ public struct Checklist: Sendable {
         self.hints = hints
         self.network = network
         self.local = local
-        self.pin = pin
+        self.pins = pins
         self.token = token
     }
 
@@ -253,16 +290,15 @@ public struct Checklist: Sendable {
                 do { try await keys.ensureIdentity() } catch { progress("That didn't work: \(error)") }
             case .toolsInstalled:
                 guard let address = WorkhorseChecks.signedInAddress(before.result), let report = before.result.status,
-                      let fix = WorkhorseChecks.toolsFix(report) else { continue }
+                      let fix = WorkhorseChecks.toolsFix(report, pins: pins) else { continue }
                 switch fix {
                 case .homebrew(let formulas):
                     progress("Installing \(formulas.joined(separator: " and ")) on \(name) with its Homebrew: brew install \(formulas.joined(separator: " ")). This can take a few minutes.")
                     let r = await ssh(before.workhorse, address, [Self.workhorseBrewCommand(formulas)],
                                       timeout: Self.brewTimeLimit)
                     if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
-                case .fetchTmux:
-                    let homebrew = report.tools.contains { $0.name == "brew" && $0.path != nil }
-                    await fetchTmux(before.workhorse, address, offerHomebrew: !homebrew, progress: progress)
+                case .fetch(let programs):
+                    await fetchTools(programs, for: before.workhorse, address: address, progress: progress)
                 }
             case .hostScriptCurrent:
                 guard let address = WorkhorseChecks.signedInAddress(before.result) else { continue }
@@ -305,46 +341,57 @@ public struct Checklist: Sendable {
         return await runner.run(argv[0], Array(argv.dropFirst()), environment: [:], stdin: stdin, timeout: timeout)
     }
 
-    // MARK: - tmux for a remote Mac without Homebrew
+    // MARK: - tmux and mosh-server for a remote Mac without Homebrew
 
-    /// Design #261, steps 3 and 5: the pinned tmux and its licences are fetched and checked on this Mac, then copied,
-    /// the licences first, so a tmux in place always has them beside it. A failed licence copy stops before tmux.
-    /// Each failure says one line, then, on a Mac without Homebrew, offers Homebrew's tab instead.
-    private func fetchTmux(_ w: Workhorse, _ address: String, offerHomebrew: Bool,
-                           progress: @Sendable (String) -> Void) async {
+    /// Design #261, steps 3 and 5: each pin that holds one of `programs` (`tmux`, `mosh-server`) is fetched and
+    /// checked on this Mac, tmux's first, then each program is copied after its licences, so a program in place always
+    /// has them beside it. A failed licence copy stops its program; a failure with one tool does not stop the other.
+    /// Each failure says one line, then offers Homebrew's tab instead: the fetch is only for a remote Mac without
+    /// Homebrew (`WorkhorseChecks.toolsFix`). A program no pin holds is left alone.
+    func fetchTools(_ programs: [String], for w: Workhorse, address: String,
+                    progress: @Sendable (String) -> Void) async {
         func fail(_ line: String) {
             progress(line)
-            if offerHomebrew {
-                progress("Or install Homebrew instead: run macmosh " + ShellQuote.join(["prepare", w.id, "--install-homebrew"]))
+            progress("Or install Homebrew instead: run macmosh " + ShellQuote.join(["prepare", w.id, "--install-homebrew"]))
+        }
+        for pin in pins {
+            let wanted = programs.filter { program in pin.members.contains { $0.path == program } }
+            if wanted.isEmpty { continue }
+            progress("Getting \(pin.name) \(pin.version) from \(Self.source(of: pin)).")
+            let fetched: FetchedTool
+            do {
+                fetched = try await ToolFetcher(network: network).fetch(pin)
+            } catch let problem as ToolFetchProblem {
+                fail(Self.fetchFailed(problem, pin: pin))
+                continue
+            } catch {
+                fail("That didn't work: \(error)")
+                continue
+            }
+            for program in wanted {
+                guard let bytes = fetched.programs[program] else { continue }
+                progress("Copying \(program) to \(w.name).")
+                let licences = await ssh(w, address, [Self.licenceCopyCommand(name: pin.name, token: token(),
+                                                                              byteCount: fetched.licences.count)],
+                                         stdin: fetched.licences, timeout: Self.toolCopyTimeLimit)
+                if let line = Self.copyFailed(licences, tool: program, on: w.name) {
+                    fail(line)
+                    continue
+                }
+                let test = Self.versionTest(program: program, version: pin.version)
+                let copy = await ssh(w, address, [Self.toolCopyCommand(name: program, token: token(),
+                                                                       byteCount: bytes.count, versionTest: test)],
+                                     stdin: bytes, timeout: Self.toolCopyTimeLimit)
+                if let line = Self.copyFailed(copy, tool: program, on: w.name) { fail(line) }
             }
         }
-        progress("Getting \(pin.name) \(pin.version) from \(Self.source(of: pin)).")
-        let fetched: FetchedTool
-        do {
-            fetched = try await ToolFetcher(network: network).fetch(pin)
-        } catch let problem as ToolFetchProblem {
-            fail(Self.fetchFailed(problem, pin: pin))
-            return
-        } catch {
-            fail("That didn't work: \(error)")
-            return
-        }
-        progress("Copying \(pin.name) to \(w.name).")
-        let licences = await ssh(w, address, [Self.licenceCopyCommand(token: token(), byteCount: fetched.licences.count)],
-                                 stdin: fetched.licences, timeout: Self.toolCopyTimeLimit)
-        if let line = Self.copyFailed(licences, tool: pin.name, on: w.name) {
-            fail(line)
-            return
-        }
-        let program = await ssh(w, address, [Self.toolCopyCommand(token: token(), byteCount: fetched.program.count,
-                                                                  version: pin.versionLine)],
-                                stdin: fetched.program, timeout: Self.toolCopyTimeLimit)
-        if let line = Self.copyFailed(program, tool: pin.name, on: w.name) { fail(line) }
     }
 
-    /// Where the pin's files come from, as a person reads it: the host and the project, `github.com/tmux/tmux-builds`.
+    /// Where the pin's files come from, as a person reads it (design #261, "What the person gets"): the host and the
+    /// project, `github.com/tmux/tmux-builds`, or, for MacMosh's own build of mosh, "MacMosh's releases on GitHub".
     private static func source(of pin: ToolPin) -> String {
         let address = pin.archive.address
+        if address.absoluteString.hasPrefix(ReleaseFeed.downloadBase) { return "MacMosh's releases on GitHub" }
         return ([address.host() ?? ""] + address.pathComponents.filter { $0 != "/" }.prefix(2)).joined(separator: "/")
     }
 
