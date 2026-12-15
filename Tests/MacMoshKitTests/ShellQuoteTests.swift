@@ -23,8 +23,8 @@ import Testing
         #expect(ShellQuote.posix("~") == "'~'")
     }
 
-    // Issue #148: fish reads a backslash inside single quotes as the start of an escape, so a backslash is
-    // written outside the quotes, the way a single quote already is.
+    // Issue #148: a backslash is written outside the quotes, the way a single quote already is, because the
+    // issue says fish reads one inside single quotes as the start of an escape (unverified).
     @Test func backslashIsClosedEscapedAndReopened() {
         #expect(ShellQuote.posix(#"a\b"#) == #"'a'\\'b'"#)
         #expect(ShellQuote.posix(#"a\"#) == #"'a'\\''"#)
@@ -46,11 +46,18 @@ import Testing
         #expect(r.exitCode == 0 && r.stdout == s, "stderr: \(r.stderr)")
     }
 
-    /// The only text inside single quotes that fish reads differently from a POSIX shell is a backslash or a
-    /// quote, so no single-quoted part of the result holds a backslash.
+    /// The issue's description of fish is that inside single quotes only a backslash or a quote reads
+    /// differently from a POSIX shell (unverified), so no single-quoted part of the result holds a backslash.
     @Test(arguments: awkwardTexts)
     func noSingleQuotedPartHoldsABackslash(_ s: String) {
         #expect(!Self.singleQuotedParts(of: ShellQuote.posix(s)).contains { $0.unicodeScalars.contains("\\") })
+    }
+
+    /// The board's debug stand-in for ssh splits the remote string back into the same words, a combining mark
+    /// after a backslash included.
+    @Test(arguments: awkwardTexts)
+    func theSampleStandInSplitsItBack(_ s: String) {
+        #expect(SampleSSH.split(ShellQuote.join([s, "x"])) == [s, "x"])
     }
 
     /// The parts of `quoted` between single quotes, read the POSIX way: outside quotes a backslash takes the next
