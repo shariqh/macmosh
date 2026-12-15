@@ -52,6 +52,11 @@ public enum StatusFormat {
         "\(r.workhorse.name) · \(title(r.state))"
     }
 
+    /// "Attic · Tailscale is off on this Mac.": what is said about a remote Mac, after its name, in the headline's form.
+    public static func named(_ name: String, _ words: String) -> String {
+        "\(name) · \(words)"
+    }
+
     /// The plain-words line under a state that needs one. `now` and `timeZone` shape the time in
     /// "Last seen 14:02": a short time today, "yesterday 14:02", or the date when older. A workhorse
     /// that was never seen leaves that sentence out.
