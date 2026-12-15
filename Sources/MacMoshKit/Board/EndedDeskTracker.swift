@@ -21,6 +21,7 @@ import Foundation
 ///   the mark lasts until a Ready check after the call has been compared (`stopExpecting`);
 /// - a desk that disappears in the same check in which a new desk appears with the same folder and startup
 ///   command: that is a rename made elsewhere (the menu's tab, a terminal);
+/// - a desk Start again made with keep it: it is permanent;
 /// - while the refresher waits for the desk server after a login, nothing (that wait is never a Ready check);
 /// - at the first Ready check that misses it, a desk whose definition is still there with reopen: after a restart
 ///   of the workhorse or its desk server the agent opens those one by one, and a check can land in between, with
@@ -28,6 +29,10 @@ import Foundation
 ///   more Ready check, and is listed then, from the time it was first missed, if it is still not open. A desk
 ///   without reopen that a restart closed is listed at once, which the design calls useful. An ordinary desk with
 ///   reopen that ended shows one check later; the script keeps its line for a minute after the exit.
+///
+/// A desk Start again made counts as seen open when the call returned (`startedAgain`), so it is listed again when
+/// it ends before any check found it open. Only a Ready check that started after the call counts it; a check
+/// already under way may have started before the desk was made, and would list it at once (issue 156, item 6).
 ///
 /// A desk that is open again in a later Ready check leaves the list at that check. The list is in memory only: it
 /// starts empty when MacMosh starts and nothing is written to disk. It keeps at most `limit` desks per workhorse,
@@ -53,6 +58,14 @@ public struct EndedDeskTracker: Sendable, Equatable {
     private var expected: [String: Set<String>] = [:]
     /// By workhorse id: marks taken back, which go at the next Ready comparison.
     private var releasing: [String: Set<String>] = [:]
+    /// By workhorse id: the desks Start again made, with what it sent and when the call returned, until a Ready
+    /// check that started after then has been compared.
+    private var made: [String: [String: Made]] = [:]
+
+    private struct Made: Sendable, Equatable {
+        var definition: HostStatus.Definition
+        var at: Date
+    }
 
     public init() {}
 
@@ -67,6 +80,7 @@ public struct EndedDeskTracker: Sendable, Equatable {
         seen = seen.filter { ids.contains($0.key) }
         expected = expected.filter { ids.contains($0.key) }
         releasing = releasing.filter { ids.contains($0.key) }
+        made = made.filter { ids.contains($0.key) }
     }
 
     private mutating func take(_ r: CheckResult, waitingForDeskServer waiting: Bool) {
@@ -82,8 +96,20 @@ public struct EndedDeskTracker: Sendable, Equatable {
             ended[id] = list.isEmpty ? nil : list
         }
 
+        // A desk Start again made counts as open in the check compared with, from when the call returned, unless that
+        // check had it already. It counts for this one check only: from here on, this check's own finding holds.
+        var before = seen[id]
+        for (name, m) in made[id] ?? [:] where r.checkedAt > m.at {
+            made[id]?[name] = nil
+            guard before?[name] == nil else { continue }
+            var all = before ?? [:]
+            all[name] = Seen(definition: m.definition, lastSeenAt: m.at, missedAt: nil)
+            before = all
+        }
+        if made[id]?.isEmpty == true { made[id] = nil }
+
         var next: [String: Seen] = [:]
-        if let before = seen[id] {
+        if let before {
             let appeared = open.subtracting(before.keys)
             var gone: [EndedDesk] = []
             for (name, was) in before where !open.contains(name) {
@@ -137,6 +163,12 @@ public struct EndedDeskTracker: Sendable, Equatable {
         guard var list = ended[id] else { return }
         list.removeAll { $0.name == desk }
         ended[id] = list.isEmpty ? nil : list
+    }
+
+    /// Start again made that desk again from `definition`; the call returned at `at`. The entry leaves the list.
+    public mutating func startedAgain(workhorse id: String, desk: String, definition: HostStatus.Definition, at: Date) {
+        forget(workhorse: id, desk: desk)
+        made[id, default: [:]][desk] = Made(definition: definition, at: at)
     }
 
     /// Start again didn't work: the entry stays, with why, in one line.

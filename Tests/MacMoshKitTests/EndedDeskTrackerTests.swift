@@ -58,6 +58,11 @@ private let recipesCommand = #"claude --continue "fix it" $HOME"#
 private func recipes(open: Bool = true, def: Bool = true) -> D {
     D(name: "recipes", open: open, reopen: false, keep: true, folder: def ? recipesFolder : nil, command: recipesCommand)
 }
+/// What Start again sends to make recipes again: its definition as the last report that showed it open had it.
+private func recipesAgain(permanent: Bool = false) -> HostStatus.Definition {
+    HostStatus.Definition(name: DeskName("recipes")!, reopen: false, keep: true, folder: recipesFolder,
+                          command: recipesCommand, permanent: permanent)
+}
 private func api(open: Bool = true) -> D { D(name: "api", open: open, folder: "/Users/alex/Development/api") }
 
 /// The ended desks (main window design, sections 7.1 C and 7.2): which desks count as ended, what is kept of
@@ -382,6 +387,67 @@ private func api(open: Bool = true) -> D { D(name: "api", open: open, folder: "/
         t.take([.stillChecking(attic)], waiting: [], onList: ["attic", "spare"])
         t.stopExpecting(workhorse: "attic", desk: "recipes")
         t.feed(try ready([api()], at: 2))
+        #expect(t.ended.isEmpty)
+    }
+
+    // MARK: a desk Start again made (issue 156, item 6)
+
+    /// Start again at minute 5 made recipes, which ended within seconds. A check that started at minute 4, before
+    /// the call, can't have seen it, so it doesn't count; the first one that started after the call lists it again.
+    @Test func aDeskStartAgainMadeIsListedIfItEndsBeforeAnyCheckSawIt() throws {
+        var t = EndedDeskTracker()
+        t.feed(try ready([api(), recipes()], at: 0))
+        t.feed(try ready([api()], at: 1))
+        #expect(t.names() == ["recipes"])
+        t.startedAgain(workhorse: "attic", desk: "recipes", definition: recipesAgain(), at: utcDate(2027, 1, 15, 15, 5))
+        #expect(t.ended.isEmpty)
+        t.feed(try ready([api()], at: 4))
+        #expect(t.ended.isEmpty)
+        t.feed(try ready([api()], at: 6))
+        #expect(t.names() == ["recipes"])
+        let e = try #require(t.ended["attic"]?.first)
+        #expect(e.folder == recipesFolder && e.command == recipesCommand && !e.reopen && e.keep)
+        #expect(e.endedAt == utcDate(2027, 1, 15, 15, 6))
+        #expect(e.lastSeenAt == utcDate(2027, 1, 15, 15, 5))
+        #expect(e.problem == nil)
+    }
+
+    /// Start again and keep it makes a permanent desk, which stays on the board as closed.
+    @Test func aDeskStartedAgainAndKeptIsNotListed() throws {
+        var t = EndedDeskTracker()
+        t.feed(try ready([api(), recipes()], at: 0))
+        t.feed(try ready([api()], at: 1))
+        t.startedAgain(workhorse: "attic", desk: "recipes", definition: recipesAgain(permanent: true),
+                       at: utcDate(2027, 1, 15, 15, 5))
+        t.feed(try ready([api()], at: 6))
+        #expect(t.ended.isEmpty)
+    }
+
+    /// Once a check after the call has found the desk open, it counts as any other desk: when it ends, it was last
+    /// seen at that check.
+    @Test func aDeskStartedAgainAndSeenOpenEndsAsAnyOther() throws {
+        var t = EndedDeskTracker()
+        t.feed(try ready([api(), recipes()], at: 0))
+        t.feed(try ready([api()], at: 1))
+        t.startedAgain(workhorse: "attic", desk: "recipes", definition: recipesAgain(), at: utcDate(2027, 1, 15, 15, 5))
+        t.feed(try ready([api(), recipes()], at: 6))
+        #expect(t.ended.isEmpty)
+        t.feed(try ready([api()], at: 7))
+        #expect(t.names() == ["recipes"])
+        #expect(t.ended["attic"]?.first?.lastSeenAt == utcDate(2027, 1, 15, 15, 6))
+    }
+
+    /// The record goes with the first check after the call: listed again and then forgotten, it doesn't come back.
+    @Test func aDeskStartedAgainCountsForOneCheckOnly() throws {
+        var t = EndedDeskTracker()
+        t.feed(try ready([api(), recipes()], at: 0))
+        t.feed(try ready([api()], at: 1))
+        t.startedAgain(workhorse: "attic", desk: "recipes", definition: recipesAgain(), at: utcDate(2027, 1, 15, 15, 5))
+        t.feed(other(.locked, at: 6))
+        t.feed(try ready([api()], at: 7))
+        #expect(t.names() == ["recipes"])
+        t.forget(workhorse: "attic", desk: "recipes")
+        t.feed(try ready([api()], at: 8))
         #expect(t.ended.isEmpty)
     }
 

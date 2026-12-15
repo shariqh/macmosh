@@ -362,7 +362,13 @@ public final class WindowActionRunner: ObservableObject {
             if case .failed(let line) = outcome { refresher.endedFailed(id: id, desk: desk, reason: line) }
             return outcome
         }
-        refresher.forgetEnded(id: id, desk: desk)
+        // Seen open from when the call returned, so it is listed again if it ends before a check finds it open. A
+        // check that started earlier may not have seen it made, and doesn't count (issue 156, item 6).
+        refresher.startedAgain(id: id, desk: desk,
+                               definition: HostStatus.Definition(name: name, reopen: entry.reopen, keep: entry.keep,
+                                                                 folder: entry.folder, command: entry.command ?? "",
+                                                                 permanent: keepIt),
+                               at: Date())
         var line = DeskFormat.windowDone(.startAgain, desk: name, to: nil, on: w)
         if keepIt { line += " " + DeskFormat.keptWhenItExits }
         follow(id, marking: desk, isNew: true, line: line, open: ButtonRules.connect(workhorse: id, desk: desk),

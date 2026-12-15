@@ -175,6 +175,20 @@ private func ok() -> FakeRunner { FakeRunner { _ in FakeRunner.ok() } }
         #expect(rig.actionLines == ["window action: startAgain ok"])
     }
 
+    /// The new desk's last shell exits before any check found it open: it is listed again (issue 156, item 6).
+    @Test func aDeskStartedAgainThatEndsAtOnceIsListedAgain() async throws {
+        let desks = Desks(version: "0.11.0")
+        // The stand-in workhorse makes recipes when the call comes.
+        let ssh = FakeRunner { _ in desks.open("recipes"); return FakeRunner.ok() }
+        let rig = try await Rig(ssh: ssh, desks: desks)
+        #expect(await rig.runner.startAgain("attic", desk: "recipes", keepIt: false) == .done("Started recipes again on Attic."))
+        #expect(rig.ended == ["blog", "garden"])
+        rig.desks.close(["recipes"])   // its last shell exits at once
+        await rig.runner.idle()
+        #expect(rig.ended == ["recipes", "blog", "garden"])   // newest first
+        #expect(rig.refresher.ended["attic"]?.first?.command == recipesCommand)
+    }
+
     // MARK: failures
 
     @Test func aFailureKeepsTheEntryWithItsReasonInOneLine() async throws {
