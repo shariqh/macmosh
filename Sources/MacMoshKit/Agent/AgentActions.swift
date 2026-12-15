@@ -1,9 +1,9 @@
 import Foundation
 
-/// The desk actions a program takes (issue #99, design 2): `macmosh desk ... --json` runs them, and so will an agent's
-/// tools. Each finds the remote Mac in the saved list, checks it, saves what the check learned, and runs `DeskFlow` in
-/// the window's words with a fresh `QuietInteraction`, so nothing is ever asked and no `macmosh` command is named. Each
-/// returns the one `DeskJSON` object for it.
+/// The desk actions a program takes (issue #99, design 2): `macmosh desk ... --json` runs them, and an agent's tools
+/// run them through `run`. Each desk action finds the remote Mac in the saved list, checks it, saves what the check
+/// learned, and runs `DeskFlow` in the window's words with a fresh `QuietInteraction`, so nothing is ever asked and no
+/// `macmosh` command is named. Each returns the one `DeskJSON` object for it, as do the two lists.
 public struct AgentActions: Sendable {
     private let checker: StatusChecker
     private let flow: DeskFlow
