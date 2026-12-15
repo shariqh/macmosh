@@ -71,12 +71,13 @@ mm_console_user() {
 }
 
 # Whose the screen is: "self" for the account this script runs as (id(1): -u with -n prints its name), "other"
-# for another account, or nothing when nobody is logged in there. Another account at the screen does not give
-# this one a login session to start its desk server in (issue 294). Whether /dev/console always belongs to the
+# for another account, or nothing when nobody is logged in there. $1, when given, is the user already read with
+# mm_console_user, so one answer is used for both. Another account at the screen may leave this one with no login
+# session to start its desk server in (issue 294; unverified). Whether /dev/console always belongs to the
 # account in front, with fast user switching, is unverified.
 mm_console_whose() {
     local who
-    who=$(mm_console_user)
+    if [ $# -gt 0 ]; then who="$1"; else who=$(mm_console_user); fi
     [ -n "$who" ] || return 0
     if [ "$who" = "$(id -un 2>/dev/null)" ]; then printf 'self'; else printf 'other'; fi
 }
@@ -2066,8 +2067,10 @@ cmd_restart_server() {
     [ "$yes" = 1 ] || mm_usage_error restart-server "restart-server closes every desk: add --yes to confirm"
 
     # Check first: with nobody at the screen the server could not come back, so close nothing. With another
-    # account there this one may have no login session either, so nothing is closed then too.
-    if [ "$(mm_console_whose)" != self ]; then
+    # account there, a running server is a sign this one may be logged in behind it (unverified), and the app
+    # offers this restart then, so it goes ahead; with the server down there is nothing to close, and
+    # mm_require_server exits 3 if the server does not come back.
+    if [ -z "$(mm_console_user)" ]; then
         echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
         mm_log restart-server "nobody logged in"
         return 3
@@ -2533,7 +2536,7 @@ cmd_status() {
         console=$(mm_console_user)
         # A third field from 0.14.4: self or other (mm_console_whose). Older apps read only the second.
         if [ -n "$console" ]; then
-            printf 'console\t%s\t%s\n' "$(mm_clean "$console")" "$(mm_console_whose)"
+            printf 'console\t%s\t%s\n' "$(mm_clean "$console")" "$(mm_console_whose "$console")"
         else
             printf 'console\t\n'
         fi

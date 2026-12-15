@@ -412,20 +412,34 @@ extension HostScriptTests {
     @Test func restartServerClosesNothingWhenNobodyIsLoggedIn() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         _ = h.run(["start"])
-        _ = h.run(["desk-new", "d", h.home.path])
+        _ = h.run(["desk-new", "d", h.home.path, "--no-reopen"])
         try nobodyAtTheScreen(h)
         #expect(h.run(["restart-server", "--yes"]).exitCode == 3)
         #expect(h.tmux(["has-session", "-t", "=d"]).exitCode == 0)
     }
 
-    @Test func restartServerClosesNothingWhenAnotherAccountIsAtTheScreen() throws {
+    /// A running desk server means this account may be logged in behind the other one, and the app
+    /// offers the restart then (Ready, sign-ins off), so the script goes ahead as it does for this account.
+    @Test func restartServerGoesAheadWhenAnotherAccountIsAtTheScreenAndTheServerIsUp() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         _ = h.run(["start"])
-        _ = h.run(["desk-new", "d", h.home.path])
+        _ = h.run(["desk-new", "d", h.home.path, "--no-reopen"])
         try anotherAccountAtTheScreen(h)
         try loginAgentStub(h)
-        #expect(h.run(["restart-server", "--yes"]).exitCode == 3)
-        #expect(h.tmux(["has-session", "-t", "=d"]).exitCode == 0)
+        #expect(h.run(["restart-server", "--yes"]).exitCode == 0)
+        #expect(h.tmux(["has-session", "-t", "=d"]).exitCode == 1)
+        let log = try String(contentsOf: h.home.appendingPathComponent("launchctl.log"), encoding: .utf8)
+        #expect(log == "kickstart gui/\(getuid())/io.github.shariqh.macmosh.host\n")
+    }
+
+    /// The default `launchctl` stand-in fails, as the kickstart does when this account has no login session.
+    @Test func restartServerSaysLogInWhenAnotherAccountIsAtTheScreenAndTheServerIsDown() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try anotherAccountAtTheScreen(h)
+        let r = h.run(["restart-server", "--yes"])
+        #expect(r.exitCode == 3)
+        #expect(r.stderr.contains("Log in first."))
+        #expect(h.tmux(["list-sessions"]).exitCode != 0)
     }
 }
 }

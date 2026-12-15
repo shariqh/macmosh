@@ -148,6 +148,18 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(no.said.contains("Nothing was restarted."))
     }
 
+    /// The desk server runs, so this account may be logged in behind the other one: the restart is offered and
+    /// runs, and the script goes ahead too (DeskTests, restartServerGoesAheadWhenAnotherAccountIsAtTheScreenAndTheServerIsUp).
+    @Test func restartDeskServerRunsWithAnotherAccountAtTheScreen() async {
+        let report = with { $0.signIns = .no; $0.consoleIsAnotherAccount = true }
+        let f = ChecklistFixture(report: report)
+        let outcomes = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { _ in })
+        #expect(check(.deskServerAndSignIns, outcomes).action == .tab(["prepare", "mbp", "--restart-desk-server"]))
+        let ui = ScriptedInteraction(answers: ["restart"])
+        #expect(await f.checklist.restartDeskServer(for: .sample(), ui: ui))
+        #expect(f.runner.calls.contains { sshRemote($0.argv) == ["~/.macmosh/macmosh-host restart-server --yes"] })
+    }
+
     @Test func restartDeskServerStopsWhenTheWorkhorseIsNotUp() async {
         let f = ChecklistFixture(report: nil)
         let ui = ScriptedInteraction(answers: ["restart"])

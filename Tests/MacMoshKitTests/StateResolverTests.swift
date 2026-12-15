@@ -146,7 +146,7 @@ private let silence = ProbeSet(main: .timedOut, home: .timedOut, local: nil)
     }
 
     @Test func anotherAccountAtTheConsoleWithTheServerUpIsReady() {
-        // This account is logged in behind the other one, and its desk server runs.
+        // The desk server runs, so this account may be logged in behind the other one (unverified).
         var report = HostStatus.sampleReady
         report.consoleUser = "alex"
         report.consoleIsAnotherAccount = true
