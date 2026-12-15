@@ -55,6 +55,8 @@ public enum DeskFormat {
             return terminalMessage(error, workhorse: w)
         case .folderExists:
             return "The folder is already there on \(w.name), so nothing was made."
+        case .noAnswer:
+            return HostCommands.noAnswer
         case .failed(_, let message):
             return withoutCommand(message)
         }
@@ -97,6 +99,8 @@ public enum DeskFormat {
             return "The folder is already there on \(w.name), so nothing was made."
         case .gitMissing:
             return gitMissing(w)
+        case .noAnswer:
+            return HostCommands.noAnswer
         case .failed(_, let message):
             return message
         }

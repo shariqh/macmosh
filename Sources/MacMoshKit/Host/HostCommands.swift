@@ -19,6 +19,10 @@ public enum HostCommandError: Error, Equatable {
     case folderExists
     /// Exit code 9 (script 0.14.0, issue #218): git isn't installed on the remote Mac.
     case gitMissing
+    /// No answer within `HostCommands.timeLimit` (issue #99): ssh here was stopped, which may be after the script there
+    /// did its work, or before anything reached the remote Mac when ssh's own connect limit passed. Its words are
+    /// `HostCommands.noAnswer`.
+    case noAnswer
     /// Anything else, in plain words. `exitCode` is the script's, or 255 when ssh itself didn't get through.
     case failed(exitCode: Int32, message: String)
 }
@@ -175,7 +179,7 @@ public struct HostCommands: Sendable {
         case .hostKeyUnknown:
             return failed("MacMosh has no saved host key for this remote Mac. Pair it again with: macmosh pair")
         case .timedOut:
-            return failed(noAnswer)
+            return .noAnswer
         case .refused:
             return failed("The remote Mac refused the connection. Is Remote Login on?")
         case .unresolved:
