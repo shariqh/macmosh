@@ -562,4 +562,18 @@ private func versionLine(in text: String) -> String {
         let large = try HostStatus.parse(report([["glance", "load=110.61"]]))
         #expect(large.glance?.load == 110.61)
     }
+
+    // MARK: the heat record (script 0.16.0, issue #91)
+
+    /// An app that does not know the `heat` record reads a report that carries it exactly as one without it: the
+    /// record is a new type, the protocol stays 1, and every other field is unchanged.
+    @Test func anAppThatDoesNotKnowTheHeatRecordReadsTheReportAsBefore() throws {
+        let text = try fullReport()
+        let before = try HostStatus.parse(text)
+        for heat in ["heat\tpressure=0", "heat\tpressure=2", "heat\tpressure=20", "heat\tpressure=-", "heat"] {
+            let withHeat = text.replacingOccurrences(of: "\nend\n", with: "\n" + heat + "\nend\n")
+            #expect(withHeat != text)
+            #expect(try HostStatus.parse(withHeat) == before, "\(heat)")
+        }
+    }
 }
