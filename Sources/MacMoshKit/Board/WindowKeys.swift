@@ -68,6 +68,12 @@ public enum WindowKeys {
         }
     }
 
+    /// The text a press is matched by, from AppKit's two texts of the key: `characters` (with the modifiers applied)
+    /// and `ignoringModifiers` (`charactersIgnoringModifiers`). For now the plain text, as before.
+    public static func matchText(characters: String, ignoringModifiers: String) -> String {
+        ignoringModifiers
+    }
+
     /// What a press asks of the window, or nil when it is not one of its keys, which then goes on as before:
     /// Command must be held, Option and Control must not, and Shift must be as the key has it.
     public static func action(for press: Press) -> Action? {
