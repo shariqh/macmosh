@@ -69,6 +69,16 @@ public struct UpdateInstaller: UpdateInstalling {
             log(UpdateLog.stagedChanged)
             return .failed
         }
+        // The installed path may have been replaced by hand or by a package manager while this copy runs (#232): the
+        // swap would then exchange whatever is there. It must still be a real directory (not a link) whose Info.plist
+        // names this app's identifier at the running version.
+        let installedInfo = StagedCopy.infoPlist(installedApp)
+        guard StagedCopy.kind(installedApp) == S_IFDIR,
+              installedInfo?["CFBundleIdentifier"] as? String == bundleID,
+              installedInfo?["CFBundleShortVersionString"] as? String == from.description else {
+            log(UpdateLog.installedChanged)
+            return .failed
+        }
 
         // Step 2: the attempt, then the marker. The attempt is read back, because a state file of a later schema
         // is left as it is by `save` and would hold no attempt. The store keeps dates to the whole second, so the
