@@ -1,6 +1,6 @@
 # Clone Repository into a folder that is already there: design
 
-Draft written on 14 December 2026 for the owner's review. Nothing here is approved.
+Written on 14 December 2026. Not planned, 15 December 2026: when the folder already exists, the person chooses another name, as today. Use Folder is not built.
 
 Written against `main` at 03ee659. Three approaches were compared (see Approaches). This draft recommends C and takes
 parts from the others. Tasks 1 to 6 are one PR, "Part of #218".
