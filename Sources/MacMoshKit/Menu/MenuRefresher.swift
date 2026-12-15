@@ -334,9 +334,10 @@ public final class MenuRefresher: ObservableObject {
         publishEnded()
     }
 
-    /// Start again on that ended desk didn't work: it stays listed, with `reason`.
-    public func endedFailed(id: String, desk: String, reason: String) {
-        endedTracker.failed(workhorse: id, desk: desk, reason: reason)
+    /// Start again on that ended desk didn't work: it stays listed, with `reason`. `unsureSince`, after a timeout:
+    /// when the call returned (`EndedDeskTracker.failed`).
+    public func endedFailed(id: String, desk: String, reason: String, unsureSince: Date? = nil) {
+        endedTracker.failed(workhorse: id, desk: desk, reason: reason, unsureSince: unsureSince)
         publishEnded()
     }
 

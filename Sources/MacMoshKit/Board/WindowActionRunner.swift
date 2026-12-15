@@ -350,6 +350,7 @@ public final class WindowActionRunner: ObservableObject {
         let request = NewDeskRequest(name: desk, folder: entry.folder, reopen: entry.reopen, keep: entry.keep,
                                      permanent: keepIt, command: entry.command)
         let result = await flow.newDesk(check, request: request, ui: QuietInteraction())
+        let returned = Date()
         busy[id]?[desk] = nil
         log(MenuLog.windowAction(.startAgain, ok: result.code == 0))
         guard result.code == 0 else {
@@ -359,7 +360,11 @@ public final class WindowActionRunner: ObservableObject {
                 why = DeskNameRule.problem(desk, taken: [desk], workhorse: w.name) ?? why
             }
             let outcome = failed(.startAgain, id: id, desk: desk, reason: why, on: w)
-            if case .failed(let line) = outcome { refresher.endedFailed(id: id, desk: desk, reason: line) }
+            // After a timeout the note waits for a check; one that started after the call has answered (issue 156, item 1).
+            if case .failed(let line) = outcome {
+                refresher.endedFailed(id: id, desk: desk, reason: line,
+                                      unsureSince: why == HostCommands.noAnswer ? returned : nil)
+            }
             return outcome
         }
         // Seen open from when the call returned, so it is listed again if it ends before a check finds it open. A
