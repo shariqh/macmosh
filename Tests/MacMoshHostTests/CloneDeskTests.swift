@@ -409,6 +409,36 @@ extension HostScriptTests {
         #expect(!hostLog(h).contains("src/garden"))
     }
 
+    /// Issue #291: the clone's desk is made in the parent folder, but a window from window-new or attach --new-window
+    /// starts in the cloned folder.
+    @Test func newWindowsStartInTheClonedFolder() throws {
+        let h = try harness(); defer { h.cleanUp() }
+        try clonedDesk(h)
+        let folder = h.home.path + "/Development/garden"
+        func windows() -> [String] {
+            h.tmux(["list-windows", "-t", "=garden:", "-F", "#{window_id}"]).stdout.split(separator: "\n").map(String.init)
+        }
+        func folderOf(_ window: String) -> String {
+            h.tmux(["display-message", "-p", "-t", window, "#{pane_current_path}"]).stdout.trimmingCharacters(in: .newlines)
+        }
+        func isIn(_ window: String) -> Bool {
+            let path = folderOf(window)
+            guard let a = realpath(path, nil), let b = realpath(folder, nil) else { return false }
+            defer { free(a); free(b) }
+            return String(cString: a) == String(cString: b)
+        }
+        let first = windows()
+        #expect(h.run(["window-new", "garden"]).exitCode == 0)
+        try h.startClient("new", ["/bin/bash", h.scriptURL.path, "attach", "--new-window", "garden"])
+        try waitFor(seconds: 30) { windows().count == first.count + 2 }
+        let added = windows().filter { !first.contains($0) }
+        #expect(added.count == 2)
+        for window in added {
+            try? waitFor(seconds: 10) { isIn(window) }
+            #expect(isIn(window), "\(window) is in \(folderOf(window))")
+        }
+    }
+
     @Test func theCloneIsNotRunAgainAfterARestart() throws {
         let h = try harness(); defer { h.cleanUp() }
         try clonedDesk(h)
