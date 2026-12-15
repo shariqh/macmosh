@@ -121,7 +121,8 @@ private func mode(_ url: URL) throws -> Int {
         let tail: [String] = Array(argv.suffix(2))
         let expectedTail: [String] = ["--", "alex@workhorse"]
         #expect(tail == expectedTail)
-        let options: [String] = SSHInvocation.hostKeyOptions(for: w, paths: f.paths)
+        // ssh-copy-id hands every -o to each ssh it runs; ControlPath=none keeps them off a shared connection.
+        let options: [String] = SSHInvocation.hostKeyOptions(for: w, paths: f.paths) + ["-o", "ControlPath=none"]
         let middle: [String] = Array(argv.dropFirst(3).dropLast(2))
         #expect(middle == options)
     }

@@ -59,6 +59,21 @@ import Testing
         #expect(!p.argv.contains("PasswordAuthentication=yes") && !p.argv.contains("BatchMode=no"))
     }
 
+    /// Issue 287: a shared connection from the user's ssh settings would carry the tab without the
+    /// pinned key or the keepalive options. Sitting 1 ran these lines with `ControlPath=none`.
+    @Test(arguments: [ConnectionMode.mosh, .tabs, .ssh])
+    func noModeRidesASharedConnection(_ mode: ConnectionMode) throws {
+        let p = plan(mode: mode)
+        if mode == .mosh {
+            let ssh = try #require(p.argv.first { $0.hasPrefix("--ssh=") })
+            #expect(ssh.contains(" -o ControlPath=none "))
+        } else {
+            let dashes = try #require(p.argv.firstIndex(of: "--"))
+            let options: [String] = Array(p.argv[..<dashes])
+            #expect(options.indices.dropLast().contains { options[$0] == "-o" && options[$0 + 1] == "ControlPath=none" })
+        }
+    }
+
     @Test func moshsFolderIsPutOnPathWhenMissing() {
         let missing = plan(mode: .mosh, moshPath: "/opt/homebrew/bin/mosh", path: "/usr/bin:/bin")
         #expect(missing.environment["PATH"] == "/opt/homebrew/bin:/usr/bin:/bin")

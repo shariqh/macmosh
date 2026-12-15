@@ -27,14 +27,23 @@ public enum SSHInvocation {
     /// Sign-in by key only: ssh never asks for a password.
     public static let noPasswordOptions = ["-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no"]
 
-    /// `hostKeyOptions`, then the key to sign in with. MacMosh's own key has no passphrase, so the
+    /// No shared connection (issue 287). A `ControlMaster` and `ControlPath` in the user's own ssh
+    /// settings would otherwise carry MacMosh's calls over a connection someone else opened, which
+    /// skips the pinned host key, the key file and the keepalive and connect-limit options (the
+    /// project's sitting-1 script says a shared connection skips the host-key check; the rest is
+    /// unverified). man ssh_config (macOS 27.3, dated July 11, 2026), ControlPath: "Specify the path
+    /// to the control socket used for connection sharing as described in the ControlMaster section
+    /// above or the string none to disable connection sharing." The lines run in sitting 1 carried it.
+    public static let noSharingOptions = ["-o", "ControlPath=none"]
+
+    /// `hostKeyOptions`, `noSharingOptions`, then the key to sign in with. MacMosh's own key has no passphrase, so the
     /// agent is turned off for it; a key the user named keeps the agent, which may hold its passphrase.
     /// `batch` adds the options for a check nobody is watching: no prompts, a 5-second connect limit,
     /// and `LogLevel=INFO`, ssh's default. `SSHProbe.classify` reads ssh's messages, and a quieter
     /// `LogLevel` in the user's ssh settings would hide them (at `ERROR` the changed-key banner is
     /// gone; at `QUIET` nothing is printed). An option on the command line wins over the settings file.
     public static func options(for w: Workhorse, paths: Paths, batch: Bool) -> [String] {
-        var o = hostKeyOptions(for: w, paths: paths)
+        var o = hostKeyOptions(for: w, paths: paths) + noSharingOptions
         o += ["-o", "IdentitiesOnly=yes", "-i", KeyManager.identityURL(for: w, paths: paths).path]
         // An empty identityFile means MacMosh's own key too, as in KeyManager.identityURL.
         if w.identityFile?.isEmpty ?? true { o += ["-o", "IdentityAgent=none"] }
