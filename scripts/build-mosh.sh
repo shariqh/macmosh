@@ -199,11 +199,14 @@ say "protobuf for mosh: $(pkg-config --modversion protobuf)"
 # -DNDEBUG, which must match the abseil build (https://github.com/protocolbuffers/protobuf/issues/9947), and
 # -std=gnu++17. CommonCrypto is named, though it is configure's default when its header exists
 # (https://github.com/mobile-shell/mosh/blob/mosh-1.4.0/configure.ac). PROTOC is set so configure takes this build's
-# protoc and no other.
+# protoc and no other. LIBS names CoreFoundation: abseil's time zone code calls it on a Mac (CFTimeZoneCopyDefault in
+# local_time_zone), and a static abseil does not bring the framework with it, so without it the link stops with those
+# symbols undefined (the first pull request run, 15 December 2026).
 say "mosh $mosh_version"
 (cd "$mosh_src" &&
     ./configure --prefix="$work/mosh-install" --with-crypto-library=apple-common-crypto --disable-silent-rules \
-        PROTOC="$prefix/bin/protoc" CFLAGS="-O2 -DNDEBUG" CXXFLAGS="-O2 -DNDEBUG -std=gnu++17" &&
+        PROTOC="$prefix/bin/protoc" CFLAGS="-O2 -DNDEBUG" CXXFLAGS="-O2 -DNDEBUG -std=gnu++17" \
+        LIBS="-framework CoreFoundation" &&
     make -j"$jobs") || fail "mosh did not build."
 
 # make check: its result is recorded, never a stop. A hung test ends after 20 minutes (perl's alarm, then exec).
