@@ -96,6 +96,8 @@ public struct WorkhorsePage: Sendable, Equatable {
     public var pill: StatePill
     public var hint: String?
     public var summary: String?
+    /// The glance panel's cells under the summary (issue #135); empty without a glance.
+    public var glance: [GlanceCell]
     /// "Checked 14:02"; nil when it has never answered.
     public var checked: String?
     /// "Checking…" while a check runs; nil otherwise. Everything else stays as it was.
@@ -139,6 +141,7 @@ public struct WorkhorsePage: Sendable, Equatable {
         pill = w.pill
         hint = w.hint
         summary = w.summary
+        glance = w.glance
         checked = w.checkedAt.map { WindowWords.checked($0, now: now, timeZone: timeZone) }
         // A workhorse that has never answered says "Still checking…" in its headline already.
         checking = w.isChecking && w.state != nil ? WindowWords.checking : nil
@@ -211,9 +214,12 @@ public struct WorkhorsePage: Sendable, Equatable {
     private var footRightIndex: Int? { foot.firstIndex { ButtonKind.of($0.action) == .setApart } }
 
     /// The menu's notice as the page shows it under the header: left out when it is this workhorse's result
-    /// line, which the header shows already (a window action sets both).
+    /// line, which the header shows already (a window action sets both), or its name and hint, which a failed
+    /// Share screen on it says and the hint line shows already (issue #293).
     public func notice(_ notice: String?) -> String? {
-        notice == result ? nil : notice
+        if notice == result { return nil }
+        if let hint, notice == StatusFormat.named(name, hint) { return nil }
+        return notice
     }
 
     /// Rename needs script 0.6.0 (`desk-rename`, section 5.2); "Keep it, closed" needs 0.5.0 (`--permanent`).
@@ -455,7 +461,8 @@ public struct StaleDesks: Sendable, Equatable {
             heading = "Desks before the restart (checked \(time))"
             lines = Self.lines(comingBack: back, notComingBack: notBack,
                                after: "These come back once it is unlocked and logged in:")
-        case .waitingForLogin?:
+        case .waitingForLogin? where !w.consoleIsAnotherAccount:
+            // With another account at the screen no restart need have happened, so the default below fits.
             heading = "Desks before the restart (checked \(time))"
             lines = Self.lines(comingBack: back, notComingBack: notBack, after: "These come back once someone logs in:")
         default:

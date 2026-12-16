@@ -44,6 +44,7 @@ private let alexPaths = Paths(supportDir: URL(fileURLWithPath: "/Users/alex/Libr
         let w = Workhorse.sample(id: "mbp")
         let pin: [String] = SSHInvocation.hostKeyOptions(for: w, paths: alexPaths)
         let rest: [String] = [
+            "-o", "ControlPath=none",
             "-o", "IdentitiesOnly=yes",
             "-i", "/Users/alex/.ssh/macmosh_ed25519",
             "-o", "IdentityAgent=none",
@@ -61,7 +62,7 @@ private let alexPaths = Paths(supportDir: URL(fileURLWithPath: "/Users/alex/Libr
         #expect(!o.contains("ConnectTimeout=5"))
         #expect(!o.contains { $0.hasPrefix("LogLevel") })
         let pin: [String] = SSHInvocation.hostKeyOptions(for: w, paths: alexPaths)
-        let rest: [String] = ["-o", "IdentitiesOnly=yes", "-i", "/Users/alex/.ssh/macmosh_ed25519", "-o", "IdentityAgent=none"]
+        let rest: [String] = ["-o", "ControlPath=none", "-o", "IdentitiesOnly=yes", "-i", "/Users/alex/.ssh/macmosh_ed25519", "-o", "IdentityAgent=none"]
         #expect(o == pin + rest)
     }
 
@@ -121,6 +122,55 @@ private let alexPaths = Paths(supportDir: URL(fileURLWithPath: "/Users/alex/Libr
         #expect(lines.contains("identityfile " + paths.defaultIdentity.path))
     }
 
+    // MARK: no shared connection (issue 287)
+
+    /// Every line MacMosh builds for ssh turns connection sharing off, whatever the call: batch or
+    /// interactive, MacMosh's own key or one the user named, a plain call or mosh's `--ssh`.
+    @Test func everyCallTurnsConnectionSharingOff() async {
+        let noSharing: [String] = ["-o", "ControlPath=none"]
+        for identityFile in [nil, "/Users/alex/.ssh/work_ed25519"] {
+            let w = Workhorse.sample(id: "mbp", user: "alex", identityFile: identityFile)
+            for batch in [true, false] {
+                let o = SSHInvocation.options(for: w, paths: alexPaths, batch: batch)
+                #expect(o.indices.dropLast().contains { o[$0] == "-o" && o[$0 + 1] == "ControlPath=none" },
+                        "identity \(identityFile ?? "own"), batch \(batch)")
+                for tty in [true, false] {
+                    let argv = SSHInvocation.argv(for: w, address: "192.168.1.20", paths: alexPaths, batch: batch,
+                                                  tty: tty, remote: SSHInvocation.hostCommand(["status"]))
+                    let dashes = argv.firstIndex(of: "--") ?? argv.endIndex
+                    let before: [String] = Array(argv[..<dashes])
+                    #expect(before.indices.dropLast().contains { before[$0] == "-o" && before[$0 + 1] == "ControlPath=none" })
+                }
+            }
+            let split = await moshSplit(SSHInvocation.sshStringForMosh(for: w, paths: alexPaths))
+            #expect(split.indices.dropLast().contains { split[$0] == noSharing[0] && split[$0 + 1] == noSharing[1] })
+        }
+    }
+
+    /// A `Host *` block with `ControlMaster auto` and a `ControlPath` in the user's ssh settings
+    /// would put MacMosh's calls on a shared connection. The command line wins: `ssh -G` prints the
+    /// settings it would use and opens no connection, and with sharing off it prints no `controlpath`.
+    @Test func theCommandLineBeatsAControlPathInTheUsersSettings() async throws {
+        let paths = try temporaryPaths(withSpaceInPath: true)
+        let config = paths.sshDir.appendingPathComponent("config")
+        let socket = paths.sshDir.appendingPathComponent("cm-%C").path
+        try Data("Host *\n  ControlMaster auto\n  ControlPath \"\(socket)\"\n  ControlPersist 10m\n".utf8).write(to: config)
+        let w = Workhorse.sample(id: "mbp", user: "alex")
+
+        // The settings file alone does share: the check below can see the difference.
+        let plain = await ProcessRunner().run("/usr/bin/ssh", ["-F", config.path, "-G", "alex@192.168.1.20"],
+                                              environment: [:], stdin: nil, timeout: .seconds(10))
+        #expect(plain.stdout.split(separator: "\n").contains { $0.hasPrefix("controlpath ") }, "ssh -G: \(plain.stderr)")
+
+        for batch in [true, false] {
+            let argv = SSHInvocation.argv(for: w, address: "192.168.1.20", paths: paths, batch: batch, tty: false, remote: [])
+            let r = await ProcessRunner().run("/usr/bin/ssh", ["-F", config.path, "-G"] + Array(argv.dropFirst()),
+                                              environment: [:], stdin: nil, timeout: .seconds(10))
+            #expect(r.exitCode == 0, "ssh -G failed: \(r.stderr)")
+            #expect(!r.stdout.split(separator: "\n").contains { $0.hasPrefix("controlpath ") }, "batch \(batch)")
+        }
+    }
+
     // MARK: the string mosh splits
 
     @Test func theMoshStringSplitsBackIntoTheSameArguments() async throws {
@@ -142,6 +192,16 @@ private let alexPaths = Paths(supportDir: URL(fileURLWithPath: "/Users/alex/Libr
         let w = Workhorse.sample(id: "mbp")
         let split = await moshSplit(SSHInvocation.sshStringForMosh(for: w, paths: paths))
         let expected: [String] = ["ssh"] + SSHInvocation.options(for: w, paths: paths, batch: false) + SSHInvocation.noPasswordOptions
+        #expect(split == expected)
+    }
+
+    /// `ShellQuote` writes each backslash outside the quotes (issue #148); this run shows Perl's `shellwords`
+    /// splits a key path ending in a backslash back too.
+    @Test func theMoshStringSurvivesAKeyPathEndingInABackslash() async {
+        let w = Workhorse.sample(id: "mbp", identityFile: #"/Users/alex/keys\ it's\"#)
+        let split = await moshSplit(SSHInvocation.sshStringForMosh(for: w, paths: alexPaths))
+        let expected: [String] = ["ssh"] + SSHInvocation.options(for: w, paths: alexPaths, batch: false) + SSHInvocation.noPasswordOptions
+        #expect(expected.contains(#"/Users/alex/keys\ it's\"#))
         #expect(split == expected)
     }
 

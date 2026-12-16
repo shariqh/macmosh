@@ -48,13 +48,21 @@ public enum WorkhorseSetting {
             guard !value.contains(where: { $0.isNewline || $0 == "\t" }) else {
                 throw SettingError.badValue(key: key, message: "The projects folder can't contain a tab or a new line.")
             }
+            // New desk joins a listed folder to it, and the workhorse's desk-new refuses a folder that is not full.
+            guard value.isEmpty || NewDeskForm.isFullPath(value) else {
+                throw SettingError.badValue(key: key, message: NewDeskForm.Words.typeAFullPath)
+            }
             w.projectsFolder = value.isEmpty ? nil : value
         case "identity":
             guard !value.isEmpty else {
                 throw SettingError.badValue(key: key,
                                             message: "identity needs the path of an ssh key file, or the word default for MacMosh's own key.")
             }
-            w.identityFile = value == "default" ? nil : value
+            let file = value == "default" ? nil : value
+            // Another key has never worked on this workhorse, so a refusal of it is Not paired, not Locked
+            // (v1 design 7.6, issue 289). An empty file and nil both mean MacMosh's own key.
+            if (file ?? "") != (w.identityFile ?? "") { w.lastKeyAccepted = nil }
+            w.identityFile = file
         default:
             throw SettingError.unknownKey(key)
         }

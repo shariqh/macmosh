@@ -89,7 +89,7 @@ public enum ButtonRules {
 
     /// What clicking a desk does: open a tab attached to it. A closed permanent desk is made again.
     public static func connect(workhorse id: String, desk name: String) -> MenuAction {
-        .tab(["connect", id, name])
+        .tab(DeskArguments.macmosh(["connect", id], desk: name))
     }
 
     /// The buttons of one desk: Open (what a click on the desk's row does too), New window for an open
@@ -97,16 +97,20 @@ public enum ButtonRules {
     /// (`WindowNameGate`, issue 144), Rename… and Remove…; the last three open a tab that asks first.
     public static func forDesk(workhorse id: String, desk name: String, isOpen: Bool,
                                canNameWindows: Bool = false) -> [ActionButton] {
+        // A name that starts with a dash goes after the options and `--` (issue #155).
+        func line(_ prefix: [String], _ options: [String] = []) -> [String] {
+            DeskArguments.macmosh(prefix, desk: name, options: options)
+        }
         var buttons = [ActionButton(key: "open", title: "Open \(name)", action: connect(workhorse: id, desk: name))]
         if isOpen {
-            buttons.append(ActionButton(key: "window", title: "New window", action: .run(["desk", "window", id, name])))
+            buttons.append(ActionButton(key: "window", title: "New window", action: .run(line(["desk", "window", id]))))
             if canNameWindows {
                 buttons.append(ActionButton(key: nameWindowKey, title: "Name a window…",
-                                            action: .tab(["desk", "name-window", id, name])))
+                                            action: .tab(line(["desk", "name-window", id]))))
             }
         }
-        buttons.append(ActionButton(key: "rename", title: "Rename \(name)…", action: .tab(["desk", "rename", id, name])))
-        buttons.append(ActionButton(key: "remove", title: "Remove \(name)…", action: .tab(["desk", "remove", id, name, "--ask"])))
+        buttons.append(ActionButton(key: "rename", title: "Rename \(name)…", action: .tab(line(["desk", "rename", id]))))
+        buttons.append(ActionButton(key: "remove", title: "Remove \(name)…", action: .tab(line(["desk", "remove", id], ["--ask"]))))
         return buttons
     }
 

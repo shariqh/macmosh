@@ -125,21 +125,18 @@ import Testing
         case .signature, .gatekeeper:
             try await zipApp(l)
         case .quarantined:
-            let folder = l.build.appendingPathComponent("marked")
-            var app = folder.appendingPathComponent("MacMosh.app")
-            try await TestApps.make(at: app, version: "1.1.0")
-            var values = URLResourceValues()
-            values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
-            try app.setResourceValues(values)
-            // `TestApps.zip` uses `--keepParent`, which leaves out the top folder's own attributes and so the mark;
-            // zipping the folder that holds the app keeps it, and ditto puts it back on unpacking.
-            try await zipContents(of: folder, to: l.zip, keepAttributes: true)
+            // The stager unpacks with `--noqtn`, so a mark in the zip does not arrive (see
+            // `aQuarantineMarkInTheZipIsNotUnpacked`); a ditto that marks the copy after unpacking it stands for
+            // anything else that could.
+            try await zipApp(l)
         }
 
         let signature = StubSignature(accepts: refusal != .signature)
         let gatekeeper = StubGatekeeper(accepts: refusal != .gatekeeper)
         let log = Box<[String]>([])
-        let run = stager(l, signature, gatekeeper, runner: fakeDitto ?? ProcessRunner(), log: log)
+        let runner: CommandRunner = fakeDitto ?? (refusal == .quarantined ? MarkingRunner() as CommandRunner
+                                                                          : ProcessRunner())
+        let run = stager(l, signature, gatekeeper, runner: runner, log: log)
         await #expect(throws: refusal.outcome, "\(refusal)") {
             _ = try await run.stage(zip: l.zip, offer: offer)
         }
@@ -187,9 +184,10 @@ import Testing
         let refused = try await refuse(.nothingUnpacked)
         let call = try #require(refused.fakeDitto?.calls.first)
         #expect(refused.fakeDitto?.calls.count == 1)
-        #expect(call.argv.count == 5)
-        #expect(Array(call.argv.prefix(4)) == ["/usr/bin/ditto", "-x", "-k", refused.layout.zip.path])
-        let folder = URL(fileURLWithPath: call.argv[4])
+        try #require(call.argv.count == 9)
+        #expect(Array(call.argv.prefix(8)) == ["/usr/bin/ditto", "-x", "-k", "--norsrc", "--noextattr", "--noacl",
+                                               "--noqtn", refused.layout.zip.path])
+        let folder = URL(fileURLWithPath: call.argv[8])
         #expect(folder.deletingLastPathComponent().standardizedFileURL.path
                 == refused.layout.applications.standardizedFileURL.path)
         #expect(folder.lastPathComponent.wholeMatch(of: /\.MacMosh-update-[0-9a-f]{16}/) != nil)
@@ -235,6 +233,100 @@ import Testing
         #expect(refused.signature.asked.count == 1)
         #expect(refused.gatekeeper.asked.count == 1)
         #expect(refused.log == [UpdateLog.staged(.gatekeeper)])
+    }
+
+    /// Makes `build/attributes/MacMosh.app` at 1.1.0, lets `mark` add to it, and zips the folder that holds it with
+    /// ditto's defaults, so what `mark` added goes in, the app's own attributes included. The zip is first unpacked
+    /// with a plain `ditto -x -k` into `build/control`, whose `MacMosh.app` is returned as `control` so a test can
+    /// require that what it looks for does come back without the stager's flags; then the zip is staged with
+    /// stand-ins that accept everything.
+    func stageWithAttributes(_ mark: (URL) async throws -> Void) async throws -> (staged: StagedUpdate, control: URL) {
+        let l = try await layout()
+        let folder = l.build.appendingPathComponent("attributes")
+        let app = folder.appendingPathComponent("MacMosh.app")
+        try await TestApps.make(at: app, version: "1.1.0")
+        try await mark(app)
+        try await zipContents(of: folder, to: l.zip, keepAttributes: true)
+        let control = l.build.appendingPathComponent("control")
+        let unpacked = await ProcessRunner().run("/usr/bin/ditto", ["-x", "-k", l.zip.path, control.path],
+                                                 environment: [:], stdin: nil, timeout: .seconds(60))
+        try #require(unpacked.exitCode == 0 && !unpacked.timedOut, "ditto: \(unpacked.stderr)")
+        let log = Box<[String]>([])
+        let staged = try await stager(l, StubSignature(), StubGatekeeper(), log: log).stage(zip: l.zip, offer: offer)
+        #expect(log.value == [UpdateLog.staged(nil)])
+        return (staged, control.appendingPathComponent("MacMosh.app"))
+    }
+
+    @Test func accessListsAndExtendedAttributesInTheZipAreNotUnpacked() async throws {
+        // Seen on macOS 27.3, in this test before the stager passed `--noextattr --noacl`: a plain `ditto -x -k` put
+        // both back. The control copy shows the zip still carries them.
+        let (staged, control) = try await stageWithAttributes { app in
+            try await TestFiles.addAccessList("everyone allow write",
+                                              to: app.appendingPathComponent("Contents/Resources/version.txt"))
+            let plist = app.appendingPathComponent("Contents/Info.plist")
+            let value = Data("x".utf8)
+            try #require(value.withUnsafeBytes { setxattr(plist.path, "io.example.macmosh.test", $0.baseAddress,
+                                                          value.count, 0, XATTR_NOFOLLOW) } == 0)
+        }
+        try #require(TestFiles.hasAccessList(control.appendingPathComponent("Contents/Resources/version.txt")))
+        try #require(TestFiles.attributeNames(control.appendingPathComponent("Contents/Info.plist"))
+            .contains("io.example.macmosh.test"))
+        // Only this test's own attribute is looked for: in this test's first run, macOS 27.3 also showed
+        // `com.apple.provenance` on every item ditto wrote, an attribute this code neither sets nor reads.
+        let entries = TestFiles.tree(staged.folder)
+        #expect(entries.count > 5)
+        for entry in entries {
+            #expect(!TestFiles.hasAccessList(entry), "\(entry.path)")
+            #expect(!TestFiles.attributeNames(entry).contains("io.example.macmosh.test"), "\(entry.path)")
+        }
+    }
+
+    @Test func aQuarantineMarkInTheZipIsNotUnpacked() async throws {
+        // Seen on macOS 27.3, in this test before the stager passed `--noqtn`: the mark came back and step 7 refused.
+        // The control copy shows the zip still carries it.
+        let (staged, control) = try await stageWithAttributes { app in
+            var app = app
+            var values = URLResourceValues()
+            values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+            try app.setResourceValues(values)
+        }
+        try #require(try control.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties != nil)
+        #expect(try staged.app.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties == nil)
+    }
+
+    @Test func aStagedFolderThatInheritsAnAccessListIsSwapFailed() async throws {
+        // The folder that holds the app passes an entry on to every folder made in it, so the staged folder carries
+        // an access list from the moment it is made, still 0700 and this user's.
+        let l = try await layout()
+        try await zipApp(l)
+        try await TestFiles.addAccessList("everyone allow add_file,directory_inherit", to: l.applications)
+        let signature = StubSignature(), gatekeeper = StubGatekeeper(), log = Box<[String]>([])
+
+        await #expect(throws: UpdateFailure.swapFailed) {
+            _ = try await stager(l, signature, gatekeeper, log: log).stage(zip: l.zip, offer: offer)
+        }
+        #expect(signature.asked.isEmpty && gatekeeper.asked.isEmpty)
+        #expect(l.stagedFolders.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: l.download.path))
+        #expect(log.value == [UpdateLog.staged(.swapFailed)])
+    }
+
+    @Test func anAccessListThatCannotBeReadCountsAsOne() throws {
+        // `acl_get_link_np` returns NULL both for an item with no list and on an error; only the first may pass. On a
+        // path whose folder cannot be searched the read fails (`man acl_get_file`: EACCES).
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("macmosh-test-\(UUID().uuidString)")
+        let file = folder.appendingPathComponent("file.txt")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file)
+        #expect(!StagedCopy.hasAccessList(file.path))
+
+        try TestFiles.setMode(0o000, of: folder)
+        defer {
+            _ = chmod(folder.path, 0o755)
+            try? fm.removeItem(at: folder)
+        }
+        #expect(StagedCopy.hasAccessList(file.path))
     }
 
     @Test func everyRefusalRemovesTheStagedFolderAndTheDownload() async throws {
@@ -386,6 +478,95 @@ import Testing
         #expect(escaped(l).isEmpty)
     }
 
+    /// An app every later step would accept, written entry by entry so each mode is this test's own: directories
+    /// 0755, files 0644, the executable 0755. `change` gives one entry, named as in the zip, another mode; `extra`
+    /// entries are added at the end.
+    func craftedApp(_ change: (name: String, mode: mode_t)? = nil, extra: [CraftedZip.Entry] = []) throws -> Data {
+        let info = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleIdentifier": Self.bundleID, "CFBundleShortVersionString": "1.1.0",
+        ], format: .xml, options: 0)
+        var entries: [CraftedZip.Entry] = [
+            .init(name: "MacMosh.app/", mode: S_IFDIR | 0o755),
+            .init(name: "MacMosh.app/Contents/", mode: S_IFDIR | 0o755),
+            .init(name: "MacMosh.app/Contents/Info.plist", mode: S_IFREG | 0o644, data: info),
+            .init(name: "MacMosh.app/Contents/MacOS/", mode: S_IFDIR | 0o755),
+            .init(name: "MacMosh.app/Contents/MacOS/MacMosh", mode: S_IFREG | 0o755, data: Data("#!/bin/sh\n".utf8)),
+            .init(name: "MacMosh.app/Contents/Resources/", mode: S_IFDIR | 0o755),
+            .init(name: "MacMosh.app/Contents/Resources/version.txt", mode: S_IFREG | 0o644, data: Data("1.1.0".utf8)),
+        ]
+        if let change {
+            let index = try #require(entries.firstIndex { $0.name == change.name })
+            entries[index].mode = entries[index].mode & S_IFMT | change.mode
+        }
+        return CraftedZip.make(entries + extra)
+    }
+
+    @Test func aLinkInTheAppIsNotEntered() async throws {
+        // A link that points out of the app to a folder anyone can write to. What it points to is not part of the
+        // app, so the walk passes it. The zip gives the link mode 0777, but `ditto -x -k` makes it 0755 (seen in
+        // this test on macOS 27.3), so the skip of a link's own mode is pinned by `aLinksOwnModeIsNotJudged`.
+        let l = try await layout()
+        let open = l.root.appendingPathComponent("open", isDirectory: true)
+        try FileManager.default.createDirectory(at: open, withIntermediateDirectories: false)
+        try TestFiles.setMode(0o777, of: open)
+        try craftedApp(extra: [
+            .init(name: "MacMosh.app/Contents/Resources/link", mode: S_IFLNK | 0o777, data: Data(open.path.utf8)),
+        ]).write(to: l.zip)
+        let log = Box<[String]>([])
+
+        let staged = try await stager(l, StubSignature(), StubGatekeeper(), log: log).stage(zip: l.zip, offer: offer)
+
+        let link = staged.app.appendingPathComponent("Contents/Resources/link")
+        #expect(StagedCopy.kind(link) == S_IFLNK)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == open.path)
+        #expect(log.value == [UpdateLog.staged(nil)])
+    }
+
+    @Test func aLinksOwnModeIsNotJudged() throws {
+        // A link's own mode means nothing (`man 7 symlink`), so a link writable by others passes the walk. The link
+        // points at a file that only this user can change, and `lchmod` sets the link's own mode.
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("macmosh-test-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: folder) }
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try TestFiles.setMode(0o755, of: folder)
+        let file = folder.appendingPathComponent("file.txt"), link = folder.appendingPathComponent("link")
+        try Data("x".utf8).write(to: file)
+        try TestFiles.setMode(0o644, of: file)
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: "file.txt")
+        try #require(lchmod(link.path, 0o777) == 0, "lchmod: \(String(cString: strerror(errno)))")
+        var info = stat()
+        try #require(lstat(link.path, &info) == 0 && info.st_mode & S_IFMT == S_IFLNK && info.st_mode & S_IWOTH != 0,
+                     "the link's mode is \(String(info.st_mode & 0o7777, radix: 8))")
+
+        #expect(StagedCopy.onlyThisUserCanChange(folder))
+    }
+
+    @Test func anAppWithOrdinaryModesIsStaged() async throws {
+        let l = try await layout()
+        try craftedApp().write(to: l.zip)
+        let log = Box<[String]>([])
+
+        let staged = try await stager(l, StubSignature(), StubGatekeeper(), log: log).stage(zip: l.zip, offer: offer)
+
+        #expect(TestApps.version(of: staged.app) == "1.1.0")
+        #expect(try mode(staged.app.appendingPathComponent("Contents/Resources")) == 0o755)
+        #expect(try mode(staged.app.appendingPathComponent("Contents/Resources/version.txt")) == 0o644)
+        #expect(log.value == [UpdateLog.staged(nil)])
+    }
+
+    @Test func anAppOtherUsersCouldChangeIsRefused() async throws {
+        let changes: [(name: String, mode: mode_t)] = [
+            ("MacMosh.app/Contents/Resources/version.txt", 0o666),
+            ("MacMosh.app/Contents/Resources/version.txt", 0o664),
+            ("MacMosh.app/Contents/Resources/", 0o777),
+        ]
+        for change in changes {
+            let l = try await layout()
+            try await refuseCrafted(l, try craftedApp(change), "\(change.name) \(String(change.mode, radix: 8))")
+        }
+    }
+
     @Test func onlyAFolderNamedLikeADownloadIsRemoved() async throws {
         // Success and a refusal alike leave a zip's folder alone unless its name is `download-<16 hex>`.
         for accepts in [true, false] {
@@ -397,6 +578,101 @@ import Testing
             #expect(FileManager.default.fileExists(atPath: l.zip.path), "accepts: \(accepts)")
             #expect(l.stagedFolders.count == (accepts ? 1 : 0), "accepts: \(accepts)")
         }
+    }
+
+    // MARK: Discard
+
+    /// `discard` removes a staged folder with the stager's name; a folder with another name, and a link with the
+    /// stager's name, are left alone, and nothing behind the link is touched.
+    @Test func discardRemovesOnlyAStagedFolder() throws {
+        let fm = FileManager.default
+        let root = try temporaryFolder()
+        let applications = root.appendingPathComponent("Applications", isDirectory: true)
+        try fm.createDirectory(at: applications, withIntermediateDirectories: false)
+        let run = UpdateStager(installedApp: applications.appendingPathComponent("MacMosh.app"), bundleID: Self.bundleID,
+                               runner: FakeRunner { _ in FakeRunner.ok() }, signature: StubSignature(),
+                               gatekeeper: StubGatekeeper(), log: { _ in })
+        func folder(_ name: String, in parent: URL = applications) throws -> URL {
+            let url = parent.appendingPathComponent(name, isDirectory: true)
+            try fm.createDirectory(at: url.appendingPathComponent("MacMosh.app"), withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+            return url
+        }
+
+        let staged = try folder(".MacMosh-update-0123456789abcdef")
+        run.discard(StagedUpdate(folder: staged))
+        #expect(!fm.fileExists(atPath: staged.path))
+
+        let other = try folder(".MacMosh-update-Attic")
+        run.discard(StagedUpdate(folder: other))
+        #expect(fm.fileExists(atPath: other.appendingPathComponent("MacMosh.app").path))
+
+        let target = try folder("Den", in: root)
+        let link = applications.appendingPathComponent(".MacMosh-update-fedcba9876543210")
+        try fm.createSymbolicLink(at: link, withDestinationURL: target)
+        run.discard(StagedUpdate(folder: link))
+        #expect(StagedCopy.kind(link) == S_IFLNK)
+        #expect(fm.fileExists(atPath: target.appendingPathComponent("MacMosh.app").path))
+    }
+}
+
+/// The real `ditto`, then a quarantine mark on `<target folder>/MacMosh.app`, its last argument being the target.
+struct MarkingRunner: CommandRunner {
+    func run(_ executable: String, _ arguments: [String], environment: [String: String],
+             stdin: Data?, timeout: Duration) async -> CommandResult {
+        let result = await ProcessRunner().run(executable, arguments, environment: environment, stdin: stdin,
+                                               timeout: timeout)
+        if let target = arguments.last {
+            var app = URL(fileURLWithPath: target).appendingPathComponent("MacMosh.app")
+            var values = URLResourceValues()
+            values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+            try? app.setResourceValues(values)
+        }
+        return result
+    }
+}
+
+/// What the update suites read about files on disk, each without following a link.
+enum TestFiles {
+    /// `folder` and everything under it, a link being listed but not entered.
+    static func tree(_ folder: URL) -> [URL] {
+        var info = stat()
+        guard lstat(folder.path, &info) == 0 else { return [] }
+        guard info.st_mode & S_IFMT == S_IFDIR else { return [folder] }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return [folder] + names.sorted().flatMap { tree(folder.appendingPathComponent($0)) }
+    }
+
+    /// Adds `entry` to `url`'s access list with `/bin/chmod +a`, and requires that it is there afterwards.
+    static func addAccessList(_ entry: String, to url: URL) async throws {
+        let added = await ProcessRunner().run("/bin/chmod", ["+a", entry, url.path],
+                                              environment: [:], stdin: nil, timeout: .seconds(30))
+        try #require(added.exitCode == 0 && !added.timedOut, "chmod: \(added.stderr)")
+        try #require(hasAccessList(url))
+    }
+
+    /// Sets `url`'s mode with `chmod(2)`, and requires that `lstat` then shows exactly that mode.
+    static func setMode(_ mode: mode_t, of url: URL) throws {
+        try #require(chmod(url.path, mode) == 0)
+        var info = stat()
+        try #require(lstat(url.path, &info) == 0 && info.st_mode & 0o7777 == mode)
+    }
+
+    /// Whether `url` carries an access list with at least one entry.
+    static func hasAccessList(_ url: URL) -> Bool {
+        guard let acl = acl_get_link_np(url.path, ACL_TYPE_EXTENDED) else { return false }
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        var entry: acl_entry_t?
+        return acl_get_entry(acl, ACL_FIRST_ENTRY.rawValue, &entry) == 0
+    }
+
+    /// The names of `url`'s extended attributes.
+    static func attributeNames(_ url: URL) -> [String] {
+        let size = listxattr(url.path, nil, 0, XATTR_NOFOLLOW)
+        guard size > 0 else { return [] }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard listxattr(url.path, &buffer, size, XATTR_NOFOLLOW) == size else { return ["?"] }
+        return buffer.split(separator: 0).map { String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self) }
     }
 }
 

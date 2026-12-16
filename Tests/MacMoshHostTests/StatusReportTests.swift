@@ -130,7 +130,16 @@ extension HostScriptTests {
         try h.stub("stat", script: "echo root")
         #expect(h.run(["status"]).stdout.contains("\nconsole\t\n"))
         try h.stub("stat", script: "echo alex")
-        #expect(h.run(["status"]).stdout.contains("\nconsole\talex\n"))
+        #expect(h.run(["status"]).stdout.contains("\nconsole\talex\t"))
+    }
+
+    /// Another account at the screen gives this one no login session for its desk server (issue 294). The
+    /// harness's `id -un` answers tester.
+    @Test func theConsoleLineSaysWhetherTheScreenIsThisAccounts() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        #expect(h.run(["status"]).stdout.contains("\nconsole\ttester\tself\n"))
+        try h.stub("stat", script: "echo alex")
+        #expect(h.run(["status"]).stdout.contains("\nconsole\talex\tother\n"))
     }
 
     @Test func fileVaultAndAuthRestart() throws {
@@ -451,7 +460,7 @@ extension HostScriptTests {
         let version = h.run(["version"])
         #expect(version.exitCode == 0)
         #expect(version.stdout == h.scriptVersion + "\n")
-        #expect(version.stdout == "0.14.3\n")
+        #expect(version.stdout == "0.16.0\n")
         let usage = h.run([])
         #expect(usage.exitCode == 2)
         #expect(usage.stderr.contains("attach [--cc] [--window @<id> | --new-window] [--label <word>] [--dry-run] <desk>"))
@@ -463,9 +472,8 @@ extension HostScriptTests {
         #expect(h.run(["nonsense"]).exitCode == 2)
     }
 
-    @Test func everyTmuxCallNamesTheSocket() throws {
-        let text = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("host/macmosh-host"),
-                              encoding: .utf8)
+    /// The lines of a script that run tmux outside the allowed forms, so outside `mm_tmux`.
+    private static func tmuxCallsOutsideTheSocket(in text: String) throws -> [String] {
         let allowed = [
             #"command tmux -u -L "$MACMOSH_SOCKET""#,
             #"exec tmux -L "$MACMOSH_SOCKET""#,
@@ -474,7 +482,9 @@ extension HostScriptTests {
             "mm_tool_record tmux ",       // the name of a report line, not a command
             "Your own tmux settings",     // the comment line written into tmux.conf
         ]
-        let word = try Regex(#"(^|[^A-Za-z0-9_./-])tmux($|[^A-Za-z0-9_.-])"#)
+        // A `/` before tmux ends a path, as in /opt/homebrew/bin/tmux, so it counts as a boundary.
+        // A `/` after it does not: `.../.config}/tmux/tmux.conf` names a folder, not a call.
+        let word = try Regex(#"(^|[^A-Za-z0-9_.-])tmux($|[^A-Za-z0-9_./-])"#)
         var offenders: [String] = []
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -483,6 +493,13 @@ extension HostScriptTests {
             for pattern in allowed { rest = rest.replacingOccurrences(of: pattern, with: "") }
             if rest.contains(word) { offenders.append(String(line)) }
         }
+        return offenders
+    }
+
+    @Test func everyTmuxCallNamesTheSocket() throws {
+        let text = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("host/macmosh-host"),
+                              encoding: .utf8)
+        let offenders = try Self.tmuxCallsOutsideTheSocket(in: text)
         #expect(offenders.isEmpty, "tmux run outside the allowed forms: \(offenders)")
         #expect(text.contains("mm_tmux() { command tmux -u -L \"$MACMOSH_SOCKET\" \"$@\"; }"))
         // The two lines that hand the terminal over are the only `exec tmux` in the script.
@@ -494,6 +511,19 @@ extension HostScriptTests {
         let startBody = try #require(text.components(separatedBy: "cmd_start() {\n").last?
             .components(separatedBy: "\n}\n").first)
         #expect(startBody.contains(startServer))
+    }
+
+    /// A tmux called by its full path skips `mm_tmux` just the same, so the rule reports it.
+    @Test func socketRuleCatchesTmuxCalledByItsFullPath() throws {
+        let text = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("host/macmosh-host"),
+                              encoding: .utf8)
+        let planted = [
+            "    /opt/homebrew/bin/tmux list-sessions",
+            #"    "$HOMEBREW_PREFIX/bin/tmux" ls"#,
+        ]
+        let copy = text + "\n" + planted.joined(separator: "\n") + "\n"
+        let offenders = try Self.tmuxCallsOutsideTheSocket(in: copy)
+        #expect(offenders == planted)
     }
 
     /// The script names a session to tmux by its id, never by "=name": when no session has the name,
