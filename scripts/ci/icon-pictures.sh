@@ -1,7 +1,8 @@
 #!/bin/bash
 # CI only (.github/workflows/icon-pictures.yml; look step 5a, issue 175): checks the icon files in the debug app and
 # draws the app's icon as the system gives it (scripts/ci/icontool.swift), then reveals the app in Finder and takes a
-# picture of the screen. It opens Finder: never run it on your own Mac. It needs scripts/build-app.sh --debug and the
+# picture of the screen, and in light and dark starts the app and takes a picture of the Dock. It opens Finder and
+# starts the app: never run it on your own Mac. It needs scripts/build-app.sh --debug and the
 # built dist/debug/icontool first.
 #
 #   ICON_OUT=<folder> scripts/ci/icon-pictures.sh <light|dark|darkstyle>
@@ -15,6 +16,8 @@
 #   pictures/<os>-icon-sheet-1x.png and -2x.png   icontool's sheet at 1 and 2 pixels per point: the icon in a light
 #                                                 row, a dark row and the .icns's own row, at 16 to 256 points
 #   pictures/<os>-finder.png and -finder-later.png the screen with the app revealed in Finder, 3 and 15 seconds on
+#   pictures/<os>-dock.png                        (light and dark) the screen, with the Dock along its bottom, 10
+#                                                 seconds after the debug app started
 #   pictures/<os>-styles-sheet.png                (light only) the icon document drawn by Apple's ictool in its six
 #                                                 renditions: Default, ClearLight, TintedLight on white above,
 #                                                 Dark, ClearDark, TintedDark on charcoal below
@@ -37,16 +40,22 @@
 #   the icon sheet was drawn            icontool exits 0 at 1x and 2x and both files exist
 #   Finder pictures were taken          both screen pictures exist; NOT-SHOWN when not, never FAIL. What they
 #                                       show is read by a person, not by this check
+#   the Dock picture was taken          (light and dark) the app started from its own executable with a sample
+#                                       menu and a temporary support folder, the picture exists, and the app was
+#                                       quit by its own process ID after it; NOT-SHOWN when not, never FAIL. The app is a
+#                                       menu-bar app (LSUIElement), so the Dock may show no tile for it; a person
+#                                       reads the picture
 #   the styles sheet was drawn          (light only) ictool from the selected Xcode or an /Applications/Xcode_26*.app
 #                                       rendered all six and icontool drew the sheet; NOT-SHOWN when no ictool
 #                                       is found or none renders, FAIL only when icontool cannot draw six renders
 #   the system draws the dark M in the Dark icon style   (darkstyle only) the workflow's setting reads back
-#                                       RegularDark, the unlit tile icontool reads in the system's icon, drawn
-#                                       under aqua, is dark (luminance under 0.35), and its lit centre tile is blue
+#                                       RegularDark, the field icontool reads in the system's icon, drawn
+#                                       under aqua, is dark (luminance under 0.25), and its M's centre cell is blue
 #                                       or violet (lit_tinted: blue at least 0.7 and blue minus green at least
-#                                       0.25), as both Ms' are and a grey generic dark icon's is not; NOT-SHOWN otherwise,
+#                                       0.25), as the dark M's #A994FF is and the light M's white and a grey generic
+#                                       dark icon's are not; NOT-SHOWN otherwise,
 #                                       with the setting, what it reads and the readings (issue 183)
-# In every mode the log says which M the system's icon shows under each drawing appearance (icontool's "tile"
+# In every mode the log says which icon the system shows under each drawing appearance (icontool's "tile"
 # and "lit" lines). It exits 1 when any check is FAIL, and never on how a picture looks: a person reads the pictures.
 set -uo pipefail
 
@@ -167,16 +176,17 @@ else
     result "the icon sheet was drawn" FAIL "icontool drew $drawn of the 2 sheets; icon.log has what it said"
 fi
 # Which M the system's icon shows: icontool's "tile" lines, from the 1x run (the 2x run reads the same images).
-# The light M's unlit tiles are near white and the dark M's near #32313A, so 0.35 splits them. A sample that is not
+# The light field there is violet (luminance about 0.34) and the dark one near black (about 0.12), so 0.25 splits
+# them. A sample that is not
 # opaque (icontool prints "transparent") is no reading: it missed the icon.
 which_m() {
     local line
     line=$(grep -m1 "^tile $1 #" "$LOG") || { echo "no reading"; return; }
-    awk -v l="$line" 'BEGIN { split(l, f, " "); printf "%s, the %s M", f[3], (f[4] < 0.35 ? "dark" : "light") }'
+    awk -v l="$line" 'BEGIN { split(l, f, " "); printf "%s, the %s M", f[3], (f[4] < 0.25 ? "dark" : "light") }'
 }
-# lit_tinted <light|dark>: whether icontool's "lit" reading, the middle of the M's centre tile, is blue or violet: blue at
-# least 0.7 and blue minus green at least 0.25, on channels from 0 to 1. Both Ms' centres are (the light M's about
-# #7B61DC, the dark M's #7A8DF7, IconArt.lit); a grey icon's is not.
+# lit_tinted <light|dark>: whether icontool's "lit" reading, the middle of the M's centre cell, is blue or violet: blue at
+# least 0.7 and blue minus green at least 0.25, on channels from 0 to 1. The dark M's #A994FF is (IconArt.mColor); the
+# light M's white and a grey icon's are not.
 lit_tinted() {
     local line hex g b
     line=$(grep -m1 "^lit $1 #" "$LOG") || { echo "no reading"; return; }
@@ -206,7 +216,31 @@ fi
 # Close Finder's windows so the next run's picture shows its own. A failure here changes no result.
 lim 15 osascript -e 'tell application "Finder" to close every window' >> "$LOG" 2>&1 || say "Finder's windows were not closed"
 
-# 7. The styles sheet (light only): the icon document drawn by Apple's ictool, which ships inside Xcode's Icon
+# 7. The Dock picture (light and dark): the app started from its own executable, as drive-window.sh starts it, with a
+# sample menu and a temporary support folder, so it reads and writes nothing of the runner's own. 10 seconds on, a
+# picture of the whole screen, the Dock along its bottom; then the app is quit by its own process ID.
+if [ "$appearance" != darkstyle ]; then
+    dock="$OUT/pictures/$os-dock.png"
+    support=$(mktemp -d)
+    env MACMOSH_SAMPLE_MENU=two-workhorses MACMOSH_SUPPORT_DIR="$support" "$APP/Contents/MacOS/MacMosh" \
+        >> "$LOG" 2>&1 &
+    app_pid=$!
+    sleep 10
+    running=no
+    if kill -0 "$app_pid" 2>/dev/null; then
+        running=yes
+        lim 20 screencapture -x "$dock" >> "$LOG" 2>&1
+    fi
+    kill "$app_pid" 2>/dev/null
+    wait "$app_pid" 2>/dev/null
+    if [ -f "$dock" ]; then
+        result "the Dock picture was taken" PASS "$os-dock.png, with the app (pid $app_pid) running; it was quit after"
+    else
+        result "the Dock picture was taken" NOT-SHOWN "no $os-dock.png: the app was running at 10 seconds: $running"
+    fi
+fi
+
+# 8. The styles sheet (light only): the icon document drawn by Apple's ictool, which ships inside Xcode's Icon
 # Composer from Xcode 26 on, in the six renditions its --help lists. The selected Xcode first, then each
 # /Applications/Xcode_26*.app in reverse name order, each by its real path and once; the first whose ictool renders
 # Default is used.
@@ -260,7 +294,7 @@ if [ "$appearance" = light ]; then
     fi
 fi
 
-# 8. The Dark icon style (darkstyle only): the workflow has tried to set it, by a guessed name. This runs whether or
+# 9. The Dark icon style (darkstyle only): the workflow has tried to set it, by a guessed name. This runs whether or
 # not that try took. Did the setting read back, and did the system's icon follow? icontool's reading under aqua says
 # which M it drew.
 if [ "$appearance" = darkstyle ]; then
