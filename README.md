@@ -1,4 +1,4 @@
-<img src="App/AppIcon.iconset/icon_128x128@2x.png" width="96" height="96" alt="The MacMosh icon: a letter M made of violet squares on a light tile">
+<img src="App/AppIcon.iconset/icon_128x128@2x.png" width="96" height="96" alt="The MacMosh icon: a white letter M made of squares on a violet tile">
 
 # MacMosh
 
