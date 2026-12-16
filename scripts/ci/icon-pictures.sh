@@ -1,8 +1,7 @@
 #!/bin/bash
 # CI only (.github/workflows/icon-pictures.yml; look step 5a, issue 175): checks the icon files in the debug app and
 # draws the app's icon as the system gives it (scripts/ci/icontool.swift), then reveals the app in Finder and takes a
-# picture of the screen, and in light and dark starts the app and takes a picture of the Dock. It opens Finder and
-# starts the app: never run it on your own Mac. It needs scripts/build-app.sh --debug and the
+# picture of the screen. It opens Finder: never run it on your own Mac. It needs scripts/build-app.sh --debug and the
 # built dist/debug/icontool first.
 #
 #   ICON_OUT=<folder> scripts/ci/icon-pictures.sh <light|dark|darkstyle>
@@ -16,8 +15,6 @@
 #   pictures/<os>-icon-sheet-1x.png and -2x.png   icontool's sheet at 1 and 2 pixels per point: the icon in a light
 #                                                 row, a dark row and the .icns's own row, at 16 to 256 points
 #   pictures/<os>-finder.png and -finder-later.png the screen with the app revealed in Finder, 3 and 15 seconds on
-#   pictures/<os>-dock.png                        (light and dark) the screen, with the Dock along its bottom, 10
-#                                                 seconds after the debug app started
 #   pictures/<os>-styles-sheet.png                (light only) the icon document drawn by Apple's ictool in its six
 #                                                 renditions: Default, ClearLight, TintedLight on white above,
 #                                                 Dark, ClearDark, TintedDark on charcoal below
@@ -40,11 +37,6 @@
 #   the icon sheet was drawn            icontool exits 0 at 1x and 2x and both files exist
 #   Finder pictures were taken          both screen pictures exist; NOT-SHOWN when not, never FAIL. What they
 #                                       show is read by a person, not by this check
-#   the Dock picture was taken          (light and dark) the app started from its own executable with a sample
-#                                       menu and a temporary support folder, the picture exists, and the app was
-#                                       quit by its own process ID after it; NOT-SHOWN when not, never FAIL. The app is a
-#                                       menu-bar app (LSUIElement), so the Dock may show no tile for it; a person
-#                                       reads the picture
 #   the styles sheet was drawn          (light only) ictool from the selected Xcode or an /Applications/Xcode_26*.app
 #                                       rendered all six and icontool drew the sheet; NOT-SHOWN when no ictool
 #                                       is found or none renders, FAIL only when icontool cannot draw six renders
@@ -216,31 +208,7 @@ fi
 # Close Finder's windows so the next run's picture shows its own. A failure here changes no result.
 lim 15 osascript -e 'tell application "Finder" to close every window' >> "$LOG" 2>&1 || say "Finder's windows were not closed"
 
-# 7. The Dock picture (light and dark): the app started from its own executable, as drive-window.sh starts it, with a
-# sample menu and a temporary support folder, so it reads and writes nothing of the runner's own. 10 seconds on, a
-# picture of the whole screen, the Dock along its bottom; then the app is quit by its own process ID.
-if [ "$appearance" != darkstyle ]; then
-    dock="$OUT/pictures/$os-dock.png"
-    support=$(mktemp -d)
-    env MACMOSH_SAMPLE_MENU=two-workhorses MACMOSH_SUPPORT_DIR="$support" "$APP/Contents/MacOS/MacMosh" \
-        >> "$LOG" 2>&1 &
-    app_pid=$!
-    sleep 10
-    running=no
-    if kill -0 "$app_pid" 2>/dev/null; then
-        running=yes
-        lim 20 screencapture -x "$dock" >> "$LOG" 2>&1
-    fi
-    kill "$app_pid" 2>/dev/null
-    wait "$app_pid" 2>/dev/null
-    if [ -f "$dock" ]; then
-        result "the Dock picture was taken" PASS "$os-dock.png, with the app (pid $app_pid) running; it was quit after"
-    else
-        result "the Dock picture was taken" NOT-SHOWN "no $os-dock.png: the app was running at 10 seconds: $running"
-    fi
-fi
-
-# 8. The styles sheet (light only): the icon document drawn by Apple's ictool, which ships inside Xcode's Icon
+# 7. The styles sheet (light only): the icon document drawn by Apple's ictool, which ships inside Xcode's Icon
 # Composer from Xcode 26 on, in the six renditions its --help lists. The selected Xcode first, then each
 # /Applications/Xcode_26*.app in reverse name order, each by its real path and once; the first whose ictool renders
 # Default is used.
@@ -294,7 +262,7 @@ if [ "$appearance" = light ]; then
     fi
 fi
 
-# 9. The Dark icon style (darkstyle only): the workflow has tried to set it, by a guessed name. This runs whether or
+# 8. The Dark icon style (darkstyle only): the workflow has tried to set it, by a guessed name. This runs whether or
 # not that try took. Did the setting read back, and did the system's icon follow? icontool's reading under aqua says
 # which M it drew.
 if [ "$appearance" = darkstyle ]; then
