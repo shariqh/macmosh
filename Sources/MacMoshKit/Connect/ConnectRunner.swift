@@ -81,6 +81,11 @@ public struct ConnectRunner: Sendable {
     /// becomes plain ssh when the report shows no `mosh-server` or this Mac has no mosh, with one line that says
     /// which, folded into the Tabs line when Tabs got there first.
     ///
+    /// When a person is at the tab (`standardInputIsTerminal`) and there is no `tab`, that line asks
+    /// "Install mosh now? [y/N]" instead. Yes runs `installMosh` (prepare's automatic fixes, true when they
+    /// leave mosh on both Macs) and looks for mosh on this Mac again: found, it opens over mosh; not, over ssh
+    /// with a line saying so. Anything else, or end of input, opens over ssh. It asks once at most.
+    ///
     /// `tab` is `--window`, `--new-window` or `--view` (menu design 8.3). With one, the tab gets a label, a
     /// record (through `noting`, this process by default) and `attach --label <word>` with the option; the
     /// record is removed when the connection ends. Tabs mode refuses them, since it shows every window as its
@@ -88,7 +93,8 @@ public struct ConnectRunner: Sendable {
     /// itself, and its message shows like any other `attach` failure.
     public func connect(_ check: CheckResult, desk: DeskName, requestedMode: ConnectionMode?, paths: Paths,
                         environment: [String: String], findMosh: () -> String?, ui: Interaction,
-                        tab: TabTarget? = nil, noting: TabNoting? = nil) async -> Int32 {
+                        tab: TabTarget? = nil, noting: TabNoting? = nil, standardInputIsTerminal: Bool = false,
+                        installMosh: (@Sendable () async -> Bool)? = nil) async -> Int32 {
         let w = check.workhorse
         guard Self.mayConnect(check.state) else {
             ui.say(StatusFormat.headline(check))
@@ -109,10 +115,26 @@ public struct ConnectRunner: Sendable {
             }
         }
         if let missing {
-            // Without mosh on either Mac, Mosh mode opens over plain ssh (#261, design step 7).
-            mode = .ssh
-            ui.say(asked == .tabs ? "Tabs mode needs iTerm2, and \(missing). Opening over ssh instead."
-                                  : "\(missing). Opening over ssh instead.")
+            // Without mosh on either Mac, Mosh mode opens over plain ssh (#261, design step 7), unless the
+            // person at the tab has it installed first.
+            let reason = asked == .tabs ? "Tabs mode needs iTerm2, and \(missing)." : "\(missing)."
+            if tab == nil, standardInputIsTerminal, let installMosh {
+                let answer = ui.askOrEnd("\(reason) Install mosh now? [y/N] ")?.trimmingCharacters(in: .whitespaces).lowercased()
+                if answer == "y" || answer == "yes" {
+                    if await installMosh(), let found = findMosh() {
+                        moshPath = found
+                    } else {
+                        mode = .ssh
+                        ui.say("mosh still isn't installed. Opening over ssh instead.")
+                    }
+                } else {
+                    mode = .ssh
+                    ui.say("Opening over ssh instead.")
+                }
+            } else {
+                mode = .ssh
+                ui.say("\(reason) Opening over ssh instead.")
+            }
         } else if mode != asked {
             ui.say("Tabs mode needs iTerm2, and this isn't iTerm2. Opening over mosh instead.")
         }

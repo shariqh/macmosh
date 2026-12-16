@@ -425,4 +425,110 @@ import Testing
             #expect(openingLines(ui).isEmpty)
         }
     }
+
+    // MARK: Asking to install mosh (#261)
+
+    /// A person at the tab: standard input is a terminal. `installs` counts the install's runs; `fixes` is what
+    /// the install leaves behind (true: the checks pass afterwards) and, when it does, where mosh is found.
+    private func ask(_ result: CheckResult, mode: ConnectionMode? = nil, environment: [String: String] = [:],
+                     mosh: String? = "/opt/homebrew/bin/mosh", terminal: Bool = true, fixes: Bool = true,
+                     installs: Box<Int> = Box(0), tab: TabTarget? = nil, noting: TabNoting? = nil, paths: Paths = .test,
+                     interactive: FakeInteractive, ui: ScriptedInteraction) async -> Int32 {
+        let found = Box<String?>(mosh)
+        return await runner(interactive).connect(
+            result, desk: DeskName("website")!, requestedMode: mode, paths: paths,
+            environment: environment, findMosh: { found.value }, ui: ui, tab: tab, noting: noting,
+            standardInputIsTerminal: terminal,
+            installMosh: {
+                installs.value += 1
+                if fixes { found.value = "/opt/homebrew/bin/mosh" }
+                return fixes
+            })
+    }
+
+    @Test func theQuestionNamesWhatIsMissing() async {
+        let cases: [(CheckResult, ConnectionMode?, [String: String], String?, String)] = [
+            (attic(moshServer: nil), nil, [:], "/opt/homebrew/bin/mosh",
+             "mosh-server isn't installed on Attic. Install mosh now? [y/N] "),
+            (attic(moshServer: "/opt/homebrew/bin/mosh-server"), nil, [:], nil,
+             "mosh isn't installed on this Mac. Install mosh now? [y/N] "),
+            (attic(moshServer: nil), .tabs, ["TERM_PROGRAM": "Apple_Terminal"], "/opt/homebrew/bin/mosh",
+             "Tabs mode needs iTerm2, and mosh-server isn't installed on Attic. Install mosh now? [y/N] "),
+            (attic(moshServer: "/opt/homebrew/bin/mosh-server"), .tabs, ["TERM_PROGRAM": "Apple_Terminal"], nil,
+             "Tabs mode needs iTerm2, and mosh isn't installed on this Mac. Install mosh now? [y/N] "),
+        ]
+        for (result, mode, environment, mosh, question) in cases {
+            let interactive = FakeInteractive(); let ui = ScriptedInteraction(answers: [""])
+            _ = await ask(result, mode: mode, environment: environment, mosh: mosh, interactive: interactive, ui: ui)
+            #expect(ui.asked == [question])
+        }
+    }
+
+    @Test(arguments: [[""], ["n"], ["no"], ["maybe"], []])
+    func anythingButYesOpensOverSSH(_ answers: [String]) async {
+        let installs = Box(0)
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction(answers: answers)
+        let code = await ask(attic(moshServer: nil), installs: installs, interactive: interactive, ui: ui)
+        #expect(code == 0 && installs.value == 0)
+        #expect(interactive.calls.first?.first == "ssh")
+        #expect(openingLines(ui) == ["Opening over ssh instead."])
+    }
+
+    @Test(arguments: ["y", "yes", " Y ", "YES", "Yes"])
+    func yesInstallsOnceThenOpensOverMosh(_ answer: String) async {
+        let installs = Box(0)
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction(answers: [answer])
+        let code = await ask(attic(moshServer: nil), mosh: nil, installs: installs, interactive: interactive, ui: ui)
+        #expect(code == 0 && installs.value == 1)
+        #expect(interactive.calls.first?.first == "/opt/homebrew/bin/mosh")
+        #expect(openingLines(ui).isEmpty)
+        #expect(ui.asked.count == 1)
+    }
+
+    @Test func yesThatDoesNotFixItOpensOverSSH() async {
+        for mosh in [nil, "/opt/homebrew/bin/mosh"] {
+            let installs = Box(0)
+            let interactive = FakeInteractive(); let ui = ScriptedInteraction(answers: ["y", "y"])
+            let code = await ask(attic(moshServer: nil), mosh: mosh, fixes: false, installs: installs,
+                                 interactive: interactive, ui: ui)
+            #expect(code == 0 && installs.value == 1)
+            #expect(interactive.calls.first?.first == "ssh")
+            #expect(openingLines(ui) == ["mosh still isn't installed. Opening over ssh instead."])
+            #expect(ui.asked.count == 1)
+        }
+    }
+
+    @Test func withoutAPersonAtTheTabItNeverAsks() async {
+        let installs = Box(0)
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction(answers: ["y"])
+        _ = await ask(attic(moshServer: nil), terminal: false, installs: installs, interactive: interactive, ui: ui)
+        #expect(ui.asked.isEmpty && installs.value == 0)
+        #expect(interactive.calls.first?.first == "ssh")
+        #expect(openingLines(ui) == ["mosh-server isn't installed on Attic. Opening over ssh instead."])
+    }
+
+    @Test func aTabNeverAsks() async throws {
+        let paths = try temporaryPaths()
+        let noting = TabNoting(store: TabRecordStore(paths: paths, probe: FakeProcessProbe(running: [777: 1_800_000_000_000_001])),
+                               makeLabel: { "0123456789abcdef" }, pid: 777, started: 1_800_000_000_000_001,
+                               tty: "/dev/ttys009", now: { Date(timeIntervalSince1970: 1_800_000_100) })
+        for target in [TabTarget.window("@3"), .newWindow, .view] {
+            let installs = Box(0)
+            let interactive = FakeInteractive(); let ui = ScriptedInteraction(answers: ["y"])
+            _ = await ask(attic(moshServer: nil), installs: installs, tab: target, noting: noting, paths: paths,
+                          interactive: interactive, ui: ui)
+            #expect(ui.asked.isEmpty && installs.value == 0)
+            #expect(interactive.calls.first?.first == "ssh")
+            #expect(openingLines(ui) == ["mosh-server isn't installed on Attic. Opening over ssh instead."])
+        }
+    }
+
+    @Test func nothingMissingAsksNothing() async {
+        let installs = Box(0)
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction(answers: ["y"])
+        _ = await ask(attic(moshServer: "/opt/homebrew/bin/mosh-server"), installs: installs,
+                      interactive: interactive, ui: ui)
+        #expect(ui.asked.isEmpty && installs.value == 0)
+        #expect(interactive.calls.first?.first == "/opt/homebrew/bin/mosh")
+    }
 }
