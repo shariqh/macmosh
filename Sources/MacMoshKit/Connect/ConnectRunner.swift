@@ -90,7 +90,14 @@ public struct ConnectRunner: Sendable {
     /// through: the script's `attach` asks the login agent to start it.
     ///
     /// `requestedMode` is `--mode`; without it the workhorse's own setting is used. Tabs outside iTerm2
-    /// (`TERM_PROGRAM` isn't `iTerm.app`) becomes mosh, and says so. `findMosh` finds mosh on this Mac.
+    /// (`TERM_PROGRAM` isn't `iTerm.app`) becomes mosh, and says so. `findMosh` finds mosh on this Mac. Mosh
+    /// becomes plain ssh when the report shows no `mosh-server` or this Mac has no mosh, with one line that says
+    /// which, folded into the Tabs line when Tabs got there first.
+    ///
+    /// When a person is at the tab (`standardInputIsTerminal`) and there is no `tab`, that line asks
+    /// "Install mosh now? [y/N]" instead. Yes runs `installMosh` (prepare's automatic fixes, true when they
+    /// leave mosh on both Macs) and looks for mosh on this Mac again: found, it opens over mosh; not, over ssh
+    /// with a line saying so. Anything else, or end of input, opens over ssh. It asks once at most.
     ///
     /// `tab` is `--window`, `--new-window` or `--view` (menu design 8.3). With one, the tab gets a label, a
     /// record (through `noting`, this process by default) and `attach --label <word>` with the option; the
@@ -99,7 +106,8 @@ public struct ConnectRunner: Sendable {
     /// itself, and its message shows like any other `attach` failure.
     public func connect(_ check: CheckResult, desk: DeskName, requestedMode: ConnectionMode?, paths: Paths,
                         environment: [String: String], findMosh: () -> String?, ui: Interaction,
-                        tab: TabTarget? = nil, noting: TabNoting? = nil) async -> Int32 {
+                        tab: TabTarget? = nil, noting: TabNoting? = nil, standardInputIsTerminal: Bool = false,
+                        installMosh: (@Sendable () async -> Bool)? = nil) async -> Int32 {
         let w = check.workhorse
         guard Self.mayConnect(check.state) else {
             ui.say(StatusFormat.headline(check))
@@ -107,19 +115,44 @@ public struct ConnectRunner: Sendable {
         }
 
         let asked = requestedMode ?? w.mode
-        let mode = asked.used(inITerm2: environment["TERM_PROGRAM"] == "iTerm.app")
-        if mode != asked {
+        var mode = asked.used(inITerm2: environment["TERM_PROGRAM"] == "iTerm.app")
+        var moshPath = ""
+        var missing: String?
+        if mode == .mosh {
+            if Self.lacksMoshServer(check.status) {
+                missing = "mosh-server isn't installed on \(w.name)"
+            } else if let found = findMosh() {
+                moshPath = found
+            } else {
+                missing = "mosh isn't installed on this Mac"
+            }
+        }
+        if let missing {
+            // Without mosh on either Mac, Mosh mode opens over plain ssh (#261, design step 7), unless the
+            // person at the tab has it installed first.
+            let reason = asked == .tabs ? "Tabs mode needs iTerm2, and \(missing)." : "\(missing)."
+            if tab == nil, standardInputIsTerminal, let installMosh {
+                let answer = ui.askOrEnd("\(reason) Install mosh now? [y/N] ")?.trimmingCharacters(in: .whitespaces).lowercased()
+                if answer == "y" || answer == "yes" {
+                    if await installMosh(), let found = findMosh() {
+                        moshPath = found
+                    } else {
+                        mode = .ssh
+                        ui.say("mosh still isn't installed. Opening over ssh instead.")
+                    }
+                } else {
+                    mode = .ssh
+                    ui.say("Opening over ssh instead.")
+                }
+            } else {
+                mode = .ssh
+                ui.say("\(reason) Opening over ssh instead.")
+            }
+        } else if mode != asked {
             ui.say("Tabs mode needs iTerm2, and this isn't iTerm2. Opening over mosh instead.")
         }
         if tab != nil, mode == .tabs {
             return ui.finish(1, reason: "Tabs mode already shows every window as its own tab.")
-        }
-        var moshPath = ""
-        if mode == .mosh {
-            guard let found = findMosh() else {
-                return ui.finish(1, reason: "mosh isn't installed on this Mac. Run: macmosh prepare \(w.id) --fix")
-            }
-            moshPath = found
         }
 
         var request: TabRequest?
@@ -160,6 +193,13 @@ public struct ConnectRunner: Sendable {
         } catch {
             return false
         }
+    }
+
+    /// True when the remote Mac's report has a `mosh-server` line with no path. No report, or a report without
+    /// that line, says nothing either way.
+    static func lacksMoshServer(_ status: HostStatus?) -> Bool {
+        guard let tools = status?.tools.filter({ $0.name == "mosh-server" }), !tools.isEmpty else { return false }
+        return tools.allSatisfy { $0.path == nil }
     }
 
     static func mayConnect(_ state: WorkhorseState) -> Bool {
