@@ -32,6 +32,14 @@ enum TestApps {
         try plist.write(to: contents.appendingPathComponent("Info.plist"))
         try fm.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: macOS.appendingPathComponent("MacMosh"))
         try Data(version.utf8).write(to: resources.appendingPathComponent("version.txt"))
+        // The stager refuses an app the group or others could write to, so the modes are set here rather than left
+        // to the test process's umask: directories and the executable 0755, files 0644.
+        for (item, mode) in [(app, 0o755), (contents, 0o755), (macOS, 0o755), (resources, 0o755),
+                             (macOS.appendingPathComponent("MacMosh"), 0o755),
+                             (contents.appendingPathComponent("Info.plist"), 0o644),
+                             (resources.appendingPathComponent("version.txt"), 0o644)] {
+            try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: item.path)
+        }
 
         if sign == .adHoc {
             try await run("/usr/bin/codesign", ["--force", "--sign", "-", app.path])

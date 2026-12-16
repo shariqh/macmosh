@@ -64,6 +64,24 @@ private func desksListing(_ names: [String]) -> FakeRunner {
             "~/.macmosh/macmosh-host desk-new web '/Users/alex/My \"Proj\" $HOME it'\\''s' --reopen --command 'echo \"$((6*7))\"'")
     }
 
+    /// Issue #148: a startup command with a backslash and a single quote. Each backslash is written outside the
+    /// single quotes, because the issue says fish reads one inside them as an escape (unverified).
+    @Test func newDeskSendsABackslashOutsideTheQuotes() async throws {
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        try await HostCommands(runner: runner, paths: .test).newDesk(
+            on: .sample(), address: "workhorse", name: DeskName("web")!, folder: "/Users/alex/web",
+            reopen: true, keep: false, permanent: false, command: #"echo \'; echo end\"#)
+        let remote = try #require(runner.calls[0].argv.last)
+        #expect(remote ==
+            #"~/.macmosh/macmosh-host desk-new web /Users/alex/web --reopen --command 'echo '\\''\''; echo end'\\''"#)
+        // What /bin/sh makes of it: the same string with `printf` in place of the script prints each argument.
+        let script = SSHInvocation.remoteScript + " "
+        #expect(remote.hasPrefix(script))
+        let r = await ProcessRunner().run("/bin/sh", ["-c", "printf '%s\\n' " + remote.dropFirst(script.count)],
+                                          environment: [:], stdin: nil, timeout: .seconds(5))
+        #expect(r.stdout == "desk-new\nweb\n/Users/alex/web\n--reopen\n--command\n" + #"echo \'; echo end\"# + "\n")
+    }
+
     @Test func argumentsAlwaysSayWhetherToReopenAndCarryTheOtherFlagsOnlyWhenGiven() {
         let bare = HostCommands.newDeskArguments(name: web, folder: "/a", reopen: false, keep: false,
                                                  permanent: false, command: nil)
@@ -149,6 +167,22 @@ private func desksListing(_ names: [String]) -> FakeRunner {
         #expect(expected.count == 5)
     }
 
+    /// Exit 3 with the script's own line for another account at the screen (script 0.14.4, issue #294).
+    @Test func exit3WithTheScriptsAnotherAccountLineIsItsOwnError() async {
+        let line = "Another account is logged in at this Mac's screen, so desks can't start. Log in first."
+        let runner = scriptEnds(3, stderr: "macmosh-host: some words\n" + line + "\n")
+        do {
+            try await commands(runner).newDesk(on: .sample(), address: "workhorse", name: web, folder: "/x",
+                                               reopen: false, keep: false, permanent: false, command: nil)
+            Issue.record("exit code 3 did not throw")
+        } catch {
+            #expect(error as? HostCommandError == .anotherAccountAtScreen)
+        }
+        // The app's copy of the line is the script's, so the two can't drift apart unseen.
+        #expect(HostCommandError.anotherAccountLine == line)
+        #expect(HostScriptSource.text.contains("echo \"" + HostCommandError.anotherAccountLine + "\" >&2"))
+    }
+
     @Test func everyMethodMapsTheCodes() async {
         let runner = scriptEnds(4)
         let hc = commands(runner)
@@ -214,6 +248,14 @@ private func desksListing(_ names: [String]) -> FakeRunner {
         #expect(names == ["alpha", "beta gamma", "é"])
     }
 
+    @Test func aFolderTheScriptCantReadIsSaidInTheAppsWords() async {   // issue #295
+        let runner = scriptEnds(10, stderr: "macmosh-host: can't read the folder: ~/Development\n")
+        let w = Workhorse.sample(name: "Attic", projectsFolder: "~/Development")
+        await #expect(throws: HostCommandError.failed(exitCode: 10, message: "MacMosh can't read ~/Development on Attic.")) {
+            _ = try await commands(runner).folders(on: w, address: "workhorse")
+        }
+    }
+
     @Test func foldersLeavesOutBlankLines() async throws {
         let runner = FakeRunner { _ in FakeRunner.ok("a\n\nb\r\n\n") }
         let names = try await commands(runner).folders(on: .sample(projectsFolder: "/p"), address: "workhorse")
@@ -225,7 +267,7 @@ private func desksListing(_ names: [String]) -> FakeRunner {
     @Test func everyErrorHasWordsForAPerson() {
         let w = Workhorse.sample(id: "mbp", name: "MacBook Pro")
         let named: [HostCommandError] = [.badInput, .alreadyExists, .noSuchDesk, .noProjectsFolder, .nobodyLoggedIn,
-                                         .serverDidNotStart]
+                                         .anotherAccountAtScreen, .serverDidNotStart]
         for error in named {
             #expect(DeskFormat.message(error, workhorse: w).contains("MacBook Pro"), "\(error)")
         }
@@ -541,12 +583,18 @@ private func desksListing(_ names: [String]) -> FakeRunner {
 
     // MARK: rename
 
-    static let renamedLine = "Renamed web to notes. Tabs that are open on it keep working; their titles may still say web."
+    // The terminal says what the window's Rename… says, so the two can't drift apart (issue 171).
+    static let attic = Workhorse.sample(name: "Attic")
+    static let renamedLine = "Renamed web to notes on Attic."
+
+    @Test func theTerminalsRenameLineIsTheWindows() {
+        #expect(Self.renamedLine == DeskFormat.windowDone(.rename, desk: DeskName("web")!, to: DeskName("notes")!, on: Self.attic))
+    }
 
     @Test func renameWithTheNewNameGivenAsksNothing() async {
         let runner = FakeRunner { _ in FakeRunner.ok() }
         let ui = ScriptedInteraction(answers: ["should not be read"])
-        let result = await flow(runner).renameDesk(checked(), from: "web", to: "notes", ui: ui)
+        let result = await flow(runner).renameDesk(checked(at: "workhorse", Self.attic), from: "web", to: "notes", ui: ui)
         #expect(result.code == 0)
         #expect(ui.asked.isEmpty)
         #expect(remote(runner) == "~/.macmosh/macmosh-host desk-rename web notes")
@@ -556,7 +604,7 @@ private func desksListing(_ names: [String]) -> FakeRunner {
     @Test func renameWithoutTheNewNameAsksForIt() async {
         let runner = FakeRunner { _ in FakeRunner.ok() }
         let ui = ScriptedInteraction(answers: ["  notes  "])
-        let result = await flow(runner).renameDesk(checked(), from: "web", to: nil, ui: ui)
+        let result = await flow(runner).renameDesk(checked(at: "workhorse", Self.attic), from: "web", to: nil, ui: ui)
         #expect(result.code == 0)
         #expect(ui.asked == ["New name for web: "])
         #expect(remote(runner) == "~/.macmosh/macmosh-host desk-rename web notes")

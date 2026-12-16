@@ -136,7 +136,8 @@ public struct NewDeskForm: Sendable, Equatable {
         workhorseID = saved.id
         workhorseName = check.workhorse.name
         user = saved.user
-        let projects = saved.projectsFolder.flatMap { $0.isEmpty ? nil : $0 }
+        // One saved before it had to be full (issue 296) counts as none: no folder picked from it could make a desk.
+        let projects = saved.projectsFolder.flatMap { Self.isFullPath($0) ? $0 : nil }
         projectsFolder = projects
         deskFolders = Set(ButtonRules.desks(check).compactMap { $0.definition.map { Self.normal($0.folder) } })
         takenNames = DeskNameRule.taken(check)
@@ -214,10 +215,14 @@ public struct NewDeskForm: Sendable, Equatable {
     public var folderProblem: String? {
         guard let path = folderPath else { return "Pick a folder, or type a path." }
         if DeskNameRule.hasTabOrNewline(path) { return "A path can't contain a tab or a new line." }
-        if !(path.hasPrefix("/") || path == "~" || path.hasPrefix("~/")) {
-            return Words.typeAFullPath
-        }
+        if !Self.isFullPath(path) { return Words.typeAFullPath }
         return nil
+    }
+
+    /// A path the script's desk-new takes: it starts with `/`, or is `~` or starts with `~/`, which the script
+    /// expands (`mm_expand_tilde`). Anything else it refuses, so a projects folder must be one too (issue 296).
+    public static func isFullPath(_ path: String) -> Bool {
+        path.hasPrefix("/") || path == "~" || path.hasPrefix("~/")
     }
 
     /// The line under the path field: nothing while the field is empty (Make desk waits for a folder, section

@@ -295,7 +295,7 @@ public struct DeskFlow: Sendable {
                 target = try askNewName(for: desk, ui)
             }
             try await commands.renameDesk(on: w, address: address, from: desk, to: target)
-            ui.say("Renamed \(desk.value) to \(target.value). Tabs that are open on it keep working; their titles may still say \(desk.value).")
+            ui.say(DeskFormat.windowDone(.rename, desk: desk, to: target, on: w))
         }
     }
 

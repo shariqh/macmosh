@@ -214,7 +214,8 @@ extension Workhorse {
 extension WorkhorseStore {
     /// Saves what a check learned: the seven fields a report fills, and nothing else, through
     /// `update(id:)` so a change another process made in between survives. Nothing is saved when
-    /// the check produced no report. A workhorse removed during the check is not brought back.
+    /// the check produced no report. A workhorse removed during the check is not brought back. When the Key
+    /// file changed during the check, the date a key worked is not saved: it belongs to the old key (issue 289).
     public func absorb(_ result: CheckResult) throws {
         guard result.status != nil else { return }
         let learned = result.workhorse
@@ -226,7 +227,9 @@ extension WorkhorseStore {
                 saved.osVersion = learned.osVersion
                 saved.arch = learned.arch
                 saved.lastSeen = learned.lastSeen
-                saved.lastKeyAccepted = learned.lastKeyAccepted
+                if (saved.identityFile ?? "") == (learned.identityFile ?? "") {
+                    saved.lastKeyAccepted = learned.lastKeyAccepted
+                }
             }
         } catch StoreError.notFound {
             return

@@ -29,10 +29,13 @@ public enum UpdateLog {
 
     /// What Gatekeeper's check said, kept to one short line: `app`'s path becomes "MacMosh.app" (a folder path
     /// holds the person's name), line breaks become " | ", and the text is cut at 200 characters (design open point 2).
+    /// spctl may name the app by another spelling of the same path, such as its `/private` form or where a link
+    /// leads (unverified, #232), so on each line everything from the first "/" to the last "MacMosh.app" goes too.
     public static func gatekeeper(exit: Int32, output: String, app: String) -> String {
         var text = app.isEmpty ? output : output.replacingOccurrences(of: app, with: "MacMosh.app")
         text = text
             .split(whereSeparator: \.isNewline)
+            .map { $0.replacing(#/\/.*MacMosh\.app/#.ignoresCase(), with: "MacMosh.app") }
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .joined(separator: " | ")
@@ -46,6 +49,7 @@ public enum UpdateLog {
     public static let swapped = "update: swapped"
 
     public static let stagedChanged = "update: the staged copy changed; not installing"
+    public static let installedChanged = "update: the installed app is not the running one; not installing"
     public static let notRecorded = "update: the attempt could not be recorded; not installing"
     public static let swapFailed = "update: swap failed"
     public static let waiterFailed = "update: the waiter did not start; swapped back"
