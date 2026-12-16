@@ -129,6 +129,8 @@ public enum SampleUpdates {
             try await Task.sleep(for: wait)
             return staged
         }
+
+        func discard(_ staged: StagedUpdate) {}
     }
 
     /// Never swaps: after `wait` the install fails, so the controller shows the swap's line and nothing quits.

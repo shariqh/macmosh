@@ -200,7 +200,7 @@ private final class Lines: @unchecked Sendable {
     }
 
     @Test func anAppPathATabCantCarryIsSummedUp() async {
-        let moved = actions(path: "/Users/alex/My Apps/MacMosh.app/Contents/Helpers/macmosh")
+        let moved = actions(path: "/Users/alex/My\nApps/MacMosh.app/Contents/Helpers/macmosh")
         #expect(await moved.outcome(of: .tab(["pair"]), title: "Add a Mac…").summary
                 == "the app's path can't go in a tab")
     }

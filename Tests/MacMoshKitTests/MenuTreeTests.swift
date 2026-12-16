@@ -166,6 +166,27 @@ private let lockedSpare = CheckResult.sample(.locked, workhorse: .sample(id: "sp
         #expect(m.entries[2].title == "Add a Mac…" && m.entries[3].title == "Check now")
     }
 
+    /// Issues #135 and #91: the glance and heat are on the window's page only. A Ready Mac's menu, its submenu
+    /// included, is the same with a glance and a hot heat record as without, and so is a Mac's that is not Ready.
+    @Test func theMenuIsTheSameWithAGlanceAndHeatAsWithout() {
+        var status = HostStatus.sampleWithDesk
+        status.glance = .sample
+        status.heat = HostStatus.Heat(pressure: 2)
+        let mbp = Workhorse.sample(id: "mbp", name: "MacBook Pro")
+        let spare = Workhorse.sample(id: "spare", name: "Spare", osVersion: "27.3", arch: "arm64")
+        let with = MenuModel.build([
+            .checked(.sample(.ready(signIns: true), workhorse: mbp, status: status, homeReachable: true)),
+            .checked(.sample(.locked, workhorse: spare, status: status, homeReachable: true)),
+        ])
+        let without = MenuModel.build([
+            .checked(.sample(.ready(signIns: true), workhorse: mbp, status: .sampleWithDesk, homeReachable: true)),
+            .checked(.sample(.locked, workhorse: spare, status: .sampleWithDesk, homeReachable: true)),
+        ])
+        #expect(with == without)
+        #expect(with.entries.first { $0.id == "wh:mbp" }?.submenu.isEmpty == false)
+        #expect(!allIDs(with.entries).contains { $0.contains(":glance") || $0.hasSuffix(":hot") })
+    }
+
     /// Changed on purpose for issue #107: a desk's actions are in its submenu, which starts with Open.
     @Test func aDeskIsOneRowThatOpensItWithItsActionsInItsSubmenu() {
         let m = MenuModel.build([.checked(.sampleReady(id: "mbp"))])

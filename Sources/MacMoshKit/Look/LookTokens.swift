@@ -30,11 +30,13 @@ public enum LookAppearance: Sendable, CaseIterable {
     public var isIncreased: Bool { self == .lightIncreased || self == .darkIncreased }
 
     /// The table for an AppKit appearance's name, as `NSAppearance.Name.rawValue` gives it: a name containing
-    /// "HighContrast" is increased, one containing "Dark" is dark ("NSAppearanceNameAccessibilityHighContrastDarkAqua"
-    /// is both). Kept here, on a plain string, so a test can check it; the app passes the name `bestMatch(from:)` picks.
+    /// "Accessibility" is increased, one containing "Dark" is dark. AppKit's Increase Contrast names are
+    /// `.accessibilityHighContrastAqua` and `.accessibilityHighContrastDarkAqua`, but their raw values are
+    /// "NSAppearanceNameAccessibilityAqua" and "NSAppearanceNameAccessibilityDarkAqua", without "HighContrast".
+    /// Kept here, on a plain string, so a test can check it; the app passes the name `bestMatch(from:)` picks.
     public static func of(appearanceName: String) -> LookAppearance {
         let dark = appearanceName.contains("Dark")
-        if appearanceName.contains("HighContrast") { return dark ? .darkIncreased : .lightIncreased }
+        if appearanceName.contains("Accessibility") { return dark ? .darkIncreased : .lightIncreased }
         return dark ? .dark : .light
     }
 }

@@ -34,6 +34,9 @@ public struct WorkhorseBlock: Sendable, Equatable {
     public var summaryFacts: [String]
     /// The same facts as one line, `StatusFormat.summaryLine`, as the window's board shows them; nil with none.
     public var summary: String? { summaryFacts.isEmpty ? nil : summaryFacts.joined(separator: " · ") }
+    /// Ready only, when the report has a `glance` record (issue #135): `StatusFormat.glanceCells`, which the window's
+    /// glance panel draws under the summary. The menu does not show them, and the summary's words stay as they are.
+    public var glance: [GlanceCell] = []
     /// Ready only, when a home address is known: whether this Mac can reach it (`homeLine` words it).
     public var homeReachable: Bool?
     /// Every workhorse has the checklist, last.
@@ -85,6 +88,7 @@ public struct WorkhorseBlock: Sendable, Equatable {
         block.newDesk = ButtonRules.newDesk(r.workhorse.id)
         block.rareButtons = ButtonRules.forHeadline(r)
         block.summaryFacts = r.status.map(StatusFormat.summaryFacts) ?? []
+        block.glance = r.status.map(StatusFormat.glanceCells) ?? []
         block.homeReachable = r.homeReachable
         return block
     }
