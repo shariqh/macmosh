@@ -39,6 +39,11 @@ public enum OSSupport {
 /// - a `windowinfo` or `view` line (script 0.7.0 and later) with a window id that isn't `@` and digits, or
 ///   a count that isn't one, is left out; so is a `windowinfo` line for a window the report didn't list.
 ///   A report without them gives windows with no id and desks with no views.
+/// - a `glance` value (script 0.15.0 and later) that is not plain digits, with at most one dot that has digits on
+///   both sides, is nil, and so is a whole-number field too large for `Int`. A report without the record has no
+///   glance.
+/// - a `heat` pressure (script 0.16.0 and later) that is not plain digits, or is too large for `Int`, is nil. Any
+///   other whole number is kept as it is, whatever its range. A report without the record has no heat.
 public struct HostStatus: Sendable, Equatable {
     public enum Tri: String, Sendable { case yes, no, unknown }
     public struct Power: Sendable, Equatable {
@@ -96,6 +101,46 @@ public struct HostStatus: Sendable, Equatable {
         /// Whether the report gave any of this desk's windows a `windowinfo` line.
         public var hasWindowInfo: Bool { windows.contains { $0.id != nil } }
     }
+    /// The `glance` record (script 0.15.0 and later, issue #135): what the script read from `uptime`, `sysctl`,
+    /// `vm_stat` and `df` for the app to show. Each value is nil when the script sent `-`, or anything that is not
+    /// a plain number.
+    public struct Glance: Sendable, Equatable {
+        /// The 1-minute load average.
+        public var load: Double?
+        /// The logical processors (`hw.logicalcpu`).
+        public var cpus: Int?
+        /// The memory, in bytes (`hw.memsize`).
+        public var memsize: Int?
+        /// The size of one page of memory, in bytes, and the pages active, wired down and occupied by the compressor.
+        public var pagesize, active, wired, compressed: Int?
+        /// The space free and the size of the home folder's volume, in 1024-byte blocks.
+        public var diskfree, disksize: Int?
+
+        public init(load: Double? = nil, cpus: Int? = nil, memsize: Int? = nil, pagesize: Int? = nil,
+                    active: Int? = nil, wired: Int? = nil, compressed: Int? = nil,
+                    diskfree: Int? = nil, disksize: Int? = nil) {
+            self.load = load
+            self.cpus = cpus
+            self.memsize = memsize
+            self.pagesize = pagesize
+            self.active = active
+            self.wired = wired
+            self.compressed = compressed
+            self.diskfree = diskfree
+            self.disksize = disksize
+        }
+    }
+    /// The `heat` record (script 0.16.0 and later, issue #91): the thermal pressure level the script read with
+    /// `notifyutil`. Kept raw, whatever its range, so a value outside the macOS levels can still be read in the
+    /// report; `StatusFormat.heatLevel` judges it.
+    public struct Heat: Sendable, Equatable {
+        /// nil when the script sent `-`, or anything that is not a plain whole number.
+        public var pressure: Int?
+
+        public init(pressure: Int? = nil) {
+            self.pressure = pressure
+        }
+    }
     public struct Definition: Sendable, Equatable {
         public var name: DeskName
         public var reopen, keep: Bool
@@ -128,6 +173,10 @@ public struct HostStatus: Sendable, Equatable {
     public var tools: [Tool] = []
     public var desks: [Desk] = []
     public var definitions: [Definition] = []
+    /// nil: the script sent no `glance` record (older than 0.15.0).
+    public var glance: Glance?
+    /// nil: the script sent no `heat` record (older than 0.16.0).
+    public var heat: Heat?
 
     /// A workhorse with a battery is a laptop.
     public var isLaptop: Bool { battery.present }
@@ -251,6 +300,8 @@ public struct HostStatus: Sendable, Equatable {
                 }
             case "def":
                 if let definition = definition(f) { s.definitions.append(definition) }
+            case "glance": s.glance = glance(f)
+            case "heat": s.heat = heat(f)
             default:
                 break   // a record type from a later version
             }
@@ -347,5 +398,61 @@ public struct HostStatus: Sendable, Equatable {
             }
         }
         return p
+    }
+
+    /// `glance`: `key=value` fields, like `power`. A key this version doesn't know is ignored.
+    private static func glance(_ f: [String]) -> Glance {
+        var g = Glance()
+        for item in f.dropFirst() {
+            let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2 else { continue }
+            let value = String(parts[1])
+            switch parts[0] {
+            case "load": g.load = decimal(value)
+            case "cpus": g.cpus = whole(value)
+            case "memsize": g.memsize = whole(value)
+            case "pagesize": g.pagesize = whole(value)
+            case "active": g.active = whole(value)
+            case "wired": g.wired = whole(value)
+            case "compressed": g.compressed = whole(value)
+            case "diskfree": g.diskfree = whole(value)
+            case "disksize": g.disksize = whole(value)
+            default: break
+            }
+        }
+        return g
+    }
+
+    /// `heat`: `key=value` fields, like `glance`. A key this version doesn't know is ignored.
+    private static func heat(_ f: [String]) -> Heat {
+        var h = Heat()
+        for item in f.dropFirst() {
+            let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, parts[0] == "pressure" else { continue }
+            h.pressure = whole(String(parts[1]))
+        }
+        return h
+    }
+
+    /// The script's `mm_number` pattern, `^[0-9]+(\.[0-9]+)?$`: ASCII digits, and at most one dot with digits on
+    /// both sides. It keeps out what Swift's own number parsing would also take, such as "nan", "inf", "1e3", hex
+    /// and signs.
+    static func isPlainNumber(_ value: String) -> Bool {
+        let parts = value.utf8.split(separator: UInt8(ascii: "."), maxSplits: 1, omittingEmptySubsequences: false)
+        return parts.allSatisfy { part in
+            !part.isEmpty && part.allSatisfy { (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }
+        }
+    }
+
+    /// A plain whole number that fits in `Int`, or nil.
+    private static func whole(_ value: String) -> Int? {
+        isPlainNumber(value) ? Int(value) : nil
+    }
+
+    /// A plain number with or without a fraction, or nil. Digits too many for a `Double` would read as infinite,
+    /// and are nil too.
+    private static func decimal(_ value: String) -> Double? {
+        guard isPlainNumber(value), let d = Double(value), d.isFinite else { return nil }
+        return d
     }
 }

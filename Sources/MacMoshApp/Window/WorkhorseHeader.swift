@@ -2,8 +2,9 @@ import MacMoshKit
 import SwiftUI
 
 /// The top of a workhorse's page (look design 6.3): the name and its state pill as one headline, "Checking…" in a
-/// place of its own so Check now never moves, the time and Check now; under them the hint, the summary, and the
-/// result slot, which is always two lines high so the list under it never moves.
+/// place of its own so Check now never moves, the time and Check now; under them the hint, the summary, the glance
+/// panel when there is one, and the result slot, which is always two lines high so a result that comes or goes never
+/// moves the list under it. A page with a glance panel has its list lower by the panel's height.
 struct WorkhorseHeader: View {
     let page: WorkhorsePage
     let notice: String?
@@ -49,8 +50,12 @@ struct WorkhorseHeader: View {
                     .foregroundStyle(LookColor.text(.secondary, on: .ground))
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // The glance panel (issue #135), only when the report has a glance with a part that can be read.
+            if !page.glance.isEmpty {
+                GlancePanel(cells: page.glance)
+            }
             // The slot keeps its two lines; its own 4 points above went in look step 4, so the band from the summary to
-            // Desks is 4 points shorter and the list still never moves.
+            // Desks is 4 points shorter and a result still never moves the list.
             ResultSlotView(slot: page.resultSlot(notice: notice))
         }
         .font(.system(size: LookSize.bodyFont))
