@@ -85,7 +85,9 @@ extension HostScriptTests {
         #expect(h.run(["install-agent"]).exitCode == 0)
         #expect(FileManager.default.fileExists(atPath: plistURL(h).path))
 
-        #expect(h.run(["uninstall", "--key", keys[1]]).exitCode == 0)
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0)
+        #expect(r.stdout == "key-lines-removed\t1\n")
 
         let after = try String(contentsOf: file, encoding: .utf8)
         #expect(after == lines[0] + "\n" + lines[2] + "\n")
@@ -140,8 +142,64 @@ extension HostScriptTests {
     @Test func uninstallWithNoAuthorizedKeysFileIsFine() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         try succeedingLaunchctl(h)
-        #expect(h.run(["uninstall", "--key", keys[1]]).exitCode == 0)
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0)
+        #expect(r.stdout == "key-lines-removed\t0\n")
         #expect(!FileManager.default.fileExists(atPath: h.home.appendingPathComponent(".ssh/authorized_keys").path))
+    }
+
+    // Issue #286: the app is told how many lines held the key, so it can say when none did.
+    @Test func uninstallSaysWhenNoLineHeldTheKey() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try succeedingLaunchctl(h)
+        _ = try writeAuthorizedKeys(h, "ssh-ed25519 \(keys[0]) first\n")
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0)
+        #expect(r.stdout == "key-lines-removed\t0\n")
+    }
+
+    @Test func uninstallSaysHowManyLinesItRemoved() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try succeedingLaunchctl(h)
+        let text = "ssh-ed25519 \(keys[1]) one\nssh-ed25519 \(keys[0]) first\nssh-ed25519 \(keys[1]) two\n"
+        let file = try writeAuthorizedKeys(h, text)
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0)
+        #expect(r.stdout == "key-lines-removed\t2\n")
+        #expect(try String(contentsOf: file, encoding: .utf8) == "ssh-ed25519 \(keys[0]) first\n")
+    }
+
+    // Issue #286: when the app signs in with a key that isn't MacMosh's own, it asks for
+    // everything but the key step, and authorized_keys is not touched at all.
+    @Test func uninstallKeepKeyLeavesAuthorizedKeysAlone() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try succeedingLaunchctl(h)
+        let text = "ssh-ed25519 \(keys[0]) first\nssh-ed25519 \(keys[1]) second\n"
+        let file = try writeAuthorizedKeys(h, text)
+        let before = try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
+        _ = h.run(["start"])
+        #expect(h.run(["install-agent"]).exitCode == 0)
+
+        let r = h.run(["uninstall", "--keep-key"])
+        #expect(r.exitCode == 0)
+        #expect(r.stdout == "")
+        #expect(try Data(contentsOf: file) == Data(text.utf8))
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date == before)
+        #expect(!FileManager.default.fileExists(atPath: h.home.appendingPathComponent(".macmosh").path))
+        #expect(!FileManager.default.fileExists(atPath: plistURL(h).path))
+    }
+
+    @Test func uninstallRefusesKeepKeyWithAKey() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try succeedingLaunchctl(h)
+        let text = "ssh-ed25519 \(keys[1]) second\n"
+        let file = try writeAuthorizedKeys(h, text)
+        _ = h.run(["start"])
+        #expect(h.run(["uninstall", "--keep-key", "--key", keys[1]]).exitCode == 2)
+        #expect(h.run(["uninstall", "--key", keys[1], "--keep-key"]).exitCode == 2)
+        #expect(try Data(contentsOf: file) == Data(text.utf8))
+        #expect(FileManager.default.fileExists(atPath: h.home.appendingPathComponent(".macmosh").path))
+        #expect(launchctlLog(h).isEmpty)
     }
 
     @Test func uninstallRefusesAShortOrEmptyKey() throws {

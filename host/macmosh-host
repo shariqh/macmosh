@@ -4,7 +4,7 @@
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.14.3
+MACMOSH_HOST_VERSION=0.16.0
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -68,6 +68,18 @@ mm_console_user() {
         root | loginwindow | _mbsetupuser) who="" ;;
     esac
     printf '%s' "$who"
+}
+
+# Whose the screen is: "self" for the account this script runs as (id(1): -u with -n prints its name), "other"
+# for another account, or nothing when nobody is logged in there. $1, when given, is the user already read with
+# mm_console_user, so one answer is used for both. Another account at the screen may leave this one with no login
+# session to start its desk server in (issue 294; unverified). Whether /dev/console always belongs to the
+# account in front, with fast user switching, is unverified.
+mm_console_whose() {
+    local who
+    if [ $# -gt 0 ]; then who="$1"; else who=$(mm_console_user); fi
+    [ -n "$who" ] || return 0
+    if [ "$who" = "$(id -un 2>/dev/null)" ]; then printf 'self'; else printf 'other'; fi
 }
 
 # ---------------------------------------------------------------- start
@@ -437,6 +449,19 @@ mm_tmux_word() {
     esac
 }
 
+# The folder a window added to the desk $1 starts in (issue #291, 0.14.4): the desk's saved folder, when it is a
+# folder; else nothing. Given no -c, a new window started in the home folder the script ran from, not in the
+# desk's (seen with tmux 3.8, DeskViewTests and CloneDeskTests), and a clone's desk is made in the parent folder.
+# With nothing printed, the caller adds the window with no -c, as before.
+mm_desk_start_folder() {
+    local line
+    line=$(mm_def_line "$1")
+    [ -n "$line" ] || return 0
+    mm_read_def "$line"
+    if [ -d "$d_folder" ]; then printf '%s' "$d_folder"; fi
+    return 0
+}
+
 # The nearest folder above $1 that is there, when it is the home folder or inside it; else the home folder.
 mm_nearest_folder() {
     local d="$1"
@@ -556,14 +581,15 @@ mm_release_lock() {
 }
 
 # If the desk server is down: with nobody logged in at the screen, exit 3. Otherwise ask macOS to
-# run the login agent, wait up to 5 seconds, and exit 5 if the server is still down.
+# run the login agent, wait up to 5 seconds, and exit 5 if the server is still down, or 3 if another
+# account is at the screen (this one may still be logged in behind it, so the agent is asked all the same).
 # This is the only way these subcommands get a server. They never start one themselves, because a
 # tmux server started from an ssh login can't read the keychain.
 mm_require_server() {
     # $1 the subcommand, for the log
     local who n=0
     if mm_server_up; then return 0; fi
-    who=$(mm_console_user)
+    who=$(mm_console_whose)
     if [ -z "$who" ]; then
         echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
         mm_log "$1" "nobody logged in"
@@ -576,6 +602,11 @@ mm_require_server() {
         n=$((n + 1))
     done
     if mm_server_up; then return 0; fi
+    if [ "$who" = other ]; then
+        echo "Another account is logged in at this Mac's screen, so desks can't start. Log in first." >&2
+        mm_log "$1" "another account at the screen"
+        exit 3
+    fi
     echo "The desk server didn't start." >&2
     mm_log "$1" "server did not start"
     exit 5
@@ -892,12 +923,14 @@ cmd_desk_new() {
     return 0
 }
 
+# After --, every argument is a name, so a desk whose name starts with - can be given (issue #155, 0.15.0).
 cmd_desk_remove() {
-    local name="" kill=0 npos=0 had_def=0 had_session=0 sid
+    local name="" kill=0 npos=0 had_def=0 had_session=0 sid ended=0
     while [ $# -gt 0 ]; do
-        case "$1" in
-            --kill) kill=1 ;;
-            --*) mm_usage_error desk-remove "unknown option $1" ;;
+        case "$ended:$1" in
+            0:--) ended=1 ;;
+            0:--kill) kill=1 ;;
+            0:--*) mm_usage_error desk-remove "unknown option $1" ;;
             *)
                 npos=$((npos + 1))
                 [ "$npos" -le 1 ] || mm_usage_error desk-remove "too many arguments"
@@ -955,8 +988,11 @@ cmd_desk_remove() {
 # With the desk server up, the new name is taken by an open desk or a permanent one, as for desk-new,
 # and a line that is neither is left over from an exit and is replaced. With no server, any line takes
 # it, because the desk waits to reopen at the next login.
+# A leading -- is skipped only when a third argument follows it, so a desk called -- itself keeps the
+# meaning it had before 0.15.0 (issue #155). window-new and window-name do the same.
 cmd_desk_rename() {
     local old new taken file tmp up sid line
+    if [ $# -eq 3 ] && [ "$1" = -- ]; then shift; fi
     [ $# -eq 2 ] || mm_usage_error desk-rename "usage: desk-rename <name> <new name>"
     old="$1"
     new="$2"
@@ -1113,7 +1149,8 @@ cmd_desk_closed() {
 }
 
 cmd_window_new() {
-    local name sid
+    local name sid folder added=0
+    if [ $# -eq 2 ] && [ "$1" = -- ]; then shift; fi
     [ $# -eq 1 ] || mm_usage_error window-new "usage: window-new <desk>"
     name="$1"
     if ! mm_valid_desk_name "$name"; then
@@ -1129,7 +1166,13 @@ cmd_window_new() {
         mm_log window-new "no such desk: $name"
         return 4
     fi
-    if ! mm_tmux new-window -t "$sid:" >/dev/null 2>&1; then
+    folder=$(mm_desk_start_folder "$name")
+    if [ -n "$folder" ]; then
+        mm_tmux new-window -t "$sid:" -c "$(mm_tmux_word "$folder")" >/dev/null 2>&1 && added=1
+    else
+        mm_tmux new-window -t "$sid:" >/dev/null 2>&1 && added=1
+    fi
+    if [ "$added" != 1 ]; then
         echo "macmosh-host: could not add a window" >&2
         mm_log window-new "failed: $name"
         return 1
@@ -1163,6 +1206,7 @@ MM_WINDOW_NAME_RULE="a window name is 1 to 32 characters, each a letter, a digit
 
 cmd_window_name() {
     local name wid wanted sid now auto=0
+    if [ $# -eq 4 ] && [ "$1" = -- ]; then shift; fi
     [ $# -eq 3 ] || mm_usage_error window-name "usage: window-name <desk> <window id> <name> | --auto"
     name="$1"
     wid="$2"
@@ -1328,7 +1372,7 @@ mm_end_spare_shells() {
 # when the desk or the window is gone, 1 when the view can't be made.
 mm_open_view() {
     # $1 desk name, $2 window id (@n) or empty, $3 1 for a new window, $4 label or empty
-    local name="$1" wid="$2" label="${4:-}" sid grouped group vid check want before
+    local name="$1" wid="$2" label="${4:-}" sid grouped group vid check want before start
     MM_VIEW_ID="" MM_VIEW_WINDOW=""
     if ! mm_lock; then
         echo "macmosh-host: could not lock the desk list" >&2
@@ -1409,8 +1453,13 @@ mm_open_view() {
     mm_view_bar "$vid"
     mm_view_title "$vid"
     if [ "$3" = 1 ]; then
-        # The desk's own session is the target, so the window starts in the desk's folder as window-new's do.
-        wid=$(mm_tmux new-window -d -P -F '#{window_id}' -t "$sid:" 2>/dev/null)
+        # The desk's own session is the target, and the window starts in the desk's folder as window-new's do.
+        start=$(mm_desk_start_folder "$name")
+        if [ -n "$start" ]; then
+            wid=$(mm_tmux new-window -d -P -F '#{window_id}' -t "$sid:" -c "$(mm_tmux_word "$start")" 2>/dev/null)
+        else
+            wid=$(mm_tmux new-window -d -P -F '#{window_id}' -t "$sid:" 2>/dev/null)
+        fi
         case "$wid" in
             @[0-9]*) ;;
             *)
@@ -1574,11 +1623,17 @@ mm_view_title() {
 # none; the person switching windows runs it for that session only, and the window left is still one
 # of its windows; the group's last window closing runs it for no session (every session closes, as
 # before).
-# So the view remembers the window it shows (the option @macmosh-window) and has one hook of its own,
-# both set by the view's id: when its current window changes, it ends if the window it remembers is no
-# longer one of its windows, and otherwise remembers the new one. That follows the person when he
-# switches windows inside the tab. The hook decides with tmux's formats alone (if-shell -F runs no
-# shell), so a window switch starts no process.
+# So the view has one hook of its own, set by the view's id: when its current window changes, it ends
+# if the window it showed just before is no longer one of its windows. tmux gives the hook that window
+# as hook_old_window, which is not in man tmux: read in the source at the release tags (session.c,
+# session_fire_window_changed), it is there in 3.8 and 3.8a and missing in 3.4, 3.5a, 3.6, 3.6b, 3.7
+# and 3.7c; seen with tmux 3.8 in WindowCloseHookTests.sessionWindowChangedNamesTheWindowShownBefore.
+# When it is empty (a tmux before 3.8), the view decides as before 0.14.4, from the window it remembers
+# (the option @macmosh-window): it ends if that one is gone, and otherwise remembers the new one. The
+# memory is kept up to date on tmux 3.8 too, but the decision doesn't read it there; the memory and the
+# window-unlinked hook below can go once no tmux before 3.8 has to be served. Either way the hook
+# follows the person when he switches windows inside the tab. It decides with tmux's formats alone
+# (if-shell -F runs no shell), so a window switch starts no process.
 # It ends the view by detaching its tab's client, never with kill-session: a session that a command
 # run from a hook kills runs no session-closed hook (seen with tmux 3.8), so desk-closed would never
 # clear the view's record. Detached, the client exits, the view has no client left, and its own
@@ -1591,30 +1646,36 @@ mm_view_title() {
 # such views on one window, as each read a group of two. A view with no tab is left to the sweep in
 # status. The formats were tried with tmux 3.8 only.
 # tmux's own swap-window (also bound to a Ctrl-click in the status bar) changes the window a grouped
-# session shows without running session-window-changed for it (WindowCloseHookTests), so the window a
-# view remembers can fall behind. A second hook of the view's own, on window-unlinked (which every
-# session of the group gets when a window closes, each after its own session-window-changed), takes
-# up the window the view shows when the window it remembers leaves the view. That covers a window
-# closed by its shell exiting. One case is known to remain (found by the second check of pull request
-# 141, left as it is, issue #142): after a swap, a window closed by a tmux command (kill-window, kill-pane) can
-# leave another tab's memory behind, and that tab then closes on its next window switch although its
-# window is open. Nothing is lost; the menu opens the tab again. It acts only when the hook is run for the view itself
-# (hook_session): after a kill-window, tmux 3.8 was seen to run a session's window-unlinked hook for
-# another session of the group too, before that session's own session-window-changed. A view the swap
-# moved onto a window that then closes still moves on, as before 0.10.0.
+# session shows without running session-window-changed for it (WindowCloseHookTests). The window the
+# hook gets as hook_old_window is the one the view really showed, so on tmux 3.8 nothing falls behind
+# after a swap: a tab whose window is open never closes on a switch, and a tab that a swap moved onto a
+# window that then closes closes with it (ViewWindowTests, afterASwap...). The window a view remembers
+# can fall behind, which matters only before 3.8. A second hook of the view's own, on window-unlinked
+# (which every session of the group gets when a window closes, each after its own
+# session-window-changed), takes up the window the view shows when the window it remembers leaves the
+# view. That covers a window closed by its shell exiting. It acts only when the hook is run for the
+# view itself (hook_session): after a kill-window, tmux 3.8 was seen to run a session's window-unlinked
+# hook for another session of the group too, before that session's own session-window-changed. So on a
+# tmux before 3.8 two cases remain (issue #142): after a swap, a window closed by a tmux command
+# (kill-window, kill-pane) can leave another tab's memory behind, and that tab then closes on its next
+# window switch although its window is open (nothing is lost; the menu opens the tab again); and a view
+# the swap moved onto a window that then closes still moves on, as before 0.10.0.
 # Limits: a hook of the view's own takes the place of the global hook of the same name for that view
 # (seen with tmux 3.8), so a session-window-changed or window-unlinked hook in the person's own tmux
 # settings doesn't run for a tab on one window. A view made by a script before 0.10.0 has no such
-# hooks, and keeps today's behaviour until its tab closes. Errors are ignored: a view without the rule
-# behaves as before.
+# hooks, and keeps today's behaviour until its tab closes; a view made by 0.10.0 to 0.14.3 keeps the
+# hook it was given, which decides from the remembered window alone. Errors are ignored: a view without
+# the rule behaves as before.
 mm_view_rule() {
     local vid="$1" sid="$2" gone
     case "$sid" in
         '$'[0-9]*) ;;
         *) return 0 ;;
     esac
+    # With an old window: the desk's session is there and the old window is not. Without one: the rule
+    # before 0.14.4, on the remembered window.
     # shellcheck disable=SC2016  # the #{...} parts are tmux formats, expanded when the hook runs
-    gone='#{&&:#{@macmosh-window},#{&&:#{S:#{?#{==:#{session_id},'"$sid"'},1,}},#{!:#{W:#{?#{==:#{window_id},#{@macmosh-window}},1,}}}}}'
+    gone='#{?#{hook_old_window},#{&&:#{S:#{?#{==:#{session_id},'"$sid"'},1,}},#{!:#{W:#{?#{==:#{window_id},#{hook_old_window}},1,}}}},#{&&:#{@macmosh-window},#{&&:#{S:#{?#{==:#{session_id},'"$sid"'},1,}},#{!:#{W:#{?#{==:#{window_id},#{@macmosh-window}},1,}}}}}}'
     mm_tmux set-option -F -t "$vid" @macmosh-window '#{window_id}' \; \
         set-hook -t "$vid" 'session-window-changed[1089]' \
         "if-shell -F -t '$vid' '$gone' { detach-client -s '$vid' } { set-option -F -t '$vid' @macmosh-window '#{window_id}' }" \; \
@@ -1653,26 +1714,28 @@ MM_LABEL_RULE="--label needs a word of 4 to 32 characters, each a digit or a let
 
 # attach --label gives the tab's view a label (see mm_open_view). With --window or --new-window it goes
 # on that view; with neither, the tab gets a view on the window the desk shows now, not the desk's own
-# session. A dry run checks the label as it checks the window, and makes no view.
+# session. A dry run checks the label as it checks the window, and makes no view. After --, every argument
+# is a name, as in desk-remove.
 cmd_attach() {
-    local name="" cc=0 dry=0 npos=0 line sid window="" newwin=0 vid="" code label="" labelled=0
+    local name="" cc=0 dry=0 npos=0 line sid window="" newwin=0 vid="" code label="" labelled=0 ended=0
     while [ $# -gt 0 ]; do
-        case "$1" in
-            --cc) cc=1 ;;
-            --dry-run) dry=1 ;;
-            --window)
+        case "$ended:$1" in
+            0:--) ended=1 ;;
+            0:--cc) cc=1 ;;
+            0:--dry-run) dry=1 ;;
+            0:--window)
                 [ $# -ge 2 ] || mm_usage_error attach "--window needs a window id, such as @3"
                 window="$2"
                 shift
                 ;;
-            --new-window) newwin=1 ;;
-            --label)
+            0:--new-window) newwin=1 ;;
+            0:--label)
                 [ $# -ge 2 ] || mm_usage_error attach "$MM_LABEL_RULE"
                 label="$2"
                 labelled=1
                 shift
                 ;;
-            --*) mm_usage_error attach "unknown option $1" ;;
+            0:--*) mm_usage_error attach "unknown option $1" ;;
             *)
                 npos=$((npos + 1))
                 [ "$npos" -le 1 ] || mm_usage_error attach "too many arguments"
@@ -1963,6 +2026,13 @@ cmd_folders() {
         mm_log folders "refused: no such folder"
         return 6
     fi
+    # A folder the login can't open makes the glob below match nothing, which would read as "no folders" (issue #295;
+    # shown by DeskTests' foldersSaysWhenItCannotReadTheFolder run without this check: exit 0 and no output).
+    if ! ls -A "$folder" > /dev/null 2>&1; then
+        echo "macmosh-host: can't read the folder: $1" >&2
+        mm_log folders "refused: can't read the folder"
+        return 10
+    fi
     # The glob skips hidden folders. A name with a new line in it would break the one-per-line list.
     for entry in "${folder%/}"/*/; do
         [ -d "$entry" ] || continue
@@ -2048,7 +2118,10 @@ cmd_restart_server() {
     done
     [ "$yes" = 1 ] || mm_usage_error restart-server "restart-server closes every desk: add --yes to confirm"
 
-    # Check first: with nobody at the screen the server could not come back, so close nothing.
+    # Check first: with nobody at the screen the server could not come back, so close nothing. With another
+    # account there, a running server is a sign this one may be logged in behind it (unverified), and the app
+    # offers this restart then, so it goes ahead; with the server down there is nothing to close, and
+    # mm_require_server exits 3 if the server does not come back.
     if [ -z "$(mm_console_user)" ]; then
         echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
         mm_log restart-server "nobody logged in"
@@ -2073,10 +2146,13 @@ cmd_restart_server() {
 
 # Removes every line of authorized_keys that has the key as a whole field. The file is rewritten
 # through a temporary file in its own folder and mv, keeps its mode, and is left alone when no
-# line matches or when anything fails.
+# line matches or when anything fails. On success it prints how many lines it removed (issue #286).
 mm_remove_authorized_key() {
     local key="$1" file="$HOME/.ssh/authorized_keys" dir tmp mode removed
-    [ -f "$file" ] || return 0
+    if [ ! -f "$file" ]; then
+        echo 0
+        return 0
+    fi
     dir=$(dirname "$file")
     tmp=$(mktemp "$dir/authorized_keys.XXXXXX") || return 1
     removed=$(LC_ALL=C awk -v key="$key" -v out="$tmp" '
@@ -2090,6 +2166,7 @@ mm_remove_authorized_key() {
     }
     if [ "$removed" = 0 ]; then
         rm -f "$tmp"
+        echo 0
         return 0
     fi
     mode=$(/usr/bin/stat -f %Lp "$file" 2>/dev/null)
@@ -2100,11 +2177,16 @@ mm_remove_authorized_key() {
         rm -f "$tmp"
         return 1
     fi
+    echo "$removed"
     return 0
 }
 
+# uninstall --key <base64 key> | --keep-key. --keep-key (0.14.4, issue #286) is what the app asks
+# when it signs in with a key that isn't MacMosh's own: authorized_keys is not touched at all.
+# With --key it prints "key-lines-removed<TAB><n>" on stdout, so the app can say when no line held
+# the key; an older app reads only the exit code and stderr, so the line changes nothing for it.
 cmd_uninstall() {
-    local key="" have_key=0
+    local key="" have_key=0 keep_key=0 removed=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --key)
@@ -2113,20 +2195,26 @@ cmd_uninstall() {
                 have_key=1
                 shift
                 ;;
-            *) mm_usage_error uninstall "usage: uninstall --key <base64 key>" ;;
+            --keep-key) keep_key=1 ;;
+            *) mm_usage_error uninstall "usage: uninstall --key <base64 key> | --keep-key" ;;
         esac
         shift
     done
-    if [ "$have_key" = 0 ] || [ "${#key}" -lt 60 ]; then
-        echo "macmosh-host: uninstall needs --key with MacMosh's whole public key (at least 60 characters)" >&2
-        return 2
+    if [ "$keep_key" = 1 ] && [ "$have_key" = 1 ]; then
+        mm_usage_error uninstall "uninstall takes --key or --keep-key, not both"
     fi
-    case "$key" in
-        *[!A-Za-z0-9+/=]*)
-            echo "macmosh-host: the key isn't base64" >&2
+    if [ "$keep_key" = 0 ]; then
+        if [ "$have_key" = 0 ] || [ "${#key}" -lt 60 ]; then
+            echo "macmosh-host: uninstall needs --key with MacMosh's whole public key (at least 60 characters)" >&2
             return 2
-            ;;
-    esac
+        fi
+        case "$key" in
+            *[!A-Za-z0-9+/=]*)
+                echo "macmosh-host: the key isn't base64" >&2
+                return 2
+                ;;
+        esac
+    fi
     # Never delete a folder that could hold more than MacMosh's own files.
     case "$MACMOSH_HOME" in
         '' | / | "$HOME" | "$HOME/")
@@ -2136,7 +2224,7 @@ cmd_uninstall() {
     esac
 
     # The key first: if that fails, nothing else has been touched.
-    if ! mm_remove_authorized_key "$key"; then
+    if [ "$keep_key" = 0 ] && ! removed=$(mm_remove_authorized_key "$key"); then
         echo "macmosh-host: could not update ~/.ssh/authorized_keys; nothing was removed" >&2
         return 1
     fi
@@ -2155,6 +2243,7 @@ cmd_uninstall() {
     if [ -e "$MACMOSH_HOME" ] && ! rmdir "$MACMOSH_HOME" 2>/dev/null; then
         echo "macmosh-host: kept $MACMOSH_HOME because it holds files MacMosh didn't put there" >&2
     fi
+    [ "$keep_key" = 1 ] || printf 'key-lines-removed\t%s\n' "$removed"
     return 0
 }
 
@@ -2290,6 +2379,91 @@ mm_battery_record() {
             ;;
     esac
     printf 'battery\t%s\t%s\t%s\n' "$present" "$source" "$pct"
+}
+
+# $1 when the whole of it is digits with at most one dot between digits (10, 2.31), else "-". So "2." and ".5" give
+# "-", and a tab, a newline, a sign or a word in a tool's output never reaches the report. The test sets LC_ALL=C
+# because bash(1) (bash 3.2 on macOS 27.3, EXPANSION, Pattern Matching) says a range matches by "the current locale's
+# collating sequence and character set", and LC_ALL "overrides the value of LANG and any other LC_ variable". That
+# 0-9 is then exactly the ASCII digits is unverified.
+mm_number() {
+    local value="${1-}"
+    if ( LC_ALL=C; case "$value" in '' | *[!0-9.]* | .* | *. | *.*.*) exit 1 ;; esac; exit 0 ); then
+        printf '%s' "$value"
+    else
+        printf '%s' '-'
+    fi
+}
+
+# The number on the vm_stat line named $2 (without its colon), in vm_stat's output $1: "Pages active:   328182."
+# gives 328182. Only spaces and tabs before it and one dot after it are dropped; mm_number judges the rest.
+mm_vm_pages() {
+    printf '%s\n' "${1-}" | LC_ALL=C awk -v key="${2-}:" '
+        index($0, key) == 1 { v = substr($0, length(key) + 1); sub(/^[ \t]+/, "", v); sub(/\.$/, "", v); print v; exit }'
+}
+
+# The glance record (issue #135): processor load, memory and free disk, for the app to show. Each value is read once
+# per report with a tool macOS ships, called by its bare name, and goes through mm_number: the script judges nothing.
+# A tool that is missing, fails or prints something else gives "-" for its own fields, never a stop (set -u).
+# Every tool runs with LC_ALL=C, so a locale a Terminal passes on cannot change what it prints. That a tool would write
+# a decimal comma in another locale, and a dot in this one, is unverified.
+#   load      uptime(1): the word after "load averages:" ("load average:" is taken too), one trailing comma dropped.
+#             The manual page's example puts a comma after each load but the last; macOS 27.3 printed none (the
+#             fixtures in Tests/MacMoshHostTests/Fixtures/glance).
+#   cpus      sysctl -n hw.logicalcpu. sysctl(8): hw.ncpu "is deprecated" in favour of hw.logicalcpu and others.
+#   memsize   sysctl -n hw.memsize, in bytes. A call of its own, so a key that fails cannot move this value.
+#   pagesize, active, wired, compressed
+#             vm_stat(1) with no interval "displays all accumulated statistics along with the page size": the page
+#             size from its first line, and the "Pages active", "Pages wired down" and "Pages occupied by compressor"
+#             lines, in pages.
+#   diskfree, disksize
+#             df -k -I "$HOME", the second line: Available and the size column, in 1024-byte blocks (df(1): -k, and
+#             -I leaves out the inode columns, which are now the default). A space in the file system's name moves
+#             the columns, so they are read only when the Capacity column after them ends in "%".
+mm_glance_record() {
+    local text="" load="" cpus="" memsize="" vm="" pagesize="" active="" wired="" compressed="" disk="" diskfree="" disksize=""
+
+    text=$(LC_ALL=C uptime 2>/dev/null)
+    load=$(printf '%s\n' "$text" | LC_ALL=C awk '{
+        for (i = 2; i < NF; i++) if ($(i - 1) == "load" && ($i == "averages:" || $i == "average:")) { print $(i + 1); exit }
+    }')
+    load=$(mm_number "${load%,}")
+
+    cpus=$(mm_number "$(LC_ALL=C sysctl -n hw.logicalcpu 2>/dev/null)")
+    memsize=$(mm_number "$(LC_ALL=C sysctl -n hw.memsize 2>/dev/null)")
+
+    vm=$(LC_ALL=C vm_stat 2>/dev/null)
+    pagesize=$(mm_number "$(printf '%s\n' "$vm" | LC_ALL=C sed -n '1s/.*page size of \([0-9][0-9]*\) bytes.*/\1/p')")
+    active=$(mm_number "$(mm_vm_pages "$vm" 'Pages active')")
+    wired=$(mm_number "$(mm_vm_pages "$vm" 'Pages wired down')")
+    compressed=$(mm_number "$(mm_vm_pages "$vm" 'Pages occupied by compressor')")
+
+    disk=$(LC_ALL=C df -k -I "$HOME" 2>/dev/null | LC_ALL=C awk 'NR == 2 { if ($5 ~ /%$/) print $2, $4; exit }')
+    disksize=$(mm_number "${disk%% *}")
+    diskfree=$(mm_number "${disk#* }")
+
+    printf 'glance\tload=%s\tcpus=%s\tmemsize=%s\tpagesize=%s\tactive=%s\twired=%s\tcompressed=%s\tdiskfree=%s\tdisksize=%s\n' \
+        "$load" "$cpus" "$memsize" "$pagesize" "$active" "$wired" "$compressed" "$diskfree" "$disksize"
+}
+
+# The heat record (issue #91): the thermal pressure level, for the app to judge. The script passes any whole number
+# through, so a value of either numbering in the SDK header libkern/OSThermalNotification.h (0 to 4 on macOS, 0 to 50
+# in steps of 10 otherwise) can be read in the report. The key is OSThermalPressureLevelName in Apple's Libc source,
+# https://raw.githubusercontent.com/apple-oss-distributions/Libc/Libc-1752.120.2/sys/OSThermalNotification.c line 28
+# (read 14 December 2026). notifyutil(1): "-g key Get state value for key" prints the key, a space and the value
+# ("foo.bar 0"), and it prints 0 for a key nobody serves; only -w and -# wait. The output must be that one line, with
+# digits only after the space (blank lines after it are dropped by the command substitution); anything else, or a
+# failing tool, gives "-", never a stop (set -u). Whether notifyutil answers over a non-interactive ssh session is
+# unverified (#91).
+mm_heat_record() {
+    local key="com.apple.system.thermalpressurelevel" text="" pressure=""
+
+    text=$(LC_ALL=C notifyutil -g "$key" 2>/dev/null) || text=""
+    pressure=$(printf '%s\n' "$text" | LC_ALL=C awk -v key="$key " '
+        NR == 1 && index($0, key) == 1 { v = substr($0, length(key) + 1) } END { if (NR == 1 && v ~ /^[0-9]+$/) print v }')
+    pressure=$(mm_number "$pressure")
+
+    printf 'heat\tpressure=%s\n' "$pressure"
 }
 
 mm_tool_record() {
@@ -2513,7 +2687,12 @@ cmd_status() {
         printf 'macmosh-host\t%s\t%s\n' "$MACMOSH_PROTOCOL" "$MACMOSH_HOST_VERSION"
         printf 'os\t%s\t%s\n' "$(mm_clean "$os_version")" "$(mm_clean "$arch")"
         console=$(mm_console_user)
-        printf 'console\t%s\n' "$(mm_clean "$console")"
+        # A third field from 0.14.4: self or other (mm_console_whose). Older apps read only the second.
+        if [ -n "$console" ]; then
+            printf 'console\t%s\t%s\n' "$(mm_clean "$console")" "$(mm_console_whose "$console")"
+        else
+            printf 'console\t\n'
+        fi
         printf 'server\t%s\n' "$server"
         printf 'signins\t%s\n' "$signins"
         printf 'filevault\t%s\n' "$fv"
@@ -2522,6 +2701,10 @@ cmd_status() {
             "$(mm_power_value sleep "$custom")" "$(mm_power_value womp "$custom")" \
             "$(mm_power_value autorestart "$custom")" "$(mm_lid_value "$plain_pmset")"
         mm_battery_record
+        # A record type older apps skip (protocol 1 stays), new in 0.15.0.
+        mm_glance_record
+        # A record type older apps skip (protocol 1 stays), new in 0.16.0.
+        mm_heat_record
         mm_home_record
         printf 'firewall\t%s\n' "$firewall"
         printf 'screensharing\t%s\n' "$sharing"
@@ -2574,7 +2757,7 @@ usage: macmosh-host <subcommand>
   folders <folder>
   install-agent
   restart-server --yes
-  uninstall --key <base64 key>
+  uninstall --key <base64 key> | --keep-key
 EOF
 }
 

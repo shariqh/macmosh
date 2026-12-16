@@ -9,7 +9,8 @@ public enum PairingError: Error, Equatable {
     case declined
     /// `ssh-copy-id` exited with this code.
     case copyFailed(Int32)
-    /// After copying, signing in with the key still didn't work.
+    /// After copying, signing in with the key still didn't work. `ssh-copy-id -f` exited 0, so the
+    /// key was added to the remote Mac's authorized_keys.
     case keyNotAccepted
     /// The key ssh would sign in with can't be used: "your ssh key is locked".
     case identityUnusable(path: String)
@@ -55,7 +56,10 @@ public struct Pairing: Sendable {
     /// when it isn't. It never replaces a pinned key.
     public func add(target: String, name: String?) async throws -> Workhorse {
         let (user, address) = try Self.parse(target)
-        let hostKey = try await HostKeys.scan(address: address, runner: runner)
+        // Scanned where ssh would really connect; the typed address is what gets saved, so every
+        // later ssh call reads the same settings.
+        let route = try await HostKeys.route(user: user, address: address, runner: runner)
+        let hostKey = try await HostKeys.scan(address: route.host, port: route.port, runner: runner)
         let list = try store.load()
         let known = list.filter { Self.isSaved(address, in: $0) }
         if known.contains(where: { HostKeys.normalized($0.hostKey) != HostKeys.normalized(hostKey) }) {
@@ -127,13 +131,24 @@ public struct Pairing: Sendable {
         return paired
     }
 
-    /// `ssh-copy-id -i <identity>.pub`, the options that pin the host key, `--`, then `user@address`.
-    /// It has no other `-i` (`ssh-copy-id` refuses a second one), so it doesn't use
+    /// `ssh-copy-id -f -i <identity>.pub`, the options that pin the host key, `SSHInvocation.noSharingOptions`,
+    /// `--`, then `user@address`. It has no other `-i` (`ssh-copy-id` refuses a second one), so it doesn't use
     /// `SSHInvocation.options`. The system's `ssh-copy-id` reads its options with `getopts`, which
-    /// stops at `--`, so the destination is never read as an option.
+    /// stops at `--`, so the destination is never read as an option. It passes every `-o` to each ssh it
+    /// runs, and the one that installs the key sets no `ControlPath` of its own (read in /usr/bin/ssh-copy-id
+    /// on macOS 27.3).
+    ///
+    /// `-f` because without it `ssh-copy-id` first tries to sign in with the key and skips it when
+    /// that works (ssh-copy-id(1), DESCRIPTION), and that sign-in also offers any IdentityFile in the
+    /// user's ssh settings, even with IdentitiesOnly (ssh_config(5), IdentitiesOnly and IdentityFile).
+    /// The user's own key could then sign in and MacMosh's key would never be installed (#285).
+    /// `-f` installs it without that check (ssh-copy-id(1), -f). Pairing again adds the line again;
+    /// the host script's uninstall removes every copy. `-f` comes before `-i` because the system's
+    /// `ssh-copy-id` looks for it while handling `-i`, and with it needs no private key (read in
+    /// /usr/bin/ssh-copy-id on macOS 27.3, 14 December 2026).
     public func copyIDArgv(for w: Workhorse) -> [String] {
-        ["ssh-copy-id", "-i", KeyManager.identityURL(for: w, paths: paths).path + ".pub"]
-            + SSHInvocation.hostKeyOptions(for: w, paths: paths)
+        ["ssh-copy-id", "-f", "-i", KeyManager.identityURL(for: w, paths: paths).path + ".pub"]
+            + SSHInvocation.hostKeyOptions(for: w, paths: paths) + SSHInvocation.noSharingOptions
             + ["--", "\(w.user)@\(w.mainAddress)"]
     }
 
@@ -208,6 +223,9 @@ public struct Pairing: Sendable {
                 + "Check the address, and that Remote Login is on at the remote Mac (System Settings > General > Sharing)."
         case HostKeyError.malformed:
             return "Tried ssh-keyscan, and the answer wasn't an ed25519 key MacMosh can read. Check that the address is the remote Mac's."
+        case HostKeyError.throughAnotherHost(let address):
+            return "Your ssh settings reach \(address) through another host (ProxyJump or ProxyCommand), so MacMosh can't read its host key. "
+                + "Check the address, or pair the remote Mac at an address ssh reaches directly."
         case StoreError.notFound(let name):
             return "No remote Mac called \"\(name)\". Run: macmosh list"
         default:

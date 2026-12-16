@@ -410,7 +410,7 @@ tidy() {
 
 # The zip people download, made from the stapled app, and the same checks on a copy unpacked from it.
 run_download() {
-    local zip_name="MacMosh-$version.zip" base copy verdict="" sha
+    local zip_name="MacMosh-$version.zip" base copy verdict="" sha open
     mkdir -p "$out"
     # No AppleDouble (._) entries: ditto writes one for each extended attribute, and a plain unzip would turn each
     # into a file inside the app, which breaks its signature. The stapled ticket is a file in the bundle, so it stays.
@@ -422,6 +422,12 @@ run_download() {
     copy="$check/MacMosh.app"
     if ! ditto -x -k "$out/$zip_name" "$check" || ! codesign --verify --deep --strict --verbose=2 "$copy"; then
         verdict="did not verify"
+    # A signature seals neither a mode nor an access list, and ditto -x gives the copy the modes the zip carries (a run
+    # on macOS 27.3, issue #233), so no entry may be one other accounts could write to. find(1): -perm, -acl. A failed
+    # find refuses the zip too.
+    elif ! open=$(find "$copy" \( -perm -g+w -o -perm -o+w -o -acl \) -print) || [ -n "$open" ]; then
+        open=${open%%$'\n'*}
+        verdict="carries an access list or a group or other write mode${open:+ (${open#"$check/"})}"
     elif ! xcrun stapler validate "$copy"; then
         verdict="has no valid ticket"
     elif ! spctl --assess --type execute -vv "$copy" > "$out/gatekeeper-download.txt" 2>&1; then

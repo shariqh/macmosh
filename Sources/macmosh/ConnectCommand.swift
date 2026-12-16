@@ -18,7 +18,7 @@ func connectToDesk(_ workhorseName: String, desk: DeskName, mode: ConnectionMode
     let result = await checker.check(found)
     save([result], in: store)
     let runner = ConnectRunner(interactive: ProcessRunner(), sleep: { try? await Task.sleep(for: $0) },
-                               stateNow: { await checker.check(found).state })
+                               checkNow: { await checker.check(found) })
     return await runner.connect(result, desk: desk, requestedMode: mode, paths: paths,
                                 environment: ProcessInfo.processInfo.environment,
                                 findMosh: { ToolFinder.find("mosh") }, ui: ui, tab: tab,

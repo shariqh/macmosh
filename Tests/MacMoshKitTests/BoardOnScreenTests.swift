@@ -42,11 +42,20 @@ private final class GatedList: @unchecked Sendable {
     private var holding = false
     private var released = false
     private var held = 0
+    private var heldWhenReleased = 0
     init(_ list: [Workhorse]) { self.list = list }
     /// A new list; the reads after this one are not held.
     func set(_ list: [Workhorse]) { condition.withLock { self.list = list; holding = false } }
     func holdNext() { condition.withLock { holding = true; released = false } }
-    func release() { condition.withLock { released = true; condition.broadcast() } }
+    func release() {
+        condition.withLock {
+            if !released { heldWhenReleased = held }
+            released = true
+            condition.broadcast()
+        }
+    }
+    /// How many reads were held when the first `release` after `holdNext` let them go.
+    var heldAtRelease: Int { condition.withLock { heldWhenReleased } }
     func load() -> [Workhorse] {
         condition.lock()
         defer { condition.unlock() }
@@ -56,10 +65,10 @@ private final class GatedList: @unchecked Sendable {
         while !released { condition.wait() }
         return taken
     }
-    /// Returns once a read is being held, or fails after two seconds.
-    func waitUntilHeld() async throws {
-        for _ in 0..<200 {
-            if condition.withLock({ held > 0 }) { return }
+    /// Returns once `count` reads are being held, or fails after `tries` checks ten milliseconds apart.
+    func waitUntilHeld(_ count: Int = 1, tries: Int = 200) async throws {
+        for _ in 0..<tries {
+            if condition.withLock({ held >= count }) { return }
             try await Task.sleep(for: .milliseconds(10))
         }
         Issue.record("no read was held")
@@ -372,6 +381,34 @@ private func locked(_ w: Workhorse = attic) -> Gathered {
         saved.release()
         await slow.value
         #expect(screen.board.workhorses.map(\.id) == ["attic", "den"])
+    }
+
+    /// A slow read of the saved list waits on a Dispatch thread, not on a thread of Swift's own pool, which has one
+    /// thread per processor (#278, and this test before the fix held ten reads on a ten-processor Mac). So more held
+    /// reads than this Mac has processors are all held at once (#279).
+    ///
+    /// If they never are, a thread of the test's own lets them go after twenty seconds and the test fails instead of
+    /// hanging. It is a plain thread, not a Dispatch timer: with a Dispatch timer, two runs of this suite before the
+    /// fix ended only at a nine-minute limit, and with the plain thread the same test failed after twenty seconds.
+    @Test func slowReadsDoNotHoldSwiftsThreads() async throws {
+        let saved = GatedList([attic])
+        let refresher = MenuRefresher(load: { [attic] }, gather: { _ in [] }, save: { _ in }, log: { _ in },
+                                      pause: { _ in })
+        let screen = BoardOnScreen(refresher: refresher, load: { saved.load() }, log: { _ in }, now: { formatNow },
+                                   timeZone: formatZone)
+        let count = ProcessInfo.processInfo.activeProcessorCount + 2
+        saved.holdNext()
+        Thread {
+            Thread.sleep(forTimeInterval: 20)
+            saved.release()
+        }.start()
+        let reads = (0..<count).map { _ in Task { await screen.reloadList() } }
+        try await saved.waitUntilHeld(count, tries: 3000)
+        saved.release()
+        for read in reads { await read.value }
+        // At least: the read the board starts by itself when it is made may be held too.
+        #expect(saved.heldAtRelease >= count)
+        #expect(screen.board.workhorses.map(\.id) == ["attic"])
     }
 
     /// The time and the time zone are passed in: the hint's "Last seen" follows them.

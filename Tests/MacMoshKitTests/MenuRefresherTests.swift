@@ -207,6 +207,38 @@ private final class Saved: @unchecked Sendable {
         #expect(pauses.all == [.seconds(5)])
     }
 
+    /// With no `pause` given, the refresher's own wait runs: the real five seconds (issue #180).
+    @Test(.timeLimit(.minutes(1))) func aFirstMissWaitsTheRealSecondLookWhenNoPauseIsGiven() async {
+        let misses = Misses([true, false])
+        let r = MenuRefresher(
+            load: { [.sample(id: "mbp", name: "MacBook Pro")] },
+            gather: { list in
+                let missed = misses.next()
+                return list.map { w in
+                    missed ? .checked(.sample(.cantReach(.nothingAnswers), workhorse: w))
+                           : .checked(.sampleReady(id: w.id, name: w.name))
+                }
+            },
+            save: { _ in })
+        let clock = ContinuousClock()
+        let start = clock.now
+        await r.refresh()
+        let elapsed = clock.now - start
+        #expect(misses.checks == 2)
+        #expect(r.menu.symbol == "checkmark.circle")
+        #expect(elapsed >= MenuRefresher.secondLook)
+    }
+
+    /// A `pause` that is given is used instead of the real wait. The refresher keeps one wait, the given one or
+    /// `Task.sleep`, so it cannot run both; the time taken is not checked here, because the macOS 26 CI machine
+    /// stalls the whole test run for about five seconds at times.
+    @Test func aGivenPauseIsUsedInsteadOfTheRealWait() async {
+        let pauses = Waits(limit: .max)
+        let r = refresher(missing: [], misses: Misses([true, false]), pauses: pauses)
+        await r.refresh()
+        #expect(pauses.all == [.seconds(5)])
+    }
+
     @Test func aCheckThatReachesEveryWorkhorseIsNotRepeated() async {
         let misses = Misses([false])
         let pauses = Waits(limit: .max)
@@ -227,6 +259,54 @@ private final class Saved: @unchecked Sendable {
         #expect(r.menu.symbol == "checkmark.circle")
         #expect(misses.checks == 5)
         #expect(pauses.all == [.seconds(5), .seconds(5)])
+    }
+
+    // MARK: each remote Mac has its own misses (issue #299)
+
+    /// Says, gather by gather, which workhorses are out of reach; after the last step, the last again.
+    private final class MissingByGather: @unchecked Sendable {
+        private let lock = NSLock()
+        private var steps: [Set<String>]
+        init(_ steps: [Set<String>]) { self.steps = steps }
+        func next() -> Set<String> { lock.withLock { steps.count > 1 ? steps.removeFirst() : steps.first ?? [] } }
+    }
+
+    /// Attic and Den; `steps` says which of them each gather, in order, finds out of reach.
+    private func twoMacs(_ steps: [Set<String>], pauses: Waits? = nil) -> MenuRefresher {
+        let script = MissingByGather(steps)
+        return MenuRefresher(
+            load: { [.sample(id: "attic", name: "Attic"), .sample(id: "den", name: "Den")] },
+            gather: { list in
+                let missing = script.next()
+                return list.map { w in
+                    missing.contains(w.id) ? .checked(.sample(.cantReach(.noNetwork), workhorse: w))
+                                           : .checked(.sampleReady(id: w.id, name: w.name))
+                }
+            },
+            save: { _ in },
+            pause: { pauses?.record($0) })
+    }
+
+    @Test func aMacThatIsAlwaysOffLeavesTheOthersTheirSecondLook() async {
+        let pauses = Waits(limit: .max)
+        let r = twoMacs([["den"], ["den"],              // Den is off: its first miss gets its second look
+                         ["attic", "den"], ["den"]],    // Attic misses once, as after a wake, then answers
+                        pauses: pauses)
+        await r.refresh()
+        await r.refresh()
+        #expect(r.latest["attic"]?.state == .ready(signIns: true))
+        #expect(pauses.all == [.seconds(5), .seconds(5)])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMacThatHasJustStoppedAnsweringIsCheckedAgainSoon() async {
+        let waits = Waits(limit: 6)
+        // Den is off from the start. Attic stops answering in the fifth round; each first miss takes two gathers.
+        let r = twoMacs([["den"], ["den"], ["den"], ["den"], ["den"],
+                         ["attic", "den"], ["attic", "den"], ["attic", "den"]])
+        let task = Task { await r.runInBackground(sleep: { waits.record($0) }) }
+        await task.value
+        // Den alone: the wait grows to the cap. Attic's first miss starts the waits again, as it would on its own.
+        #expect(waits.all == [.seconds(30), .seconds(60), .seconds(120), .seconds(300), .seconds(30), .seconds(60)])
     }
 
     @Test(.timeLimit(.minutes(1))) func theBackgroundLoopStopsWhenCancelled() async {
@@ -271,6 +351,27 @@ private final class Saved: @unchecked Sendable {
         #expect(r.menu.symbol == "checkmark.circle")   // the check after the action ran
         await r.perform(.line("Check now", .refresh), using: actions)
         #expect(r.notice == nil)
+    }
+
+    /// Issue #293: a failed Share screen's notice can show on another Mac's page or in the menu, so it starts with the
+    /// name of the remote Mac it is about. Other actions keep their notice as it is.
+    @Test func aFailedShareScreenNamesItsRemoteMac() async {
+        let r = MenuRefresher(
+            load: { [.sample(id: "attic", name: "Attic")] },
+            gather: { list in list.map { .checked(.sampleReady(id: $0.id, name: $0.name)) } },
+            save: { _ in },
+            pause: { _ in })
+        await r.refresh()
+        let fake = FakeRunner { _ in FakeRunner.failed(1, stderr: "Tailscale is off on this Mac.\n") }
+        let actions = MenuActionRunner(macmoshPath: "/Applications/MacMosh.app/Contents/Helpers/macmosh",
+                                       tabs: RecordingTabs(), runner: fake, records: scratchTabRecords())
+        await r.perform(.line("Share screen", .run(["screen", "attic"])), using: actions)
+        #expect(r.notice == "Attic · Tailscale is off on this Mac.")
+        await r.perform(.line("New window", .run(["desk", "window", "attic", "website"])), using: actions)
+        #expect(r.notice == "Tailscale is off on this Mac.")
+        // A remote Mac the app has no check for keeps the sentence alone.
+        await r.perform(.line("Share screen", .run(["screen", "loft"])), using: actions)
+        #expect(r.notice == "Tailscale is off on this Mac.")
     }
 
     // MARK: the wait after a login (issue #88)

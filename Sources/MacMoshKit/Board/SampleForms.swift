@@ -258,19 +258,20 @@ struct SampleSSH: CommandRunner {
     }
 
     /// Splits a command line the way a POSIX shell reads `ShellQuote.join`'s output: words apart at spaces,
-    /// single quotes kept together, and `\` taking the next character as it is.
+    /// single quotes kept together, and `\` taking the next character as it is. It walks scalars, not
+    /// characters: a quote followed by a combining mark is one character but still ends the quotes.
     static func split(_ line: String) -> [String] {
         var words: [String] = []
         var word = ""
         var inWord = false
         var quoted = false
         var escaped = false
-        for c in line {
+        for c in line.unicodeScalars {
             if escaped {
-                word.append(c)
+                word.unicodeScalars.append(c)
                 escaped = false
             } else if quoted {
-                if c == "'" { quoted = false } else { word.append(c) }
+                if c == "'" { quoted = false } else { word.unicodeScalars.append(c) }
             } else if c == "'" {
                 quoted = true
                 inWord = true
@@ -282,7 +283,7 @@ struct SampleSSH: CommandRunner {
                 word = ""
                 inWord = false
             } else {
-                word.append(c)
+                word.unicodeScalars.append(c)
                 inWord = true
             }
         }
