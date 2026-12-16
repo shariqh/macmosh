@@ -22,4 +22,32 @@ public enum PollSchedule {
             return false
         }
     }
+
+    /// Each workhorse's count of checks in a row that found it Can't reach it, after one more check (issue #299).
+    /// Only the workhorses in `gathered` are kept. One still being checked is not a miss, as in `isMiss`.
+    static func missesInARow(after gathered: [Gathered], before: [String: Int]) -> [String: Int] {
+        var after: [String: Int] = [:]
+        for item in gathered {
+            switch item {
+            case .checked(let result):
+                let id = result.workhorse.id
+                if case .cantReach = result.state { after[id] = before[id, default: 0] + 1 } else { after[id] = 0 }
+            case .stillChecking(let workhorse):
+                after[workhorse.id] = 0
+            }
+        }
+        return after
+    }
+
+    /// The wait for `delay` from each workhorse's count: that of the one that stopped answering last, so one that has
+    /// just stopped is looked at again as soon as it would be on its own, while one that stays off still waits longer
+    /// (issue #299). 0 while every one answers.
+    static func newestMisses(_ missesInARow: [String: Int]) -> Int {
+        missesInARow.values.filter { $0 > 0 }.min() ?? 0
+    }
+
+    /// True when some workhorse is Can't reach it in `gathered` and was not at the check before (issue #299).
+    static func hasNewMiss(_ gathered: [Gathered], before: [String: Int]) -> Bool {
+        missesInARow(after: gathered, before: before).contains { $0.value == 1 }
+    }
 }

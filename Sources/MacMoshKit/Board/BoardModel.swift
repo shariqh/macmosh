@@ -74,7 +74,8 @@ public enum BoardModel {
                 buttons: buttons(block, desks: lines, workhorse: id), result: results[id],
                 scriptVersion: r?.status?.scriptVersion, pill: StatePill.of(block, state: r?.state),
                 resultKind: results[id] == nil ? nil : resultKinds[id],
-                updateFailed: scripts.failed.contains(id), lastScriptVersion: scripts.versions[id]))
+                updateFailed: scripts.failed.contains(id), lastScriptVersion: scripts.versions[id],
+                consoleIsAnotherAccount: r?.status?.consoleIsAnotherAccount == true))
         }
         return Board(workhorses: workhorses, symbol: MenuModel.symbol(forAll: states))
     }

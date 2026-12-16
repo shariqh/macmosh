@@ -59,6 +59,21 @@ import Testing
         #expect(!p.argv.contains("PasswordAuthentication=yes") && !p.argv.contains("BatchMode=no"))
     }
 
+    /// Issue 287: a shared connection from the user's ssh settings would carry the tab without the
+    /// pinned key or the keepalive options. Sitting 1 ran these lines with `ControlPath=none`.
+    @Test(arguments: [ConnectionMode.mosh, .tabs, .ssh])
+    func noModeRidesASharedConnection(_ mode: ConnectionMode) throws {
+        let p = plan(mode: mode)
+        if mode == .mosh {
+            let ssh = try #require(p.argv.first { $0.hasPrefix("--ssh=") })
+            #expect(ssh.contains(" -o ControlPath=none "))
+        } else {
+            let dashes = try #require(p.argv.firstIndex(of: "--"))
+            let options: [String] = Array(p.argv[..<dashes])
+            #expect(options.indices.dropLast().contains { options[$0] == "-o" && options[$0 + 1] == "ControlPath=none" })
+        }
+    }
+
     @Test func moshsFolderIsPutOnPathWhenMissing() {
         let missing = plan(mode: .mosh, moshPath: "/opt/homebrew/bin/mosh", path: "/usr/bin:/bin")
         #expect(missing.environment["PATH"] == "/opt/homebrew/bin:/usr/bin:/bin")
@@ -99,6 +114,28 @@ import Testing
             "Opening \"website\" on MacBook Pro as iTerm2 tabs. If the connection drops, the tabs close and this tab keeps trying.")
         #expect(plan(mode: .ssh).intro ==
             "Opening \"website\" on MacBook Pro over plain ssh. If the connection drops, this tab ends; your work keeps running.")
+    }
+
+    /// mosh keeps the server address it started with: "At session start, it will select a single IPv4 or IPv6
+    /// server address to connect to for the lifetime of the session." (man mosh, DESCRIPTION; the page on this
+    /// Mac, dated April 2013, read 14 December 2026). A mosh tab started at the home address or the local name,
+    /// because the main address didn't answer (Tailscale not back yet after a wake), can't follow this Mac away
+    /// from home, so its intro doesn't promise that it can (issue 300).
+    @Test func aMoshTabAwayFromTheMainAddressSaysItStaysOnTheHomeNetwork() {
+        let w = Workhorse.recoverySample()
+        let atHome = "Opening \"website\" on MacBook Pro over mosh on the home network. If the network drops, this tab picks up by itself only there."
+        for address in ["192.168.1.20", "workhorse.local"] {
+            let p = ConnectPlanner.plan(workhorse: w, desk: DeskName("website")!, mode: .mosh, address: address,
+                                        paths: .test, moshPath: "/opt/homebrew/bin/mosh",
+                                        localeEnvironment: ["LANG": "en_GB.UTF-8"])
+            #expect(p.intro == atHome, "\(address)")
+            #expect(p.argv.contains("alex@\(address)"), "\(address)")
+        }
+        // At the main address the intro is the usual one.
+        let main = ConnectPlanner.plan(workhorse: w, desk: DeskName("website")!, mode: .mosh, address: "workhorse",
+                                       paths: .test, moshPath: "/opt/homebrew/bin/mosh",
+                                       localeEnvironment: ["LANG": "en_GB.UTF-8"])
+        #expect(main.intro == "Opening \"website\" on MacBook Pro over mosh. If the network drops, this tab picks up by itself.")
     }
 
     @Test func aUTF8LocaleIsSuppliedOnlyWhenMissing() {
@@ -291,6 +328,16 @@ import Testing
         #expect(interactive.calls.first?.contains("alex@192.168.1.20") == true)
     }
 
+    /// Just after a wake the main address may not answer yet and the home address does: the mosh tab starts
+    /// there and says so first (issue 300).
+    @Test func aMoshTabOpenedAtTheHomeAddressSaysSo() async {
+        let interactive = FakeInteractive(); let ui = ScriptedInteraction()
+        _ = await connect(check(.ready(signIns: true), answeredAt: "192.168.1.20"), mode: .mosh,
+                          interactive: interactive, ui: ui)
+        #expect(interactive.calls.first?.contains("alex@192.168.1.20") == true)
+        #expect(ui.said.first == "Opening \"website\" on MacBook Pro over mosh on the home network. If the network drops, this tab picks up by itself only there.")
+    }
+
     @Test func connectUsesTheWorkhorsesModeUnlessAskedOtherwise() async {
         var w = Workhorse.recoverySample(); w.mode = .ssh
         let result = CheckResult(workhorse: w, state: .ready(signIns: true), status: nil, probes: ProbeSet(),
@@ -317,6 +364,21 @@ import Testing
                           interactive: interactive)
         #expect(interactive.calls.first?.first == "ssh" && interactive.calls.first?.contains("--cc") == false)
         #expect(interactive.calls.first?.last == "~/.macmosh/macmosh-host attach --cc website")
+    }
+
+    /// Issue 290: a fresh check is Ready at the first address that gets through, so after a drop the next try
+    /// goes to that address, not to the one the tab was opened at.
+    @Test func aRetryDialsTheAddressTheFreshCheckReached() async {
+        let interactive = FakeInteractive(exitCodes: [255, 0])
+        let fresh = check(.ready(signIns: true), answeredAt: "192.168.1.20")
+        let code = await ConnectRunner(interactive: interactive, sleep: { _ in }, checkNow: { fresh })
+            .connect(check(.ready(signIns: true), answeredAt: "workhorse"), desk: DeskName("website")!,
+                     requestedMode: .tabs, paths: .test, environment: ["TERM_PROGRAM": "iTerm.app"],
+                     findMosh: { nil }, ui: ScriptedInteraction())
+        #expect(code == 0 && interactive.calls.count == 2)
+        #expect(interactive.calls.first?.contains("alex@workhorse") == true)
+        #expect(interactive.calls.last?.contains("alex@192.168.1.20") == true)
+        #expect(interactive.calls.last?.last == "~/.macmosh/macmosh-host attach --cc website")
     }
 
     /// The rule `connect` follows, which the menu's gate asks too (menu design 8.3): Tabs mode needs iTerm2.

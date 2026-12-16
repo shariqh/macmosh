@@ -84,8 +84,8 @@ struct RemovalFixture {
     init(answers: [String] = [], publicKeyBlob: String = sampleKeyBlob,
          check: ScriptedCheck = .usual(.ready(signIns: true)),
          ssh: CommandResult = FakeRunner.ok(), workhorse: Workhorse = .sample(id: "mbp"),
-         writePublicKeyFile: Bool = true, breakTheKey: Bool = false) throws {
-        let paths = try temporaryPaths()
+         writePublicKeyFile: Bool = true, breakTheKey: Bool = false, paths: Paths? = nil) throws {
+        let paths = try paths ?? temporaryPaths()
         self.paths = paths
         if writePublicKeyFile { try writePublicKey(blob: publicKeyBlob, in: paths) }
         if breakTheKey { chmod(paths.defaultIdentity.path, 0o644) }

@@ -471,6 +471,36 @@ extension HostScriptTests {
             let names = try FileManager.default.contentsOfDirectory(atPath: h.repo.appendingPathComponent("dist/c/final").path)
             #expect(names.contains("NOT-FOR-RELEASE-MacMosh-0.1.0.zip") && !names.contains("MacMosh-0.1.0.zip") && !names.contains { $0.hasSuffix(".sha256") }) }
 
+        /// A signature seals neither a file's mode nor an access list, and ditto -x gives the copy the modes the zip
+        /// carries (issue #233; a run of ditto on macOS 27.3, 14 December 2026). So a copy that other accounts could
+        /// write to is refused, and the zip with it.
+        @Test(arguments: [("Contents/Info.plist", 0o666), ("Contents/MacOS/MacMosh", 0o757), ("Contents/Helpers", 0o775)])
+        func downloadRefusesACopyOthersCouldWriteTo(_ path: String, _ mode: Int) throws {
+            let h = try harness(); defer { h.cleanUp() }
+            #expect(h.standIn("xcrun", ["stapler", "staple", app]).exitCode == 0)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: h.repo.appendingPathComponent("\(app)/\(path)").path)
+            let out = h.run(["download", "--app", app, "--version", "0.1.0", "--out", "dist/c/final"], script: checks)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the copy unpacked from MacMosh-0.1.0.zip carries an access list or a group or other write mode (MacMosh.app/\(path)), so the zip is renamed NOT-FOR-RELEASE-MacMosh-0.1.0.zip and has no checksum.",
+                    "\(out.stderr)")
+            let names = try FileManager.default.contentsOfDirectory(atPath: h.repo.appendingPathComponent("dist/c/final").path)
+            #expect(names.contains("NOT-FOR-RELEASE-MacMosh-0.1.0.zip") && !names.contains("MacMosh-0.1.0.zip") && !names.contains { $0.hasSuffix(".sha256") }) }
+
+        /// The zip is made with --noacl, so an access list reaches the copy only from the folder it is unpacked in,
+        /// whose inheritable entries every new file takes (chmod(1), "file_inherit"; seen in a run on 14 December 2026).
+        /// The copy is refused all the same: what was checked is then not what people get.
+        @Test func downloadRefusesACopyWithAnAccessList() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            #expect(h.standIn("xcrun", ["stapler", "staple", app]).exitCode == 0)
+            let acl = Process(); acl.executableURL = URL(fileURLWithPath: "/bin/chmod")
+            acl.arguments = ["+a", "everyone allow read,file_inherit,directory_inherit", h.runnerTemp.path]
+            try acl.run(); acl.waitUntilExit()
+            #expect(acl.terminationStatus == 0)
+            let out = h.run(["download", "--app", app, "--version", "0.1.0", "--out", "dist/c/final"], script: checks)
+            #expect(out.exitCode == 1)
+            #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the copy unpacked from MacMosh-0.1.0.zip carries an access list or a group or other write mode (MacMosh.app), so the zip is renamed NOT-FOR-RELEASE-MacMosh-0.1.0.zip and has no checksum.",
+                    "\(out.stderr)") }
+
         @Test func downloadSaysWhenTheZipCannotBeMade() throws {
             let h = try harness(); defer { h.cleanUp() }
             #expect(h.standIn("xcrun", ["stapler", "staple", app]).exitCode == 0)

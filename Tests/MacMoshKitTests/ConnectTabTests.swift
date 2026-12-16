@@ -22,6 +22,7 @@ import Testing
          "-o", "GlobalKnownHostsFile=/dev/null",
          "-o", "StrictHostKeyChecking=yes",
          "-o", "UpdateHostKeys=no",
+         "-o", "ControlPath=none",
          "-o", "IdentitiesOnly=yes", "-i", paths.defaultIdentity.path,
          "-o", "IdentityAgent=none",
          "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no"]

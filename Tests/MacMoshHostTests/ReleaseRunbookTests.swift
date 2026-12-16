@@ -113,6 +113,12 @@ private func text(_ path: String) throws -> String {
         ]
         for part in replaced { #expect(!page.contains(part), "still there: \(part)") }
 
+        // The app's signing has its line too, worded as the disk image's (issue #264), and in the order a run signs them.
+        let signApp = "- `sign-app.sh: FAILED: …`: `codesign` could not sign the app. The agent reads the run; a certificate fault is set again as for `import-signing.sh`, anything else is fixed by a pull request.\n"
+        let appLine = try #require(page.range(of: signApp), "missing: \(signApp)")
+        let imageLine = try #require(page.range(of: "- `make-disk-image.sh: FAILED: …`"))
+        #expect(appLine.upperBound == imageLine.lowerBound, "the app's line comes just before make-disk-image.sh's")
+
         let design = try text("docs/superpowers/specs/2026-11-27-release-from-github-design.md")
         #expect(design.components(separatedBy: "`notarize`, the app's and the disk image's notarize steps").count == 3, "the table's two notarize rows")
         #expect(!design.contains("`notarize`, notarize step"), "`notarize`, notarize step")

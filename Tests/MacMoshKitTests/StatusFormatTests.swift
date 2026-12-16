@@ -44,6 +44,16 @@ private func report(replacing target: String? = nil, with new: String = "") thro
         #expect(hint(.waitingForLogin) == "It is on and unlocked, but nobody has logged in.")
     }
 
+    /// The report says another account is at the screen (script 0.14.4, issue #294).
+    @Test func waitingForLoginWithAnotherAccountAtTheScreenSaysSo() {
+        var s = HostStatus()
+        s.consoleUser = "alex"
+        s.consoleIsAnotherAccount = true
+        let r = CheckResult.sample(.waitingForLogin, workhorse: .sample(name: "MacBook Pro"), status: s)
+        #expect(StatusFormat.hint(r, now: formatNow, timeZone: formatZone)
+                == "It is on and unlocked, but another account is logged in.")
+    }
+
     @Test func lockedAfterARestart() {
         let able = Workhorse.sample(name: "MacBook Pro", osVersion: "27.3", arch: "arm64")
         #expect(headline(.locked, able) == "MacBook Pro · Locked after a restart")

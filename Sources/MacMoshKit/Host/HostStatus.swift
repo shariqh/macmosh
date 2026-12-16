@@ -27,7 +27,8 @@ public enum OSSupport {
 /// The workhorse's status report (protocol 1, "Shared interfaces" in the plan), read into values.
 ///
 /// The reader is strict where that protects the user and lenient where it helps later versions:
-/// - lines before the header are skipped, and a report with no header is `.noHeader`;
+/// - lines before the header are skipped, and so is text in front of the header on its own line; a report with no
+///   header is `.noHeader`;
 /// - a header with another protocol number is `.unsupportedProtocol`, whatever follows it;
 /// - a report with no `end` line is `.truncated`, and nothing after the `end` line is read;
 /// - a record type this version doesn't know is ignored;
@@ -156,6 +157,9 @@ public struct HostStatus: Sendable, Equatable {
     public var arch: String = ""
     /// nil: nobody is logged in at the screen.
     public var consoleUser: String?
+    /// true: the user at the screen is another account than the one MacMosh signs in as, so this account may have
+    /// no login session to start its desk server in (issue 294). A script before 0.14.4 never says so.
+    public var consoleIsAnotherAccount: Bool = false
     public var serverUp: Bool = false
     public var signIns: Tri = .unknown
     public var fileVault: Tri = .unknown
@@ -190,16 +194,20 @@ public struct HostStatus: Sendable, Equatable {
             .map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
     }
 
-    /// The header: the first line that has the header's name and a protocol number.
+    /// The header: the first line whose first field ends with the header's name and whose second is a protocol number.
+    /// A shell start-up file may print text with no newline at its end (a terminal title, a byte-order mark), and that
+    /// text then sits in front of the header's name on the same line. Bytes are compared, so no such text can join
+    /// the name into one Character.
     private static func findHeader(in lines: [[String]]) -> (index: Int, protocolNumber: Int)? {
-        for (i, f) in lines.enumerated() where f.count >= 2 && f[0] == "macmosh-host" {
+        let name = Array("macmosh-host".utf8)
+        for (i, f) in lines.enumerated() where f.count >= 2 && Array(f[0].utf8).suffix(name.count) == name[...] {
             if let n = Int(f[1]) { return (i, n) }
         }
         return nil
     }
 
-    /// The version on the report's header line, found as `parse` finds the header (the first line whose first field is
-    /// `macmosh-host` and whose second is a whole number), whatever the protocol and whether or not an `end` line
+    /// The version on the report's header line, found as `parse` finds the header (the first line whose first field
+    /// ends with `macmosh-host` and whose second is a whole number), whatever the protocol and whether or not an `end` line
     /// follows (design rule 2). nil without a header, or when the third field is not whole numbers joined by single
     /// dots (`isPlainVersion`).
     public static func headerVersion(_ text: String) -> String? {
@@ -246,6 +254,7 @@ public struct HostStatus: Sendable, Equatable {
             case "console":
                 let user = field(f, 1)
                 s.consoleUser = user.isEmpty ? nil : user
+                s.consoleIsAnotherAccount = !user.isEmpty && field(f, 2) == "other"
             case "server": s.serverUp = field(f, 1) == "up"
             case "signins": s.signIns = tri(field(f, 1), yes: "ok", no: "off")
             case "filevault": s.fileVault = tri(field(f, 1), yes: "on", no: "off")

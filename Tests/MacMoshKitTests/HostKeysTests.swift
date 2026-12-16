@@ -73,6 +73,19 @@ import Testing
         #expect(argv == expected)
     }
 
+    @Test func routeIsWhereSSHWouldConnect() async throws {
+        let runner = FakeRunner { _ in FakeRunner.ok("user alex\nhostname 192.168.1.20\nport 2222\nproxyjump none\n") }
+        let route = try await HostKeys.route(user: "alex", address: "attic", runner: runner)
+        #expect(route == HostKeys.Route(host: "192.168.1.20", port: 2222))
+        let argv: [String] = runner.calls.first?.argv ?? []
+        let expected: [String] = ["ssh", "-G", "--", "alex@attic"]
+        #expect(argv == expected)
+
+        // A port ssh-keyscan couldn't use, or no host name, leaves the address as typed and no port.
+        let odd = FakeRunner { _ in FakeRunner.ok("user alex\nport 0\n") }
+        #expect(try await HostKeys.route(user: "alex", address: "attic", runner: odd) == HostKeys.Route(host: "attic", port: nil))
+    }
+
     @Test func scanNeverPassesAnAddressThatLooksLikeAnOption() async {
         let runner = FakeRunner { _ in FakeRunner.ok("x \(PairingSamples.hostKey)\n") }
         for address in ["-oProxyCommand=x", "", "a b"] {
