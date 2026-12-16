@@ -96,6 +96,8 @@ public struct WorkhorsePage: Sendable, Equatable {
     public var pill: StatePill
     public var hint: String?
     public var summary: String?
+    /// The glance panel's cells under the summary (issue #135); empty without a glance.
+    public var glance: [GlanceCell]
     /// "Checked 14:02"; nil when it has never answered.
     public var checked: String?
     /// "Checking…" while a check runs; nil otherwise. Everything else stays as it was.
@@ -139,6 +141,7 @@ public struct WorkhorsePage: Sendable, Equatable {
         pill = w.pill
         hint = w.hint
         summary = w.summary
+        glance = w.glance
         checked = w.checkedAt.map { WindowWords.checked($0, now: now, timeZone: timeZone) }
         // A workhorse that has never answered says "Still checking…" in its headline already.
         checking = w.isChecking && w.state != nil ? WindowWords.checking : nil
