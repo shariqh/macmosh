@@ -175,7 +175,11 @@ public final class SettingsRunner: ObservableObject {
     /// order they were created: the place in the order is taken when the call reaches the runner. And a `status()`
     /// that never returns now holds every later settings save behind it, where before it held only its own read; the M
     /// dragged out still goes at once, because the M's own state changes before the save (`MenuOnScreen.bindingSet`).
-    private var tail: Task<Void, Never>?
+    ///
+    /// The work runs on a serial Dispatch queue of the runner's own, not on Swift's shared pool: `status()` and
+    /// `register()` block their thread, and a blocked thread of the pool (three on a CI runner) can hold up every
+    /// other task in the process until it returns.
+    private let order = DispatchQueue(label: "io.github.shariqh.macmosh.settings-runner")
 
     /// `store` is the saved list and settings (the real ones, or a sample's stand-in); `home` and `keyFileExists`
     /// check a key file's path; `pickForMe` is `TabOpener.terminal` with no setting; `log` takes `MenuLog`'s lines;
@@ -208,16 +212,12 @@ public final class SettingsRunner: ObservableObject {
     }
 
     /// Runs `work` off the main thread after every piece of work asked earlier through this function has ended, and
-    /// returns its value (`tail`). The place in the order is taken before the first suspension, so two calls made one
+    /// returns its value (`order`). The place in the order is taken before the first suspension, so two calls made one
     /// after the other on the main actor keep that order.
     func inOrder<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
-        let earlier = tail
-        let mine = Task.detached { () -> T in
-            await earlier?.value
-            return work()
+        await withCheckedContinuation { (done: CheckedContinuation<T, Never>) in
+            order.async { done.resume(returning: work()) }
         }
-        tail = Task.detached { _ = await mine.value }
-        return await mine.value
     }
 
     /// What is stored for that field now, as the page shows it: a field goes back to it after a refusal.
