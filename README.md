@@ -78,7 +78,7 @@ You need a Mac with Xcode and [Homebrew](https://brew.sh). The package asks for 
 3. **Go into it.** Run `cd macmosh`.
 4. **Run the checks.** Run `scripts/check.sh`. It builds, runs the tests and checks the scripts, and stops at the first failure. It takes a while. The last line is `check.sh: all checks passed`.
 5. **Build the app.** Run `scripts/build-app.sh --adhoc`. It signs the app ad hoc (with no developer certificate). The last line is `build-app.sh: built dist/MacMosh.app (ad hoc)`.
-6. **Move it and open it.** Move `dist/MacMosh.app` to your Applications folder, so the command inside it is `/Applications/MacMosh.app/Contents/Helpers/macmosh`, as [docs/lid-closed.md](docs/lid-closed.md) expects. Open it. No window opens: look for the M in the menu bar. Its menu says `No remote Macs yet` and offers `Add a Mac…`. `Open MacMosh` opens the window.
+6. **Move it and open it.** Move `dist/MacMosh.app` to your Applications folder, so the command inside it is `/Applications/MacMosh.app/Contents/Helpers/macmosh`, as [docs/lid-closed.md](docs/lid-closed.md) expects. Open it. The MacMosh window opens, and the M appears in the menu bar. Its menu says `No remote Macs yet` and offers `Add a Mac…`. `Open MacMosh` opens the window.
 
 ## First use
 
