@@ -59,8 +59,9 @@ public final class MenuRefresher: ObservableObject {
     /// The last "menu refreshed" line written, so that a check that changes nothing writes nothing.
     private var lastRefreshLine: String?
     private var refreshAgain = false
-    /// How many checks in a row found a workhorse that can't be reached; sets the wait in `runInBackground`.
-    private var missesInARow = 0
+    /// By workhorse id, how many checks in a row found it out of reach; sets the wait in `runInBackground`. One count
+    /// for each, so a remote Mac that is always off does not take the second look away from the others (issue #299).
+    private var missesInARow: [String: Int] = [:]
     /// Which workhorses have just been logged in to and are given a minute to start their desk server (issue #88).
     private var deskServerWait = DeskServerWait()
     private var endedTracker = EndedDeskTracker()
@@ -81,7 +82,8 @@ public final class MenuRefresher: ObservableObject {
     /// `load` reads the saved list, `gather` checks the workhorses, and `save` keeps what a report
     /// taught about one of them. Until the first refresh the menu is one line, `Checking…`.
     /// `log` takes the lines of `MenuLog`; the real one writes them to the Mac's system log.
-    /// `pause` is how the wait before a second look is done; tests pass one that doesn't wait.
+    /// `pause` is how the wait before a second look is done; with none it is `Task.sleep`, and tests pass one
+    /// that doesn't wait.
     /// `tabRecords` are the tab records to clear after good reports, with `now` the time that counts; the live
     /// ones, with `tabTerminal`'s answer, go into each menu (issue #124).
     /// `copyScript` sends the app's script to a remote Mac whose script is older (issue #253); with none, the default,
@@ -90,7 +92,7 @@ public final class MenuRefresher: ObservableObject {
                 gather: @escaping @Sendable ([Workhorse]) async -> [Gathered],
                 save: @escaping @Sendable (CheckResult) -> Void,
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) },
-                pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+                pause: (@Sendable (Duration) async -> Void)? = nil,
                 tabRecords: TabRecordStore? = nil,
                 now: @escaping @Sendable () -> Date = { Date() },
                 tabTerminal: @escaping @Sendable () -> TerminalApp = { .iterm2 },
@@ -100,7 +102,11 @@ public final class MenuRefresher: ObservableObject {
         self.gather = gather
         self.save = save
         self.log = log
-        self.pause = pause
+        // The real wait is written here, not as a default argument, so that only MacMoshKit compiles it. An open
+        // Swift report (swiftlang/swift issue 92017) says each module that leaves out an async closure default
+        // argument gets its own copy, and the copies can disagree. That this caused the abort in #180 is likely,
+        // not proven.
+        self.pause = pause ?? { try? await Task.sleep(for: $0) }
         self.tabRecords = tabRecords
         self.now = now
         self.tabTerminal = tabTerminal
@@ -138,7 +144,7 @@ public final class MenuRefresher: ObservableObject {
             if !checking.isEmpty { checking = [] }
             menu = MenuLines(symbol: "exclamationmark.triangle",
                              entries: [MenuEntry(id: "top:unreadable", title: StatusFormat.storeMessage(error))])
-            missesInARow = 0
+            missesInARow = [:]
             logRefresh(MenuLog.listUnreadable)
             return
         }
@@ -153,12 +159,12 @@ public final class MenuRefresher: ObservableObject {
         // One check that can't reach a workhorse is not news yet: a Mac that has just woken has no
         // network for a moment (issue #83). So the first miss gets a second look a few seconds
         // later, and the menu keeps what it showed until then. A miss that follows a miss is
-        // shown at once.
-        if missesInARow == 0, PollSchedule.isMiss(gathered) {
+        // shown at once. Each workhorse has its own count, so another one that stays off changes nothing.
+        if PollSchedule.hasNewMiss(gathered, before: missesInARow) {
             await pause(Self.secondLook)
             gathered = await gather(list)
         }
-        missesInARow = PollSchedule.isMiss(gathered) ? missesInARow + 1 : 0
+        missesInARow = PollSchedule.missesInARow(after: gathered, before: missesInARow)
         let save = self.save
         let checked: [CheckResult] = gathered.compactMap {
             if case .checked(let result) = $0 { return result }
@@ -271,7 +277,7 @@ public final class MenuRefresher: ObservableObject {
         while !Task.isCancelled {
             await refresh()
             if Task.isCancelled { break }
-            await sleep(PollSchedule.delay(missesInARow: missesInARow))
+            await sleep(PollSchedule.delay(missesInARow: PollSchedule.newestMisses(missesInARow)))
         }
     }
 
@@ -285,18 +291,33 @@ public final class MenuRefresher: ObservableObject {
     /// (`.line`), which the log says. An action that shows a Mac's page (look step 7) is logged and does nothing
     /// more here: the window shows the page, which shows the notice (so it stays), and a window that opens asks
     /// for a check of its own.
-    public func perform(_ action: MenuAction, title: String, from click: MenuClick, using actions: MenuActionRunner) async {
+    ///
+    /// It gives back this action's own sentence, nil when it said nothing: by the time the check has ended, another
+    /// action may have changed the notice (issue #301).
+    @discardableResult
+    public func perform(_ action: MenuAction, title: String, from click: MenuClick,
+                        using actions: MenuActionRunner) async -> String? {
         if action.shownPage != nil {
             log(MenuLog.asked(action, from: click))
             log(MenuLog.finished(action, summary: "nothing to run"))
-            return
+            return nil
         }
         notice = nil
         log(MenuLog.asked(action, from: click))
         let outcome = await actions.outcome(of: action, title: title)
         log(MenuLog.finished(action, summary: outcome.summary))
-        notice = outcome.notice
+        notice = outcome.notice.map { named($0, after: action) }
         await refresh()
+        return outcome.notice
+    }
+
+    /// A failed `screen` run's notice, with the name of the remote Mac it is about in front (issue #293): the menu and
+    /// every page of the window show it, so it says which Mac. The log keeps no name. Any other action's notice, or one
+    /// about a Mac the app has no check for, is left as it is.
+    private func named(_ notice: String, after action: MenuAction) -> String {
+        guard case .run(let arguments) = action, arguments.count == 2, arguments[0] == "screen",
+              let name = (latest[arguments[1]] ?? lastReady[arguments[1]])?.workhorse.name else { return notice }
+        return StatusFormat.named(name, notice)
     }
 
     /// A window action on that workhorse ended (main window design, section 7.2): `result` becomes its result
@@ -327,9 +348,17 @@ public final class MenuRefresher: ObservableObject {
         publishEnded()
     }
 
-    /// Start again on that ended desk didn't work: it stays listed, with `reason`.
-    public func endedFailed(id: String, desk: String, reason: String) {
-        endedTracker.failed(workhorse: id, desk: desk, reason: reason)
+    /// Start again made that ended desk again from `definition`; the call returned at `at`. The entry leaves the list,
+    /// and the desk counts as seen open then (`EndedDeskTracker.startedAgain`).
+    public func startedAgain(id: String, desk: String, definition: HostStatus.Definition, at: Date) {
+        endedTracker.startedAgain(workhorse: id, desk: desk, definition: definition, at: at)
+        publishEnded()
+    }
+
+    /// Start again on that ended desk didn't work: it stays listed, with `reason`. `unsureSince`, after a timeout:
+    /// when the call returned (`EndedDeskTracker.failed`).
+    public func endedFailed(id: String, desk: String, reason: String, unsureSince: Date? = nil) {
+        endedTracker.failed(workhorse: id, desk: desk, reason: reason, unsureSince: unsureSince)
         publishEnded()
     }
 

@@ -272,6 +272,8 @@ enum WindowMarks {
     static let endedHeading = "ended.heading"
     static let result = "page.result"
     static let headline = "page.headline"
+    /// The glance panel under the summary, a group of one element per cell (issue #135).
+    static let glance = "page.glance"
     /// The failure line under a remote Mac's name when its script could not be updated (issue #253).
     static let updateLine = "page.updateLine"
     static let addMac = "page.addMac"

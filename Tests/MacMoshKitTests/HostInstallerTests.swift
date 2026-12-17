@@ -21,8 +21,25 @@ import Testing
         try await HostInstaller(runner: runner, paths: .test).install(on: .sample(), address: "workhorse")
         #expect(runner.calls.count == 2)
         #expect(runner.calls[0].stdin == Data(HostScript.source.utf8))
-        #expect(runner.calls[0].argv.last == "mkdir -p ~/.macmosh && cat > ~/.macmosh/macmosh-host.new && chmod 755 ~/.macmosh/macmosh-host.new && mv ~/.macmosh/macmosh-host.new ~/.macmosh/macmosh-host")
+        #expect(runner.calls[0].argv.last == HostInstaller.copyCommand(byteCount: HostScript.source.utf8.count))
         #expect(runner.calls[1].argv.last == "~/.macmosh/macmosh-host install-agent")
+    }
+
+    @Test func theChecklistCommandIsPinned() {
+        // 117992 is an example the test passes, not read from the script;
+        // theChecklistCopyChecksTheBytesItSends pins the real count (issue #254)
+        #expect(HostInstaller.copyCommand(byteCount: 117992) == "mkdir -p ~/.macmosh && cat > ~/.macmosh/macmosh-host.new && wc -c < ~/.macmosh/macmosh-host.new | grep -qx ' *117992' && chmod 755 ~/.macmosh/macmosh-host.new && mv ~/.macmosh/macmosh-host.new ~/.macmosh/macmosh-host || /bin/sh -c 'rm -f ~/.macmosh/macmosh-host.new; exit 1'")
+    }
+
+    @Test func theChecklistCopyChecksTheBytesItSends() async throws {
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        try await HostInstaller(runner: runner, paths: .test).install(on: .sample(), address: "workhorse")
+        let command = try #require(runner.calls.first?.argv.last)
+        let stdin = try #require(runner.calls.first?.stdin)
+        let parts = command.components(separatedBy: "grep -qx ' *")
+        #expect(parts.count == 2, "one size check in \(command)")
+        let count = parts.last.map { String($0.prefix { $0.isNumber }) }
+        #expect(count == String(stdin.count))
     }
 
     @Test func bothCallsAreBatchSSHWithThePinnedKeyAndATimeLimit() async throws {

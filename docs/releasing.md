@@ -12,6 +12,7 @@ This page has two readers. Sections 1 to 3 and 6 to 9 are for you, the owner. Se
 - A **secret** is a value GitHub keeps encrypted and hides in logs. A **variable** is a plain setting, shown in logs.
 - An **artifact** is a file one job keeps for a later job.
 - `gh` is GitHub's command-line tool. `op` is 1Password's. `base64` turns a file into text, so it can be stored as a secret.
+- A **prerelease** is a GitHub release marked as not ready for everyone. GitHub never makes one the latest release, so the app's updater never sees it. mosh builds are published this way (section 11).
 - The **SDK version** is the version of Apple's macOS tools an app was built with, and the app records it. macOS draws the app's window frame by it, so a release checks it (issue #203).
 - A **disk image** (`.dmg`) is a file that opens as a disk; `hdiutil` makes it. `codesign` signs the app and the disk image. `notarytool` sends each to Apple's notary service, Apple's automatic check for malware. `stapler` attaches Apple's ticket, the record that the check passed, to the app and to the disk image. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app or disk image first opens.
 - Our own scripts, all in `scripts/` and all tested:
@@ -262,6 +263,7 @@ If a signed test build is needed again before a release, the hand start comes ba
 - `release-tag-gate.sh: FAILED: …`: the tag, the commit or the zip is not what it should be. A lightweight tag, or a tag whose version is not the app's, needs a new version and tag; the agent does that.
 - `release-checks.sh: FAILED: … records sdk …, not 26.x …` in the step `Check the built app`: GitHub's macOS 26 runner now builds with another SDK (issue #203). macOS draws the app's window frame by this record, so a change is a decision: the agent asks you on #203, then a pull request names the new value.
 - `release-checks.sh: FAILED: …` anywhere else: the build or its signing went wrong. The agent reads the run and fixes it by a pull request.
+- `sign-app.sh: FAILED: …`: `codesign` could not sign the app. The agent reads the run; a certificate fault is set again as for `import-signing.sh`, anything else is fixed by a pull request.
 - `make-disk-image.sh: FAILED: …`: the disk image could not be made from the signed app. The agent reads the run and fixes it by a pull request.
 - `sign-disk-image.sh: FAILED: …`: `codesign` could not sign the disk image. The agent reads the run; a certificate fault is set again as for `import-signing.sh`, anything else is fixed by a pull request.
 - `import-signing.sh: FAILED: … APPLE_… is empty …` or `… did not import …`: a secret or variable is missing or wrong. Set it again (section 2).
@@ -290,3 +292,179 @@ A host serves `index.html` at an address that ends in `/` or `/index.html`, so t
 **What the test also checks.** The page loads nothing from another site: no outside script, stylesheet, font, picture or request, and the links a person clicks go only to this repository and to `mailto:admin@bundleapps.io`. Every file it names is under `marketing/`. Its pictures are byte for byte the ones in `docs/images/` and `App/AppIcon.iconset/`, so when a picture in `docs/images/` is taken again, the same pull request copies it into `marketing/images/`. The page holds the contact address and keeps the wording rules.
 
 **Previewing it.** Open `marketing/index.html` in a browser as a file; it needs no server and no build. Like Agent Inbox's page, it is light unless the address ends in `?scoutTheme=dark`, and the appearance button in the footer switches between the two.
+
+## 11. mosh builds
+
+MacMosh can set up mosh on a Mac without Homebrew (issue #261). For that it downloads a build of mosh that this repository publishes on its releases page. This section says how such a build is made and published. "What you do once" and "If something's off" are for you; the rest is the agent's standing direction for every mosh build.
+
+### What a build is
+
+- The workflow "mosh build" (`.github/workflows/mosh-build.yml`) runs our own script `scripts/build-mosh.sh` on GitHub's macOS 15 runner. The script downloads mosh 1.4.0 and the two libraries mosh needs, protobuf 37.0 and abseil 20260817.0. It checks each file against the SHA-256 in `scripts/mosh-sources.sha256` before it unpacks anything.
+- It builds the two libraries into the programs themselves (a static build), so the programs need nothing beyond macOS. **CMake** builds the libraries, and **pkg-config** tells mosh's build where they are. Both are common open-source build tools.
+- Then it checks the programs with Apple's own tools: `lipo` (which processors a program is for), `otool` (which libraries it loads), `vtool` (which macOS it needs) and `codesign` (its signature). Each program must be for Apple silicon only, load only libraries that come with macOS, need macOS 15.0 and carry an ad-hoc signature: the plain signature Apple's linker adds, with no certificate. `mosh-server --version` must name mosh 1.4.0, and `mosh-client -c` must work. Any failed check stops the run.
+- mosh's own tests (`make check`) run too, but their result is only recorded: they need tmux, which GitHub's runner may not have.
+- A build the agent starts with the number `<n>` publishes the prerelease `mosh-1.4.0-macmosh.<n>`, titled `mosh 1.4.0 for MacMosh, build <n>`, with these four files:
+
+| What | File | Holds |
+|---|---|---|
+| The programs | `mosh-1.4.0-macmosh.<n>-macos-arm64.tar.gz` | `mosh-server`, `mosh-client` and `mosh` |
+| The licences | `mosh-1.4.0-macmosh.<n>-LICENSES.tar.gz` | `COPYING.mosh` (mosh's licence, GPL version 3), `LICENSE.protobuf`, `LICENSE.abseil` and `SOURCE.txt`, which names the release page as the place of the source |
+| The source | `mosh-1.4.0-macmosh.<n>-source.tar.gz` | the three downloaded files as they came, the script, the checksums, the workflow and `BUILD-NOTES.txt`, which says how to build again and records the runner image, the Xcode version and the `make check` result |
+| The checksums | `mosh-1.4.0-macmosh.<n>-SHA256SUMS` | a line `file <name> <size> <sha256>` for each archive and `member <name> <size> <sha256>` for each program |
+
+The release's notes are always these three lines, with the number in place of `<n>`:
+
+```
+mosh 1.4.0, built by MacMosh's CI for Apple silicon and macOS 15 or later. MacMosh downloads these files itself.
+Source: mosh-1.4.0-macmosh.<n>-source.tar.gz, on this page.
+mosh is free software under the GNU GPL version 3 or later. The licences are in mosh-1.4.0-macmosh.<n>-LICENSES.tar.gz.
+```
+
+A pull request that changes the workflow, the script or the checksums gets a build numbered 0. It runs every check and publishes nothing.
+
+### What you do once
+
+Make the environment `mosh-release`. The workflow's publish job waits in it until someone approves. It holds no secrets. Make it before the first build: GitHub makes a missing environment by itself, with no approval at all, and the publish job then refuses to publish.
+
+1. On GitHub, open the repository's Settings, then Environments, then New environment. Name it `mosh-release` and choose Configure environment. You should see the environment's page, with "Deployment protection rules" near the top.
+2. Tick Required reviewers and add yourself. Leave "Prevent self-review" off, because the agent approves on your account, as it does for releases. Choose Save protection rules.
+3. Under Deployment branches and tags, choose Protected branches only. Then only `main` can publish.
+4. Add no secrets and no variables.
+5. Tell the agent it is done. It reads the setting back (step 1 below) and tells you what it saw.
+
+Who may approve is your choice. Another reviewer is added the same way.
+
+The publish job also makes the tag `mosh-1.4.0-macmosh.<n>`. The ruleset "Immutable v* release tags" covers only `v*` tags. Whether your settings let a workflow make a `mosh-*` tag is not known yet; the first build shows it.
+
+### Which one do I use?
+
+| | The agent approves | You approve by hand |
+|---|---|---|
+| Use it when | always; it is the usual way | you want to look at a build yourself first |
+| Who does it | the agent, after the checks of step 6 | you, on the run's page: Review deployments, then Approve and deploy |
+| What you do | nothing | read the build job's log, then approve |
+
+### What is never done
+
+- A mosh release, its tag and its files are never deleted, made again or replaced, and no file is added to a published one. The source must stay next to the programs (GPL version 3, section 6d), and MacMosh checks each file it downloads against a SHA-256 it was built with. A new build is always a new number.
+- A mosh release is never marked latest. The app's updater reads the latest release and needs a `vX.Y.Z` tag, and the app's own release refuses to publish when the latest release is not one. A mosh release marked latest would stop in-app updates and every MacMosh release.
+- Nothing is published from a pull request, from another branch or on a schedule.
+- A SHA-256 in `scripts/mosh-sources.sha256` is never changed to fit a download. It changes only by a pull request that names the vendor's published SHA-256.
+
+### At each mosh build, step by step
+
+The agent starts a build when you ask for one, or when an issue's plan calls for one, and only once the pull request that changed what is built has merged. It runs these commands in its own copy of the repository, so `gh` fills in `{owner}/{repo}`. `<scratch>` is a folder of the agent's own, outside the repository.
+
+1. **Check the gate:**
+
+   ```
+   gh api "repos/{owner}/{repo}/environments/mosh-release" --jq '[.protection_rules[]? | select((.reviewers // []) | length > 0)] | length'
+   ```
+
+   You should see `1`. Any other answer, or "Not Found", means the environment is missing or has no reviewer. The agent then starts nothing and tells you.
+2. **Pick the number.** It lists the mosh tags so far:
+
+   ```
+   gh api "repos/{owner}/{repo}/git/matching-refs/tags/mosh-1.4.0-macmosh." --jq '.[].ref'
+   ```
+
+   `<n>` is one more than the highest number listed, or 1 when none is.
+3. **Start the build** on `main`, and note the time:
+
+   ```
+   gh workflow run mosh-build.yml --ref main -f build=<n>
+   started=$(date +%s)
+   ```
+
+   Every wait below ends 3 hours after that.
+4. **Find the run.** Its title is `mosh build <n>`:
+
+   ```
+   gh run list --workflow mosh-build.yml --event workflow_dispatch --json databaseId,displayTitle,headBranch --jq '.[] | select(.displayTitle == "mosh build <n>" and .headBranch == "main") | .databaseId'
+   ```
+
+   That number is `<run-id>` below. If no run appears within 5 minutes, the agent stops and tells you.
+5. **Wait for the approval or the end**, checking every 60 seconds:
+
+   ```
+   until [ "$(gh api "repos/{owner}/{repo}/actions/runs/<run-id>/pending_deployments" --jq length)" -gt 0 ]; do
+     [ "$(gh run view <run-id> --json status --jq .status)" != completed ] || { echo "mosh build: the run ended"; break; }
+     [ "$(date +%s)" -lt $((started + 180 * 60)) ] || { echo "mosh build: the deadline passed"; break; }
+     sleep 60
+   done
+   ```
+
+   If the run ended, the build failed: the agent reads why with `gh run view <run-id> --log-failed` and acts as "What each failure means" says. If the deadline passed, it stops and tells you.
+6. **Check, then approve or reject.** It downloads the build's files with `gh run download <run-id> -n mosh-build -D <scratch>/mosh-build-<n>` and approves only when all of these hold:
+   - `gh run view <run-id> --json event,headBranch,jobs` shows the event `workflow_dispatch`, the branch `main` and a `build` job that succeeded. That job fails at any failed check, so its success means every check passed.
+   - The folder holds exactly the four files of `mosh-1.4.0-macmosh.<n>` and `notes.md`.
+   - Each archive's size and SHA-256 (`shasum -a 256`) equal its `file` line in the SHA256SUMS file.
+   - `tar -tzf` lists exactly `mosh-server`, `mosh-client` and `mosh` in the programs' archive.
+   - `notes.md` is the three lines above, with `<n>`.
+   - `gh release view mosh-1.4.0-macmosh.<n>` answers "release not found", and step 2's list still has no tag of that number.
+
+   It reads the `make check:` line of `BUILD-NOTES.txt` in the source archive for its report; a failure there is not a stop. Then it approves as section 4's "How it approves" shows, with this comment:
+
+   ```
+   mosh-1.4.0-macmosh.<n> Publish: run <run-id> on main, build job succeeded, four files match SHA256SUMS, no release or tag yet. Approved by Claude Code for the owner (standing direction: docs/releasing.md, section 11).
+   ```
+
+   When a check fails, it rejects with `-f state=rejected` and the failed check as the comment, and tells you.
+7. **Confirm the release.** It waits the same way until the run's `status` is `completed`, then reads:
+
+   ```
+   gh release view mosh-1.4.0-macmosh.<n> --json name,isPrerelease,isDraft,assets --jq '[.name, .isPrerelease, .isDraft, (.assets | length)]'
+   gh api "repos/{owner}/{repo}/releases/tags/mosh-1.4.0-macmosh.<n>" --jq '.assets[] | [.name, .size, .digest] | @tsv'
+   gh api "repos/{owner}/{repo}/releases/latest" --jq .tag_name
+   ```
+
+   You should see the title `mosh 1.4.0 for MacMosh, build <n>`, `true`, `false` and `4`; each file's size and `sha256:` digest equal to its line in SHA256SUMS; and a `vX.Y.Z` tag as the latest release, never the mosh tag.
+8. **Report.** It sends you one report: the number, the release's address, the four files' SHA-256, the `make check` result and the runner image and Xcode version from `BUILD-NOTES.txt`. Then it moves `<scratch>/mosh-build-<n>` to the Trash.
+
+### What each failure means
+
+The build prints `build-mosh.sh: FAILED: …` and the publish job prints `publish: FAILED: …`. Here `…` stands for a value the line names.
+
+| What the run printed | What it means | What the agent does |
+|---|---|---|
+| A download: `could not download …` | A passing fault at GitHub or on the network | Re-runs once, as in "Recovery" |
+| A checksum: `a source file's SHA-256 is not the one in scripts/mosh-sources.sha256; nothing was unpacked.` | The file a vendor serves is not the one pinned: it changed, or someone tampered with it | Stops and tells you. It never changes the checksum to fit. |
+| The build: `… CMake configuration failed.`, `… did not build.`, `… did not install.`, `pkg-config cannot read protobuf …` or `the private folder holds a shared library: …` | The libraries or mosh did not build as they should, often after GitHub changed the runner's tools | Reads the log and fixes it by a pull request, then builds again from step 1 |
+| A check: `… is built for …`, `… loads …`, `… minimum macOS is …`, `… platform is …`, `… has no valid signature.`, `… signature is not ad-hoc.`, `mosh-server --version …` or `mosh-client -c failed.` | The programs are not what MacMosh needs, so they are never published | Reads the log and fixes it by a pull request, then builds again from step 1 |
+| The packing: `… gzip flags are not 0.`, `… does not hold exactly: …` or `the out folder does not hold exactly …` | The release's files are not in the shape the app reads | Fixes it by a pull request, then builds again |
+| The gate: `the mosh-release environment has no required reviewer; nothing was published.` or `could not read the mosh-release environment.` | The environment is missing or open, or the run could not read it | Stops and tells you. Nothing was published. |
+| A number in use: `a release or draft for … already exists …` or `the tag … already exists …` | That number is spent | Stops and tells you. The next build takes the next number. |
+| The files changed: `the build's files are not …`, `… size is not the one in SHA256SUMS.` or `… SHA-256 is not the one in SHA256SUMS.` | The files the publish job received are not the ones the build wrote | Stops and tells you. Nothing was published. |
+| The release is wrong: `… was published as …` or `… is marked latest.` | GitHub made the release, but not as a prerelease with four files that is never latest | Tells you at once and changes nothing |
+| GitHub refused the release or its tag | A tag rule in your settings, or a GitHub error | Stops and tells you |
+
+A failed `make check` is not in this table: it is recorded in the build notes and the run goes on.
+
+### Recovery
+
+| What failed | What the agent does |
+|---|---|
+| A passing fault: a runner, a download or a GitHub error 5xx, before the publish job started | Re-runs the failed jobs once with `gh run rerun <run-id> --failed` and follows the run from step 5. A second failure stops, and it tells you. |
+| The script, its checks or the workflow | A fix pull request, merged by the usual rule, then a new build from step 1. The number is free again, since nothing was published. |
+| A source file's checksum | Nothing. It tells you, and you decide. |
+| The publish job, after GitHub made the release or its tag | That number is spent. The release or tag stays as it is: never deleted, finished by hand or replaced. The next build takes the next number. |
+| The agent rejected the publish job | Nothing was published, and the number is free again. |
+
+A run can be re-run only within 30 days of its start.
+
+### Not known before the first build
+
+The first build, issue #261's, settles each of these. A failure there is fixed by a pull request like any other.
+
+- How long a build takes.
+- Whether protobuf 37.0 builds statically against abseil 20260817.0 with these settings. Homebrew builds the two together as shared libraries.
+- Whether `make check` can run on GitHub's runner.
+- Whether the workflow's own token may read the environment's settings.
+- Whether your tag rules let the workflow make a `mosh-*` tag.
+
+### If something's off
+
+- The publish job says `the mosh-release environment has no required reviewer`: make `mosh-release` as in "What you do once", then tell the agent. Nothing was published.
+- GitHub refused to make the tag `mosh-1.4.0-macmosh.<n>`: a tag rule in Settings, Rules, blocks it. Allow `mosh-*` tags there, or tell the agent you would rather not.
+- A mosh release shows as Latest on the releases page: tell the agent at once. In-app updates and MacMosh releases stop until a `vX.Y.Z` release is latest again. Which release is latest is yours to set: edit the newest `vX.Y.Z` release and tick "Set as the latest release".
+- The build notes say `make check: failed`: this is recorded, not a stop. The programs passed their own checks.

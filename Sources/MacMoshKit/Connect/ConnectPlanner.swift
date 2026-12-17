@@ -53,14 +53,16 @@ public enum ConnectPlanner {
     // MARK: - The three lines
 
     /// The line from sitting 1: mosh with the pinned-key ssh, the one-week timeout and the script's
-    /// `attach`. The desk name is passed as `$1`, never pasted into the remote shell's text. With `tab`, the
-    /// label, the option and the desk name are passed as `"$@"`, each its own argument.
+    /// `attach`. The desk name is passed as `$1`, never pasted into the remote shell's text. With `tab`, or for a
+    /// name that starts with `--` (`DeskArguments.script`), the label, the option, `--` and the desk name are passed
+    /// as `"$@"`, each its own argument.
     private static func mosh(_ w: Workhorse, desk: DeskName, address: String, paths: Paths, moshPath: String,
                              localeEnvironment: [String: String], path: String?, tab: TabRequest?) -> ConnectPlan {
         let remote: [String]
-        if let tab {
+        let name = DeskArguments.script(desk.value)
+        if tab != nil || name.count > 1 {
             remote = ["/bin/sh", "-c", "exec \"$HOME/.macmosh/macmosh-host\" attach \"$@\"", "macmosh-host"]
-                + tab.attachArguments + [desk.value]
+                + (tab?.attachArguments ?? []) + name
         } else {
             remote = ["/bin/sh", "-c", "exec \"$HOME/.macmosh/macmosh-host\" attach \"$1\"", "macmosh-host", desk.value]
         }
@@ -77,14 +79,21 @@ public enum ConnectPlanner {
         var environment: [String: String] = ["MOSH_TITLE_NOPREFIX": "1"]
         if let withMosh = pathWithFolderOf(moshPath, in: path) { environment["PATH"] = withMosh }
         if let name = localeVariableToSet(localeEnvironment) { environment[name] = "en_US.UTF-8" }
-        return ConnectPlan(argv: argv, environment: environment, retryOnDrop: false,
-                           intro: "Opening \"\(desk.value)\" on \(w.name) over mosh. If the network drops, this tab picks up by itself.")
+        // mosh keeps the server address it started with for the whole session (man mosh, DESCRIPTION: "it will
+        // select a single IPv4 or IPv6 server address to connect to for the lifetime of the session"). Away from
+        // the main address (the home address or the local name, when the main one didn't answer, for example
+        // just after a wake) the tab can't follow this Mac away from home, so the intro says so (issue 300).
+        let intro = address == w.mainAddress
+            ? "Opening \"\(desk.value)\" on \(w.name) over mosh. If the network drops, this tab picks up by itself."
+            : "Opening \"\(desk.value)\" on \(w.name) over mosh on the home network. If the network drops, this tab picks up by itself only there."
+        return ConnectPlan(argv: argv, environment: environment, retryOnDrop: false, intro: intro)
     }
 
     /// Tabs (`--cc`, iTerm2's control mode, with the retry loop) and plain ssh share one shape.
     private static func ssh(_ w: Workhorse, desk: DeskName, address: String, paths: Paths, control: Bool,
                             tab: TabRequest?, intro: String) -> ConnectPlan {
-        let attach = (control ? ["attach", "--cc"] : ["attach"]) + (tab?.attachArguments ?? []) + [desk.value]
+        let attach = (control ? ["attach", "--cc"] : ["attach"]) + (tab?.attachArguments ?? [])
+            + DeskArguments.script(desk.value)
         let argv = SSHInvocation.argv(for: w, address: address, paths: paths, batch: false, tty: true,
                                       extraOptions: SSHInvocation.noPasswordOptions + keepAliveOptions,
                                       remote: SSHInvocation.hostCommand(attach))

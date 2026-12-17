@@ -320,13 +320,13 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
                                        tabs: RecordingTabs(), runner: fake, records: scratchTabRecords())
         screen.menuBegan()
         await r.perform(.run(["screen", "mbp"]), title: "Share screen", from: .line, using: actions)
-        #expect(r.notice == "no screen sharing")
+        #expect(r.notice == "MacBook Pro · no screen sharing")
         #expect(screen.shown.notice == nil)
         screen.menuEnded()
         #expect(screen.shown.notice == nil)
         moments.end(0)
         await screen.closing?.value
-        #expect(screen.shown.notice == "no screen sharing")
+        #expect(screen.shown.notice == "MacBook Pro · no screen sharing")
     }
 
     @Test func theUpdateLineIsShownWhileTheMenuIsClosed() async {

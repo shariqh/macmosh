@@ -1,0 +1,23 @@
+{
+  "about": "The Bundle suite's look: each token's sRGB colour in light, dark, and each with Increase Contrast on. MacMosh keeps the same table in Sources/MacMoshKit/Look/LookTokens.swift, and its LookTests fail when the two differ.",
+  "appearances": ["light", "dark", "lightIncreased", "darkIncreased"],
+  "tokens": {
+    "ink": {"light": "#1B1B1B", "dark": "#F1F1F1", "lightIncreased": "#1B1B1B", "darkIncreased": "#F1F1F1"},
+    "ink2": {"light": "#525252", "dark": "#B4B4B4", "lightIncreased": "#1B1B1B", "darkIncreased": "#F1F1F1"},
+    "ink3": {"light": "#676767", "dark": "#989898", "lightIncreased": "#505050", "darkIncreased": "#B4B4B4"},
+    "ground": {"light": "#EFEFEF", "dark": "#181818", "lightIncreased": "#EFEFEF", "darkIncreased": "#181818"},
+    "surface": {"light": "#FFFFFF", "dark": "#282828", "lightIncreased": "#FFFFFF", "darkIncreased": "#282828"},
+    "surface2": {"light": "#F6F6F6", "dark": "#202020", "lightIncreased": "#F6F6F6", "darkIncreased": "#202020"},
+    "hairline": {"light": "#DDDDDD", "dark": "#383838", "lightIncreased": "#676767", "darkIncreased": "#989898"},
+    "accent": {"light": "#6D4FD6", "dark": "#A994FF", "lightIncreased": "#6D4FD6", "darkIncreased": "#A994FF"},
+    "accentText": {"light": "#5438B8", "dark": "#B7A6FF", "lightIncreased": "#5337B6", "darkIncreased": "#B8A7FF"},
+    "glow": {"light": "#86F3C4", "dark": "#86F3C4", "lightIncreased": "#86F3C4", "darkIncreased": "#86F3C4"},
+    "cell": {"light": "#D2D2D2", "dark": "#464646", "lightIncreased": "#D2D2D2", "darkIncreased": "#464646"},
+    "cellOutline": {"light": "#A5A5A5", "dark": "#888888", "lightIncreased": "#A5A5A5", "darkIncreased": "#888888"},
+    "art": {"light": "#9D90D1", "dark": "#635597", "lightIncreased": "#9D90D1", "darkIncreased": "#635597"},
+    "green": {"light": "#2A7230", "dark": "#7BC67E", "lightIncreased": "#225B26", "darkIncreased": "#7BC67E"},
+    "amber": {"light": "#8A5300", "dark": "#F0B44C", "lightIncreased": "#804D00", "darkIncreased": "#F0B44C"},
+    "red": {"light": "#B3261E", "dark": "#FF8A7A", "lightIncreased": "#952019", "darkIncreased": "#FF998B"},
+    "onPrimary": {"light": "#FFFFFF", "dark": "#181818", "lightIncreased": "#FFFFFF", "darkIncreased": "#181818"}
+  }
+}

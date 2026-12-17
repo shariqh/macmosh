@@ -61,6 +61,10 @@ public enum StateResolver {
         if case .success(let report) = status {
             // Rule 5: a report, and nobody logged in at the screen.
             if report.consoleUser == nil { return .waitingForLogin }
+            // Rule 5a: another account at the screen and no desk server: this account may have no login session
+            // to start one in (issue 294). With the server up, it may be logged in behind the other one (unverified),
+            // and the script's restart-server goes ahead then.
+            if report.consoleIsAnotherAccount && !report.serverUp { return .waitingForLogin }
             // Rule 6: somebody logged in, desk server down.
             if !report.serverUp { return .notSetUp(.deskServerDown) }
             // Rule 7: server up. Only a sign-in check that said "ok" counts as working.

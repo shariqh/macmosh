@@ -68,6 +68,16 @@ private func notReadyChecks() -> [CheckResult] {
                 == sentence)
     }
 
+    /// With another account at the screen (script 0.14.4, issue #294), the window says so.
+    @Test func waitingForLoginWithAnotherAccountAtTheScreenSaysSoInTheWindow() {
+        var s = HostStatus()
+        s.consoleUser = "alex"
+        s.consoleIsAnotherAccount = true
+        let check = CheckResult.sample(.waitingForLogin, workhorse: attic, status: s)
+        #expect(DeskFormat.notReady(check, for: .window, now: formatNow, timeZone: formatZone)
+                == "Attic · Waiting for login. It is on and unlocked, but another account is logged in.")
+    }
+
     /// Only a sentence that names a `macmosh` command is dropped, never one that names the key file, whatever the
     /// file is called (review of pull request #150).
     @Test func theKeyFileSentenceStaysWhateverTheFileIsCalled() {

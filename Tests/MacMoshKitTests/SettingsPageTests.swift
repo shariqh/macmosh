@@ -260,6 +260,7 @@ import Testing
         #expect(plan(.name, "At\ttic") == .refused("The name can't contain a tab or a new line."))
         #expect(plan(.projectsFolder, "~/a\tb") == .refused("The projects folder can't contain a tab or a new line."))
         #expect(plan(.projectsFolder, "~/a\nb") == .refused("The projects folder can't contain a tab or a new line."))
+        #expect(plan(.projectsFolder, " Development ") == .refused("Type a full path, starting with / or with ~."))
         #expect(plan(.connection, "fast") == .refused("\"fast\" isn't a mode. Allowed: mosh, tabs, ssh."))
         #expect(plan(.prediction, "sometimes")
                 == .refused("\"sometimes\" isn't a prediction. Allowed: adaptive, always, never, experimental."))

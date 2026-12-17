@@ -175,6 +175,43 @@ import Testing
         #expect(log.value == [UpdateLog.notInstalled(Self.to)])
     }
 
+    @Test(arguments: [UpdateStartupTests.to, UpdateVersion(1, 0, 5)])
+    func aRecordedFailureAtOrBelowTheRunningVersionIsClearedAndNotShown(_ version: UpdateVersion) async throws {
+        // The old app was swapped back in, then the person installed that version or a later one some other way.
+        let l = try await layout(attempt: false)
+        var state = UpdateState()
+        state.notInstalled = version
+        try l.store.save(state)
+        let log = Box<[String]>([])
+
+        let result = startup(l, running: l.installed, version: Self.to, log: log).run()
+
+        #expect(result == .carryOn)
+        #expect(l.store.load().notInstalled == nil)
+        #expect(log.value == [UpdateLog.notInstalled(version)])
+    }
+
+    @Test func aMarkerWithNoRecordedAttemptIsRemoved() async throws {
+        // The record was lost after the install: a marker left in place would make the waiter open the old copy as
+        // a second app beside the new one.
+        let l = try await layout(attempt: false)
+        try FileManager.default.createDirectory(at: l.paths.updatesDir, withIntermediateDirectories: true)
+        #expect(FileManager.default.createFile(atPath: l.paths.updatesMarker.path, contents: Data()))
+        let renamer = FailingRenamer(wrapping: SystemRenamer(), swap: nil)
+        let launcher = RecordingLauncher(), log = Box<[String]>([])
+
+        let result = startup(l, running: l.installed, version: Self.to, renamer: renamer, launcher: launcher,
+                             log: log).run()
+
+        #expect(result == .carryOn)
+        #expect(!l.markerExists)
+        #expect(l.store.load().attempt == nil)
+        #expect(renamer.swapCount == 0)
+        #expect(launcher.launches.isEmpty)
+        #expect(log.value.isEmpty)
+        #expect(TestApps.version(of: l.installed) == "1.1.0" && TestApps.version(of: l.stagedApp) == "1.0.0")
+    }
+
     @Test func anAttemptThatMatchesNeitherIsCleared() async throws {
         let l = try await layout()
         let renamer = FailingRenamer(wrapping: SystemRenamer(), swap: nil)
