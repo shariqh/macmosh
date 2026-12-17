@@ -4,7 +4,8 @@ import SwiftUI
 /// The Settings page (main window design, section 7.1 F, issue 157), drawn from `SettingsPage`, which holds every
 /// word and rule; `SettingsRunner` saves. This decides nothing but which Advanced parts are open.
 ///
-/// Controls: Text, TextField, Button, and Pickers in the radio-group style only, each naming its style, because the
+/// Controls: Text, TextField, Button, the two checkboxes of This Mac (Open at login and Show in menu bar, each a Toggle in
+/// the checkbox style), and Pickers in the radio-group style only, each naming its style, because the
 /// default style on macOS is a pop-up button, which is a menu and would set off the menu-open signal (design,
 /// section 7.2). Apple, PickerStyle.automatic (https://developer.apple.com/documentation/swiftui/pickerstyle/automatic):
 /// "On macOS, the default is a pop-up button." Apple, PickerStyle.radioGroup (macOS 10.15,
@@ -13,7 +14,7 @@ import SwiftUI
 /// https://developer.apple.com/documentation/swiftui/view/horizontalradiogrouplayout()): "Sets the style for radio
 /// group style pickers within this view to be horizontally positioned with the radio buttons inside the layout."
 /// Advanced opens with a plain button, not a menu. The About panel adds a checkbox `Toggle` and, while an update
-/// downloads, the system's linear `ProgressView` (in-app updates, issue #231); neither is a menu.
+/// downloads, the system's linear `ProgressView` (in-app updates, issue #231); none of these is a menu.
 ///
 /// Look step 4 (look design 6.9): on the ground, one soft panel per Mac and one for This Mac, each with its name as
 /// the panel's heading; "Each change is saved as you make it." under the page's heading; a green tick before
@@ -160,7 +161,44 @@ struct SettingsPageView: View {
                         LineView(line: section.line, mark: SettingsMarks.line(SettingsPage.thisMacID, .terminal))
                     }
                 }
+                GridRow {
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    VStack(alignment: .leading, spacing: 4) {
+                        loginBox(section)
+                        Toggle(isOn: Binding(get: { section.showInMenuBar }, set: { on in
+                            let settings = settings
+                            Task { await settings.setShowsInMenuBar(on) }
+                        })) { Text(verbatim: section.showInMenuBarLabel) }
+                            .toggleStyle(.checkbox)
+                            .accessibilityIdentifier(SettingsMarks.showInMenuBar)
+                    }
+                }
             }
+        }
+    }
+
+    /// Open at login, with under it only the one thing the rule asks for: the button when macOS needs approval, the one
+    /// sentence when it refused (regular-app design rule 12). The box and the line come from the page model only.
+    @ViewBuilder private func loginBox(_ section: ThisMacSettings) -> some View {
+        Toggle(isOn: Binding(get: { section.openAtLogin }, set: { on in
+            let settings = settings
+            Task { await settings.setOpenAtLogin(on) }
+        })) { Text(verbatim: section.openAtLoginLabel) }
+            .toggleStyle(.checkbox)
+            .accessibilityIdentifier(SettingsMarks.openAtLogin)
+        switch section.loginLine {
+        case .allow:
+            Button { settings.allowInLoginItems() } label: { Text(verbatim: LoginLine.allow.words) }
+                .buttonStyle(LookButtonStyle(kind: .secondary))
+                .accessibilityIdentifier(SettingsMarks.loginAllow)
+        case .failed:
+            Text(verbatim: LoginLine.failed.words)
+                .font(.system(size: LookSize.tagFont))
+                .foregroundStyle(LookColor.text(.cannot, on: .surface))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(SettingsMarks.loginLine)
+        case nil:
+            EmptyView()
         }
     }
 
@@ -443,6 +481,11 @@ enum SettingsMarks {
     static let none = "settings.none"
     static let terminal = "settings.thisMac.terminal"
     static let pickForMe = "settings.thisMac.pickForMe"
+    /// The two checkboxes under it, the button for a login item waiting for approval, and the line for a refusal.
+    static let openAtLogin = "settings.thisMac.openAtLogin"
+    static let loginAllow = "settings.thisMac.openAtLogin.allow"
+    static let loginLine = "settings.thisMac.openAtLogin.line"
+    static let showInMenuBar = "settings.thisMac.showInMenuBar"
     /// "Each change is saved as you make it." under the heading (look step 4).
     static let howSaved = "settings.howSaved"
     static func heading(_ id: String) -> String { "settings.\(id).heading" }
