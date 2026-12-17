@@ -11,9 +11,10 @@ import Testing
 
     private func page(_ list: [Workhorse], listProblem: String? = nil, settings: AppSettings? = AppSettings(),
                       settingsProblem: String? = nil, pick: TerminalApp = .iterm2,
-                      lines: [String: SettingLine] = [:]) -> SettingsPage {
+                      lines: [String: SettingLine] = [:], login: LoginBox = LoginBox(),
+                      showsInMenuBar: Bool = true) -> SettingsPage {
         SettingsPage(list: list, listProblem: listProblem, settings: settings, settingsProblem: settingsProblem,
-                     pickForMe: pick, lines: lines)
+                     pickForMe: pick, lines: lines, login: login, showsInMenuBar: showsInMenuBar)
     }
 
     // MARK: The page
@@ -27,6 +28,30 @@ import Testing
         #expect(p.workhorses.map(\.heading) == ["Spare", "Attic"])
         #expect(p.none == nil)
         #expect(p.notices.isEmpty)
+    }
+
+    @Test func thisMacHasTheTwoBoxesInTheDesignsWords() {
+        let plain = page([attic]).thisMac
+        #expect(plain.openAtLoginLabel == "Open at login")
+        #expect(plain.showInMenuBarLabel == "Show in menu bar")
+        #expect(!plain.openAtLogin)
+        #expect(plain.showInMenuBar)
+        #expect(plain.loginLine == nil)
+        let given = page([attic], login: LoginBox(isOn: true, line: .allow), showsInMenuBar: false).thisMac
+        #expect(given.openAtLogin)
+        #expect(given.loginLine == .allow)
+        #expect(!given.showInMenuBar)
+    }
+
+    /// Rule 15: with no settings the box still shows what this run knows, and the login box does not use the file.
+    @Test func anUnreadableSettingsFileKeepsBothBoxes() {
+        let p = page([attic], settings: nil, settingsProblem: "settings.json: it is damaged.",
+                     login: LoginBox(isOn: true, line: .failed), showsInMenuBar: false)
+        #expect(p.thisMac.line == SettingLine(field: .terminal, words: "settings.json: it is damaged.", isProblem: true))
+        #expect(p.thisMac.chosen == nil)
+        #expect(!p.thisMac.showInMenuBar)
+        #expect(p.thisMac.openAtLogin)
+        #expect(p.thisMac.loginLine == .failed)
     }
 
     @Test func theTerminalChoicesAreApplyTerminalsWords() {

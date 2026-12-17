@@ -70,6 +70,36 @@ import Testing
         #expect(AppSettings(checksForUpdates: true).checksAutomatically)
     }
 
+    @Test func anAbsentMenuBarKeyMeansOn() throws {
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"terminal":"iterm2"}"#.utf8))
+        #expect(old.showsInMenuBar == nil)
+        #expect(old.inMenuBar)
+        let off = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(AppSettings(showsInMenuBar: false)))
+        #expect(off.showsInMenuBar == false)
+        #expect(!off.inMenuBar)
+        let written = try JSONEncoder().encode(AppSettings())
+        #expect(!String(decoding: written, as: UTF8.self).contains("showsInMenuBar"))
+    }
+
+    /// Design rule 16: an older copy drops the key the same way, because the model keeps only the keys it knows.
+    @Test func unknownKeysAreNotKept() throws {
+        let decoded = try JSONDecoder().decode(
+            AppSettings.self, from: Data(#"{"terminal":"iterm2","showsInMenuBar":false,"later":true}"#.utf8))
+        let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? [String: Any]
+        #expect(object?.keys.sorted() == ["showsInMenuBar", "terminal"])
+        let again = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(decoded))
+        #expect(decoded.showsInMenuBar == false)
+        #expect(again.showsInMenuBar == false)
+    }
+
+    /// The M follows the file: a readable file holding false takes it away; a missing file shows it.
+    @Test func theMenuBarSettingIsReadFromTheStore() throws {
+        let store = WorkhorseStore(paths: try temporaryPaths())
+        #expect(AppSettings.inMenuBar(in: store))
+        try store.saveSettings(AppSettings(showsInMenuBar: false))
+        #expect(!AppSettings.inMenuBar(in: store))
+    }
+
     @Test func pathsAreBuiltFromTheTwoFolders() {
         let p = Paths(supportDir: URL(fileURLWithPath: "/x/Support"), sshDir: URL(fileURLWithPath: "/x/ssh"))
         #expect(p.workhorsesFile.path == "/x/Support/workhorses.json")

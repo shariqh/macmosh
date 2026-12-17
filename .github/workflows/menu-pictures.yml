@@ -3,18 +3,19 @@ name: Menu pictures
 # Starts a debug build of the app with each sample menu (issue #113), opens its menu and submenus
 # with posted pointer events, and uploads a picture of each step with the app's log. Then it opens the
 # MacMosh window from the menu on seven samples (issue #125), clicks in it and closes it
-# (scripts/ci/drive-window.sh, which fails when the window shows at launch or does not open, a click
-# runs the wrong button, closing the window ends the app, or, in the "windows" sample (issue #134), a
+# (scripts/ci/drive-window.sh, which fails when the window does not open at launch or does not open from the menu,
+# a click runs the wrong button, closing the window ends the app, or, in the "windows" sample (issue #134), a
 # desk's details do not list its windows or a desk whose tab can be found opens a tab, or, in the
 # "window-forms" sample (issue #143), a form does not open, refuse a taken name, send its exact arguments to
 # the stand-in ssh or say what happened, or (issue #147) a name that starts with a dash is not refused, or
 # Command-V, A, C, X, Z, Shift-Command-Z or Command-W does not do its job in the window or sets off the menu-open
 # signal, or, in the "window-ended" sample (issue #152), an ended desk is not listed under Ended, Start again
 # does not send its exact arguments, or Forget sends anything). It fails only
-# when the app does not start, the menu does not open, a click runs the wrong row or none, an open
-# submenu closes under the pointer, or a held change is shown before the clicked row ran (and, in the
+# when the app does not start, the window does not open at start or does not close, the menu does not open,
+# a click runs the wrong row or none, an open submenu closes under the pointer, or a held change is shown before the
+# clicked row ran (and, in the
 # "changing" sample, when the hold could not be tested), and in the "windows" sample when a window
-# line is missing, its click does not reach its action in the app's log, or the workhorse's summary
+# line is missing, its click does not reach its action in the app's log, or the remote Mac's summary
 # is not one fact per line; never on how a picture looks.
 # For naming a window (issue 144), the window's run also fails when a Name button or the sheet does not
 # work or does not send its exact arguments. In the "window-settings" sample (issue 157) it fails when the
@@ -50,13 +51,27 @@ name: Menu pictures
 # In-app updates (issue #231): drive-window.sh shows the About section in each state with stand-ins (window-updates,
 # window-updates-current, window-updates-elsewhere), checks each line's exact words, the menu's update line, that Install
 # and Restart in the sample never quits, and that the box saves into the sample's settings.json.
+# Regular app (issue #241): the window opens at launch; drive-window.sh checks the app's own menus, that closing the
+# window and Command-Q hide MacMosh, that a second open shows the window with one process, that the M's Quit and a quit
+# Apple event quit, and pictures each; drive-menu.sh and drive-menu-bar.sh close the window first. The drives start the
+# app with -ApplePersistenceIgnoreState YES, because macOS presents no window at a direct start while it holds saved
+# state for the app; drive-window.sh saved-state checks a start through open in that state, in a step of its own in the
+# pictures job, with windows kept at quit by a setting the workflow turns on before it and off after it.
 # Script update (issue #253): drive-window.sh starts window-script-update (Attic with the app's script, Spare with 0.13.1,
-# whose copy fails in the stand-in) and checks Spare's menu line "Spare · Needs an update", its page's line with Run the
-# checklist… under it, the About lines with the triangle on Spare's only, and that the stand-in copied to Spare once and
+# whose copy fails in the stand-in) and checks Spare's menu line "Spare · Needs an update", its page's line with Finish
+# setting up… under it, the About lines with the triangle on Spare's only, and that the stand-in copied to Spare once and
 # to Attic never.
+# Show in menu bar and Open at login (issue #241): drive-window.sh pictures This Mac's two boxes through every row of
+# the login rule with a stand-in (window-login), starts with the M off and brings it back and removes it with the window
+# closed (window-no-m), and makes the runner's one real registration of the ad hoc debug app (login_trial).
+# The window's drive has 50 minutes, its job 80 (pictures) or 66 (window-dark): a drive that ran to its 50 minutes left
+# the dark job about 4 minutes for three more steps and the upload, and a job that hits its own limit is cancelled with
+# its pictures (regular-app design [S60]).
 on:
   pull_request:
     paths:
+      - 'App/**'
+      - 'host/macmosh-host'
       - 'Sources/MacMoshApp/**'
       - 'Sources/MacMoshKit/**'
       - 'scripts/ci/**'
@@ -76,7 +91,7 @@ jobs:
   pictures:
     name: pictures (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 44
+    timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
@@ -122,10 +137,39 @@ jobs:
       # It runs when the menu's step failed too, so one failure does not hide the other's pictures.
       - name: Drive the window
         if: ${{ !cancelled() && (steps.menu.outcome == 'success' || steps.menu.outcome == 'failure') }}
-        timeout-minutes: 32
+        timeout-minutes: 50
         env:
           MENU_OUT: ${{ runner.temp }}/menu-pictures/window
         run: scripts/ci/drive-window.sh
+
+      # A person's start with saved state (regular-app design 3.2, note of 6 December 2026): drive-window.sh saved-state
+      # checks that a start through open shows the window after a quit with windows kept. Windows are kept at quit by
+      # the global NSQuitAlwaysKeepsWindows, which is turned on here, on the runner, and never by a script (no script in
+      # the repository changes a setting). The last of the three steps turns it off again whatever happened after it was
+      # turned on, a failure or a cancel included, before the menu bar is pictured.
+      - name: Keep windows at quit
+        id: keep
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: |
+          defaults write -g NSQuitAlwaysKeepsWindows -bool true
+          v=$(defaults read -g NSQuitAlwaysKeepsWindows 2>&1 || true)
+          echo "NSQuitAlwaysKeepsWindows reads: ${v:-nothing}"
+
+      - name: A start through open with saved state
+        if: ${{ !cancelled() && steps.keep.outcome == 'success' }}
+        timeout-minutes: 4
+        env:
+          MENU_OUT: ${{ runner.temp }}/menu-pictures/window-saved-state
+        run: scripts/ci/drive-window.sh saved-state
+
+      - name: Close windows at quit again
+        if: ${{ always() && steps.keep.outcome != 'skipped' }}
+        timeout-minutes: 2
+        run: |
+          defaults delete -g NSQuitAlwaysKeepsWindows 2>/dev/null || true
+          v=$(defaults read -g NSQuitAlwaysKeepsWindows 2>&1 || true)
+          echo "NSQuitAlwaysKeepsWindows reads: ${v:-nothing}"
 
       - name: Picture the menu bar
         if: ${{ !cancelled() }}
@@ -147,7 +191,7 @@ jobs:
   window-dark:
     name: window-dark (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 38
+    timeout-minutes: 66
     strategy:
       fail-fast: false
       matrix:
@@ -186,7 +230,7 @@ jobs:
           [ "$style" = Dark ] || { echo "::error::The runner did not switch to dark; no dark pictures were taken."; exit 1; }
 
       - name: Drive the window in dark
-        timeout-minutes: 32
+        timeout-minutes: 50
         env:
           WINDOW_APPEARANCE: dark
           MENU_OUT: ${{ runner.temp }}/window-dark
