@@ -234,6 +234,7 @@ extension HostScriptTests {
         try "x".write(to: folder.appendingPathComponent("macmosh-host.new"), atomically: true, encoding: .utf8)
         try "x".write(to: folder.appendingPathComponent("macmosh-host.previous"), atomically: true, encoding: .utf8)
         try "x".write(to: folder.appendingPathComponent("macmosh-host.new-0123456789abcdef"), atomically: true, encoding: .utf8)
+        try writeToolsFiles(folder)
 
         let r = h.run(["uninstall", "--key", keys[1]])
         #expect(r.exitCode == 0)
@@ -242,6 +243,59 @@ extension HostScriptTests {
         let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         #expect(left == ["notes.txt"])
         #expect(!FileManager.default.fileExists(atPath: plistURL(h).path))
+    }
+
+    /// Every name MacMosh's tools fix and `start` write (issue #261): tmux and mosh-server, their licences, their
+    /// temporary files, and the record of the tmux in use with its temporary file.
+    private func writeToolsFiles(_ folder: URL) throws {
+        let bin = folder.appendingPathComponent("tools/bin")
+        let licenses = folder.appendingPathComponent("tools/licenses")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: licenses, withIntermediateDirectories: true)
+        for name in ["tmux", "tmux.new-0123456789abcdef", "tmux.new-fedcba9876543210",
+                     "mosh-server", "mosh-server.new-0123456789abcdef", "mosh-server.new-fedcba9876543210"] {
+            try "x".write(to: bin.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        for name in ["tmux-LICENSES.tar.gz", "tmux-LICENSES.tar.gz.new-0123456789abcdef",
+                     "mosh-LICENSES.tar.gz", "mosh-LICENSES.tar.gz.new-0123456789abcdef"] {
+            try "x".write(to: licenses.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        for name in ["tmux-in-use", "tmux-in-use.123.tmp"] {
+            try "x".write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+    }
+
+    @Test func uninstallRemovesTheToolsMacMoshGot() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try succeedingLaunchctl(h)
+        _ = h.run(["start"])
+        #expect(h.run(["install-agent"]).exitCode == 0)
+        let folder = h.home.appendingPathComponent(".macmosh")
+        try writeToolsFiles(folder)
+
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0)
+        #expect(!r.stderr.contains("kept"))
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func uninstallKeepsAProgramMacMoshDidNotGet() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try succeedingLaunchctl(h)
+        _ = h.run(["start"])
+        #expect(h.run(["install-agent"]).exitCode == 0)
+        let folder = h.home.appendingPathComponent(".macmosh")
+        try writeToolsFiles(folder)
+        let mine = folder.appendingPathComponent("tools/bin/tmux.mine")
+        try "mine".write(to: mine, atomically: true, encoding: .utf8)
+
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0)
+        #expect(r.stderr.contains("kept"))
+        #expect(try String(contentsOf: mine, encoding: .utf8) == "mine")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["tools"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("tools").path) == ["bin"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("tools/bin").path) == ["tmux.mine"])
     }
 
     @Test func uninstallRemovesTheScriptUpdatesFiles() throws {
