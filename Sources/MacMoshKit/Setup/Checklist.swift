@@ -407,7 +407,9 @@ public struct Checklist: Sendable {
             return "GitHub sent the \(pin.name) file from a place MacMosh doesn't trust. Nothing changed."
         case .stoppedPartway:
             return "The \(pin.name) download stopped partway. Nothing changed."
-        case .mismatch:
+        case .mismatch, .fetch(.tooLong):
+            // tooLong comes only from a body stream with a byte limit, never from UpdateFetch.follow; the updater
+            // reads it as a mismatch too (UpdateDownloader).
             return "The \(pin.name) file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed."
         }
     }
