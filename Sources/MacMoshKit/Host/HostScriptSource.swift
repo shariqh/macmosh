@@ -181,6 +181,20 @@ mm_record_tmux() {
     return 0
 }
 
+# A newer tmux that a later MacMosh release brought waits at tools/bin/tmux.next, never over the tmux in place, which
+# may run the desk server (issue #261, "Later: new pins"). The server is down, so it goes into place before the tmux in
+# use is recorded. Only MacMosh's own file is moved; when the move fails, the log says so, the tmux in place stays and
+# start goes on.
+mm_take_next_tmux() {
+    local next="$MACMOSH_HOME/tools/bin/tmux.next"
+    if [ -f "$next" ]; then
+        if ! mv -f "$next" "$MACMOSH_HOME/tools/bin/tmux" 2>/dev/null; then
+            mm_log start "could not move tmux.next into place"
+        fi
+    fi
+    return 0
+}
+
 cmd_start() {
     if mm_server_up; then
         mm_set_hook
@@ -192,6 +206,7 @@ cmd_start() {
         echo "macmosh-host: cannot write $MACMOSH_HOME/tmux.conf" >&2
         return 5
     fi
+    mm_take_next_tmux
     mm_record_tmux
     mm_tmux -f "$MACMOSH_HOME/tmux.conf" start-server >/dev/null 2>&1
     if mm_server_up; then
@@ -2281,12 +2296,13 @@ cmd_uninstall() {
     # Remove only the names MacMosh makes there; a folder named by an environment variable
     # may hold other things. macmosh-host.previous and macmosh-host.new-* are the script update's
     # kept copy and its temporary file (issue #253). Under tools are the tmux and mosh-server MacMosh
-    # got, their licences and their temporary files, and tmux-in-use records the tmux in use (issue #261).
+    # got, a newer tmux waiting at tmux.next, their licences and their temporary files, and tmux-in-use
+    # records the tmux in use (issue #261).
     rm -f "$MACMOSH_HOME/macmosh-host" "$MACMOSH_HOME/macmosh-host.new" \
         "$MACMOSH_HOME/tmux.conf" "$MACMOSH_HOME/$DESKS_FILE_NAME" "$MACMOSH_HOME/host.log" \
         "$MACMOSH_HOME/macmosh-host.previous" "$MACMOSH_HOME"/macmosh-host.new-* \
         "$MACMOSH_HOME/$DESKS_FILE_NAME".*.tmp "$MACMOSH_HOME/host.log".*.tmp \
-        "$MACMOSH_HOME/tools/bin/tmux" "$MACMOSH_HOME"/tools/bin/tmux.new-* \
+        "$MACMOSH_HOME/tools/bin/tmux" "$MACMOSH_HOME/tools/bin/tmux.next" "$MACMOSH_HOME"/tools/bin/tmux.new-* \
         "$MACMOSH_HOME/tools/bin/mosh-server" "$MACMOSH_HOME"/tools/bin/mosh-server.new-* \
         "$MACMOSH_HOME/tools/licenses/tmux-LICENSES.tar.gz" "$MACMOSH_HOME"/tools/licenses/tmux-LICENSES.tar.gz.new-* \
         "$MACMOSH_HOME/tools/licenses/mosh-LICENSES.tar.gz" "$MACMOSH_HOME"/tools/licenses/mosh-LICENSES.tar.gz.new-* \
@@ -2544,6 +2560,13 @@ mm_tool_records() {
         version=$("$path" -V 2>/dev/null | awk '{ print $2; exit }')
     fi
     mm_tool_record tmux "$path" "$version"
+
+    # A newer tmux waiting for the desk server's next start (see mm_take_next_tmux), only while there is one.
+    path="$MACMOSH_HOME/tools/bin/tmux.next"
+    if [ -f "$path" ]; then
+        version=$("$path" -V 2>/dev/null | awk '{ print $2; exit }')
+        mm_tool_record tmux-next "$path" "$version"
+    fi
 }
 
 # The windows of one desk. A window name can hold odd characters; a line that does not start with
