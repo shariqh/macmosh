@@ -595,6 +595,7 @@ check_image_contents() {
 # The one hdiutil call left (issue #276): diskutil image has no verb that checks an image's checksum ("diskutil image
 # provides subcommands for attach, create, resize, info, and chpass." [man hdiutil, WHAT'S NEW, macOS 27.3]), and
 # Apple names hdiutil for it: "You can verify the integrity of a disk image by running the hdiutil utility" [S2].
+# Kept on purpose; issue #440 tracks replacing it once diskutil can verify an image or hdiutil goes.
 check_image_built() {
     mkdir -p "$out"
     hdiutil verify "$image" > /dev/null || fail "the disk image $image_name did not verify (hdiutil verify)."
