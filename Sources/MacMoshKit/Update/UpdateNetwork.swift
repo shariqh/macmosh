@@ -26,9 +26,25 @@ public protocol UpdateNetwork: Sendable {
     /// silence allowed. Throws on a transport error; the body stream throws if the transfer breaks. Dropping the body,
     /// or cancelling the task reading it, ends the transfer.
     func get(_ url: URL, headers: [String: String], timeout: Duration) async throws -> UpdateHTTPResponse
+
+    /// The same GET with a `byteLimit`; nil is no limit. Past the limit the body stream throws `FetchProblem.tooLong`
+    /// and the transfer is cancelled, whether or not anyone is reading, so no more than `byteLimit` bytes ever wait
+    /// to be read. That the cancel stops a real HTTPS transfer is unverified: it was shown only through a
+    /// `URLProtocol` stand-in (`URLSessionUpdateNetworkTests.aBodyOverTheLimitThatNobodyReadsIsStopped`).
+    func get(_ url: URL, headers: [String: String], timeout: Duration, byteLimit: Int64?) async throws -> UpdateHTTPResponse
 }
 
-public enum FetchProblem: Error, Sendable, Equatable { case transport, status(Int), badRedirect, tooManyRedirects }
+extension UpdateNetwork {
+    /// A network with no limit of its own, such as a test's wrapper, answers as with none; the readers still refuse
+    /// a longer body. Only this requirement has a default, so a network that implements neither does not compile.
+    public func get(_ url: URL, headers: [String: String], timeout: Duration,
+                    byteLimit: Int64?) async throws -> UpdateHTTPResponse {
+        try await get(url, headers: headers, timeout: timeout)
+    }
+}
+
+/// `tooLong` is thrown by a body stream, never by `UpdateFetch.follow`: the body went past the request's byte limit.
+public enum FetchProblem: Error, Sendable, Equatable { case transport, status(Int), badRedirect, tooManyRedirects, tooLong }
 
 public enum UpdateFetch {
     public static let redirectHosts: Set<String> = ["release-assets.githubusercontent.com", "objects.githubusercontent.com"]
@@ -49,15 +65,16 @@ public enum UpdateFetch {
 
     /// GETs `start` (the exact asset address) and follows at most 5 redirects by these rules; the 200 response's body.
     /// Throws `FetchProblem`: `.transport` when a request fails, `.status` for any status but 200 and a redirect,
-    /// `.badRedirect` for a redirect without an allowed Location, `.tooManyRedirects` for a sixth.
+    /// `.badRedirect` for a redirect without an allowed Location, `.tooManyRedirects` for a sixth. `byteLimit` goes
+    /// with every request (`UpdateNetwork.get`); nil is no limit.
     public static func follow(_ start: URL, network: UpdateNetwork, headers: [String: String],
-                              timeout: Duration) async throws -> AsyncThrowingStream<Data, Error> {
+                              timeout: Duration, byteLimit: Int64? = nil) async throws -> AsyncThrowingStream<Data, Error> {
         var url = start
         var redirects = 0
         while true {
             let response: UpdateHTTPResponse
             do {
-                response = try await network.get(url, headers: headers, timeout: timeout)
+                response = try await network.get(url, headers: headers, timeout: timeout, byteLimit: byteLimit)
             } catch {
                 throw FetchProblem.transport
             }
@@ -107,6 +124,11 @@ public final class URLSessionUpdateNetwork: UpdateNetwork, @unchecked Sendable {
     }
 
     public func get(_ url: URL, headers: [String: String], timeout: Duration) async throws -> UpdateHTTPResponse {
+        try await get(url, headers: headers, timeout: timeout, byteLimit: nil)
+    }
+
+    public func get(_ url: URL, headers: [String: String], timeout: Duration,
+                    byteLimit: Int64?) async throws -> UpdateHTTPResponse {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
                                  timeoutInterval: Self.seconds(timeout))
         request.httpMethod = "GET"
@@ -118,7 +140,7 @@ public final class URLSessionUpdateNetwork: UpdateNetwork, @unchecked Sendable {
         let (body, feed) = AsyncThrowingStream<Data, Error>.makeStream()
         // One session per request: the session holds its delegate until `finishTasksAndInvalidate` lets the
         // task end, so nothing outlives the request.
-        let delegate = RequestDelegate(feed: feed)
+        let delegate = RequestDelegate(feed: feed, byteLimit: byteLimit)
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         let task = session.dataTask(with: request)
         feed.onTermination = { _ in task.cancel() }
@@ -161,9 +183,13 @@ private final class RequestDelegate: NSObject, URLSessionDataDelegate, Sendable 
 
     private let answer = OSAllocatedUnfairLock<Answer>(initialState: .notYet)
     private let feed: AsyncThrowingStream<Data, Error>.Continuation
+    private let byteLimit: Int64?
+    /// The body's bytes handed to the stream so far.
+    private let delivered = OSAllocatedUnfairLock<Int64>(initialState: 0)
 
-    init(feed: AsyncThrowingStream<Data, Error>.Continuation) {
+    init(feed: AsyncThrowingStream<Data, Error>.Continuation, byteLimit: Int64?) {
         self.feed = feed
+        self.byteLimit = byteLimit
     }
 
     func awaitHead(_ continuation: CheckedContinuation<ResponseHead, Error>) {
@@ -235,7 +261,23 @@ private final class RequestDelegate: NSObject, URLSessionDataDelegate, Sendable 
         completionHandler(isRedirect ? .cancel : .allow)
     }
 
+    /// The stream buffers whatever is not read yet, without a limit of its own (`makeStream()`'s default policy is
+    /// `.unbounded`: https://developer.apple.com/documentation/swift/asyncthrowingstream/makestream(of:throwing:bufferingpolicy:),
+    /// read 2026-12-15), so the byte limit is applied here, before a piece goes in: the piece that would pass it is
+    /// never handed over, and the transfer is cancelled. A piece yielded after `finish` is not stored (Swift 6.0
+    /// `stdlib/public/Concurrency/AsyncStreamBuffer.swift:441-443`, read 2026-12-15).
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let fits = delivered.withLock { total in
+            guard let byteLimit else { return true }
+            guard Int64(data.count) <= byteLimit - total else { return false }
+            total += Int64(data.count)
+            return true
+        }
+        guard fits else {
+            feed.finish(throwing: FetchProblem.tooLong)
+            dataTask.cancel()
+            return
+        }
         feed.yield(data)
     }
 

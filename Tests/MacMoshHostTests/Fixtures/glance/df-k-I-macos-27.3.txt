@@ -1,0 +1,2 @@
+Filesystem   1024-blocks       Used Available Capacity  Mounted on
+/dev/disk3s5  2353602874 1135266249 775727182    81%    /System/Volumes/Data

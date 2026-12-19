@@ -32,6 +32,14 @@ public struct KeyManager: Sendable {
         return mode == 0o600 || mode == 0o400 ? .usable : .badPermissions
     }
 
+    /// True when the workhorse signs in with MacMosh's own key, `paths.defaultIdentity`. Any other key
+    /// file may be the person's everyday key, whose `authorized_keys` line removal must never touch
+    /// (issue #286). Paths are compared as written, after `~` is expanded: a symbolic link to
+    /// MacMosh's key counts as another key, which only keeps a line that could have gone.
+    public func isMacMoshsOwnKey(for w: Workhorse) -> Bool {
+        identityURL(for: w).standardizedFileURL.path == paths.defaultIdentity.standardizedFileURL.path
+    }
+
     /// Shared with `SSHInvocation`, which builds the `-i` option without a runner.
     static func identityURL(for w: Workhorse, paths: Paths) -> URL {
         guard let file = w.identityFile, !file.isEmpty else { return paths.defaultIdentity }
@@ -51,7 +59,8 @@ extension KeyManager {
     /// passphrase, mode 0600, with the comment `macmosh@<this Mac's name>`. Creates the ssh folder at
     /// mode 0700 when it is missing. **Never overwrites:** if anything exists at the key's path or at
     /// its `.pub` path, even a file that can't be used, it does nothing. It only ever touches
-    /// MacMosh's own key, never a key a workhorse's `identityFile` names.
+    /// MacMosh's own key, never a key a workhorse's `identityFile` names. A new key has never worked on
+    /// any workhorse, so each saved workhorse that uses it forgets when a key last worked (issue 289).
     public func ensureIdentity() async throws {
         let key = paths.defaultIdentity
         let pub = key.appendingPathExtension("pub")
@@ -70,6 +79,27 @@ extension KeyManager {
             throw IdentityError.createFailed(said ?? "ssh-keygen exited with code \(result.exitCode)")
         }
         chmod(key.path, 0o600)
+        forgetAcceptedOwnKey()
+    }
+
+    /// Clears `lastKeyAccepted` on every saved workhorse that uses MacMosh's own key, so a refusal of the new
+    /// key reads as Not paired, with the pair tab, and not as Locked (v1 design 7.6: "The app never shows Locked
+    /// just because a key is missing or unusable"). Each record is read again under the store's lock.
+    /// Best effort: the key was made, so a list that can't be read or written doesn't stop the caller, and
+    /// pairing again sets the date right.
+    private func forgetAcceptedOwnKey() {
+        let store = WorkhorseStore(paths: paths)
+        guard let saved = try? store.load() else { return }
+        for w in saved where usesOwnKey(w) && w.lastKeyAccepted != nil {
+            try? store.update(id: w.id) { now in
+                if usesOwnKey(now) { now.lastKeyAccepted = nil }
+            }
+        }
+    }
+
+    /// Whether the workhorse signs in with MacMosh's own key: no Key file, or one that names the same file.
+    private func usesOwnKey(_ w: Workhorse) -> Bool {
+        identityURL(for: w).standardizedFileURL == paths.defaultIdentity.standardizedFileURL
     }
 
     /// The base64 field of `<identity>.pub`: the public key MacMosh installs on the workhorse and,

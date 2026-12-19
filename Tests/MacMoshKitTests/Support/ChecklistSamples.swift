@@ -59,7 +59,7 @@ extension HostStatus {
         var lines = [
             "macmosh-host\t1\t\(scriptVersion)",
             "os\t\(osVersion)\t\(arch)",
-            "console\t\(consoleUser ?? "")",
+            consoleUser.map { "console\t\($0)\t\(consoleIsAnotherAccount ? "other" : "self")" } ?? "console\t",
             "server\t\(serverUp ? "up" : "down")",
             "signins\t\(tri(signIns, "ok", "off"))",
             "filevault\t\(tri(fileVault, "on", "off"))",
@@ -100,8 +100,9 @@ func fakeLocalMac(programs: Set<String>, iTerm: Bool = true) -> LocalMac {
 ///
 /// The runner answers the status call with `report` (with no report, the shell can't find the script:
 /// exit 127), the script's `version` call with the report's version, every other ssh call with `remote`'s answer
-/// to its remote command when it gives one, and every other call with success. Tools for a remote Mac without
-/// Homebrew come from `network` (nothing by default), checked against `pins`, and `token` names the copies' files.
+/// to its remote command when it gives one, and every other call with success. `statusText` and `versionText`, when
+/// given, are what the status and version calls print instead. Tools for a remote Mac without Homebrew come from
+/// `network` (nothing by default), checked against `pins`, and `token` names the copies' files.
 struct ChecklistFixture {
     let paths: Paths
     let store: WorkhorseStore
@@ -112,6 +113,7 @@ struct ChecklistFixture {
     init(report: HostStatus?, hints: Hints = .allFine,
          programs: Set<String> = ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"],
          workhorse: Workhorse = .sample(), network: UpdateNetwork = FakeNetwork([:]),
+         statusText: String? = nil, versionText: String? = nil,
          pins: [ToolPin] = ToolPins.all,
          token: @escaping @Sendable () -> String = HostInstaller.newToken,
          remote answer: (@Sendable ([String]) -> CommandResult?)? = nil) {
@@ -130,7 +132,8 @@ struct ChecklistFixture {
                 guard let report else {
                     return FakeRunner.failed(127, stderr: "zsh:1: no such file or directory: /Users/alex/.macmosh/macmosh-host\n")
                 }
-                return FakeRunner.ok(remote == statusCall ? report.reportText : report.scriptVersion + "\n")
+                return FakeRunner.ok(remote == statusCall ? statusText ?? report.reportText
+                                                          : versionText ?? report.scriptVersion + "\n")
             }
             return answer?(remote) ?? FakeRunner.ok()
         }

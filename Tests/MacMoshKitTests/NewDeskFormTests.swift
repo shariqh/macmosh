@@ -97,6 +97,15 @@ private func form(version: String = "0.8.0", saved: Workhorse = attic()) throws 
         #expect(try form(saved: attic(projects: "")).folders == .noProjectsFolder)
     }
 
+    /// Issue 296: a projects folder saved before it had to be full (Development, not ~/Development) is not listed,
+    /// since no folder picked from it could make a desk; the form asks for one, as when none is saved.
+    @Test func aSavedProjectsFolderThatIsNotFullIsAskedForAgain() throws {
+        let f = try form(saved: attic(projects: "Development"))
+        #expect(f.projectsFolder == nil && f.folders == .noProjectsFolder)
+        #expect(f.projectsFolderDraft == "~/Development")
+        #expect(f.makeReason == "Choose a folder first.")
+    }
+
     @Test func aSavedProjectsFolderFillsTheList() throws {
         var f = try form(saved: attic(projects: nil))
         f.projectsFolderSaved("~/Code")

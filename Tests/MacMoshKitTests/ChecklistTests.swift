@@ -32,6 +32,24 @@ private func check(_ id: CheckID, _ list: [CheckOutcome]) -> CheckOutcome {
     return found
 }
 
+/// A time a key worked. Only whether it is set matters.
+private let keyWorkedAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+/// A checklist for a remote Mac that turns every key down but still offers key sign-in, on the home network,
+/// with no Tailscale on this Mac. MacMosh's own key is made for real by `ssh-keygen`, in the temporary folder.
+private func refusingChecklist(paths: Paths, store: WorkhorseStore) -> Checklist {
+    let runner = FakeRunner { argv in
+        argv.first == "ssh"
+            ? FakeRunner.failed(255, stderr: "alex@attic.local: Permission denied (publickey,password,keyboard-interactive).\n")
+            : FakeRunner.ok()
+    }
+    let hints = FixedHints(Hints(tailscaleRunning: nil, peerOnline: nil, hasNetwork: true, otherVPN: false, atHome: true))
+    return Checklist(runner: runner, paths: paths, store: store,
+                     checker: StatusChecker(runner: runner, paths: paths, hints: hints),
+                     keys: KeyManager(paths: paths, runner: ProcessRunner()), hints: hints,
+                     local: fakeLocalMac(programs: ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"]))
+}
+
 private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
     var s = HostStatus.everythingRight
     change(&s)
@@ -133,6 +151,40 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(script.detail == "This MacMosh is older than the script on the remote Mac. Update MacMosh.")
     }
 
+    /// A shell start-up file on the workhorse that sets the terminal title with no newline after it.
+    @Test func startupTextWithoutANewlineStillGivesTheReport() async {
+        let report = HostStatus.everythingRight
+        let f = ChecklistFixture(report: report, statusText: "\u{1B}]0;alex@Den\u{07}" + report.reportText)
+        let outcomes = await f.checklist.run(for: .sample(homeAddress: "192.168.1.20"))
+        #expect(check(.hostScriptCurrent, outcomes).passed == true)
+        #expect(check(.deskServerAndSignIns, outcomes).passed == true)
+    }
+
+    @Test func theFixUsesTheVersionTheReportsHeaderGave() async {
+        let f = ChecklistFixture(report: .everythingWrong, statusText: "macmosh-host\t1\t0.0.1\n", versionText: "")
+        let script = check(.hostScriptCurrent, await f.checklist.run(for: .sample()))
+        #expect(script.action == .automatic)
+        #expect(script.detail.contains("has version 0.0.1."))
+    }
+
+    /// Without a header, the script is asked for its version, and start-up text may come before it.
+    @Test(arguments: ["Last login: today\n0.0.1\n", "\u{1B}]0;alex@Den\u{07}0.0.1\n", "\u{FEFF}0.0.1\n",
+                      "0.0.1\r\n"])
+    func theVersionCallSkipsStartupText(_ versionText: String) async {
+        let f = ChecklistFixture(report: .everythingWrong, statusText: "Last login: today\n", versionText: versionText)
+        let script = check(.hostScriptCurrent, await f.checklist.run(for: .sample()))
+        #expect(script.action == .automatic)
+        #expect(script.detail.contains("has version 0.0.1."))
+    }
+
+    @Test(arguments: ["", "Last login: today\n", "0.0.1-beta\n", "1..2\n"])
+    func aVersionCallWithNoPlainVersionLeavesTheScriptAlone(_ versionText: String) async {
+        let f = ChecklistFixture(report: .everythingWrong, statusText: "Last login: today\n", versionText: versionText)
+        let script = check(.hostScriptCurrent, await f.checklist.run(for: .sample()))
+        #expect(script.action == nil)
+        #expect(script.detail.contains("couldn't read the version"))
+    }
+
     @Test func restartDeskServerListsDesksAndNeedsTheWord() async {
         let report = with { $0.signIns = .no }.withDesks(["website", "api"])
         let f = ChecklistFixture(report: report)
@@ -147,6 +199,18 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(await g.checklist.restartDeskServer(for: .sample(), ui: no) == false)
         #expect(!g.allCalls.contains("restart-server"))
         #expect(no.said.contains("Nothing was restarted."))
+    }
+
+    /// The desk server runs, so this account may be logged in behind the other one: the restart is offered and
+    /// runs, and the script goes ahead too (DeskTests, restartServerGoesAheadWhenAnotherAccountIsAtTheScreenAndTheServerIsUp).
+    @Test func restartDeskServerRunsWithAnotherAccountAtTheScreen() async {
+        let report = with { $0.signIns = .no; $0.consoleIsAnotherAccount = true }
+        let f = ChecklistFixture(report: report)
+        let outcomes = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { _ in })
+        #expect(check(.deskServerAndSignIns, outcomes).action == .tab(["prepare", "mbp", "--restart-desk-server"]))
+        let ui = ScriptedInteraction(answers: ["restart"])
+        #expect(await f.checklist.restartDeskServer(for: .sample(), ui: ui))
+        #expect(f.runner.calls.contains { sshRemote($0.argv) == ["~/.macmosh/macmosh-host restart-server --yes"] })
     }
 
     @Test func restartDeskServerStopsWhenTheWorkhorseIsNotUp() async {
@@ -339,6 +403,42 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(o.action == .tab(["pair", "mbp"]))
     }
 
+    // Issue 289: a paired remote Mac on the home network, no Tailscale, whose key worked before. After a new
+    // Key file, or a new own key, the refusal is Not paired and the checklist offers the pair tab.
+
+    @Test func aRefusedKeyAfterTheKeyFileChangedOpensThePairTab() async throws {
+        let paths = try temporaryPaths()
+        let other = paths.sshDir.appendingPathComponent("id_ed25519")
+        try FileManager.default.copyItem(at: paths.defaultIdentity, to: other)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: other.path)
+        let store = WorkhorseStore(paths: paths)
+        try store.upsert(.sample(id: "attic", name: "Attic", mainAddress: "attic.local", lastKeyAccepted: keyWorkedAt))
+        let writer = SettingsWriter(store: store, home: "/Users/alex",
+                                    keyFileExists: { FileManager.default.fileExists(atPath: $0) })
+        guard case .saved = writer.save(.keyFile, of: "attic", name: "Attic", typed: other.path) else {
+            Issue.record("the key file was not saved")
+            return
+        }
+        let checklist = refusingChecklist(paths: paths, store: store)
+        let key = check(.keyAccepted, await checklist.run(for: try store.find("attic")))
+        #expect(key.passed == false)
+        #expect(key.fix == .passwordTab)
+        #expect(key.action == .tab(["pair", "attic"]))
+    }
+
+    @Test func aRefusedKeyAfterANewOwnKeyOpensThePairTab() async throws {
+        let paths = try temporaryPathsWithoutKey()
+        let store = WorkhorseStore(paths: paths)
+        try store.upsert(.sample(id: "attic", name: "Attic", mainAddress: "attic.local", lastKeyAccepted: keyWorkedAt))
+        let checklist = refusingChecklist(paths: paths, store: store)
+        let outcomes = await checklist.applyAutomaticFixes(for: try store.find("attic"), progress: { _ in })
+        #expect(FileManager.default.fileExists(atPath: paths.defaultIdentity.path))
+        let key = check(.keyAccepted, outcomes)
+        #expect(key.passed == false)
+        #expect(key.fix == .passwordTab)
+        #expect(key.action == .tab(["pair", "attic"]))
+    }
+
     @Test func aKeyThatSignedInPassesEvenWhenTheScriptIsMissing() {
         let r = CheckResult.sample(.notSetUp(.hostScriptMissing),
                                    probes: ProbeSet(main: .remoteFailed(exitCode: 127, stderr: "not found")),
@@ -422,11 +522,23 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
     }
 
     @Test func aStoppedServerWithNobodyLoggedInSaysLogIn() {
+        let saved = Workhorse.sample(homeAddress: "192.168.1.20")
         let o = check(.deskServerAndSignIns, answered(with { $0.serverUp = false; $0.consoleUser = nil },
-                                                      state: .waitingForLogin))
+                                                      state: .waitingForLogin), saved: saved)
         #expect(o.passed == false)
         #expect(o.fix == .atWorkhorse)
         #expect(o.action == .steps(["Log in at the Mac or with Log in…"]))
+        #expect(o.detail == "Nobody is logged in at \(saved.name), so the desk server can't start.")
+    }
+
+    @Test func aStoppedServerWithAnotherAccountAtTheScreenSaysLogIn() {
+        let saved = Workhorse.sample(homeAddress: "192.168.1.20")
+        let o = check(.deskServerAndSignIns, answered(with { $0.serverUp = false; $0.consoleIsAnotherAccount = true },
+                                                      state: .waitingForLogin), saved: saved)
+        #expect(o.passed == false)
+        #expect(o.fix == .atWorkhorse)
+        #expect(o.action == .steps(["Log in at the Mac or with Log in…"]))
+        #expect(o.detail == "Another account is logged in at \(saved.name), so the desk server can't start.")
     }
 
     @Test func signInsOffOpensTheRestartTab() {

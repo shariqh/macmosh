@@ -38,9 +38,27 @@ extension Interaction {
     }
 }
 
-/// The real terminal: standard output for what is said, standard input for answers.
+/// The real terminal: standard output for what is said (standard error, see `forCommandTheAppRuns`),
+/// standard input for answers.
 public struct TerminalInteraction: Interaction {
-    public init() {}
+    /// Where what is said and asked is written: standard output, unless `forCommandTheAppRuns` chose otherwise.
+    let descriptor: Int32
+
+    public init() {
+        self.init(descriptor: STDOUT_FILENO)
+    }
+
+    init(descriptor: Int32) {
+        self.descriptor = descriptor
+    }
+
+    /// For a command the app also runs with no terminal (`macmosh screen`, for Share screen and Log in…). When
+    /// it fails, the app shows only the last line of standard error (`MenuActionRunner`), so with no terminal
+    /// on standard input everything is said there, the reason for a failure last. In a terminal it is `init()`.
+    public static func forCommandTheAppRuns(standardInputIsTerminal: Bool = isatty(STDIN_FILENO) == 1)
+        -> TerminalInteraction {
+        TerminalInteraction(descriptor: standardInputIsTerminal ? STDOUT_FILENO : STDERR_FILENO)
+    }
 
     public func say(_ line: String) {
         write(line + "\n")
@@ -81,6 +99,6 @@ public struct TerminalInteraction: Interaction {
 
     /// Unbuffered, so a prompt shows before the program waits for an answer.
     private func write(_ text: String) {
-        FileHandle.standardOutput.write(Data(text.utf8))
+        FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).write(Data(text.utf8))
     }
 }

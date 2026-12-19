@@ -230,6 +230,40 @@ extension HostScriptTests {
         #expect(hostLog(h).contains("attach\twebsite (new window \(added))"))
     }
 
+    /// The folder a window's pane is in, resolved with realpath(3): tmux reads it from the process, which names the
+    /// real folder (/private/var/... for the temporary home).
+    private func windowFolder(_ h: HostHarness, _ window: String) -> String {
+        let path = h.tmux(["display-message", "-p", "-t", window, "#{pane_current_path}"]).stdout
+            .trimmingCharacters(in: .newlines)
+        guard let r = realpath(path, nil) else { return path }
+        defer { free(r) }
+        return String(cString: r)
+    }
+
+    /// Issue #291: a window from window-new or attach --new-window starts in the desk's own folder, here one inside
+    /// the home folder, while the script runs from the home folder.
+    @Test func newWindowsStartInTheDesksFolder() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        let loft = h.home.appendingPathComponent("Development/Loft")
+        try FileManager.default.createDirectory(at: loft, withIntermediateDirectories: true)
+        let want = try #require(realpath(loft.path, nil).map { p in defer { free(p) }; return String(cString: p) })
+        #expect(h.run(["desk-new", "loft", "~/Development/Loft"]).exitCode == 0)
+        let desk = try sid(h, "loft")
+        let first = windowIDs(h, desk)
+
+        #expect(h.run(["window-new", "loft"]).exitCode == 0)
+        let byCommand = try #require(windowIDs(h, desk).first { !first.contains($0) })
+        try openTab(h, "new", ["--new-window", "loft"])
+        try wait(h) { windowIDs(h, desk).count == first.count + 2 }
+        let byTab = try #require(windowIDs(h, desk).first { !first.contains($0) && $0 != byCommand })
+
+        for window in first + [byCommand, byTab] {
+            try? waitFor(seconds: 10) { windowFolder(h, window) == want }
+            #expect(windowFolder(h, window) == want, "\(window) is in \(windowFolder(h, window))")
+        }
+    }
+
     @Test func badAndClosedWindowsAreRefusedAndMakeNothing() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         _ = h.run(["start"])

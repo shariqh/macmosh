@@ -1,17 +1,20 @@
-// draw-icon: draws the app icon's three pictures from IconArt (design section 8.1), so they can be
-// made again. Built and run by hand, from the repository folder:
+// draw-icon: draws the app icon's three pictures from IconArt, so they can be made again. Built and run by
+// hand, from the repository folder:
 //
 //   swiftc -O -o "$TMPDIR/draw-icon" scripts/draw-icon/main.swift Sources/MacMoshKit/Look/IconArt.swift
 //   "$TMPDIR/draw-icon" .
 //
 // It writes, in sRGB:
 //   App/AppIcon.icon/Assets/m-light.png and m-dark.png   the Icon Composer document's two layers,
-//                                                        1024 by 1024, opaque, square, with no mask
+//                                                        1024 by 1024: the M alone, in one colour
+//                                                        (IconArt.mColor), transparent elsewhere. The
+//                                                        field behind it is the document's own fill.
 //   App/AppIcon-16.png                                   the solid M that build-app.sh puts in the .icns
-//                                                        at 16 pixels, light only
+//                                                        at 16 pixels, light only: a rounded body in the
+//                                                        field, the M's cells white
 //
-// Drawn flat: a gradient inside each tile and no shadow, glow, stroke or highlight; the system adds
-// its own. The pictures are committed, and nothing compares their bytes.
+// Drawn flat: one colour per cell and no shadow, glow, stroke or highlight; the system adds its own. The
+// pictures are committed, and nothing compares their bytes.
 //
 // It must be called main.swift: compiled with IconArt.swift, only a file of that name may hold
 // top-level code. It uses CoreGraphics and ImageIO, and Foundation for paths; never AppKit.
@@ -53,9 +56,9 @@ func makeContext(size: Int, opaque: Bool) -> CGContext {
     return context
 }
 
-/// Fills whatever is clipped with `stops`, from y = top to y = bottom.
-func fill(_ context: CGContext, _ stops: [IconStop], top: Int, bottom: Int) {
-    context.drawLinearGradient(gradient(stops), start: CGPoint(x: 0, y: top), end: CGPoint(x: 0, y: bottom),
+/// Fills whatever is clipped with `stops`, from `start` to `end`.
+func fill(_ context: CGContext, _ stops: [IconStop], from start: CGPoint, to end: CGPoint) {
+    context.drawLinearGradient(gradient(stops), start: start, end: end,
                                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
 }
 
@@ -66,49 +69,35 @@ func tilePath(_ cell: IconCell) -> CGPath {
     return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 }
 
+/// The M's thirteen cells in its one colour, on a transparent canvas.
 func drawLayer(_ appearance: IconAppearance) -> CGImage {
-    let context = makeContext(size: IconArt.canvas, opaque: true)
-    fill(context, IconArt.ground(appearance), top: 0, bottom: IconArt.canvas)
-    for row in 0..<IconArt.gridSize {
-        for column in 0..<IconArt.gridSize {
-            let cell = IconCell(row: row, column: column)
-            if IconArt.isLit(cell) { continue }
-            let top = IconArt.tileOrigin(cell).y
-            context.saveGState()
-            context.addPath(tilePath(cell))
-            context.clip()
-            fill(context, IconArt.unlit(appearance), top: top, bottom: top + IconArt.tile)
-            context.restoreGState()
-        }
-    }
-    // The M: one gradient over the whole grid, seen through the union of its thirteen tiles.
-    context.saveGState()
+    let context = makeContext(size: IconArt.canvas, opaque: false)
     for cell in IconArt.mCells { context.addPath(tilePath(cell)) }
-    context.clip()
-    fill(context, IconArt.lit(appearance), top: IconArt.litTop, bottom: IconArt.litBottom)
-    context.restoreGState()
+    context.setFillColor(color(IconArt.mColor(appearance)))
+    context.fillPath()
     return context.makeImage()!
 }
 
+/// The rounded body in the field, top left to bottom right, and the M's cells as solid 2 by 2 squares.
 func drawSmall(_ appearance: IconAppearance) -> CGImage {
     let context = makeContext(size: IconArt.small, opaque: false)
     let body = CGRect(x: IconArt.smallBodyOrigin, y: IconArt.smallBodyOrigin,
                       width: IconArt.smallBodySize, height: IconArt.smallBodySize)
     let radius = CGFloat(IconArt.smallBodyRadius)
+    context.saveGState()
     context.addPath(CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil))
-    context.setFillColor(color(IconArt.smallGround(appearance)))
-    context.fillPath()
+    context.clip()
+    fill(context, IconArt.field(appearance), from: CGPoint(x: body.minX, y: body.minY),
+         to: CGPoint(x: body.maxX, y: body.maxY))
+    context.restoreGState()
     // The M on whole pixels: 2 by 2 squares with antialiasing off, so it stays solid.
     context.setShouldAntialias(false)
-    context.saveGState()
     for cell in IconArt.mCells {
         let origin = IconArt.smallCellOrigin(cell)
         context.addRect(CGRect(x: origin.x, y: origin.y, width: IconArt.smallCell, height: IconArt.smallCell))
     }
-    context.clip()
-    let mSide = IconArt.gridSize * IconArt.smallCell
-    fill(context, IconArt.smallM(appearance), top: IconArt.smallMOrigin, bottom: IconArt.smallMOrigin + mSide)
-    context.restoreGState()
+    context.setFillColor(color(IconArt.mColor(appearance)))
+    context.fillPath()
     return context.makeImage()!
 }
 
