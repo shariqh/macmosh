@@ -31,6 +31,9 @@ public struct Recovery: Sendable {
     static let restartQuestion = "Type restart to go ahead: "
     static let restartWord = "restart"
     static let sudoPrompt = "ssh asks for the Mac's password, for sudo. You are typing into ssh; MacMosh can't see it."
+    /// The start of the line `screen` says before it opens Screen Sharing. The app's runner knows it, so it is never
+    /// the reason a run failed (issue #293).
+    static let openingScreenSharing = "Opening Screen Sharing at "
     static let fdesetupPrompt = "Then fdesetup asks for a user name and password that can unlock the disk."
     static let authRestartCommand = "sudo fdesetup authrestart"
     static let plainRestartCommand = "sudo shutdown -r now"
@@ -242,7 +245,7 @@ public struct Recovery: Sendable {
             ui.say(StatusFormat.headline(r))
             return ui.finish(1, reason: StatusFormat.hint(r) ?? "No address answered, so there is nothing to open.")
         }
-        ui.say("Opening Screen Sharing at \(address).")
+        ui.say("\(Self.openingScreenSharing)\(address).")
         let result = await runner.run("/usr/bin/open", [url.absoluteString], environment: [:], stdin: nil,
                                       timeout: Self.openTimeLimit)
         guard result.exitCode == 0, !result.timedOut else {

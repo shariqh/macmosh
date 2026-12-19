@@ -13,6 +13,9 @@ public enum HostCommandError: Error, Equatable {
     case noProjectsFolder
     /// Exit code 3: nobody is logged in at the workhorse's screen, so the desk server can't start.
     case nobodyLoggedIn
+    /// Exit code 3 with the script's own line for it (script 0.14.4, issue #294): another account is logged in at
+    /// the workhorse's screen, so the desk server can't start. An older script exits 5 here.
+    case anotherAccountAtScreen
     /// Exit code 5: the desk server didn't start.
     case serverDidNotStart
     /// Exit code 8 (script 0.14.0, issue #218): the folder to clone into is already there.
@@ -21,6 +24,9 @@ public enum HostCommandError: Error, Equatable {
     case gitMissing
     /// Anything else, in plain words. `exitCode` is the script's, or 255 when ssh itself didn't get through.
     case failed(exitCode: Int32, message: String)
+
+    /// The script's line for `anotherAccountAtScreen` (0.14.4), on its own line of standard error.
+    static let anotherAccountLine = "Another account is logged in at this Mac's screen, so desks can't start. Log in first."
 }
 
 /// What a window is to be named: a name, or after the program running in it, as tmux names it (`--auto`).
@@ -81,9 +87,12 @@ public struct HostCommands: Sendable {
                                                             windowName: windowName, clone: clone))
     }
 
-    /// Removes the desk's definition. Its open session is closed only with `kill`.
+    /// Removes the desk's definition. Its open session is closed only with `kill`. A name that starts with `--`
+    /// goes after `--kill` and `--` (`DeskArguments.script`); any other goes first, as before.
     public func removeDesk(on w: Workhorse, address: String, name: DeskName, kill: Bool) async throws {
-        _ = try await run(w, address, ["desk-remove", name.value] + (kill ? ["--kill"] : []))
+        let kill = kill ? ["--kill"] : []
+        let desk = DeskArguments.script(name.value)
+        _ = try await run(w, address, desk.count > 1 ? ["desk-remove"] + kill + desk : ["desk-remove", name.value] + kill)
     }
 
     /// Renames a desk. It keeps its windows, what runs in them and the rest of its definition.
@@ -119,10 +128,15 @@ public struct HostCommands: Sendable {
     }
 
     /// The names of the folders inside the workhorse's projects folder, sorted by the workhorse.
-    /// The folder is sent as saved, so a leading `~` is expanded on the workhorse.
+    /// The folder is sent as saved, so a leading `~` is expanded on the workhorse. Exit code 10 (script 0.14.4,
+    /// issue #295) is a folder the login can't read; an older script lists such a folder as empty.
     public func folders(on w: Workhorse, address: String) async throws -> [String] {
         guard let projects = w.projectsFolder, !projects.isEmpty else { throw HostCommandError.noProjectsFolder }
-        let out = try await run(w, address, ["folders", projects])
+        let outcome = try await call(w, address, ["folders", projects])
+        if case .remoteFailed(10, _) = outcome {
+            throw HostCommandError.failed(exitCode: 10, message: "MacMosh can't read \(projects) on \(w.name).")
+        }
+        guard case .ok(let out) = outcome else { throw Self.error(for: outcome) }
         return out.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
     }
 
@@ -159,7 +173,10 @@ public struct HostCommands: Sendable {
             return failed("ssh answered, but not in a way MacMosh understands.")
         case .remoteFailed(let code, let stderr):
             switch code {
-            case 3: return .nobodyLoggedIn
+            case 3:
+                let lines = stderr.split(whereSeparator: \.isNewline)
+                return lines.contains(where: { $0 == HostCommandError.anotherAccountLine }) ? .anotherAccountAtScreen
+                    : .nobodyLoggedIn
             case 4: return .noSuchDesk
             case 5: return .serverDidNotStart
             case 6: return .badInput

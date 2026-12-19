@@ -77,6 +77,18 @@ private func versionLine(in text: String) -> String {
         #expect(s.serverUp)
     }
 
+    /// A shell start-up file may print text with no newline at its end, a terminal-title escape sequence or a
+    /// byte-order mark, which then sits in front of the header on the same line.
+    @Test(arguments: ["Welcome back!", "\u{1B}]0;alex@Den\u{07}", "\u{FEFF}", "\u{1B}[?1034h",
+                      "Welcome back!\nLast login: today\u{1B}]0;Den\u{07}"])
+    func startupTextOnTheHeaderLineIsSkipped(_ noise: String) throws {
+        let text = try noise + fullReport()
+        let s = try HostStatus.parse(text)
+        #expect(s.serverUp)
+        #expect(s.scriptVersion == "0.1.0")
+        #expect(HostStatus.headerVersion(text) == "0.1.0")
+    }
+
     @Test func missingEndIsTruncated() throws {
         let cut = try fullReport().replacingOccurrences(of: "end\n", with: "")
         #expect(throws: HostStatusError.truncated) { try HostStatus.parse(cut) }
@@ -113,6 +125,7 @@ private func versionLine(in text: String) -> String {
         #expect(throws: HostStatusError.noHeader) { try HostStatus.parse("") }
         #expect(throws: HostStatusError.noHeader) { try HostStatus.parse("Welcome back!\nLast login: today\n") }
         #expect(throws: HostStatusError.noHeader) { try HostStatus.parse("server\tup\nend\n") }
+        #expect(throws: HostStatusError.noHeader) { try HostStatus.parse("macmosh-hosts\t1\t0.1.0\nend\n") }
     }
 
     @Test func theHeaderGivesTheVersionWhateverFollows() {
@@ -149,6 +162,15 @@ private func versionLine(in text: String) -> String {
         #expect(s.consoleUser == nil)
         let none = try HostStatus.parse(report([["console"]]))
         #expect(none.consoleUser == nil)
+    }
+
+    @Test func theConsoleLineSaysWhenTheScreenIsAnotherAccounts() throws {
+        let other = try HostStatus.parse(report([["console", "alex", "other"]]))
+        #expect(other.consoleUser == "alex")
+        #expect(other.consoleIsAnotherAccount)
+        #expect(try !HostStatus.parse(report([["console", "alex", "self"]])).consoleIsAnotherAccount)
+        // A script before 0.14.4 gives no third field.
+        #expect(try !HostStatus.parse(report([["console", "alex"]])).consoleIsAnotherAccount)
     }
 
     @Test func aStartupCommandMayContainSpacesButIsTheLastField() throws {
@@ -491,5 +513,132 @@ private func versionLine(in text: String) -> String {
         #expect(!s.serverUp)
         #expect(!s.isLaptop)
         #expect(s.battery.percent == nil)
+    }
+
+    // MARK: the glance record (script 0.15.0, issue #135)
+
+    /// The record the script prints from the fixture files (the layout of macOS 27.3, made-up numbers)
+    /// (`Tests/MacMoshHostTests/GlanceRecordTests.swift`).
+    private static let recordedGlance = ["glance", "load=12.84", "cpus=8", "memsize=17179869184", "pagesize=16384",
+                                         "active=328182", "wired=202874", "compressed=136028",
+                                         "diskfree=775727182", "disksize=2353602874"]
+
+    @Test func theGlanceRecordIsRead() throws {
+        let s = try HostStatus.parse(report([Self.recordedGlance]))
+        #expect(s.glance == HostStatus.Glance(load: 12.84, cpus: 8, memsize: 17_179_869_184, pagesize: 16384,
+                                              active: 328_182, wired: 202_874, compressed: 136_028,
+                                              diskfree: 775_727_182, disksize: 2_353_602_874))
+    }
+
+    /// An older script sends no glance record, and nothing new is made up.
+    @Test func aReportWithoutTheGlanceRecordHasNoGlance() throws {
+        #expect(try HostStatus.parse(fullReport()).glance == nil)
+    }
+
+    /// The new record leaves every other field as it was.
+    @Test func theGlanceRecordChangesNoOtherField() throws {
+        let text = try fullReport()
+        let withGlance = text.replacingOccurrences(of: "\nend\n",
+                                                   with: "\n" + Self.recordedGlance.joined(separator: "\t") + "\nend\n")
+        #expect(withGlance != text)
+        var s = try HostStatus.parse(withGlance)
+        #expect(s.glance != nil)
+        s.glance = nil
+        #expect(s == (try HostStatus.parse(text)))
+    }
+
+    /// What the script prints when no tool gave anything: every field "-". The record is there, its values are not.
+    @Test func dashesAndMissingFieldsAreNil() throws {
+        let dashes = ["glance", "load=-", "cpus=-", "memsize=-", "pagesize=-", "active=-", "wired=-", "compressed=-",
+                      "diskfree=-", "disksize=-"]
+        for record in [dashes, ["glance"], ["glance", "load", "cpus=", "=10", "colour=blue"]] {
+            let s = try HostStatus.parse(report([record]))
+            #expect(s.glance == HostStatus.Glance(), "\(record)")
+        }
+    }
+
+    /// Only plain digits, with at most one dot and digits on both sides of it, as the script's mm_number lets
+    /// through. Whatever else Swift's own number parsing would take is nil.
+    @Test(arguments: ["", "-", "2.", ".5", "-1", "+1", "-0", "nan", "NaN", "inf", "infinity", "1e999", "1e3", "0x10",
+                      "1,5", " 1", "1 ", "1.2.3", "\u{0663}", "\u{FF11}", "1\u{0301}", "1_000", "two"])
+    func aValueThatIsNotAPlainNumberIsNil(_ value: String) throws {
+        let s = try HostStatus.parse(report([["glance", "load=\(value)", "cpus=\(value)", "memsize=\(value)",
+                                              "pagesize=\(value)", "active=\(value)", "wired=\(value)",
+                                              "compressed=\(value)", "diskfree=\(value)", "disksize=\(value)"]]))
+        #expect(s.glance == HostStatus.Glance())
+    }
+
+    /// The load may have a fraction; every other field counts something and must be a whole number that fits in Int.
+    @Test func wholeNumberFieldsTakeNoFractionAndMustFitInInt() throws {
+        let s = try HostStatus.parse(report([["glance", "load=2", "cpus=10.0", "memsize=9223372036854775807",
+                                              "pagesize=9223372036854775808", "active=99999999999999999999",
+                                              "wired=007", "compressed=0", "diskfree=1.5", "disksize=0.0"]]))
+        #expect(s.glance == HostStatus.Glance(load: 2, memsize: Int.max, wired: 7, compressed: 0))
+    }
+
+    /// A load too long for a Double is infinite, and is nil like "inf".
+    @Test func aLoadTooLargeForADoubleIsNil() throws {
+        let huge = "1" + String(repeating: "0", count: 400)
+        let s = try HostStatus.parse(report([["glance", "load=\(huge)", "cpus=8"]]))
+        #expect(s.glance == HostStatus.Glance(cpus: 8))
+        let large = try HostStatus.parse(report([["glance", "load=110.61"]]))
+        #expect(large.glance?.load == 110.61)
+    }
+
+    // MARK: the heat record (script 0.16.0, issue #91)
+
+    /// The heat record leaves every other field as it was: the record is a new type, the protocol stays 1. That an
+    /// older app skips it rests on `unknownRecordsAreIgnored`.
+    @Test func theHeatRecordChangesNoOtherField() throws {
+        let text = try fullReport()
+        let before = try HostStatus.parse(text)
+        for heat in ["heat\tpressure=0", "heat\tpressure=2", "heat\tpressure=20", "heat\tpressure=-", "heat"] {
+            let withHeat = text.replacingOccurrences(of: "\nend\n", with: "\n" + heat + "\nend\n")
+            #expect(withHeat != text)
+            var s = try HostStatus.parse(withHeat)
+            #expect(s.heat != nil, "\(heat)")
+            s.heat = nil
+            #expect(s == before, "\(heat)")
+        }
+    }
+
+    /// The records the script prints from the built fixtures (`Tests/MacMoshHostTests/HeatRecordTests.swift`).
+    @Test func theHeatRecordIsRead() throws {
+        for (value, pressure) in [("0", 0), ("2", 2)] {
+            let s = try HostStatus.parse(report([["heat", "pressure=\(value)"]]))
+            #expect(s.heat == HostStatus.Heat(pressure: pressure), "\(value)")
+        }
+    }
+
+    /// The raw number is kept whatever its range, so a value of the header's other numbering (0 to 50 in steps of 10)
+    /// can still be read in the parsed report. Judging it is `StatusFormat.heatLevel`'s job.
+    @Test func aPressureOutsideZeroToFourIsKeptAsItIs() throws {
+        for pressure in [5, 10, 20, 50, 255] {
+            let s = try HostStatus.parse(report([["heat", "pressure=\(pressure)"]]))
+            #expect(s.heat?.pressure == pressure)
+        }
+    }
+
+    /// An older script sends no heat record, and nothing new is made up.
+    @Test func aReportWithoutTheHeatRecordHasNoHeat() throws {
+        #expect(try HostStatus.parse(fullReport()).heat == nil)
+    }
+
+    /// What the script prints when notifyutil gave nothing usable: "-". The record is there, its value is not.
+    @Test func aHeatDashOrMissingFieldIsNil() throws {
+        for record in [["heat", "pressure=-"], ["heat"], ["heat", "pressure"], ["heat", "pressure="], ["heat", "=1"],
+                       ["heat", "level=2"]] {
+            let s = try HostStatus.parse(report([record]))
+            #expect(s.heat == HostStatus.Heat(), "\(record)")
+        }
+    }
+
+    /// A pressure is a whole number in the script's mm_number pattern; anything else is nil, a fraction included.
+    @Test(arguments: ["", "-", "2.", ".5", "-1", "+1", "-0", "nan", "NaN", "inf", "infinity", "1e999", "1e3", "0x10",
+                      "1,5", " 1", "1 ", "1.2.3", "\u{0663}", "\u{FF11}", "1\u{0301}", "1_000", "two", "1.0", "2.5",
+                      "9223372036854775808", "99999999999999999999"])
+    func aPressureThatIsNotAPlainWholeNumberIsNil(_ value: String) throws {
+        let s = try HostStatus.parse(report([["heat", "pressure=\(value)"]]))
+        #expect(s.heat == HostStatus.Heat())
     }
 }

@@ -52,6 +52,11 @@ public enum StatusFormat {
         "\(r.workhorse.name) · \(title(r.state))"
     }
 
+    /// "Attic · Tailscale is off on this Mac.": what is said about a remote Mac, after its name, in the headline's form.
+    public static func named(_ name: String, _ words: String) -> String {
+        "\(name) · \(words)"
+    }
+
     /// The plain-words line under a state that needs one. `now` and `timeZone` shape the time in
     /// "Last seen 14:02": a short time today, "yesterday 14:02", or the date when older. A workhorse
     /// that was never seen leaves that sentence out.
@@ -62,7 +67,10 @@ public enum StatusFormat {
         case .ready(let signIns):
             return signIns ? nil : "Tools that keep logins in the keychain look signed out here."
         case .waitingForLogin:
-            return "It is on and unlocked, but nobody has logged in."
+            // The report says whose the screen is (script 0.14.4, issue #294); an older script never says another's.
+            return r.status?.consoleIsAnotherAccount == true
+                ? "It is on and unlocked, but another account is logged in."
+                : "It is on and unlocked, but nobody has logged in."
         case .locked:
             let base = "The disk is locked until someone types the Mac's password."
             return w.canUnlockOverSSH ? base : base + " Unlock it at the Mac."
@@ -136,6 +144,90 @@ public enum StatusFormat {
             parts.append("On power")
         }
         return parts
+    }
+
+    // MARK: Heat (issue #91)
+
+    /// The macOS thermal pressure levels in the SDK header libkern/OSThermalNotification.h, in order: Nominal 0,
+    /// Moderate 1, Heavy 2, Trapping 3, Sleeping 4. The header sets no "hot" threshold.
+    static let heatPressures = 0...4
+
+    /// The level of the report's raw thermal pressure, the same on every remote Mac, laptop or not; nil with no value.
+    /// Anything outside 0 to 4 is `.unknown`: the header's other numbering (0 to 50 in steps of 10) or a value it does
+    /// not name, which is not guessed at. The raw value stays in `HostStatus.Heat`.
+    public static func heatLevel(_ pressure: Int?) -> HeatLevel? {
+        guard let pressure else { return nil }
+        guard heatPressures.contains(pressure) else { return .unknown }
+        return [HeatLevel.nominal, .moderate, .heavy, .trapping, .sleeping][pressure]
+    }
+
+    /// The heat cell: the level's thermometer in its colour and the label "Heat", with no number. VoiceOver reads the
+    /// level's name, "Heat, nominal". No heat record, or no value: no cell.
+    private static func heatCell(_ heat: HostStatus.Heat?) -> GlanceCell? {
+        guard let level = heatLevel(heat?.pressure) else { return nil }
+        return GlanceCell(part: .heat, symbol: level.symbol, number: nil, label: "Heat", mark: level.mark,
+                          spoken: level.rawValue)
+    }
+
+    // MARK: The glance (issue #135)
+
+    /// 1 GB here is 1,073,741,824 bytes, the unit df(1) calls "1 Gibibyte" for `-g`, for memory and disk alike.
+    private static let bytesPerGB = 1_073_741_824
+    private static let kibPerGB = 1_048_576
+
+    /// The glance panel's cells, load, memory and free disk from the report's `glance` record, then heat from its
+    /// `heat` record (issue #91), in that order. A part with a missing number, or numbers that cannot be right, is left
+    /// out and the others stay. Heat joins only beside load, memory or free disk: alone, a grey thermometer would state
+    /// the normal case, so with none of them there are no cells. None of them is one of `summaryFacts`, so the
+    /// summary's words and the menu's summary ids stay as they are. Load, memory and disk pictures are the faintest
+    /// grey, whatever the numbers; only heat's changes colour.
+    public static func glanceCells(_ s: HostStatus) -> [GlanceCell] {
+        guard let g = s.glance else { return [] }
+        let parts = [loadCell(g), memoryCell(g), diskCell(g)].compactMap { $0 }
+        guard !parts.isEmpty else { return [] }
+        return parts + [heatCell(s.heat)].compactMap { $0 }
+    }
+
+    /// A load of this or more is left out, so a forged report cannot make the cell hundreds of characters wide.
+    static let loadCeiling = 10_000.0
+
+    /// The 1-minute load average with one decimal place, "2.3". It is a load, not a percentage; VoiceOver names the
+    /// cores it is shared by when the report gives them, "2.3 on 10 cores".
+    private static func loadCell(_ g: HostStatus.Glance) -> GlanceCell? {
+        guard let load = g.load, load < loadCeiling else { return nil }
+        let number = String(format: "%.1f", load)
+        var spoken = number
+        if let cpus = g.cpus, cpus > 0 { spoken += cpus == 1 ? " on 1 core" : " on \(cpus) cores" }
+        return GlanceCell(part: .load, symbol: "cpu", number: number, label: "Load", mark: .ink3, spoken: spoken)
+    }
+
+    /// "11/16 GB", read "11 of 16 GB used". Used is (active + wired + compressed) × page size: our choice of formula;
+    /// whether it matches Activity Monitor is unverified. Used and total are rounded to the nearest whole GB. Left out
+    /// when a sum overflows, when the memory or the page size is 0, or when used is more than there is.
+    private static func memoryCell(_ g: HostStatus.Glance) -> GlanceCell? {
+        guard let memsize = g.memsize, let pagesize = g.pagesize, let active = g.active, let wired = g.wired,
+              let compressed = g.compressed, memsize > 0, pagesize > 0 else { return nil }
+        let (pages1, o1) = active.addingReportingOverflow(wired)
+        let (pages, o2) = pages1.addingReportingOverflow(compressed)
+        let (used, o3) = pages.multipliedReportingOverflow(by: pagesize)
+        guard !o1, !o2, !o3, used <= memsize else { return nil }
+        let (u, total) = (nearestGB(used), nearestGB(memsize))
+        return GlanceCell(part: .memory, symbol: "memorychip", number: "\(u)/\(total) GB", label: "Memory",
+                          mark: .ink3, spoken: "\(u) of \(total) GB used")
+    }
+
+    /// Free space rounded down, so it never shows more than there is: "210 GB", or "<1 GB", read "under 1 GB". Left
+    /// out when the size is 0 or free is more than the size.
+    private static func diskCell(_ g: HostStatus.Glance) -> GlanceCell? {
+        guard let free = g.diskfree, let size = g.disksize, size > 0, free <= size else { return nil }
+        let gb = free / kibPerGB
+        return GlanceCell(part: .disk, symbol: "internaldrive", number: gb == 0 ? "<1 GB" : "\(gb) GB", label: "Free",
+                          mark: .ink3, spoken: gb == 0 ? "under 1 GB" : "\(gb) GB")
+    }
+
+    /// Bytes to whole GB, half a GB and more rounding up. Not `(bytes + half) / bytesPerGB`, which could overflow.
+    private static func nearestGB(_ bytes: Int) -> Int {
+        bytes / bytesPerGB + (bytes % bytesPerGB >= bytesPerGB / 2 ? 1 : 0)
     }
 
     // MARK: Desks

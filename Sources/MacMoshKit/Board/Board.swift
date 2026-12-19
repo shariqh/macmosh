@@ -33,6 +33,8 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
     public var isWaitingForDeskServer: Bool
     /// The menu's summary line, for a Ready workhorse with a report.
     public var summary: String?
+    /// The block's glance cells (issue #135), for a Ready workhorse whose report has a `glance` record; else empty.
+    public var glance: [GlanceCell]
     /// Whether this Mac can reach its home address; for a Ready workhorse whose home address is known.
     public var homeReachable: Bool?
     /// The desks of a Ready workhorse, in name order, closed permanent desks among them. Empty otherwise.
@@ -44,6 +46,8 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
     public var lastReadyDesks: [BoardDesk]?
     /// When that last Ready check was.
     public var lastReadyAt: Date?
+    /// The last report said another account is logged in at the screen (script 0.14.4, issue #294).
+    public var consoleIsAnotherAccount: Bool
     /// Every button but the desks' own, in the menu's order, with the window's own among them.
     public var buttons: [BoardButton]
     /// What the last action on it said, if any.
@@ -66,10 +70,10 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
 
     public init(id: String, name: String, state: WorkhorseState?, symbol: String, headline: String, hint: String?,
                 checkedAt: Date?, isChecking: Bool, isWaitingForDeskServer: Bool, summary: String?,
-                homeReachable: Bool?, desks: [BoardDesk], ended: [EndedDesk], lastReadyDesks: [BoardDesk]?,
+                glance: [GlanceCell] = [], homeReachable: Bool?, desks: [BoardDesk], ended: [EndedDesk], lastReadyDesks: [BoardDesk]?,
                 lastReadyAt: Date?, buttons: [BoardButton], result: String?, scriptVersion: String? = nil,
                 pill: StatePill, resultKind: ResultKind? = nil, updateFailed: Bool = false,
-                lastScriptVersion: String? = nil) {
+                lastScriptVersion: String? = nil, consoleIsAnotherAccount: Bool = false) {
         self.id = id
         self.name = name
         self.state = state
@@ -80,6 +84,7 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
         self.isChecking = isChecking
         self.isWaitingForDeskServer = isWaitingForDeskServer
         self.summary = summary
+        self.glance = glance
         self.homeReachable = homeReachable
         self.desks = desks
         self.ended = ended
@@ -92,6 +97,7 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
         self.resultKind = resultKind
         self.updateFailed = updateFailed
         self.lastScriptVersion = lastScriptVersion
+        self.consoleIsAnotherAccount = consoleIsAnotherAccount
     }
 }
 
@@ -253,15 +259,21 @@ public enum BoardAction: Sendable, Equatable {
 
     /// The menu's action, except for the three the window does in place of a terminal tab (main
     /// window design, section 7.3): `desk new` is the window's New desk form, `desk rename` its Rename
-    /// form, and `desk remove --ask` its Remove confirmation.
+    /// form, and `desk remove --ask` its Remove confirmation. A desk whose name starts with a dash comes after `--`
+    /// (`DeskArguments`).
     public init(_ action: MenuAction) {
         switch action {
         case .tab(let args) where args.count == 3 && args[0] == "desk" && args[1] == "new":
             self = .window(.newDesk(workhorse: args[2]))
-        case .tab(let args) where args.count == 4 && args[0] == "desk" && args[1] == "rename":
-            self = .window(.rename(workhorse: args[2], desk: args[3]))
-        case .tab(let args) where args.count == 5 && args[0] == "desk" && args[1] == "remove" && args[4] == "--ask":
-            self = .window(.remove(workhorse: args[2], desk: args[3]))
+        case .tab(let args) where args.count >= 4 && args[0] == "desk":
+            let read = DeskArguments.read(Array(args.dropFirst(3)))
+            if args[1] == "rename", let read, read.options.isEmpty {
+                self = .window(.rename(workhorse: args[2], desk: read.desk))
+            } else if args[1] == "remove", let read, read.options == ["--ask"] {
+                self = .window(.remove(workhorse: args[2], desk: read.desk))
+            } else {
+                self = .menu(action)
+            }
         default:
             self = .menu(action)
         }

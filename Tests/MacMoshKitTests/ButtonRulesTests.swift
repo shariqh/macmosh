@@ -158,6 +158,60 @@ import Testing
         #expect(WorkhorseBlock.homeLine(false) == "Home address reachable from here: no")
     }
 
+    /// Issue #135: a Ready Mac's glance sits beside its summary, which stays as it was.
+    @Test func aReadyBlockHasTheGlanceBesideItsSummary() {
+        var status = HostStatus.sampleWithDesk
+        status.glance = .sample
+        let r = CheckResult.sample(.ready(signIns: true), status: status, homeReachable: true)
+        let block = WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+        #expect(block.glance == StatusFormat.glanceCells(status))
+        #expect(block.glance.map(\.label) == ["Load", "Memory", "Free"])
+        #expect(block.glance.map(\.number) == ["12.8", "10/16 GB", "739 GB"])
+        #expect(block.summaryFacts == StatusFormat.summaryFacts(.sampleWithDesk))
+        #expect(block.summary == StatusFormat.summaryLine(.sampleWithDesk))
+    }
+
+    /// No glance record (a script older than 0.15.0), or no report: no glance.
+    @Test func aReadyBlockWithoutAGlanceRecordHasNoGlance() {
+        for status in [HostStatus.sampleWithDesk, nil] {
+            let r = CheckResult.sample(.ready(signIns: true), status: status, homeReachable: true)
+            let block = WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+            #expect(block.glance.isEmpty)
+        }
+    }
+
+    /// Issue #91: a hot Ready Mac's glance ends with the heat cell, and its summary stays as it was.
+    @Test func aHotReadyBlockHasTheHeatCellLastAndTheSummaryAsItWas() {
+        var status = HostStatus.sampleWithDesk
+        status.glance = .sample
+        status.heat = HostStatus.Heat(pressure: 2)
+        let r = CheckResult.sample(.ready(signIns: true), status: status, homeReachable: true)
+        let block = WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+        #expect(block.glance == StatusFormat.glanceCells(status))
+        #expect(block.glance.map(\.label) == ["Load", "Memory", "Free", "Heat"])
+        #expect(block.glance.last?.symbol == "thermometer.high" && block.glance.last?.mark == .red)
+        #expect(block.summaryFacts == StatusFormat.summaryFacts(.sampleWithDesk))
+        #expect(block.summary == StatusFormat.summaryLine(.sampleWithDesk))
+    }
+
+    /// The glance, heat included, is for a Ready Mac only, as the summary is.
+    @Test func aBlockThatIsNotReadyHasNoGlance() {
+        var status = HostStatus.sampleWithDesk
+        status.glance = .sample
+        status.heat = HostStatus.Heat(pressure: 2)
+        let able = Workhorse.sample(osVersion: "27.3", arch: "arm64")
+        let locked = CheckResult.sample(.locked, workhorse: able, status: status, homeReachable: true)
+        let down = CheckResult.sample(.notSetUp(.deskServerDown), status: status)
+        let blocks = [WorkhorseBlock.of(locked, waitingForDeskServer: [], now: formatNow, timeZone: formatZone),
+                      WorkhorseBlock.of(down, waitingForDeskServer: [], now: formatNow, timeZone: formatZone),
+                      WorkhorseBlock.of(down, waitingForDeskServer: ["mbp"], now: formatNow, timeZone: formatZone),
+                      WorkhorseBlock.stillChecking(.sample(id: "attic", name: "Attic"))]
+        for block in blocks {
+            #expect(block.kind != .ready)
+            #expect(block.glance.isEmpty, "\(block.headline)")
+        }
+    }
+
     @Test func aBlockThatIsNotReadyHasItsStatesButtonAndTheChecklistOnly() {
         let able = Workhorse.sample(osVersion: "27.3", arch: "arm64")
         let r = CheckResult.sample(.locked, workhorse: able, status: .sampleWithDesk, homeReachable: true)

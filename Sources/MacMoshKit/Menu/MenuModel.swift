@@ -83,7 +83,7 @@ public enum PlainWords {
 }
 
 /// The menu as a tree of entries, and the lines it flattens to, from what the checks found. Built
-/// for the native menu-bar app. Wording that exists already comes from `StatusFormat`.
+/// for the M's menu. Wording that exists already comes from `StatusFormat`.
 public enum MenuModel {
     /// The icon for one state. A different shape for each (design 5.1), so it reads in a monochrome menu bar.
     public static func symbol(for state: WorkhorseState) -> String {

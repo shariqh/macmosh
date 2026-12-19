@@ -79,10 +79,24 @@ private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, s
         #expect(plist?["CFBundleDisplayName"] as? String == "MacMosh")
         #expect(plist?["CFBundleExecutable"] as? String == "MacMosh")
         #expect(plist?["CFBundlePackageType"] as? String == "APPL")
-        #expect(plist?["LSUIElement"] as? Bool == true)
+        #expect(plist?["LSUIElement"] == nil)
         #expect(plist?["LSMinimumSystemVersion"] as? String == "15.0")
         #expect((plist?["NSAppleEventsUsageDescription"] as? String)?.isEmpty == false)
         #expect((plist?["NSLocalNetworkUsageDescription"] as? String)?.isEmpty == false)
+    }
+
+    /// Anti-goal and rule 7 of the regular-app design: no delegate cancels a quit, so a logout is never held up.
+    @Test func theAppNeverCancelsAQuit() throws {                // Review Focus 1
+        let folder = repoRoot().appendingPathComponent("Sources/MacMoshApp")
+        let files = try #require(FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil))
+        var read = 0
+        for case let url as URL in files where url.pathExtension == "swift" {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            read += 1
+            for refused in ["func applicationShouldTerminate(", ".terminateCancel"] {
+                #expect(!text.contains(refused), "\(url.lastPathComponent) contains \(refused)") }
+        }
+        #expect(read > 0, "no Swift file was read under Sources/MacMoshApp")
     }
 
     @Test func theEntitlementsFileHasOnlyAppleEvents() throws {

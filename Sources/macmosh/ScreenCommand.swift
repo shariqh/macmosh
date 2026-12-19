@@ -12,7 +12,7 @@ struct ScreenCommand: AsyncParsableCommand {
     var workhorse: String
 
     func run() async throws {
-        let ui = TerminalInteraction()
+        let ui = TerminalInteraction.forCommandTheAppRuns()
         let paths = Paths.standard()
         let found = try findForRecovery(workhorse, paths: paths, ui: ui)
         let code = await makeRecovery(paths: paths).screen(found, runner: ProcessRunner(), ui: ui)

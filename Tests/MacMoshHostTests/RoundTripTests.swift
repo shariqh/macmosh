@@ -19,6 +19,7 @@ extension HostScriptTests {
         #expect(status.scriptVersion == h.scriptVersion)
         #expect(status.serverUp)
         #expect(status.consoleUser == "tester")
+        #expect(!status.consoleIsAnotherAccount)
         let deskNames: [String] = status.desks.map(\.name.value)
         #expect(deskNames == ["web"])
         #expect(status.definitions.count == 1)

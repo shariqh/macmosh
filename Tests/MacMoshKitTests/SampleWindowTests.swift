@@ -222,6 +222,57 @@ import Testing
         #expect(lines.contains("Spare · Needs an update") && lines.contains("Attic"))
     }
 
+    // MARK: the login and no-M samples (issue #241)
+
+    /// What drive-window.sh will rely on for the Open at login box: the stand-in answers in Task 17's order, and each
+    /// call leaves the status the pair's second value names, so every row of rule 12 is reached.
+    @Test func theLoginSampleAnswersAsTheDriveExpects() throws {
+        let item = try #require(SampleRun.named("window-login")).loginItem
+        #expect(item.status() == .notRegistered)
+        #expect(item.register() == .done)
+        #expect(item.status() == .enabled)
+        #expect(item.unregister() == .done)
+        #expect(item.status() == .notRegistered)
+        #expect(item.register() == .alreadyRegistered)
+        #expect(item.status() == .enabled)
+        #expect(item.unregister() == .jobNotFound)
+        #expect(item.status() == .notRegistered)
+        #expect(item.register() == .launchDeniedByUser)
+        #expect(item.status() == .requiresApproval)
+        #expect(item.unregister() == .done)
+        #expect(item.status() == .notRegistered)
+        #expect(item.register() == .failed)
+        #expect(item.status() == .notRegistered)
+        #expect(item.register() == .failed)
+        #expect(item.status() == .notFound)
+    }
+
+    /// Every sample but window-login has a stand-in that starts not registered, so none reaches SMAppService.
+    @Test func everyOtherSampleHasALoginStandIn() throws {
+        for name in SampleMenu.allCases.map(\.rawValue) + SampleWindow.allCases.map(\.rawValue) where name != "window-login" {
+            let run = try #require(SampleRun.named(name))
+            #expect(run.loginItem is SampleLoginItem, "\(name)")
+            #expect(run.loginItem.status() == .notRegistered, "\(name)")
+        }
+    }
+
+    /// window-no-m starts with the box clear in its own settings file, and alternates Ready and Locked so each check
+    /// changes the menu and writes a line (ruling 11).
+    @Test func theNoMSampleStartsWithTheBoxClearAndChangesAtEachCheck() throws {
+        let noM = try #require(SampleRun.named("window-no-m"))
+        let settings = try #require(SampleRun.named("window-settings"))
+        #expect(AppSettings.inMenuBar(in: WorkhorseStore(paths: noM.settingsPaths)) == false)
+        #expect(AppSettings.inMenuBar(in: WorkhorseStore(paths: settings.settingsPaths)) == true)
+        let temporary = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        #expect(noM.settingsPaths.supportDir.standardizedFileURL.path.hasPrefix(temporary))
+        // A check carries its time, so compare what the menu shows: the state.
+        func state(_ check: Int) -> WorkhorseState? {
+            if case .checked(let r)? = SampleWindow.noMenuBarIcon.gathered(check: check).first { return r.state }
+            return nil
+        }
+        #expect([0, 1, 2, 3].map(state) == [.ready(signIns: true), .locked, .ready(signIns: true), .locked])
+    }
+
     // MARK: the repository sample (issue #218)
 
     @Test func theRepositorySampleHasAReadyNewMacAnOldOneAndALockedOne() async throws {
