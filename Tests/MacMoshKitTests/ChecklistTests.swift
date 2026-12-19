@@ -47,6 +47,7 @@ private func refusingChecklist(paths: Paths, store: WorkhorseStore) -> Checklist
     return Checklist(runner: runner, paths: paths, store: store,
                      checker: StatusChecker(runner: runner, paths: paths, hints: hints),
                      keys: KeyManager(paths: paths, runner: ProcessRunner()), hints: hints,
+                     network: FakeNetwork([:]),
                      local: fakeLocalMac(programs: ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"]))
 }
 
