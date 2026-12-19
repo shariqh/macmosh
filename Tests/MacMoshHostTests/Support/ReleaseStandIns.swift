@@ -10,7 +10,7 @@ extension ReleaseHarness {
     /// The fault test every stand-in starts with.
     private static let has = #"has() { case " ${STANDIN_FAULT:-} " in *" $1 "*) return 0 ;; esac; return 1; }"#
 
-    /// The made-up certificate name the codesign stand-in prints on a disk image's `ambiguous` refusal and its `Using
+    /// The made-up certificate name the codesign stand-in prints on a disk image's or the app's `ambiguous` refusal and its `Using
     /// identity` line, and that the tests look for. The phrase that starts a certificate name, with its colon and space, may
     /// not stand in any tracked file whole (`AppBundleTests.theSigningIdentityIsNeverInTheRepo`), so it is built here from
     /// pieces; the stand-in's script text interpolates this value, so the two cannot drift apart.
@@ -51,23 +51,25 @@ extension ReleaseHarness {
                     [ "$previous" = -i ] && identifier=$path
                     previous=$path
                 done
-                # For a disk image only, signing can be made to say something (issue #246): image-sign-ambiguous is a refusal
-                # that names two certificates, as the tool's own strings show ("%s: ambiguous (matches "%s" and "%s" in %s)",
-                # read with strings on macOS 27.3); image-sign-says is a success that writes a line. The names are made up.
+                # Signing can be made to say something, a disk image's with image-sign-* (issue #246) and the app's two with
+                # app-sign-* (issue #264): *-sign-ambiguous is a refusal that names two certificates, as the tool's own strings
+                # show ("%s: ambiguous (matches "%s" and "%s" in %s)", read with strings on macOS 27.3); *-sign-says is a success
+                # that writes a line. The names are made up.
+                kind=app
+                case "$path" in *.dmg) kind=image ;; esac
+                if has "$kind-sign-ambiguous"; then
+                    previous=""
+                    keychain=""
+                    for word in "$@"; do
+                        [ "$previous" = --keychain ] && keychain=$word
+                        previous=$word
+                    done
+                    echo "$given: ambiguous (matches \"\#(sampleCertificateName)\" and \"\#(sampleCertificateName)\" in $keychain)" >&2
+                    exit 1
+                fi
+                has "$kind-sign-says" && echo "Using identity \"\#(sampleCertificateName)\"" >&2
                 case "$path" in
-                    *.dmg)
-                        if has image-sign-ambiguous; then
-                            previous=""
-                            keychain=""
-                            for word in "$@"; do
-                                [ "$previous" = --keychain ] && keychain=$word
-                                previous=$word
-                            done
-                            echo "$given: ambiguous (matches \"\#(sampleCertificateName)\" and \"\#(sampleCertificateName)\" in $keychain)" >&2
-                            exit 1
-                        fi
-                        has image-sign-says && echo "Using identity \"\#(sampleCertificateName)\"" >&2
-                        [ -z "$identifier" ] || echo "$identifier" > "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ;;
+                    *.dmg) [ -z "$identifier" ] || echo "$identifier" > "$(dirname "$STANDIN_LOG")/identifier-$(basename "$path")" ;;
                 esac
                 exit 0
             fi

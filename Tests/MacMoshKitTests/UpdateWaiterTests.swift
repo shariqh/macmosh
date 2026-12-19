@@ -27,10 +27,28 @@ import Testing
             return text.split(separator: "\n").map(String.init)
         }
 
-        func run(_ args: [String], exitPolls: Int = 4, markerPolls: Int = 4) async -> CommandResult {
-            let script = UpdateWaiter.script(open: open, exitPolls: exitPolls, markerPolls: markerPolls)
-            return await ProcessRunner().run("/bin/sh", ["-c", script, "waiter"] + args,
-                                             environment: UpdateWaiter.environment, stdin: nil, timeout: .seconds(30))
+        /// Runs the waiter as `ProcessWaiterLauncher` starts it: `/bin/sh` with exactly `UpdateWaiter.environment`,
+        /// the folder `/` and no terminal, and returns its exit code. Not through `ProcessRunner`, which merges in the
+        /// environment of the process that runs the tests: a script that needed `HOME` would pass there and fail
+        /// for a user. Its end comes through the end handler (see `Sleeper`); after 30 seconds it is ended.
+        /// `standIn` replaces the sandbox's own `open`.
+        func run(_ args: [String], exitPolls: Int = 4, markerPolls: Int = 4,
+                 standIn: String? = nil) async throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            let script = UpdateWaiter.script(open: standIn ?? open, exitPolls: exitPolls, markerPolls: markerPolls)
+            process.arguments = ["-c", script, "macmosh-update-waiter"] + args
+            process.environment = UpdateWaiter.environment
+            process.currentDirectoryURL = URL(fileURLWithPath: "/")
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            return try await withCheckedThrowingContinuation { done in
+                process.terminationHandler = { done.resume(returning: $0.terminationStatus) }
+                do { try process.run() } catch { done.resume(throwing: error); return }
+                nonisolated(unsafe) let started = process
+                DispatchQueue.global().asyncAfter(deadline: .now() + 30) { if started.isRunning { started.terminate() } }
+            }
         }
 
         /// Waits up to `seconds` for `opened.txt` to have `count` lines.
@@ -106,47 +124,48 @@ import Testing
         defer { box.remove() }
         let sleeper = try Sleeper()
         defer { #expect(sleeper.end()) }
-        let result = await box.run([String(sleeper.pid), box.installed, "-", "-"], exitPolls: 4)
-        #expect(result.exitCode == 75)
+        let code = try await box.run([String(sleeper.pid), box.installed, "-", "-"], exitPolls: 4)
+        #expect(code == 75)
         #expect(!FileManager.default.fileExists(atPath: box.opened.path))
     }
 
     @Test func aMarkerAlreadyGoneOpensOnlyTheNewApp() async throws {
         let box = try Sandbox()
         defer { box.remove() }
-        let result = await box.run([try endedPid(), box.installed, box.marker.path, box.old])
-        #expect(result.exitCode == 0)
+        let code = try await box.run([try endedPid(), box.installed, box.marker.path, box.old])
+        #expect(code == 0)
         #expect(try String(contentsOf: box.opened, encoding: .utf8) == "\(box.installed)\n")
     }
 
+    /// The stand-in `open` moves the marker away a second after it opens the installed app, so the marker goes
+    /// at a step of the waiter's own. The test once waited five seconds for that line and then removed the marker
+    /// itself: on a busy Mac it once failed on that wait alone.
     @Test func theMarkerThatGoesDuringTheWait() async throws {
         let box = try Sandbox()
         defer { box.remove() }
         try Data().write(to: box.marker)
-        let pid = try endedPid()
-        let running = Task { await box.run([pid, box.installed, box.marker.path, box.old], markerPolls: 40) }
-        let opened = await box.waitForLines(1)
-        try? FileManager.default.removeItem(at: box.marker)
-        let result = await running.value
-        #expect(opened)
-        #expect(result.exitCode == 0)
+        let open = try writeOpenThatMovesTheMarker(in: box, after: "1")
+        let code = try await box.run([try endedPid(), box.installed, box.marker.path, box.old], markerPolls: 40,
+                                     standIn: open)
+        #expect(code == 0)
         #expect(box.lines == [box.installed])
+        #expect(FileManager.default.fileExists(atPath: box.marker.path + ".gone"))
     }
 
     @Test func theMarkerThatStaysOpensTheOldAppToo() async throws {
         let box = try Sandbox()
         defer { box.remove() }
         try Data().write(to: box.marker)
-        let result = await box.run([try endedPid(), box.installed, box.marker.path, box.old], markerPolls: 4)
-        #expect(result.exitCode == 0)
+        let code = try await box.run([try endedPid(), box.installed, box.marker.path, box.old], markerPolls: 4)
+        #expect(code == 0)
         #expect(try String(contentsOf: box.opened, encoding: .utf8) == "\(box.installed)\n\(box.old)\n")
     }
 
     @Test func noMarkerStepWithADash() async throws {
         let box = try Sandbox()
         defer { box.remove() }
-        let result = await box.run([try endedPid(), box.installed, "-", "-"])
-        #expect(result.exitCode == 0)
+        let code = try await box.run([try endedPid(), box.installed, "-", "-"])
+        #expect(code == 0)
         #expect(box.lines == [box.installed])
     }
 
@@ -154,8 +173,8 @@ import Testing
     func badArgumentsChangeNothing(_ args: [String]) async throws {
         let box = try Sandbox()
         defer { box.remove() }
-        let result = await box.run(args)
-        #expect(result.exitCode == 64)
+        let code = try await box.run(args)
+        #expect(code == 64)
         #expect(!FileManager.default.fileExists(atPath: box.opened.path))
     }
 
@@ -205,5 +224,87 @@ import Testing
         #expect(seen.contains("cwd=/\n"))
         #expect(seen.contains("PATH=/usr/bin:/bin:/usr/sbin:/sbin\n"))
         #expect(seen.contains("leak=unset\n"))
+    }
+
+    /// Writes an executable `/bin/sh` script into the sandbox and returns its path.
+    func writeScript(_ name: String, in box: Sandbox, _ body: String) throws -> String {
+        let path = box.root.appendingPathComponent(name).path
+        try Data("#!/bin/sh\n\(body)\n".utf8).write(to: URL(fileURLWithPath: path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        return path
+    }
+
+    /// The pid of a `/bin/sleep` of `seconds` whose parent shell has already ended, so this test process never has
+    /// to collect it: `kill -0` succeeds on a process that has ended and has not been collected (see
+    /// `theLauncherStartsItDetached`).
+    func orphanPid(sleeping seconds: String) throws -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "/bin/sleep \(seconds) </dev/null >/dev/null 2>&1 & echo $!"]
+        let out = Pipe()
+        p.standardOutput = out
+        try p.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// With `exitPolls` 1 the waiter finds the process alive once, waits half a second and looks again. A process
+    /// that ends a third of a second after it started is alive at the first look and gone at the second, so the
+    /// waiter opens the app. One look too few exits 75 at once. When the waiter starts late on a busy Mac, its
+    /// first look finds the process gone already: the test then passes without trying the boundary.
+    @Test func theProcessGoneAtTheLastPollOpensTheApp() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let code = try await box.run([try orphanPid(sleeping: "0.3"), box.installed, "-", "-"], exitPolls: 1)
+        #expect(code == 0)
+        #expect(box.lines == [box.installed])
+    }
+
+    /// A stand-in `open` like the sandbox's own that, when it opens the installed app, also moves the marker away
+    /// `seconds` later, in the background.
+    func writeOpenThatMovesTheMarker(in box: Sandbox, after seconds: String) throws -> String {
+        let marker = ShellQuote.posix(box.marker.path), gone = ShellQuote.posix(box.marker.path + ".gone")
+        return try writeScript("moving-open", in: box, """
+            if [ "$1" = \(ShellQuote.posix(box.installed)) ]; then
+                { /bin/sleep \(seconds); /bin/mv \(marker) \(gone); } </dev/null >/dev/null 2>&1 &
+            fi
+            printf '%s\\n' "$1" >> \(ShellQuote.posix(box.opened.path))
+            """)
+    }
+
+    /// With `markerPolls` 1 the waiter finds the marker once, waits half a second and looks again. A stand-in
+    /// `open` moves the marker away a tenth of a second after it opens the installed app, so the marker is there
+    /// at the first look and gone at the second: the old app is not opened. One look too few opens it at once.
+    @Test func theMarkerGoneAtTheLastPollOpensOnlyTheNewApp() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try Data().write(to: box.marker)
+        let open = try writeOpenThatMovesTheMarker(in: box, after: "0.1")
+        let code = try await box.run([try endedPid(), box.installed, box.marker.path, box.old], markerPolls: 1,
+                                     standIn: open)
+        #expect(code == 0)
+        #expect(box.lines == [box.installed])
+    }
+
+    /// Installed, marker and old paths with a space, a single quote and a new line each reach `open` whole. The
+    /// stand-in ends each argument with a NUL, since a new line is part of the paths.
+    @Test func pathsWithASpaceAQuoteAndANewLine() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let folder = box.root.appendingPathComponent("Den Loft's\nApps")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let installed = folder.appendingPathComponent("Mac Mosh's\n.app").path
+        let old = folder.appendingPathComponent(".stage 'x'\n/Mac Mosh's\n.app").path
+        let marker = folder.appendingPathComponent("install ing'\n")
+        try Data().write(to: marker)
+        let record = box.root.appendingPathComponent("opened0")
+        let open = try writeScript("nul-open", in: box, "printf '%s\\0' \"$1\" >> \(ShellQuote.posix(record.path))")
+
+        let code = try await box.run([try endedPid(), installed, marker.path, old], markerPolls: 1, standIn: open)
+        #expect(code == 0)
+        let opened = try Data(contentsOf: record).split(separator: 0, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
+        #expect(opened == [installed, old, ""])
     }
 }

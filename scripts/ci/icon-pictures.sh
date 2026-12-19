@@ -41,12 +41,13 @@
 #                                       rendered all six and icontool drew the sheet; NOT-SHOWN when no ictool
 #                                       is found or none renders, FAIL only when icontool cannot draw six renders
 #   the system draws the dark M in the Dark icon style   (darkstyle only) the workflow's setting reads back
-#                                       RegularDark, the unlit tile icontool reads in the system's icon, drawn
-#                                       under aqua, is dark (luminance under 0.35), and its lit centre tile is blue
+#                                       RegularDark, the field icontool reads in the system's icon, drawn
+#                                       under aqua, is dark (luminance under 0.25), and its M's centre cell is blue
 #                                       or violet (lit_tinted: blue at least 0.7 and blue minus green at least
-#                                       0.25), as both Ms' are and a grey generic dark icon's is not; NOT-SHOWN otherwise,
+#                                       0.25), as the dark M's #A994FF is and the light M's white and a grey generic
+#                                       dark icon's are not; NOT-SHOWN otherwise,
 #                                       with the setting, what it reads and the readings (issue 183)
-# In every mode the log says which M the system's icon shows under each drawing appearance (icontool's "tile"
+# In every mode the log says which icon the system shows under each drawing appearance (icontool's "tile"
 # and "lit" lines). It exits 1 when any check is FAIL, and never on how a picture looks: a person reads the pictures.
 set -uo pipefail
 
@@ -167,16 +168,17 @@ else
     result "the icon sheet was drawn" FAIL "icontool drew $drawn of the 2 sheets; icon.log has what it said"
 fi
 # Which M the system's icon shows: icontool's "tile" lines, from the 1x run (the 2x run reads the same images).
-# The light M's unlit tiles are near white and the dark M's near #32313A, so 0.35 splits them. A sample that is not
+# The light field there is violet (luminance about 0.34) and the dark one near black (about 0.12), so 0.25 splits
+# them. A sample that is not
 # opaque (icontool prints "transparent") is no reading: it missed the icon.
 which_m() {
     local line
     line=$(grep -m1 "^tile $1 #" "$LOG") || { echo "no reading"; return; }
-    awk -v l="$line" 'BEGIN { split(l, f, " "); printf "%s, the %s M", f[3], (f[4] < 0.35 ? "dark" : "light") }'
+    awk -v l="$line" 'BEGIN { split(l, f, " "); printf "%s, the %s M", f[3], (f[4] < 0.25 ? "dark" : "light") }'
 }
-# lit_tinted <light|dark>: whether icontool's "lit" reading, the middle of the M's centre tile, is blue or violet: blue at
-# least 0.7 and blue minus green at least 0.25, on channels from 0 to 1. Both Ms' centres are (the light M's about
-# #7B61DC, the dark M's #7A8DF7, IconArt.lit); a grey icon's is not.
+# lit_tinted <light|dark>: whether icontool's "lit" reading, the middle of the M's centre cell, is blue or violet: blue at
+# least 0.7 and blue minus green at least 0.25, on channels from 0 to 1. The dark M's #A994FF is (IconArt.mColor); the
+# light M's white and a grey icon's are not.
 lit_tinted() {
     local line hex g b
     line=$(grep -m1 "^lit $1 #" "$LOG") || { echo "no reading"; return; }

@@ -59,7 +59,7 @@ extension HostStatus {
         var lines = [
             "macmosh-host\t1\t\(scriptVersion)",
             "os\t\(osVersion)\t\(arch)",
-            "console\t\(consoleUser ?? "")",
+            consoleUser.map { "console\t\($0)\t\(consoleIsAnotherAccount ? "other" : "self")" } ?? "console\t",
             "server\t\(serverUp ? "up" : "down")",
             "signins\t\(tri(signIns, "ok", "off"))",
             "filevault\t\(tri(fileVault, "on", "off"))",
@@ -100,6 +100,7 @@ func fakeLocalMac(programs: Set<String>, iTerm: Bool = true) -> LocalMac {
 ///
 /// The runner answers the status call with `report` (with no report, the shell can't find the script:
 /// exit 127), the script's `version` call with the report's version, and every other call with success.
+/// `statusText` and `versionText`, when given, are what those two calls print instead.
 struct ChecklistFixture {
     let paths: Paths
     let store: WorkhorseStore
@@ -109,7 +110,7 @@ struct ChecklistFixture {
 
     init(report: HostStatus?, hints: Hints = .allFine,
          programs: Set<String> = ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"],
-         workhorse: Workhorse = .sample()) {
+         workhorse: Workhorse = .sample(), statusText: String? = nil, versionText: String? = nil) {
         let paths: Paths
         do { paths = try temporaryPaths() } catch { fatalError("could not make temporary paths: \(error)") }
         self.paths = paths
@@ -125,7 +126,8 @@ struct ChecklistFixture {
                 guard let report else {
                     return FakeRunner.failed(127, stderr: "zsh:1: no such file or directory: /Users/alex/.macmosh/macmosh-host\n")
                 }
-                return FakeRunner.ok(remote == statusCall ? report.reportText : report.scriptVersion + "\n")
+                return FakeRunner.ok(remote == statusCall ? statusText ?? report.reportText
+                                                          : versionText ?? report.scriptVersion + "\n")
             }
             return FakeRunner.ok()
         }

@@ -197,9 +197,10 @@ public struct Checklist: Sendable {
         return Look(workhorse: w, outcomes: outcomes, result: result, brewPath: brew)
     }
 
-    /// The script on the workhorse, as far as one check can tell. A report gives its version. When ssh
-    /// signed in but the report couldn't be read, the script is asked for its version once, so a newer
-    /// script is never mistaken for an old one.
+    /// The script on the workhorse, as far as one check can tell. A report gives its version, and so does a
+    /// report's header line when the rest couldn't be read. Without either, when ssh signed in, the script is
+    /// asked for its version once, so a newer script is never mistaken for an old one. A shell start-up file
+    /// may print before the version, so the last plain version in the answer counts.
     private func installedScript(_ w: Workhorse, _ r: CheckResult) async -> InstalledScript {
         if let report = r.status { return .version(report.scriptVersion) }
         guard let address = WorkhorseChecks.signedInAddress(r) else { return .unreadable }
@@ -207,12 +208,12 @@ public struct Checklist: Sendable {
         case .notSetUp(.hostScriptMissing):
             return .absent
         case .notSetUp(.hostScriptOutdated), .notSetUp(.unreadableReport):
+            if let reported = r.reportedScriptVersion { return .version(reported) }
             let result = await ssh(w, address, SSHInvocation.hostCommand(["version"]), timeout: Self.shortTimeLimit)
             guard case .ok(let out) = SSHProbe.classify(result) else { return .unreadable }
-            let version = out.split(whereSeparator: \.isNewline).first.map(String.init)?
-                .trimmingCharacters(in: .whitespaces) ?? ""
-            let looksRight = !version.isEmpty && version.allSatisfy { $0.isASCII && ($0.isNumber || $0 == ".") }
-            return looksRight ? .version(version) : .unreadable
+            let pieces = out.split { $0.isNewline || $0.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            return pieces.last(where: HostStatus.isPlainVersion).map { .version($0) } ?? .unreadable
         default:
             return .unreadable
         }

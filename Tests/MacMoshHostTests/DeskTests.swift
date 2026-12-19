@@ -33,6 +33,17 @@ extension HostScriptTests {
             """)
     }
 
+    /// alex at the screen, while the script runs as tester (the harness's `id -un`).
+    private func anotherAccountAtTheScreen(_ h: HostHarness) throws {
+        try h.stub("stat", script: """
+            if [ "$1" = "-f" ] && [ "$2" = "%Su" ] && [ "$3" = "/dev/console" ]; then
+                echo alex
+                exit 0
+            fi
+            exec /usr/bin/stat "$@"
+            """)
+    }
+
     @Test func folderWithSpacesQuotesAndDollar() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         let odd = h.home.appendingPathComponent("My \"Proj\" $HOME it's é")
@@ -239,6 +250,20 @@ extension HostScriptTests {
         #expect(h.run(["folders", "~/projects"]).stdout == "api\nsite\n")
     }
 
+    /// A folder the login can't read is not an empty one (issue #295): exit 10, a line on standard error, no list.
+    @Test func foldersSaysWhenItCannotReadTheFolder() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        let projects = try makeFolder(h, "projects")
+        try FileManager.default.createDirectory(at: projects.appendingPathComponent("api"), withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: projects.path)
+        // Runs before cleanUp, so the temporary home can be removed.
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: projects.path) }
+        let r = h.run(["folders", "~/projects"])
+        #expect(r.exitCode == 10)
+        #expect(r.stdout == "")
+        #expect(r.stderr == "macmosh-host: can't read the folder: ~/projects\n")
+    }
+
     @Test func deskNewAcceptsATilde() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         let folder = try makeFolder(h, "projects")
@@ -328,6 +353,27 @@ extension HostScriptTests {
         #expect(h.tmux(["list-sessions"]).exitCode != 0)
     }
 
+    /// The default `launchctl` stand-in fails, as the kickstart does when this account has no login session.
+    @Test func deskNewSaysLogInWhenAnotherAccountIsAtTheScreen() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try anotherAccountAtTheScreen(h)
+        let r = h.run(["desk-new", "x", h.home.path])
+        #expect(r.exitCode == 3)
+        #expect(r.stderr.contains("Log in first."))
+        #expect(r.stderr.contains("Another account is logged in at this Mac's screen, so desks can't start. Log in first."))
+        #expect(!r.stderr.contains("Nobody is logged in"))
+        #expect(h.tmux(["list-sessions"]).exitCode != 0)
+    }
+
+    /// This account may still be logged in behind the other one, so the login agent is asked all the same.
+    @Test func anotherAccountAtTheScreenStillAsksTheLoginAgent() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try anotherAccountAtTheScreen(h)
+        try loginAgentStub(h)
+        #expect(h.run(["attach", "--dry-run", "x"]).exitCode == 4)
+        #expect(h.tmux(["list-sessions"]).exitCode == 0)
+    }
+
     @Test func attachUnknownDeskExits4() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         _ = h.run(["start"])
@@ -382,10 +428,36 @@ extension HostScriptTests {
     @Test func restartServerClosesNothingWhenNobodyIsLoggedIn() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
         _ = h.run(["start"])
-        _ = h.run(["desk-new", "d", h.home.path])
+        _ = h.run(["desk-new", "d", h.home.path, "--no-reopen"])
         try nobodyAtTheScreen(h)
         #expect(h.run(["restart-server", "--yes"]).exitCode == 3)
         #expect(h.tmux(["has-session", "-t", "=d"]).exitCode == 0)
+    }
+
+    /// A running desk server means this account may be logged in behind the other one, and the app
+    /// offers the restart then (Ready, sign-ins off), so the script goes ahead as it does for this account.
+    @Test func restartServerGoesAheadWhenAnotherAccountIsAtTheScreenAndTheServerIsUp() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        _ = h.run(["desk-new", "d", h.home.path, "--no-reopen"])
+        try anotherAccountAtTheScreen(h)
+        try loginAgentStub(h)
+        #expect(h.run(["restart-server", "--yes"]).exitCode == 0)
+        #expect(h.tmux(["has-session", "-t", "=d"]).exitCode == 1)
+        let log = try String(contentsOf: h.home.appendingPathComponent("launchctl.log"), encoding: .utf8)
+        #expect(log == "kickstart gui/\(getuid())/io.github.shariqh.macmosh.host\n")
+    }
+
+    /// The default `launchctl` stand-in fails, as the kickstart does when this account has no login session.
+    @Test func restartServerSaysLogInWhenAnotherAccountIsAtTheScreenAndTheServerIsDown() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try anotherAccountAtTheScreen(h)
+        let r = h.run(["restart-server", "--yes"])
+        #expect(r.exitCode == 3)
+        #expect(r.stderr.contains("Log in first."))
+        #expect(r.stderr.contains("Another account is logged in at this Mac's screen, so desks can't start. Log in first."))
+        #expect(!r.stderr.contains("Nobody is logged in"))
+        #expect(h.tmux(["list-sessions"]).exitCode != 0)
     }
 }
 }

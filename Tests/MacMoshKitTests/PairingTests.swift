@@ -112,6 +112,8 @@ private func mode(_ url: URL) throws -> Int {
         let w = Workhorse.sample(id: "mbp", user: "alex", mainAddress: "workhorse")
         let argv = f.pairing.copyIDArgv(for: w)
         #expect(argv.first == "ssh-copy-id")
+        // Forced, so it installs MacMosh's key even when another key of the user's already signs in (#285).
+        #expect(argv.dropFirst().first == "-f")
         #expect(argv.contains("StrictHostKeyChecking=yes"))
         #expect(argv.contains("HostKeyAlias=macmosh-mbp"))
         let iPositions = argv.indices.filter { argv[$0] == "-i" }
@@ -121,8 +123,9 @@ private func mode(_ url: URL) throws -> Int {
         let tail: [String] = Array(argv.suffix(2))
         let expectedTail: [String] = ["--", "alex@workhorse"]
         #expect(tail == expectedTail)
-        let options: [String] = SSHInvocation.hostKeyOptions(for: w, paths: f.paths)
-        let middle: [String] = Array(argv.dropFirst(3).dropLast(2))
+        // ssh-copy-id hands every -o to each ssh it runs; ControlPath=none keeps them off a shared connection.
+        let options: [String] = SSHInvocation.hostKeyOptions(for: w, paths: f.paths) + ["-o", "ControlPath=none"]
+        let middle: [String] = Array(argv.dropFirst(4).dropLast(2))
         #expect(middle == options)
     }
 
@@ -185,6 +188,35 @@ private func mode(_ url: URL) throws -> Int {
         #expect(probe.last == "scutil --get ComputerName")
         #expect(probe.contains(g.paths.defaultIdentity.path))
         #expect(g.ui.said.last == "Paired. Next: macmosh prepare workhorse --fix")
+    }
+
+    /// Issue #285. The user's own key, named as an IdentityFile in their ssh settings, already signs
+    /// in. ssh-copy-id's check that a key is already there offers that key too, so without `-f` it
+    /// says "All keys were skipped" and exits 0 having installed nothing. This fake does just that.
+    private static func copyThatSkipsUnlessForced(_ installed: Box<Bool>) -> @Sendable ([String]) -> Void {
+        { argv in if argv.contains("-f") { installed.value = true } }
+    }
+
+    @Test func pairInstallsItsOwnKeyWhenAnotherKeyAlreadySignsIn() async throws {
+        // The check signs in with the user's key, so it works whether MacMosh's key is there or not.
+        let installed = Box(false)
+        let f = try PairingFixture(answers: ["yes"], onCopy: Self.copyThatSkipsUnlessForced(installed))
+        let w = try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)
+        #expect(w.paired)
+        #expect(installed.value, "paired without MacMosh's key on the remote Mac")
+    }
+
+    @Test func pairInstallsItsOwnKeyWhenAnotherKeyNeedsTheAgent() async throws {
+        // The user's key signs in only through the agent, which the check turns off: the check
+        // works only once MacMosh's own key is there.
+        let installed = Box(false)
+        let denied = FakeRunner.failed(255, stderr: "alex@workhorse: Permission denied (publickey,password,keyboard-interactive).\n")
+        let f = try PairingFixture(answers: ["yes"],
+                                   probeAnswer: { installed.value ? FakeRunner.ok(PairingSamples.computerName + "\n") : denied },
+                                   onCopy: Self.copyThatSkipsUnlessForced(installed))
+        let w = try await f.pairing.pair("alex@workhorse", confirmedFingerprint: nil, ui: f.ui)
+        #expect(w.paired)
+        #expect(installed.value)
     }
 
     @Test func aNameTakenFromTheAddressBecomesTheComputerName() async throws {
@@ -330,6 +362,55 @@ private func mode(_ url: URL) throws -> Int {
         #expect(named.name == "My Studio")
     }
 
+    // MARK: where the key is read (issue #288)
+
+    @Test func addScansTheHostAndPortSSHWouldUse() async throws {
+        // ~/.ssh/config has `Host attic`, `HostName 192.168.1.20`, `Port 2222`.
+        let config = FakeRunner.ok("user alex\nhostname 192.168.1.20\nport 2222\n")
+        let f = try PairingFixture(answers: [], sshConfig: config)
+        let w = try await f.pairing.add(target: "alex@attic", name: nil)
+        let asked: [[String]] = f.runner.calls.map(\.argv).filter { $0.dropFirst().first == "-G" }
+        #expect(asked == [["ssh", "-G", "--", "alex@attic"]])
+        let expected: [[String]] = [["ssh-keyscan", "-T", "5", "-t", "ed25519", "-p", "2222", "192.168.1.20"]]
+        #expect(f.scans == expected)
+        // The saved address stays the one typed, so every later ssh call reads the same settings.
+        #expect(w.mainAddress == "attic")
+        #expect(w.hostKey == PairingSamples.hostKey)
+    }
+
+    @Test func addStopsWhenSSHGoesThroughAnotherHost() async throws {
+        for line in ["proxyjump alex@loft.example.com", "proxycommand nc %h %p"] {
+            let config = FakeRunner.ok("user alex\nhostname 192.168.1.20\nport 22\n\(line)\n")
+            let f = try PairingFixture(answers: [], sshConfig: config)
+            await #expect(throws: HostKeyError.throughAnotherHost(address: "attic"), "\(line)") {
+                try await f.pairing.add(target: "alex@attic", name: nil)
+            }
+            #expect(f.scans.isEmpty)
+            #expect(try f.store.load().isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: f.paths.knownHostsFile.path))
+        }
+    }
+
+    @Test func addScansTheAddressAsTypedWhenSSHCannotSay() async throws {
+        let answers: [CommandResult] = [
+            FakeRunner.failed(255, stderr: "line 2: Bad configuration option: bogus\n"),
+            CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true),
+            FakeRunner.ok(""),
+        ]
+        for answer in answers {
+            let f = try PairingFixture(answers: [], sshConfig: answer)
+            _ = try await f.pairing.add(target: "alex@attic", name: nil)
+            let expected: [[String]] = [["ssh-keyscan", "-T", "5", "-t", "ed25519", "attic"]]
+            #expect(f.scans == expected, "\(answer)")
+        }
+    }
+
+    @Test func aRouteThroughAnotherHostSaysSoInOneMessage() {
+        let text = Pairing.explain(HostKeyError.throughAnotherHost(address: "attic"), target: "alex@attic")
+        #expect(text == "Your ssh settings reach attic through another host (ProxyJump or ProxyCommand), "
+                + "so MacMosh can't read its host key. Check the address, or pair the remote Mac at an address ssh reaches directly.")
+    }
+
     @Test func publicKeyBlobIsTheBase64Field() async throws {
         let f = try PairingFixture(answers: [])
         try await f.keys.ensureIdentity()
@@ -393,7 +474,8 @@ private func mode(_ url: URL) throws -> Int {
         let errors: [Error] = [
             PairingError.badTarget("workhorse"), PairingError.keyDiffers, PairingError.declined,
             PairingError.copyFailed(1), PairingError.keyNotAccepted, PairingError.identityUnusable(path: "/k"),
-            HostKeyError.noKey(address: "workhorse"), HostKeyError.malformed, StoreError.notFound("x"),
+            HostKeyError.noKey(address: "workhorse"), HostKeyError.malformed,
+            HostKeyError.throughAnotherHost(address: "workhorse"), StoreError.notFound("x"),
         ]
         for error in errors {
             let text = Pairing.explain(error, target: "alex@workhorse")

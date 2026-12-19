@@ -148,8 +148,7 @@ struct DeskCommand: AsyncParsableCommand {
             abstract: "Rename a desk. With no new name it asks for one.",
             discussion: """
                 The desk keeps its windows and whatever runs in them, its folder, its startup command, and \
-                whether it comes back after a restart or is permanent. Tabs that are open on it keep working; \
-                their titles may still say the old name.
+                whether it comes back after a restart or is permanent. Tabs that are open on it keep working.
                 """
         )
 

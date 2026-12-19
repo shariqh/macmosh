@@ -1,14 +1,16 @@
 import Combine
 import Foundation
 
-/// The one object the menu's view observes: the menu on screen, its notice line and its update line,
-/// nothing else (issue #107).
+/// The one object the menu's view observes: the menu on screen, its notice line and its update line, and
+/// whether the M is in the menu bar (`inMenuBar`), nothing else (issue #107).
 ///
 /// `MenuRefresher` also publishes what the checks found, for the main window (`latest`, `lastReady`,
 /// `checking`, `isRefreshing`, `waitingForDeskServer`), and each change to any of them would make every
 /// view that observes the refresher draw again. A change to the menu's content closes an open submenu
 /// (the trial, question 5), and whether drawing the same content again does was not tried. So the view
-/// observes this instead, and this changes only when `HoldStill` lets a different menu through.
+/// observes this instead. `shown` changes only when `HoldStill` lets a different menu through; `inMenuBar`
+/// never passes through `HoldStill` and changes only through `bindingSet(_:)` (a person removed the M) or
+/// `setInMenuBar(_:)` (the app's setting), never with the checks (regular-app design 3.5).
 ///
 /// It also keeps the moment after each close: `HoldStill` holds changes from the close notice until
 /// `closingWait` has passed, and this object schedules that wait and cancels it when the menu opens
@@ -26,6 +28,10 @@ public final class MenuOnScreen: ObservableObject {
     /// open with a submenu only when the moment after it closes has passed or when it next opens.
     @Published public private(set) var shown: MenuShown
 
+    /// Whether the M is in the menu bar. Apart from `shown`: it never passes through HoldStill, and nothing the refresher
+    /// or the updater publishes changes it (issue #107).
+    @Published public private(set) var inMenuBar: Bool
+
     /// Checks the workhorses and does what a line asks. Kept here so the app observes only this object.
     public let refresher: MenuRefresher
 
@@ -42,12 +48,15 @@ public final class MenuOnScreen: ObservableObject {
     private var watch: AnyCancellable?
     private var updates: AnyCancellable?
 
-    /// Follows `refresher`'s menu and notice from now on. `log` takes the lines of `MenuLog`; `sleep`
-    /// is how the moment after a close is waited out, and tests pass a stand-in that doesn't wait.
-    public init(refresher: MenuRefresher, log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) },
+    /// Follows `refresher`'s menu and notice from now on. `inMenuBar` is whether the M starts in the menu bar.
+    /// `log` takes the lines of `MenuLog`; `sleep` is how the moment after a close is waited out, and tests pass a
+    /// stand-in that doesn't wait.
+    public init(refresher: MenuRefresher, inMenuBar: Bool = true,
+                log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) },
                 sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
         let first = MenuShown(menu: refresher.menu, notice: refresher.notice)
         shown = first
+        self.inMenuBar = inMenuBar
         hold = HoldStill(first)
         latest = first
         self.refresher = refresher
@@ -75,6 +84,27 @@ public final class MenuOnScreen: ObservableObject {
         }
     }
 
+    /// Publishes only a change. What Settings' box and the saved setting use.
+    public func setInMenuBar(_ on: Bool) {
+        if inMenuBar != on { inMenuBar = on }
+    }
+
+    /// The M's isInserted binding's setter (regular-app design [S18], rule 9). A value equal to `inMenuBar` is ignored and
+    /// gives false: that is SwiftUI echoing a change the app made itself, such as clearing the box. Any other value is
+    /// published at once, writes MenuLog.iconRemoved when it is false, and gives true, meaning "save it".
+    ///
+    /// Apple: if the user removes the item from the menu bar, "the binding will be set to false"
+    /// (regular-app design [S18]). Apple does not say whether SwiftUI also sets the binding when the app itself changes
+    /// the value the getter returns, and nothing in the design settles it. It need not be settled: such a call brings
+    /// the value `inMenuBar` already holds, and the guard on an equal value ignores it, so either way nothing is saved
+    /// or logged twice.
+    @discardableResult public func bindingSet(_ on: Bool) -> Bool {
+        guard on != inMenuBar else { return false }
+        inMenuBar = on
+        if !on { log(MenuLog.iconRemoved) }
+        return true
+    }
+
     /// AppKit says the menu began tracking: the person is opening it. What was held is shown now, in
     /// case its close was never heard, and the moment after an earlier close is cancelled.
     public func menuBegan() {
@@ -93,6 +123,18 @@ public final class MenuOnScreen: ObservableObject {
             await sleep(Self.closingWait)
             self?.closingPassed(ended)
         }
+    }
+
+    /// AppKit says a menu ended tracking; `object` is what the notice carried. It is the M's menu closing when the M's
+    /// menu is open (its beginning counted, so this is its end whatever object the notice carries: the regular-app
+    /// design quotes Apple on the object of the beginning notice only [S31]), or when `object` itself counts (a close
+    /// whose opening was never heard). Then it does what `menuEnded()` does and gives true. Otherwise it is the end of
+    /// a menu of the app's own menu bar: nothing is held, no wait starts, and it gives false (regular-app design
+    /// rule 17).
+    @discardableResult public func menuEnded(_ object: MenuTrackingObject) -> Bool {
+        guard hold.isOpen || object.countsAsMenuOpen else { return false }
+        menuEnded()
+        return true
     }
 
     /// The moment after `ended` has passed. `HoldStill` does nothing if a later close or an opening

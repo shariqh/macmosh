@@ -9,7 +9,8 @@ import Testing
 
     @Test func noWindowSentenceNamesTheMacmoshCommand() {
         let errors: [HostCommandError] = [
-            .badInput, .alreadyExists, .noSuchDesk, .noProjectsFolder, .nobodyLoggedIn, .serverDidNotStart,
+            .badInput, .alreadyExists, .noSuchDesk, .noProjectsFolder, .nobodyLoggedIn, .anotherAccountAtScreen,
+            .serverDidNotStart,
             .failed(exitCode: 255, message: "Your ssh key is locked: MacMosh can't use its key file. Run: macmosh status attic"),
             .failed(exitCode: 255, message: "The remote Mac turned MacMosh's key down. Check it with: macmosh status"),
             .failed(exitCode: 255, message: "MacMosh has no saved host key for this remote Mac. Pair it again with: macmosh pair"),
@@ -37,6 +38,10 @@ import Testing
                 == "The desk server on Attic didn't start. Run the checklist on its page to fix it.")
         #expect(DeskFormat.message(.nobodyLoggedIn, workhorse: attic, for: .window)
                 == DeskFormat.message(.nobodyLoggedIn, workhorse: attic, for: .terminal))
+        #expect(DeskFormat.message(.anotherAccountAtScreen, workhorse: attic, for: .window)
+                == DeskFormat.message(.anotherAccountAtScreen, workhorse: attic, for: .terminal))
+        #expect(DeskFormat.message(.anotherAccountAtScreen, workhorse: attic, for: .window)
+                == "Another account is logged in at Attic's screen, so desks can't start. Log in at that Mac first.")
         // Exit 6 has a short sentence of its own in the window (issue #147, WindowNotReadyTests).
         #expect(DeskFormat.message(.badInput, workhorse: attic, for: .window)
                 == "Attic didn't accept the name or the folder. The folder must exist on Attic.")
