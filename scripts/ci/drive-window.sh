@@ -1358,18 +1358,20 @@ app_down() {
 # None of them means the element closed. Nor does a notfound unless app_down then finds the app up with its one window,
 # and again 0.5 s later; otherwise it keeps asking until the time is up, so one failed windows read is no FAIL
 # (issue #303). A caller's FAIL row gives "$(app_down "<its own detail>")", which says which. With a third argument, an
-# element's id, it reads that element's value once into gone_read, at the first such notfound and before the 0.5 s
-# wait, for a row that holds a state only briefly (the "Updating…" checks).
+# element's id, it reads that element's value once into gone_read, at the first exact notfound and before app_down
+# and the 0.5 s wait, with nothing between, for a row that holds a state only briefly (the "Updating…" checks).
 gone_read=""
 gone_id() {
     local deadline=$((SECONDS + $2)) row=${3:-}
     gone_read=""
     while [ "$SECONDS" -lt "$deadline" ]; do
-        if [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ] && [ -z "$(app_down)" ]; then
+        if [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ]; then
             if [ -n "$row" ]; then gone_read=$(val "$row"); row=""; fi
             # A window that closes a moment after the sheet is no pass either: the app must still be up 0.5 s on.
-            sleep 0.5
-            [ -z "$(app_down)" ] && return 0
+            if [ -z "$(app_down)" ]; then
+                sleep 0.5
+                [ -z "$(app_down)" ] && return 0
+            fi
         fi
         sleep 0.5
     done

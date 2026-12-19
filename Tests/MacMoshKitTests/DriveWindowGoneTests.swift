@@ -32,8 +32,9 @@ import Testing
     /// `wax windows` gives `windows` the same way. An empty answer prints nothing, as `wax` does when windowtool is
     /// stopped at its time limit. `left` is the find answers not given yet when `gone_id` returned; `why` is what
     /// `app_down "the sheet is still there"` printed after it. With `read`, the call is `gone_id form.newDesk <seconds>
-    /// <read>`; the stand-in `val` answers "Updating…" until `wax windows` has been asked twice (the check that the app is
-    /// up, then the recheck 0.5 s on) and "No tab" after, as the row does once the sample's 0.8-second check lands.
+    /// <read>`; the stand-in `val` answers "Updating…" until `wax windows` has been asked once (app_down's check) and
+    /// "No tab" after, as the row does once the sample's 0.8-second check lands: only a read straight after the notfound,
+    /// with nothing between, sees "Updating…".
     /// `read` in the result is `$gone_read` after gone_id, and `vals` the ids `val` was asked for, one a line.
     func run(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running, seconds: Int = 2,
              read: String? = nil) throws -> Run {
@@ -67,7 +68,7 @@ import Testing
             }
             val() {
                 echo "$1" >> \(vals.path)
-                if [ "$(wc -l < \(asked.path))" -lt 2 ]; then echo "Updating…"; else echo "No tab"; fi
+                if [ "$(wc -l < \(asked.path))" -lt 1 ]; then echo "Updating…"; else echo "No tab"; fi
             }
             \(start)
             \(try function("windows"))
@@ -139,9 +140,10 @@ import Testing
         #expect(run.why == why)
     }
 
-    /// With an element's id, gone_id reads its value once, at the first notfound with the app up and before the 0.5 s
-    /// recheck: a row that says "Updating…" for the sample's 0.8-second check is read while it still does (issue #303).
-    @Test func itReadsTheRowBeforeTheRecheck() throws {
+    /// With an element's id, gone_id reads its value once, at the first exact notfound and before app_down's windows
+    /// read and the 0.5 s recheck, as the checks read it before #436: a row that says "Updating…" for the sample's
+    /// 0.8-second check is read while it still does (issue #303).
+    @Test func itReadsTheRowStraightAfterTheNotfound() throws {
         let run = try run(["notfound"], read: "desk.garden-planner.status")
         #expect(run.status == 0)
         #expect(run.read == "Updating…")
