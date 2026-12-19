@@ -125,6 +125,52 @@ extension HostScriptTests {
         expectNoMarker(h)
     }
 
+    private func windowIDs(_ h: HostHarness, _ desk: String) -> [String] {
+        h.tmux(["list-windows", "-t", "=\(desk):", "-F", "#{window_id}"]).stdout.split(separator: "\n").map(String.init)
+    }
+
+    /// The folder the pane of `window` is in, once it is `folder` or after five seconds.
+    private func windowFolder(_ h: HostHarness, _ window: String, _ folder: String) -> String {
+        let read = { real(h.tmux(["display-message", "-p", "-t", window, "#{pane_current_path}"]).stdout
+            .trimmingCharacters(in: .newlines)) }
+        try? waitFor(seconds: 5) { read() == real(folder) }
+        return read()
+    }
+
+    /// A window from window-new starts in the desk's folder (new-window -c).
+    @Test func windowNewTakesTheFolderAsText() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        for (i, name) in oddNames(h).enumerated() {
+            let folder = h.home.path + "/" + name
+            try makeFolder(folder)
+            #expect(h.run(["desk-new", "den\(i)", folder]).exitCode == 0)
+            let first = windowIDs(h, "den\(i)")
+            let r = h.run(["window-new", "den\(i)"])
+            #expect(r.exitCode == 0, "\(name): \(r.stderr)")
+            let added = try #require(windowIDs(h, "den\(i)").first { !first.contains($0) }, "\(name): no new window")
+            #expect(windowFolder(h, added, folder) == real(folder), "window-new den\(i)")
+        }
+        expectNoMarker(h)
+    }
+
+    /// A window from attach --new-window starts in the desk's folder (new-window -c in the tab's attach).
+    @Test func attachNewWindowTakesTheFolderAsText() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        _ = h.run(["start"])
+        for (i, name) in oddNames(h).enumerated() {
+            let folder = h.home.path + "/" + name
+            try makeFolder(folder)
+            #expect(h.run(["desk-new", "den\(i)", folder]).exitCode == 0)
+            let first = windowIDs(h, "den\(i)")
+            try h.startClient("new\(i)", ["/bin/bash", h.scriptURL.path, "attach", "--new-window", "den\(i)"])
+            try waitFor(seconds: 10) { windowIDs(h, "den\(i)").count == first.count + 1 }
+            let added = try #require(windowIDs(h, "den\(i)").first { !first.contains($0) }, "\(name): no new window")
+            #expect(windowFolder(h, added, folder) == real(folder), "attach --new-window den\(i)")
+        }
+        expectNoMarker(h)
+    }
+
     /// The other direction: ordinary names, spaces and a trailing ";" still reach tmux as they are.
     @Test func plainFoldersStillWork() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
