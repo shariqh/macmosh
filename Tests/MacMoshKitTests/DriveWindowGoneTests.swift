@@ -26,13 +26,18 @@ import Testing
     /// itself), or ended (a `true` the test starts and does not wait for, as the driver does not wait for the app).
     enum App { case running, ended }
 
-    struct Run { let status: Int32; let left: String; let why: String }
+    struct Run { let status: Int32; let left: String; let why: String; let read: String; let vals: String }
 
     /// `gone_id form.newDesk <seconds>` when `wax find` gives these answers in turn, the last one again and again, and
     /// `wax windows` gives `windows` the same way. An empty answer prints nothing, as `wax` does when windowtool is
     /// stopped at its time limit. `left` is the find answers not given yet when `gone_id` returned; `why` is what
-    /// `app_down "the sheet is still there"` printed after it.
-    func run(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running, seconds: Int = 2) throws -> Run {
+    /// `app_down "the sheet is still there"` printed after it. With `read`, the call is `gone_id form.newDesk <seconds>
+    /// <read>`; the stand-in `val` answers "Updating…" until `wax windows` has been asked once (app_down's check) and
+    /// "No tab" after, as the row does once the sample's 0.8-second check lands: only a read straight after the notfound,
+    /// with nothing between, sees "Updating…".
+    /// `read` in the result is `$gone_read` after gone_id, and `vals` the ids `val` was asked for, one a line.
+    func run(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running, seconds: Int = 2,
+             read: String? = nil) throws -> Run {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("macmosh-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -42,6 +47,11 @@ import Testing
         let counts = folder.appendingPathComponent("windows")
         try Data(windows.map { $0 + "\n" }.joined().utf8).write(to: counts)
         let why = folder.appendingPathComponent("why")
+        let asked = folder.appendingPathComponent("asked")
+        let vals = folder.appendingPathComponent("vals")
+        let readOut = folder.appendingPathComponent("read")
+        try Data().write(to: asked)
+        try Data().write(to: vals)
         let start = app == .running ? "sleep 8 &\napp_pid=$!" : "/usr/bin/true &\napp_pid=$!\nsleep 0.5"
         let script = """
             set -uo pipefail
@@ -54,14 +64,19 @@ import Testing
                 if [ -n "$a" ]; then printf '%s\\n' "$a"; fi
             }
             wax() {
-                if [ "$1" = windows ]; then pop \(counts.path); else pop \(list.path); fi
+                if [ "$1" = windows ]; then echo asked >> \(asked.path); pop \(counts.path); else pop \(list.path); fi
+            }
+            val() {
+                echo "$1" >> \(vals.path)
+                if [ "$(wc -l < \(asked.path))" -lt 1 ]; then echo "Updating…"; else echo "No tab"; fi
             }
             \(start)
             \(try function("windows"))
             \(try function("app_down"))
             \(try function("gone_id"))
-            gone_id form.newDesk \(seconds)
+            gone_id form.newDesk \(seconds)\(read.map { " " + $0 } ?? "")
             status=$?
+            printf '%s' "${gone_read:-}" > \(readOut.path)
             app_down "the sheet is still there" > \(why.path)
             exit "$status"
             """
@@ -73,7 +88,9 @@ import Testing
         try process.run()
         process.waitUntilExit()
         return Run(status: process.terminationStatus, left: try String(contentsOf: list, encoding: .utf8),
-            why: (try? String(contentsOf: why, encoding: .utf8)) ?? "")
+            why: (try? String(contentsOf: why, encoding: .utf8)) ?? "",
+            read: (try? String(contentsOf: readOut, encoding: .utf8)) ?? "",
+            vals: (try? String(contentsOf: vals, encoding: .utf8)) ?? "")
     }
 
     func gone(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running) throws -> Int32 {
@@ -121,6 +138,34 @@ import Testing
         let run = try run(["notfound"], windows: [windows])
         #expect(run.status == 1)
         #expect(run.why == why)
+    }
+
+    /// With an element's id, gone_id reads its value once, at the first exact notfound and before app_down's windows
+    /// read and the 0.5 s recheck, as the checks read it before #436: a row that says "Updating…" for the sample's
+    /// 0.8-second check is read while it still does (issue #303).
+    @Test func itReadsTheRowStraightAfterTheNotfound() throws {
+        let run = try run(["notfound"], read: "desk.garden-planner.status")
+        #expect(run.status == 0)
+        #expect(run.read == "Updating…")
+        #expect(run.vals == "desk.garden-planner.status\n")
+    }
+
+    /// Without one it reads nothing.
+    @Test func itReadsNothingWithoutAnID() throws {
+        let run = try run(["notfound"])
+        #expect(run.status == 0)
+        #expect(run.read.isEmpty && run.vals.isEmpty)
+    }
+
+    /// The three "…row says Updating… until the check lands" checks take the row gone_id read.
+    @Test func theUpdatingChecksUseTheReadRow() throws {
+        let text = try driver()
+        for call in ["gone_id \"form.newDesk\" 6 desk.garden-planner.status",
+                     "gone_id \"form.repository\" 8 desk.garden.status",
+                     "gone_id \"form.nameWindow\" 6 desk.website.status"] {
+            #expect(text.contains("    if \(call); then\n"), "\(call)")
+        }
+        #expect(text.components(separatedBy: "\n    v=$gone_read\n").count == 4)
     }
 
     /// One windows read that fails just as the sheet closes is no FAIL: it asks again until the time is up.
