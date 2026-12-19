@@ -17,7 +17,8 @@
 # unchanged, and its message names a merged pull request whose merge commit is the tagged commit, which changed the
 # version and passed both CI checks; the commit and the workflow commit are on main's first-parent history, in that order, and every
 # commit between them that touches .github/ or scripts/ came from a merged pull request
-# whose two checks passed (this assumes squash merges); every earlier job and every "Check ..." step succeeded. Then by stage: sign, the zip
+# whose two checks passed (this assumes squash merges), and a check not finished yet is refused as such once no
+# completed check has failed; every earlier job and every "Check ..." step succeeded. Then by stage: sign, the zip
 # verify-handoff checked is the producer's, and its context is this run's tag, commit and version; notarize, Sign's named check steps, the keychain's removal
 # and the steps that made, signed and checked the disk image succeeded;
 # publish, Notarize's evidence for the app and the disk image (Accepted, stapled, Gatekeeper, the copies, the disk image's
@@ -295,9 +296,11 @@ changed=$(git status --porcelain --untracked-files=no) || refuse "could not read
 [ -z "$changed" ] || refuse "this checkout has changes that are not committed; run it from a clean checkout of main at $workflow_sha."
 
 # checks_passed <commit>: the newest check (macos-15) and check (macos-26) that GitHub Actions made on it succeeded;
-# prints the first that did not. A check run of that name from another app is ignored: it neither passes nor fails one.
+# prints "failed<TAB><name>" for the first that completed without success, or else "unfinished<TAB><name>" for the first
+# that has not completed or is not there yet (issue #302). A check run of that name from another app is ignored: it
+# neither passes nor fails one.
 checks_passed() {
-    local sha=$1 name newest
+    local sha=$1 name newest unfinished=""
     ask "commits/$sha/check-runs?per_page=100" "$work/checks-$sha.txt" '
 if has_type(["total_count"]; ["number"]) | not then "missing\ttotal_count"
 elif has_type(["check_runs"]; ["array"]) | not then "missing\tcheck_runs"
@@ -305,18 +308,30 @@ else "total\t\(text(["total_count"]))\t\(.check_runs | length)", (.check_runs[] 
   if has_type(["id"]; ["number"]) | not then "missing\tcheck_runs[].id"
   elif has_type(["name"]; ["string"]) | not then "missing\tcheck_runs[].name"
   elif has_type(["app", "slug"]; ["string"]) | not then "missing\tcheck_runs[].app.slug"
+  elif has_type(["status"]; ["string"]) | not then "missing\tcheck_runs[].status"
   elif has_type(["conclusion"]; ["string", "null"]) | not then "missing\tcheck_runs[].conclusion"
-  else "run\t\(text(["id"]))\t\(text(["name"]))\t\(text(["conclusion"]))\t\(text(["app", "slug"]))" end)
+  else "run\t\(text(["id"]))\t\(text(["name"]))\t\(text(["status"]))\t\(text(["conclusion"]))\t\(text(["app", "slug"]))" end)
 end'
     one_page "$work/checks-$sha.txt" "$(short "$sha")" "check runs"
     for name in "check (macos-15)" "check (macos-26)"; do
-        newest=$(awk -F'\t' -v name="$name" '$1 == "run" && $3 == name && $5 == "github-actions"' "$work/checks-$sha.txt" |
-            sort -t "$tab" -k2,2n | sed -n '$p' | cut -f4)
-        if [ "$newest" != success ]; then
-            echo "$name"
+        newest=$(awk -F'\t' -v name="$name" '$1 == "run" && $3 == name && $6 == "github-actions"' "$work/checks-$sha.txt" |
+            sort -t "$tab" -k2,2n | sed -n '$p' | cut -f4,5)
+        if [ "${newest%%"$tab"*}" != completed ]; then
+            [ -n "$unfinished" ] || unfinished=$name
+        elif [ "${newest#*"$tab"}" != success ]; then
+            echo "failed$tab$name"
             return 0
         fi
     done
+    [ -z "$unfinished" ] || echo "unfinished$tab$unfinished"
+}
+
+# unfinished <result of checks_passed> <commit>: keeps the first check that has not finished, which a later run may
+# pass. It is refused only after check 13, so a completed failure on any commit checked is named first.
+not_finished=""
+unfinished() {
+    [ -n "$not_finished" ] || [ "${1%%"$tab"*}" != unfinished ] ||
+        not_finished="${1#*"$tab"} has not finished on $(short "$2"); run this again when it has."
 }
 
 # 10 and 11: the release's tag and its pull request.
@@ -348,7 +363,8 @@ if [ "$after" != "$version" ] || [ "$before" = "$after" ]; then
     refuse "$(short "$commit") does not change the version (it says ${before:-nothing} before and ${after:-nothing} after)."
 fi
 failed=$(checks_passed "$commit")
-[ -z "$failed" ] || refuse "$failed did not succeed on $(short "$commit")."
+unfinished "$failed" "$commit"
+[ "${failed%%"$tab"*}" != failed ] || refuse "${failed#*"$tab"} did not succeed on $(short "$commit")."
 
 # 12: both commits on main's first-parent history, as origin has it now.
 git fetch --quiet origin main > /dev/null 2>&1 || refuse "could not fetch main from origin."
@@ -373,8 +389,11 @@ end' "$(short "$sha") changed .github/ or scripts/ without a merged pull request
         refuse "$(short "$sha") changed .github/ or scripts/ without a merged pull request whose two checks passed."
     fi
     failed=$(checks_passed "$sha")
-    [ -z "$failed" ] || refuse "$(short "$sha") changed .github/ or scripts/ without a merged pull request whose two checks passed."
+    unfinished "$failed" "$sha"
+    [ "${failed%%"$tab"*}" != failed ] ||
+        refuse "$(short "$sha") changed .github/ or scripts/ without a merged pull request whose two checks passed."
 done
+[ -z "$not_finished" ] || refuse "$not_finished"
 
 # 14: every job before the stage's succeeded, and so did each of their "Check ..." steps.
 case "$stage" in

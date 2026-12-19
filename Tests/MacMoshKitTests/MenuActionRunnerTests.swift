@@ -28,14 +28,25 @@ import Testing
         #expect(tabs.titles == ["website"])
     }
 
-    @Test func anAppInAFolderWithASpaceSaysToMoveIt() async {
+    /// Issue #298: a copy named `MacMosh 2.app`, or one in a folder whose name has a space, opens its tabs.
+    @Test(arguments: ["/Applications/MacMosh 2.app/Contents/Helpers/macmosh",
+                      "/Users/alex/My Apps/MacMosh.app/Contents/Helpers/macmosh"])
+    func anAppWithASpaceInItsPathOpensItsTab(_ path: String) async {
         let tabs = RecordingTabs()
-        let runner = MenuActionRunner(macmoshPath: "/Users/alex/My Apps/MacMosh.app/Contents/Helpers/macmosh",
-                                      tabs: tabs, runner: FakeRunner { _ in FakeRunner.ok() }, records: scratchTabRecords())
-        let said = await runner.perform(.tab(["pair"]), title: "Add a Mac…")
+        let outcome = await runner(tabs: tabs, path: path).outcome(of: .tab(["pair"]), title: "Add a Mac…")
+        #expect(outcome == ActionOutcome(summary: "tab opened", notice: nil))
+        #expect(tabs.opened.map(\.argv) == [[path, "pair"]])
+    }
+
+    /// A path no tab can carry (here one with a line break) still says to move the app.
+    @Test func anAppPathNoTabCanCarrySaysToMoveIt() async {
+        let tabs = RecordingTabs()
+        let said = await runner(tabs: tabs, path: Self.brokenPath).perform(.tab(["pair"]), title: "Add a Mac…")
         #expect(said == "MacMosh can't open terminal tabs from where it is now. Move it to the Applications folder and open it again.")
         #expect(tabs.opened.isEmpty)
     }
+
+    private static let brokenPath = "/Users/alex/My\nApps/MacMosh.app/Contents/Helpers/macmosh"
 
     @Test func aRunActionRunsTheBundledCommandWithATimeLimit() async {
         let fake = FakeRunner { _ in FakeRunner.ok() }
@@ -58,6 +69,35 @@ import Testing
         #expect(said == "That didn't work (exit code 3).")
         let blank = FakeRunner { _ in FakeRunner.failed(5, stderr: "\n  \n") }
         #expect(await runner(fake: blank).perform(.run(["screen", "mbp"]), title: "x") == "That didn't work (exit code 5).")
+    }
+
+    /// Issue #293: "Opening Screen Sharing at …" is never why a run failed. A run the app stopped at its limit after
+    /// that line says it didn't finish in time; any other failed run with only that line gives its exit code.
+    @Test func theOpeningLineIsNeverTheReason() async {
+        let opening = "Opening Screen Sharing at 192.168.1.20.\n"
+        let stopped = FakeRunner { _ in CommandResult(exitCode: -1, stdout: "", stderr: opening, timedOut: true) }
+        #expect(await runner(fake: stopped).perform(.run(["screen", "attic"]), title: "Share screen")
+                == "That didn't finish in time.")
+        let ended = FakeRunner { _ in FakeRunner.failed(1, stderr: opening) }
+        #expect(await runner(fake: ended).perform(.run(["screen", "attic"]), title: "Share screen")
+                == "That didn't work (exit code 1).")
+    }
+
+    /// Issue #293: the cases around the "Opening…" line keep the notice they had.
+    @Test func aReasonAfterTheOpeningLineOrNoLineKeepsItsNotice() async {
+        let notOpened = FakeRunner { _ in
+            FakeRunner.failed(1, stderr: "Opening Screen Sharing at 192.168.1.20.\nScreen Sharing didn't open.\n")
+        }
+        #expect(await runner(fake: notOpened).perform(.run(["screen", "attic"]), title: "Share screen")
+                == "Screen Sharing didn't open.")
+        let silent = FakeRunner { _ in CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true) }
+        #expect(await runner(fake: silent).perform(.run(["screen", "attic"]), title: "Share screen")
+                == "That didn't work (exit code -1).")
+        let window = FakeRunner { _ in
+            CommandResult(exitCode: -1, stdout: "", stderr: "first line\nThe desk server didn't answer.\n", timedOut: true)
+        }
+        #expect(await runner(fake: window).perform(.run(["desk", "window", "attic", "website"]), title: "New window")
+                == "The desk server didn't answer.")
     }
 
     @Test func theTabOpenersNoticeIsPassedOn() async {
@@ -109,6 +149,22 @@ import Testing
         #expect(MenuActionRunner.tabsPause == .milliseconds(400))
     }
 
+    /// With no `pause` given, the runner's own wait runs between two tabs: the real 0.4 seconds (issue #180).
+    @Test func twoTabsWaitTheRealPauseWhenNoPauseIsGiven() async {
+        let tabs = RecordingTabs()
+        let clock = ContinuousClock()
+        let start = clock.now
+        let outcome = await runner(tabs: tabs).outcome(of: .tabs(Array(Self.windows.prefix(2))),
+                                                       title: "Open website in 2 tabs")
+        let elapsed = clock.now - start
+        #expect(outcome == ActionOutcome(summary: "tabs opened: 2", notice: nil))
+        #expect(tabs.events == [
+            "open \(Self.path) connect mbp website --window @1",
+            "open \(Self.path) connect mbp website --window @2",
+        ])
+        #expect(elapsed >= MenuActionRunner.tabsPause)
+    }
+
     @Test func severalTabsStopAtTheFirstThatFailsAndSayHowManyOpened() async {
         let tabs = RecordingTabs(failure: LaunchError.failed("execution error: iTerm2 got an error. (-1728)"), failFrom: 1)
         let outcome = await pausing(tabs).outcome(of: .tabs(Self.windows), title: "Open website in 3 tabs")
@@ -132,7 +188,7 @@ import Testing
         #expect(outcome.notice == "macOS hasn't let MacMosh control iTerm2. To allow it: System Settings > Privacy & Security > Automation.")
         #expect(outcome.summary == "tabs opened: 0 of 3, then not allowed to control the terminal app")
 
-        let moved = MenuActionRunner(macmoshPath: "/Users/alex/My Apps/MacMosh.app/Contents/Helpers/macmosh",
+        let moved = MenuActionRunner(macmoshPath: Self.brokenPath,
                                      tabs: RecordingTabs(), runner: FakeRunner { _ in FakeRunner.ok() }, records: scratchTabRecords())
         let movedOutcome = await moved.outcome(of: .tabs(Self.windows), title: "x")
         #expect(movedOutcome.notice == MenuActionRunner.moveIt)
@@ -302,7 +358,7 @@ import Testing
         let outcome = await focusing(tabs, scratchTabRecords()).outcome(of: Self.focus, title: "x")
         #expect(outcome == ActionOutcome(summary: "tab gone (no record), then tab did not open (error -1728)",
                                          notice: "The tab didn't open. execution error: iTerm2 got an error. (-1728)"))
-        let moved = MenuActionRunner(macmoshPath: "/Users/alex/My Apps/MacMosh.app/Contents/Helpers/macmosh",
+        let moved = MenuActionRunner(macmoshPath: Self.brokenPath,
                                      tabs: RecordingTabs(), runner: FakeRunner { _ in FakeRunner.ok() },
                                      records: scratchTabRecords())
         #expect(await moved.outcome(of: Self.focus, title: "x").notice == MenuActionRunner.moveIt)

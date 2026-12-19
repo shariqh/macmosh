@@ -128,6 +128,27 @@ import Testing
         #expect(r.checker.calls.count == 2)
     }
 
+    /// The time of an answered check is kept in memory as well, so a state file that cannot be written still gives
+    /// one automatic check a day, not one every hour.
+    @Test func anAnsweredCheckIsRememberedWhenTheStateFileCantBeWritten() async throws {
+        let r = try rig(FakeChecker([.answered(nil)]))
+        // The support folder becomes a plain file, so the check's time cannot be saved.
+        let support = r.state.paths.supportDir
+        try FileManager.default.moveItem(at: support, to: support.appendingPathExtension("moved"))
+        try Data("not a folder".utf8).write(to: support)
+        await r.controller.checkIfDue()
+        #expect(r.checker.calls.count == 1)
+        #expect(r.lines.value.contains(UpdateLog.stateNotWritten))
+        r.clock.advance(3_600)
+        await r.controller.checkIfDue()
+        r.clock.advance(86_400 - 3_600 - 1)
+        await r.controller.checkIfDue()
+        #expect(r.checker.calls.count == 1)
+        r.clock.advance(1)
+        await r.controller.checkIfDue()
+        #expect(r.checker.calls.count == 2)
+    }
+
     @Test func anAnsweredCheckRecordsItsTime() async throws {
         let r = try rig(FakeChecker([.answered(nil), .answered(Self.offer())]))
         await r.controller.checkNow()
@@ -247,6 +268,27 @@ import Testing
         await download.value
         #expect(r.phase == .available(Self.offer()))
         #expect(r.stager.zips.isEmpty)
+        #expect(r.stager.discarded.isEmpty)
+        #expect(r.state.load().highestVerified == nil)
+        // Nothing is left running: the next Download starts a new one.
+        await r.controller.download()
+        #expect(r.downloader.calls == 2)
+        #expect(r.phase == .ready(Self.offer(), r.staged))
+    }
+
+    /// Cancelling the task that called `download()` stops the download as Cancel does: the downloader sees the cancel,
+    /// nothing is staged, and the phase goes back to the offer.
+    @Test(.timeLimit(.minutes(1))) func cancellingTheCallerStopsTheDownload() async throws {
+        let gate = Gate()
+        let r = try rig(progress: [0.2], downloadGate: gate)
+        await r.controller.checkNow()
+        let download = Task { await r.controller.download() }
+        #expect(await gate.reached())
+        download.cancel()
+        await gate.open()
+        await download.value
+        #expect(r.phase == .available(Self.offer()))
+        #expect(r.stager.zips.isEmpty)
         #expect(r.state.load().highestVerified == nil)
         // Nothing is left running: the next Download starts a new one.
         await r.controller.download()
@@ -273,6 +315,22 @@ import Testing
         await download.value
         #expect(r.phase == .available(Self.offer()))
         #expect(r.state.load().highestVerified == nil)
+    }
+
+    /// A cancel that lands after the stager made its copy removes that copy at once, rather than leaving it for a
+    /// start-up clean-up more than an hour later. A stager that failed has removed its own folder already.
+    @Test(.timeLimit(.minutes(1)), arguments: [nil, UpdateFailure.mismatch])
+    func aCancelAfterStagingDiscardsTheStagedCopy(_ stage: UpdateFailure?) async throws {
+        let gate = Gate()
+        let r = try rig(stage: stage, stageGate: gate)
+        await r.controller.checkNow()
+        let download = Task { await r.controller.download() }
+        #expect(await gate.reached())
+        r.controller.cancelDownload()
+        await gate.open()
+        await download.value
+        #expect(r.phase == .available(Self.offer()))
+        #expect(r.stager.discarded == (stage == nil ? [r.staged] : []))
     }
 
     @Test(.timeLimit(.minutes(1))) func checksAndDownloadsNeverOverlap() async throws {
@@ -439,6 +497,25 @@ import Testing
         #expect(r.phase == .failed(.swapFailed, Self.offer()))
         #expect(r.quits.value == 0)
         #expect(r.controller.menuOffer == Self.offered)
+    }
+
+    /// A failed install leaves the old app installed, so the staged folder holds only the new copy, which goes.
+    @Test func aFailedInstallDiscardsTheStagedCopy() async throws {
+        let r = try rig(installer: FakeInstaller(result: .failed))
+        await ready(r)
+        #expect(r.stager.discarded.isEmpty)
+        await r.controller.install()
+        #expect(r.phase == .failed(.swapFailed, Self.offer()))
+        #expect(r.stager.discarded == [r.staged])
+    }
+
+    /// After a good install the staged folder holds the old app, the way back (design 4.4 step 5 and 4.5), so it stays.
+    @Test func aGoodInstallKeepsTheStagedFolder() async throws {
+        let r = try rig()
+        await ready(r)
+        await r.controller.install()
+        #expect(r.quits.value == 1)
+        #expect(r.stager.discarded.isEmpty)
     }
 
     /// Review Focus 5: the old version, reopened by the waiter, says so until the next check.

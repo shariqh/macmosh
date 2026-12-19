@@ -2,7 +2,15 @@
 -- osascript do this; on your own Mac, don't run it. Cut down from the trial's ax.applescript (branch
 -- trial-submenus). It never presses anything: the driver clicks with posted pointer events.
 --
---   osascript menu-ax.applescript barpos                   position and size of the menu-bar item
+--   osascript menu-ax.applescript barpos                   position and size of the menu-bar item, then
+--                                                          chosen=<index>: the menu bar mBar() picked
+--   osascript menu-ax.applescript bars                     each menu bar's item count, in System Events' order:
+--                                                          bars <n1> <n2> …
+--   osascript menu-ax.applescript appbar <title>           centre x and y of the top-level item named <title> in
+--                                                          MacMosh's own menu bar: appbar <x> <y>, or notfound
+--   osascript menu-ax.applescript appitem <title> <prefix> centre x and y, and name, of the first row whose name
+--                                                          starts with <prefix> in that item's (open) menu:
+--                                                          found <x> <y> <name>, or notfound
 --   osascript menu-ax.applescript barinfo                  position and size of the menu-bar item, and its
 --                                                          AXDescription, AXTitle, AXHelp and AXRoleDescription, each
 --                                                          read as that attribute's value (empty when missing); never
@@ -18,18 +26,57 @@
 --
 -- <place> is "top" for the menu itself, or the start of the name of the top-level row whose submenu
 -- is meant (desk rows start with three spaces before look step 7's marks, with the desk's name since).
+--
+-- MacMosh is a regular app with menus of its own, so System Events is expected to show two menu bars for
+-- its process: its own (MacMosh, File, Edit, Window) and the one that holds the M. Apple's pages do not
+-- say so, nor how System Events numbers them (regular-app design, risk 20), so the M's bar is the last menu
+-- bar that holds exactly one item, else the last bar (mBar(), as scripts/ci-open-menu.applescript picks
+-- it), and MacMosh's own menu bar is the first bar that is not the M's (appBar()). `bars` and barpos's
+-- chosen=<index> show what was found.
 
 on run argv
 	set cmd to item 1 of argv
 	with timeout of 15 seconds
 		if cmd is "barpos" then
+			set k to my mBar()
 			tell application "System Events" to tell process "MacMosh"
-				set b to menu bar item 1 of menu bar (count of menu bars)
-				return "bar menus=" & (count of menu bars) & " pos=" & my pair(position of b) & " size=" & my pair(size of b)
+				set b to menu bar item 1 of menu bar k
+				return "bar menus=" & (count of menu bars) & " pos=" & my pair(position of b) & " size=" & my pair(size of b) & " chosen=" & k
 			end tell
-		else if cmd is "barinfo" then
+		else if cmd is "bars" then
+			set nums to my barCounts()
+			set out to "bars"
+			repeat with i from 1 to (count of nums)
+				set out to out & " " & (item i of nums)
+			end repeat
+			return out
+		else if cmd is "appbar" then
+			set a to my appBar()
+			set i to my appTop(a, item 2 of argv)
+			if i is 0 then return "notfound"
 			tell application "System Events" to tell process "MacMosh"
-				set b to menu bar item 1 of menu bar (count of menu bars)
+				set mi to menu bar item i of menu bar a
+				return "appbar " & my centre(position of mi, size of mi)
+			end tell
+		else if cmd is "appitem" then
+			set a to my appBar()
+			set i to my appTop(a, item 2 of argv)
+			if i is 0 then return "notfound"
+			set wanted to item 3 of argv
+			tell application "System Events" to tell process "MacMosh"
+				set m to menu 1 of menu bar item i of menu bar a
+				set n to count of menu items of m
+				repeat with j from 1 to n
+					set mi to menu item j of m
+					set label to my nm(mi)
+					if label starts with wanted then return "found " & my centre(position of mi, size of mi) & " " & label
+				end repeat
+			end tell
+			return "notfound"
+		else if cmd is "barinfo" then
+			set k to my mBar()
+			tell application "System Events" to tell process "MacMosh"
+				set b to menu bar item 1 of menu bar k
 				set d to ""
 				set t to ""
 				set h to ""
@@ -100,9 +147,70 @@ on run argv
 	return "unknown command " & cmd
 end run
 
-on menuAt(place)
+-- barCounts(): each menu bar's item count, in System Events' order.
+on barCounts()
+	set nums to {}
 	tell application "System Events" to tell process "MacMosh"
-		set top to menu 1 of menu bar item 1 of menu bar (count of menu bars)
+		repeat with i from 1 to (count of menu bars)
+			set end of nums to (count of menu bar items of menu bar i)
+		end repeat
+	end tell
+	return nums
+end barCounts
+
+-- mBar(): the index of the menu bar that holds the M: the last bar with exactly one item, else the last bar
+-- (regular-app design, risk 20). Everything that reads the M goes through it.
+on mBar()
+	set nums to my barCounts()
+	set n to count of nums
+	if n is 0 then error "MacMosh has no menu bar"
+	repeat with i from n to 1 by -1
+		if (item i of nums) is 1 then return i
+	end repeat
+	return n
+end mBar
+
+-- appBar(): the index of MacMosh's own menu bar: the first bar that is not the M's. With one bar, that bar unless
+-- it holds exactly one item (then it is the M's alone); with none, 0.
+on appBar()
+	set nums to my barCounts()
+	set n to count of nums
+	if n is 0 then return 0
+	if n is 1 then
+		if (item 1 of nums) is 1 then return 0
+		return 1
+	end if
+	set k to my mBar()
+	repeat with i from 1 to n
+		if i is not k then return i
+	end repeat
+	return 0
+end appBar
+
+-- appTop(a, wantedTitle): the index of the top-level item named exactly wantedTitle in menu bar a, or 0 (also
+-- for a = 0). Not called `title`, which inside the tell would be System Events' property of that name.
+on appTop(a, wantedTitle)
+	if a is 0 then return 0
+	tell application "System Events" to tell process "MacMosh"
+		set n to count of menu bar items of menu bar a
+		repeat with i from 1 to n
+			if my nm(menu bar item i of menu bar a) is wantedTitle then return i
+		end repeat
+	end tell
+	return 0
+end appTop
+
+-- centre(p, s): "x y", the centre of an element at position p with size s, in whole points.
+on centre(p, s)
+	set cx to ((item 1 of p) + (item 1 of s) / 2) as integer
+	set cy to ((item 2 of p) + (item 2 of s) / 2) as integer
+	return (cx as text) & " " & (cy as text)
+end centre
+
+on menuAt(place)
+	set k to my mBar()
+	tell application "System Events" to tell process "MacMosh"
+		set top to menu 1 of menu bar item 1 of menu bar k
 		if place is "top" then return top
 		set n to count of menu items of top
 		repeat with i from 1 to n

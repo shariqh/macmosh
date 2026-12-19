@@ -45,6 +45,21 @@ import Testing
         #expect(try applied("identity", "~/.ssh/id_other", to: w).identityFile == "~/.ssh/id_other")
     }
 
+    /// Issue 289: only a change of key forgets when a key last worked; the same key, or another setting, keeps it.
+    @Test func onlyAChangeOfKeyForgetsWhenTheKeyLastWorked() throws {
+        let worked = Date(timeIntervalSince1970: 1_800_000_000)
+        let own = Workhorse.sample(lastKeyAccepted: worked)
+        let named = Workhorse.sample(identityFile: "~/.ssh/id_work", lastKeyAccepted: worked)
+        #expect(try applied("identity", "~/.ssh/id_work", to: own).lastKeyAccepted == nil)
+        #expect(try applied("identity", "default", to: named).lastKeyAccepted == nil)
+        #expect(try applied("identity", "~/.ssh/id_other", to: named).lastKeyAccepted == nil)
+        #expect(try applied("identity", "default", to: own).lastKeyAccepted == worked)
+        #expect(try applied("identity", "~/.ssh/id_work", to: named).lastKeyAccepted == worked)
+        #expect(try applied("identity", "default", to: .sample(identityFile: "", lastKeyAccepted: worked)).lastKeyAccepted == worked)
+        #expect(try applied("name", "Attic", to: own).lastKeyAccepted == worked)
+        #expect(try applied("mode", "tabs", to: own).lastKeyAccepted == worked)
+    }
+
     @Test func nameModeAndPredictionAreSet() throws {
         #expect(try applied("name", "Workhorse").name == "Workhorse")
         #expect(try applied("name", "  Workhorse \n").name == "Workhorse")
@@ -60,6 +75,19 @@ import Testing
         #expect(try applied("projects-folder", "/Users/alex/My Projects").projectsFolder == "/Users/alex/My Projects")
         let w = Workhorse.sample(projectsFolder: "~/Development")
         #expect(try applied("projects-folder", "", to: w).projectsFolder == nil)
+        #expect(try applied("projects-folder", "~").projectsFolder == "~")
+    }
+
+    /// Issue 296: the remote Mac's desk-new refuses a folder that is not full once `~` is expanded, and so does the
+    /// New desk form, so a projects folder like that is refused when it is saved, in the form's own words.
+    @Test func aProjectsFolderThatIsNotAFullPathIsRefused() {
+        for folder in ["Development", "./Development", "~alex/Development", "Development/~"] {
+            #expect(message("projects-folder", folder) == "Type a full path, starting with / or with ~.")
+        }
+        var w = Workhorse.sample(projectsFolder: "~/Development")
+        let before = w
+        #expect(throws: SettingError.self) { try WorkhorseSetting.apply(key: "projects-folder", value: "Development", to: &w) }
+        #expect(w == before)
     }
 
     @Test func aNameWithANewLineIsRefused() {

@@ -1,0 +1,145 @@
+# Builds mosh for MacMosh and publishes it with its Corresponding Source (#261).
+#
+# Started by hand on main with a build number <n>, it builds mosh 1.4.0 with scripts/build-mosh.sh on GitHub's
+# macos-15 runner and publishes the prerelease mosh-1.4.0-macmosh.<n>, never marked latest. On a pull request that
+# changes this file, the script or the source checksums, it builds and checks with the number 0 and publishes nothing.
+# There is no schedule and no secret. The publish job waits for an approval in the mosh-release environment; the agent
+# gives it only as docs/releasing.md section 11 says. A mosh release, its tag and its files are never deleted, made
+# again or replaced: a new build is a new <n>. Every value reaches a script through env, never inside a run.
+name: mosh build
+run-name: mosh build ${{ inputs.build || 'check' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "MacMosh's build number for mosh 1.4.0, such as 1"
+        required: true
+  pull_request:
+    paths:
+      - .github/workflows/mosh-build.yml
+      - scripts/build-mosh.sh
+      - scripts/mosh-sources.sha256
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mosh-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build
+    runs-on: macos-15
+    # How long the build takes is not known before the first run; abseil and protobuf are built from source.
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+
+      - name: About the runner
+        timeout-minutes: 2
+        run: |
+          sw_vers
+          xcodebuild -version
+          echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          cmake --version | head -n 1
+          pkg-config --version
+
+      # Downloads the three source files, checks each against scripts/mosh-sources.sha256, builds abseil and protobuf
+      # static, then mosh, runs the checks, and writes the four release files and notes.md into $RUNNER_TEMP/mosh-out.
+      - name: Build and check mosh
+        timeout-minutes: 140
+        env:
+          BUILD: ${{ inputs.build || '0' }}
+        run: scripts/build-mosh.sh "$RUNNER_TEMP/mosh-build" "$RUNNER_TEMP/mosh-out" "$BUILD"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
+        with:
+          name: mosh-build
+          path: ${{ runner.temp }}/mosh-out
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: mosh-release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mosh-build
+          path: out
+
+      # No checkout and no other action: only this text runs with contents: write.
+      - name: Publish the prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD: ${{ inputs.build }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "publish: FAILED: $1" >&2
+            exit 1
+          }
+
+          # The build number, before it is used in a tag: digits only, 1 or more, no leading zero. 0 is the number of a
+          # pull request's run.
+          [[ "$BUILD" =~ ^[1-9][0-9]*$ ]] || fail "the build number is not a whole number from 1."
+          tag="mosh-1.4.0-macmosh.$BUILD"
+          title="mosh 1.4.0 for MacMosh, build $BUILD"
+
+          # This job runs only after a reviewer approved it. GitHub makes an environment that does not exist yet with
+          # no protection rules (https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
+          # so publishing stops unless mosh-release names a reviewer.
+          reviewers=$(gh api "repos/$GH_REPO/environments/mosh-release" \
+            --jq '[.protection_rules[]? | select((.reviewers // []) | length > 0)] | length') ||
+            fail "could not read the mosh-release environment."
+          [ "$reviewers" -ge 1 ] || fail "the mosh-release environment has no required reviewer; nothing was published."
+
+          # Exactly the four files and the notes, each file matching the build's SHA256SUMS.
+          expected=$(printf '%s\n' "$tag-macos-arm64.tar.gz" "$tag-LICENSES.tar.gz" "$tag-source.tar.gz" "$tag-SHA256SUMS" notes.md |
+            LC_ALL=C sort)
+          [ "$(cd out && LC_ALL=C ls)" = "$expected" ] || fail "the build's files are not the four files of $tag and notes.md."
+          files=0
+          while read -r kind name size sum; do
+            [ "$kind" = file ] || continue
+            [ "$(wc -c < "out/$name" | tr -d '[:space:]')" = "$size" ] || fail "$name's size is not the one in SHA256SUMS."
+            [ "$(sha256sum "out/$name" | sed 's/ .*//')" = "$sum" ] || fail "$name's SHA-256 is not the one in SHA256SUMS."
+            files=$((files + 1))
+          done < "out/$tag-SHA256SUMS"
+          [ "$files" -eq 3 ] || fail "SHA256SUMS does not name the three archives."
+
+          # A release, a draft or a tag of this number is never replaced: a new build is a new number.
+          if gh release view "$tag" > /dev/null 2>&1; then
+            fail "a release or draft for $tag already exists; nothing was changed. A new build is a new number."
+          fi
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref') || fail "could not read the tags."
+          case $'\n'"$refs"$'\n' in
+            *$'\n'"refs/tags/$tag"$'\n'*) fail "the tag $tag already exists; nothing was changed. A new build is a new number." ;;
+          esac
+
+          # A prerelease that is never latest: the app's updater reads releases/latest and needs a v tag.
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "$title" --notes-file out/notes.md \
+            "out/$tag-macos-arm64.tar.gz" "out/$tag-LICENSES.tar.gz" "out/$tag-source.tar.gz" "out/$tag-SHA256SUMS"
+
+          state=$(gh release view "$tag" --json isPrerelease,isDraft,assets --jq '"\(.isPrerelease) \(.isDraft) \(.assets | length)"')
+          [ "$state" = "true false 4" ] || fail "$tag was published as '$state' (prerelease, draft, files), not 'true false 4'."
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2> /dev/null || true)
+          [ "$latest" != "$tag" ] || fail "$tag is marked latest."
+          echo "publish: $tag is published as a prerelease with four files; the latest release is ${latest:-none}"

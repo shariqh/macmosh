@@ -63,22 +63,23 @@ public struct UpdateDownloader: UpdateDownloading {
         }
     }
 
-    /// `updatesDir` at 0700 (set again when it already existed), and in it a new `download-<16 hex>` at 0700.
+    /// `updatesDir` at 0700 (set again when it already existed), and in it a new `download-<16 hex>` at 0700. Each is
+    /// set and proved through a descriptor (`PrivateFolder.claim`), so a link in the place of either is refused, not
+    /// followed.
     private func makeFolder() throws -> URL {
         let fm = FileManager.default
-        let owner: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
         let hex = (0..<8).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
         let folder = paths.updatesDir.appendingPathComponent("download-\(hex)", isDirectory: true)
         do {
-            try fm.createDirectory(at: paths.updatesDir, withIntermediateDirectories: true, attributes: owner)
-            try fm.setAttributes(owner, ofItemAtPath: paths.updatesDir.path)
-            try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: owner)
+            try fm.createDirectory(at: paths.updatesDir, withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
         } catch {
             throw UpdateFailure.downloadStopped
         }
-        do {
-            try fm.setAttributes(owner, ofItemAtPath: folder.path)
-        } catch {
+        guard PrivateFolder.claim(paths.updatesDir), mkdir(folder.path, 0o700) == 0 else {
+            throw UpdateFailure.downloadStopped
+        }
+        guard PrivateFolder.claim(folder) else {
             try? fm.removeItem(at: folder)
             throw UpdateFailure.downloadStopped
         }
@@ -101,14 +102,15 @@ public struct UpdateDownloader: UpdateDownloading {
     }
 
     /// Writes the body to `part` and returns its byte count and lower-case hex SHA-256. Throws `.mismatch` at the
-    /// first piece that would go past `offer.size`, `.downloadStopped` when the fetch, the stream or a write fails,
-    /// and `CancellationError` when the task is cancelled.
+    /// first piece that would go past `offer.size`, here or in the network, `.downloadStopped` when the fetch, the
+    /// stream or a write fails, and `CancellationError` when the task is cancelled.
     private func stream(_ offer: UpdateOffer, into part: URL,
                         progress: @escaping @Sendable (Double) -> Void) async throws -> (Int64, String) {
         let body: AsyncThrowingStream<Data, Error>
         do {
             body = try await UpdateFetch.follow(offer.zipAddress, network: network,
-                                                headers: ["User-Agent": "MacMosh/\(appVersion)"], timeout: Self.idleTimeout)
+                                                headers: ["User-Agent": "MacMosh/\(appVersion)"], timeout: Self.idleTimeout,
+                                                byteLimit: offer.size)
         } catch {
             try Task.checkCancellation()
             throw UpdateFailure.downloadStopped
@@ -131,6 +133,9 @@ public struct UpdateDownloader: UpdateDownloading {
             }
         } catch let failure as UpdateFailure {
             throw failure
+        } catch FetchProblem.tooLong {
+            // The network stopped the body at the same size the guard above refuses, so it is the same mismatch.
+            throw UpdateFailure.mismatch
         } catch {
             try Task.checkCancellation()
             throw UpdateFailure.downloadStopped

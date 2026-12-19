@@ -104,6 +104,9 @@ public final class UpdateController: ObservableObject {
     private var waitingForCheck: [CheckedContinuation<Void, Never>] = []
     /// When the last Check Now that ran started.
     private var lastCheckNow: Date?
+    /// When the last check that got an answer ended, kept here as well as in the state file, so a file that cannot be
+    /// written does not make the automatic check run every hour.
+    private var lastAnswered: Date?
     /// The download and its staging while they run; `cancelDownload` cancels it.
     private var work: Task<StagedUpdate, Error>?
     private var cancelRequested = false
@@ -145,7 +148,7 @@ public final class UpdateController: ObservableObject {
     /// is later than now (the clock moved back), or it is at least `due` old. The phase stays as it is while it runs.
     public func checkIfDue() async {
         guard !checking, phaseAllowsCheck, parts.automatic() else { return }
-        if let last = parts.state.load().lastCheck {
+        if let last = [parts.state.load().lastCheck, lastAnswered].compactMap({ $0 }).max() {
             let now = parts.now()
             guard last > now || now.timeIntervalSince(last) >= Self.due else { return }
         }
@@ -190,6 +193,7 @@ public final class UpdateController: ObservableObject {
             if answersCheckNow { phase = .failed(.couldntCheck, nil) }
         case .answered(let offer):
             let now = parts.now()
+            lastAnswered = now
             write { $0.lastCheck = now }
             parts.log(UpdateLog.answered(offer?.version))
             if let offer {
@@ -232,7 +236,8 @@ public final class UpdateController: ObservableObject {
     /// the release page instead and downloads nothing (design 4.2 step 1), so a build that is not a Developer ID
     /// build never downloads. Clicked while an automatic check runs, it waits for that check to end and then goes on
     /// with the phase the check left: a download while an offer stands, the page when this copy cannot update itself,
-    /// and nothing when no offer is left. A download never runs beside a check.
+    /// and nothing when no offer is left. A download never runs beside a check. Cancelling the task that called it
+    /// stops the download as `cancelDownload` does.
     public func download() async {
         while checking { await checkEnded() }
         guard work == nil else { return }
@@ -261,21 +266,26 @@ public final class UpdateController: ObservableObject {
         }
         work = task
 
-        var shown = 0.0
-        for await step in steps {
-            let fraction: Double
-            switch step {
-            case .fraction(let f): fraction = min(max(f, 0), 1)
-            case .staging: fraction = 1
+        // The work runs in a detached task, which the caller's cancel does not reach by itself, so the handler passes
+        // it on; the caller's cancel then counts as a Cancel.
+        let result = await withTaskCancellationHandler {
+            var shown = 0.0
+            for await step in steps {
+                let fraction: Double
+                switch step {
+                case .fraction(let f): fraction = min(max(f, 0), 1)
+                case .staging: fraction = 1
+                }
+                if fraction - shown >= Self.progressStep || (fraction == 1 && shown < 1) {
+                    shown = fraction
+                    phase = .downloading(offer, fraction: fraction)
+                }
             }
-            if fraction - shown >= Self.progressStep || (fraction == 1 && shown < 1) {
-                shown = fraction
-                phase = .downloading(offer, fraction: fraction)
-            }
+            return await task.result
+        } onCancel: {
+            task.cancel()
         }
-
-        let result = await task.result
-        let cancelled = cancelRequested
+        let cancelled = cancelRequested || Task.isCancelled
         work = nil
         cancelRequested = false
         switch result {
@@ -286,9 +296,16 @@ public final class UpdateController: ObservableObject {
             phase = .failed(failure, offer)
         default:
             // A cancel, whenever it landed. A stager whose `ditto` was stopped by it reports a mismatch, which is
-            // not shown; a staged copy finished despite it is left for the start-up clean-up (design 4.5).
+            // not shown; a staged copy finished despite it will not be installed, so it goes now.
             phase = .available(offer)
+            if case .success(let staged) = result { await discard(staged) }
         }
+    }
+
+    /// Removes a staged copy that will not be installed, off the main actor, as it is the size of the app.
+    private func discard(_ staged: StagedUpdate) async {
+        let stager = parts.stager
+        await Task.detached { stager.discard(staged) }.value
     }
 
     /// Stops the download, or the staging, that is running; the phase goes back to the offer when it has stopped.
@@ -322,9 +339,12 @@ public final class UpdateController: ObservableObject {
         let result = await Task.detached { installer.install(staged, from: from, to: offer.version) }.value
         switch result {
         case .installed:
+            // The staged folder now holds the old app, the way back (design 4.4 step 5 and 4.5): it stays.
             parts.quit()
         case .failed:
+            // The old app is still installed, so the staged folder holds only the new copy.
             phase = .failed(.swapFailed, offer)
+            await discard(staged)
         }
     }
 

@@ -65,7 +65,7 @@ public enum BoardModel {
                 symbol: counted.map(MenuModel.symbol(for:)) ?? MenuModel.stillCheckingSymbol,
                 headline: block.headline, hint: block.hint, checkedAt: r?.checkedAt,
                 isChecking: checking.contains(id), isWaitingForDeskServer: block.kind == .waitingForDeskServer,
-                summary: block.summary, homeReachable: block.homeReachable, desks: desks,
+                summary: block.summary, glance: block.glance, homeReachable: block.homeReachable, desks: desks,
                 ended: (ended[id] ?? []).map {
                     onBoard($0, workhorse: id, name: r?.workhorse.name ?? saved.name, user: user,
                             taken: r.map(DeskNameRule.taken) ?? [])
@@ -74,7 +74,8 @@ public enum BoardModel {
                 buttons: buttons(block, desks: lines, workhorse: id), result: results[id],
                 scriptVersion: r?.status?.scriptVersion, pill: StatePill.of(block, state: r?.state),
                 resultKind: results[id] == nil ? nil : resultKinds[id],
-                updateFailed: scripts.failed.contains(id), lastScriptVersion: scripts.versions[id]))
+                updateFailed: scripts.failed.contains(id), lastScriptVersion: scripts.versions[id],
+                consoleIsAnotherAccount: r?.status?.consoleIsAnotherAccount == true))
         }
         return Board(workhorses: workhorses, symbol: MenuModel.symbol(forAll: states))
     }

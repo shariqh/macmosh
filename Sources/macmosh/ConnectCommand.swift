@@ -18,10 +18,26 @@ func connectToDesk(_ workhorseName: String, desk: DeskName, mode: ConnectionMode
     let result = await checker.check(found)
     save([result], in: store)
     let runner = ConnectRunner(interactive: ProcessRunner(), sleep: { try? await Task.sleep(for: $0) },
-                               stateNow: { await checker.check(found).state })
+                               checkNow: { await checker.check(found) })
     return await runner.connect(result, desk: desk, requestedMode: mode, paths: paths,
                                 environment: ProcessInfo.processInfo.environment,
-                                findMosh: { ToolFinder.find("mosh") }, ui: ui, tab: tab)
+                                findMosh: { ToolFinder.find("mosh") }, ui: ui, tab: tab,
+                                standardInputIsTerminal: isatty(STDIN_FILENO) == 1,
+                                installMosh: { await installMosh(on: found, paths: paths, store: store, ui: ui) })
+}
+
+/// The same automatic fixes as `macmosh prepare <id> --fix`, each said in the tab. True when, afterwards, mosh is
+/// on this Mac and mosh and tmux are on the remote Mac.
+private func installMosh(on w: Workhorse, paths: Paths, store: WorkhorseStore, ui: Interaction) async -> Bool {
+    let runner = ProcessRunner()
+    let hints = SystemHints(runner: runner)
+    let checklist = Checklist(runner: runner, paths: paths, store: store,
+                              checker: StatusChecker(runner: runner, paths: paths, hints: hints),
+                              keys: KeyManager(paths: paths, runner: runner), hints: hints)
+    let outcomes = await checklist.applyAutomaticFixes(for: w, progress: { ui.say($0) })
+    return [CheckID.moshInstalled, .toolsInstalled].allSatisfy { id in
+        outcomes.contains { $0.id == id && $0.passed == true }
+    }
 }
 
 struct ConnectCommand: AsyncParsableCommand {

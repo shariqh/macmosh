@@ -33,16 +33,21 @@ public struct MenuActionRunner: Sendable {
     static let tabClosed = "That tab has closed, so MacMosh opened a new one."
 
     /// `macmoshPath` is the command inside the app bundle, `Contents/Helpers/macmosh`. `records` are this
-    /// Mac's tab records, which a focus action reads. `pause` is how the wait between tabs is done; tests
-    /// pass one that doesn't wait. `now` is the clock that says whether a record is fresh.
+    /// Mac's tab records, which a focus action reads. `pause` is how the wait between tabs is done; with none
+    /// it is `Task.sleep`, and tests pass one that doesn't wait. `now` is the clock that says whether a record
+    /// is fresh.
     public init(macmoshPath: String, tabs: TabOpening, runner: CommandRunner, records: TabRecordStore,
-                pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+                pause: (@Sendable (Duration) async -> Void)? = nil,
                 now: @escaping @Sendable () -> Date = { Date() }) {
         self.macmoshPath = macmoshPath
         self.tabs = tabs
         self.runner = runner
         self.records = records
-        self.pause = pause
+        // The real wait is written here, not as a default argument, so that only MacMoshKit compiles it. An open
+        // Swift report (swiftlang/swift issue 92017) says each module that leaves out an async closure default
+        // argument gets its own copy, and the copies can disagree. That this caused the abort in #180 is likely,
+        // not proven.
+        self.pause = pause ?? { try? await Task.sleep(for: $0) }
         self.now = now
     }
 
@@ -72,7 +77,7 @@ public struct MenuActionRunner: Sendable {
 
     /// The desk for `connect <id> <desk>`, otherwise the subcommand, so a tab is named for what it does.
     public static func tabTitle(for arguments: [String]) -> String {
-        if arguments.first == "connect", arguments.count >= 3 { return arguments[2] }
+        if arguments.first == "connect", let read = DeskArguments.read(Array(arguments.dropFirst(2))) { return read.desk }
         return arguments.first ?? "macmosh"
     }
 
@@ -99,8 +104,9 @@ public struct MenuActionRunner: Sendable {
     /// terminal tab's; the newest such. The menu shows such a tab only once a check has seen it, and the tab
     /// writes its record only after its own check, so a second click in between would open a second tab.
     private func freshTab(for arguments: [String]) -> TabRecord? {
-        guard arguments.count >= 4, arguments[0] == "connect" else { return nil }
-        let (id, desk, option) = (arguments[1], arguments[2], Array(arguments.dropFirst(3)))
+        guard arguments.count >= 4, arguments[0] == "connect",
+              let read = DeskArguments.read(Array(arguments.dropFirst(2))) else { return nil }
+        let (id, desk, option) = (arguments[1], read.desk, read.options)
         let same: (TabRecord) -> Bool
         if option.count == 2, option[0] == "--window", HostStatus.isWindowId(option[1]) {
             same = { $0.askedWindow == option[1] }
@@ -250,12 +256,16 @@ public struct MenuActionRunner: Sendable {
     private func runInBackground(_ arguments: [String]) async -> ActionOutcome {
         let result = await runner.run(macmoshPath, arguments, environment: [:], stdin: nil, timeout: Self.runLimit)
         if result.exitCode == 0 { return ActionOutcome(summary: "ran", notice: nil) }
-        let lastLine = result.stderr
+        let lines = result.stderr
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .last { !$0.isEmpty }
+            .filter { !$0.isEmpty }
+        // "Opening Screen Sharing at …" is said before `open` runs, so it is never why the run failed (issue #293).
+        let reason = lines.last { !$0.hasPrefix(Recovery.openingScreenSharing) }
+        let stoppedAfterOpening = reason == nil && !lines.isEmpty && result.timedOut
         return ActionOutcome(summary: "run failed (exit code \(result.exitCode))",
-                             notice: lastLine ?? "That didn't work (exit code \(result.exitCode)).")
+                             notice: reason ?? (stoppedAfterOpening ? "That didn't finish in time."
+                                                : "That didn't work (exit code \(result.exitCode))."))
     }
 }
 

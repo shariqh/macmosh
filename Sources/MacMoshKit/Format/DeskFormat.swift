@@ -51,7 +51,7 @@ public enum DeskFormat {
             // The script's exit 6. The window's forms check the name, the path's form and the command before
             // they send, so what is left is a folder that isn't there (issue #147).
             return "\(w.name) didn't accept the name or the folder. The folder must exist on \(w.name)."
-        case .nobodyLoggedIn, .gitMissing:
+        case .nobodyLoggedIn, .anotherAccountAtScreen, .gitMissing:
             return terminalMessage(error, workhorse: w)
         case .folderExists:
             return "The folder is already there on \(w.name), so nothing was made."
@@ -91,6 +91,8 @@ public enum DeskFormat {
             return "No projects folder is set for \(w.name). Set one with: macmosh set \(w.id) projects-folder <path>"
         case .nobodyLoggedIn:
             return "Nobody is logged in at \(w.name)'s screen, so desks can't start. Log in at that Mac first."
+        case .anotherAccountAtScreen:
+            return "Another account is logged in at \(w.name)'s screen, so desks can't start. Log in at that Mac first."
         case .serverDidNotStart:
             return "The desk server on \(w.name) didn't start. Run: macmosh prepare \(w.id) --fix"
         case .folderExists:

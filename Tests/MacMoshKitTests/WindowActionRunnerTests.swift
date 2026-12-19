@@ -68,6 +68,44 @@ private final class HeldRunner: CommandRunner, @unchecked Sendable {
     }
 }
 
+/// Holds every check that starts while it is shut, until it is opened, so a test can act during a check.
+private final class CheckGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var shut = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    var held: Int { lock.withLock { waiting.count } }
+
+    func close() { lock.withLock { shut = true } }
+
+    func pass() async {
+        await withCheckedContinuation { c in
+            let go = lock.withLock { () -> Bool in
+                if shut { waiting.append(c) }
+                return !shut
+            }
+            if go { c.resume() }
+        }
+    }
+
+    func open() {
+        let all = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            shut = false
+            defer { waiting = [] }
+            return waiting
+        }
+        all.forEach { $0.resume() }
+    }
+
+    /// Waits until a check is held, giving the other tasks turns; false if none comes.
+    func waitForOne() async -> Bool {
+        for _ in 0..<5_000 {
+            if held >= 1 { return true }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return false
+    }
+}
+
 private func board() throws -> HostStatus {
     try HostStatus.parse(fixture("status/desks-board.txt"))
 }
@@ -81,10 +119,12 @@ private func board() throws -> HostStatus {
     let refresher: MenuRefresher
     let tabs: RecordingTabs
     let lines: Lines
+    let menuActions: MenuActionRunner
     let runner: WindowActionRunner
 
     init(ssh: CommandRunner, projects: String? = "~/Development", last: String? = nil,
-         state: WorkhorseState = .ready(signIns: true), tabs: RecordingTabs = RecordingTabs()) async throws {
+         state: WorkhorseState = .ready(signIns: true), tabs: RecordingTabs = RecordingTabs(),
+         gate: CheckGate = CheckGate()) async throws {
         paths = try temporaryPaths()
         store = WorkhorseStore(paths: paths)
         var attic = Workhorse.sample(id: "attic", name: "Attic", user: "alex", projectsFolder: projects)
@@ -95,11 +135,13 @@ private func board() throws -> HostStatus {
         let lines = Lines()
         self.lines = lines
         let store = self.store
-        refresher = MenuRefresher(load: { try store.load() }, gather: { checks.gather($0) }, save: { _ in },
+        refresher = MenuRefresher(load: { try store.load() },
+                                  gather: { list in await gate.pass(); return checks.gather(list) }, save: { _ in },
                                   log: { lines.add($0) }, pause: { _ in })
         self.tabs = tabs
         let menuActions = MenuActionRunner(macmoshPath: "/Applications/MacMosh.app/Contents/Helpers/macmosh", tabs: tabs,
                                            runner: FakeRunner { _ in FakeRunner.ok() }, records: scratchTabRecords())
+        self.menuActions = menuActions
         runner = WindowActionRunner(refresher: refresher, commands: ssh, paths: paths, menuActions: menuActions,
                                     log: { lines.add($0) })
         await refresher.refresh()
@@ -189,6 +231,50 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
             "~/.macmosh/macmosh-host desk-remove website --kill",
         ])
         #expect(ssh.calls.allSatisfy { $0.stdin == nil && $0.timeout == .seconds(15) && $0.argv.contains("BatchMode=yes") })
+    }
+
+    // MARK: a name saved since the last check (issue 160)
+
+    /// A rename on the Settings page saves the name and asks for no check; the board shows it at once, and so do the
+    /// New desk form and the result line, before the next check brings it.
+    @Test func newDeskUsesTheNameSavedSinceTheLastCheck() async throws {
+        let ssh = ok()
+        let rig = try await Rig(ssh: ssh, projects: nil)
+        try rig.store.update(id: "attic") { $0.name = "Loft" }
+        #expect(rig.refresher.latest["attic"]?.workhorse.name == "Attic")
+        var form = try #require(await rig.runner.newDeskForm("attic"))
+        #expect(form.title == "New desk on Loft")
+        #expect(form.projectsFolderLine == "Projects folder on Loft:")
+        form.projectsFolderSaved("~/Development")
+        form.folders = .listed(["api", "garden-planner"])
+        form.choose("api")
+        #expect(form.nameProblem == "Loft already has a desk called api.")
+        form.choose("garden-planner")
+        form.openInTab = false
+        #expect(await rig.runner.newDesk(form) == .done("Created the desk garden-planner on Loft."))
+        #expect(ssh.calls.first?.argv.contains("alex@192.168.1.20") == true)
+        await rig.runner.idle()
+    }
+
+    /// The script's refusal is put in words from the check the call was given, so that check carries the new name too.
+    @Test func aRefusalUsesTheNameSavedSinceTheLastCheck() async throws {
+        let ssh = FakeRunner { _ in FakeRunner.failed(7, stderr: "macmosh-host: the desk garden-planner already exists\n") }
+        let rig = try await Rig(ssh: ssh)
+        try rig.store.update(id: "attic") { $0.name = "Loft" }
+        #expect(await rig.runner.newDesk(try await rig.form()) == .failed("Loft already has a desk with that name. Pick another name."))
+        await rig.runner.idle()
+    }
+
+    @Test func renameUsesTheNameSavedSinceTheLastCheck() async throws {
+        let ssh = ok()
+        let rig = try await Rig(ssh: ssh)
+        try rig.store.update(id: "attic") { $0.name = "Loft" }
+        #expect(rig.refresher.latest["attic"]?.workhorse.name == "Attic")
+        var rename = try #require(rig.runner.renameForm("attic", desk: "api"))
+        rename.name = "api-v2"
+        #expect(await rig.runner.rename(rename) == .done("Renamed api to api-v2 on Loft."))
+        #expect(ssh.calls.map { $0.argv.last } == ["~/.macmosh/macmosh-host desk-rename api api-v2"])
+        await rig.runner.idle()
     }
 
     // MARK: failures
@@ -445,6 +531,41 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(rig.refresher.resultKinds["attic"] == .done)
     }
 
+    /// The tab's sentence is the one its own open gave, not the notice read back after the check that follows,
+    /// which Check now clears meanwhile (issue #301).
+    @Test func checkNowDuringTheTabsCheckKeepsTheTabsSentence() async throws {
+        let gate = CheckGate()
+        let rig = try await Rig(ssh: ok(), tabs: RecordingTabs(failure: LaunchError.failed("iTerm2 is not installed.")),
+                                gate: gate)
+        let form = try await rig.form(openInTab: true)
+        gate.close()
+        _ = await rig.runner.newDesk(form)
+        #expect(await gate.waitForOne())
+        #expect(rig.tabs.opened.count == 1)
+        await rig.refresher.perform(.refresh, title: "Check now", from: .window, using: rig.menuActions)
+        gate.open()
+        await rig.runner.idle()
+        #expect(rig.refresher.results["attic"]
+                == "Created the desk garden-planner on Attic. The tab didn't open. iTerm2 is not installed.")
+    }
+
+    /// Another remote Mac's action that ends during that check puts its sentence in the notice, never in this
+    /// Mac's result line (issue #301).
+    @Test func anotherMacsResultDuringTheTabsCheckStaysOutOfThisLine() async throws {
+        let gate = CheckGate()
+        let rig = try await Rig(ssh: ok(), gate: gate)
+        let form = try await rig.form(openInTab: true)
+        gate.close()
+        _ = await rig.runner.newDesk(form)
+        #expect(await gate.waitForOne())
+        #expect(rig.tabs.opened.count == 1)
+        rig.refresher.finishWindowAction(id: "spare", result: "Renamed api to api-v2 on Spare.", kind: .done)
+        gate.open()
+        await rig.runner.idle()
+        #expect(rig.refresher.results["attic"] == "Created the desk garden-planner on Attic.")
+        #expect(rig.refresher.results["spare"] == "Renamed api to api-v2 on Spare.")
+    }
+
     @Test func theCommandSentIsTheNextFormsDefault() async throws {
         let rig = try await Rig(ssh: ok(), last: "claude")
         #expect(try #require(await rig.runner.newDeskForm("attic")).command == "claude")
@@ -489,6 +610,13 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(!why.contains("macmosh "))
     }
 
+    @Test func aProjectsFolderThatCantBeReadIsAFailureNotAnEmptyList() async throws {   // issue #295
+        let ssh = FakeRunner { _ in FakeRunner.failed(10, stderr: "macmosh-host: can't read the folder: ~/Development\n") }
+        let rig = try await Rig(ssh: ssh)
+        let f = try #require(await rig.runner.newDeskForm("attic"))
+        #expect(await rig.runner.folders(for: f) == .failed("MacMosh can't read ~/Development on Attic."))
+    }
+
     @Test func savingTheProjectsFolderFillsTheList() async throws {
         let ssh = FakeRunner { argv in
             (argv.last ?? "").contains(" folders ") ? FakeRunner.ok("garden-planner\n") : FakeRunner.ok()
@@ -502,6 +630,8 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(await rig.runner.folders(for: f) == .listed(["garden-planner"]))
         #expect(ssh.calls.last?.argv.last == "~/.macmosh/macmosh-host folders '~/Code'")
         #expect(await rig.runner.saveProjectsFolder("attic", "a\tb") == "The projects folder can't contain a tab or a new line.")
+        #expect(await rig.runner.saveProjectsFolder("attic", "Development") == "Type a full path, starting with / or with ~.")
+        #expect(try rig.store.load().first?.projectsFolder == "~/Code")
     }
 }
 
@@ -554,6 +684,16 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(r.refresher.notice == r.refresher.results["attic"])
         #expect(r.lines.all.contains("window action: nameWindow ok"))
         #expect(!r.lines.all.contains { $0.contains("front") || $0.contains("website") || $0.contains("@3") })
+    }
+
+    /// A name saved on the Settings page since the last check is the one the result line uses (issue 160).
+    @Test func theResultLineUsesTheNameSavedSinceTheLastCheck() async throws {
+        let r = try await rig(ok())
+        try r.store.update(id: "attic") { $0.name = "Loft" }
+        #expect(r.refresher.latest["attic"]?.workhorse.name == "Attic")
+        let f = try form(r, "front end")
+        #expect(await r.runner.nameWindow(f, to: try #require(f.naming)) == .done("Named window 2 of website \"front end\" on Loft."))
+        await r.runner.idle()
     }
 
     @Test func aClosedWindowIsAPlainSentence() async throws {

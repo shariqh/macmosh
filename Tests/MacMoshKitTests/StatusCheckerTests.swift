@@ -243,6 +243,36 @@ private let fullyNamed = Workhorse.sample(mainAddress: "workhorse", homeAddress:
         #expect(try store.load().map(\.id) == ["mini"])
     }
 
+    /// Issue 289: a check that signed in with the old key does not give its date to a Key file saved meanwhile.
+    /// The Mac was still seen, so that date is kept.
+    @Test func absorbGivesNoKeyDateToAKeyFileSavedDuringTheCheck() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "mbp")])
+        let report = try fixture("status/full.txt")
+        let runner = FakeRunner { _ in
+            try? store.update(id: "mbp") { try? WorkhorseSetting.apply(key: "identity", value: "~/.ssh/id_other", to: &$0) }
+            return FakeRunner.ok(report)
+        }
+        let r = await checker(runner, paths: paths).check(try store.find("mbp"))
+        #expect(r.workhorse.lastKeyAccepted == checkTime)
+        try store.absorb(r)
+        let saved = try store.find("mbp")
+        #expect(saved.identityFile == "~/.ssh/id_other")
+        #expect(saved.lastKeyAccepted == nil)
+        #expect(saved.lastSeen == checkTime)
+    }
+
+    /// An empty Key file and none both mean MacMosh's own key, so the date is saved.
+    @Test func absorbSavesTheKeyDateWhenOnlyTheSpellingOfTheOwnKeyDiffers() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "mbp", identityFile: "")])
+        let r = await checker(sshRunner(["alex@workhorse": try fullReport()]), paths: paths).check(.sample(id: "mbp"))
+        try store.absorb(r)
+        #expect(try store.find("mbp").lastKeyAccepted == checkTime)
+    }
+
     // MARK: the script's version from the report's first line
 
     @Test func anOtherProtocolsReportStillGivesItsVersion() async {

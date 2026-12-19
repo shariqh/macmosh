@@ -209,12 +209,13 @@ final class FakeDownloader: UpdateDownloading, @unchecked Sendable {
 
 /// A stand-in `UpdateStaging` that returns `result` on every call and records the zips it was given. With a `gate`,
 /// the first call holds on it and then returns `result` whether or not its task was cancelled (a stager whose last
-/// step has run, or whose `ditto` was stopped, answers so).
+/// step has run, or whose `ditto` was stopped, answers so). It records the staged copies it was asked to discard.
 final class FakeStager: UpdateStaging, @unchecked Sendable {
     private let result: Result<StagedUpdate, UpdateFailure>
     private let gate: Gate?
     private let lock = NSLock()
     private var recorded: [URL] = []
+    private var discards: [StagedUpdate] = []
 
     init(_ result: Result<StagedUpdate, UpdateFailure>, gate: Gate? = nil) {
         self.result = result
@@ -223,11 +224,17 @@ final class FakeStager: UpdateStaging, @unchecked Sendable {
 
     /// The zips `stage` was given, oldest first.
     var zips: [URL] { lock.withLock { recorded } }
+    /// The staged copies `discard` was given, oldest first.
+    var discarded: [StagedUpdate] { lock.withLock { discards } }
 
     func stage(zip: URL, offer: UpdateOffer) async throws -> StagedUpdate {
         let first = lock.withLock { recorded.append(zip); return recorded.count == 1 }
         if first, let gate { await gate.hold() }
         return try result.get()
+    }
+
+    func discard(_ staged: StagedUpdate) {
+        lock.withLock { discards.append(staged) }
     }
 }
 

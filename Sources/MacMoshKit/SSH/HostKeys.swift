@@ -6,6 +6,8 @@ public enum HostKeyError: Error, Equatable {
     case noKey(address: String)
     /// Something answered, but not with an ed25519 key MacMosh can read.
     case malformed
+    /// The user's ssh settings reach the address through another host (ProxyJump or ProxyCommand).
+    case throughAnotherHost(address: String)
 }
 
 /// Reading a workhorse's host key and showing its fingerprint.
@@ -19,6 +21,46 @@ public enum HostKeyError: Error, Equatable {
 public enum HostKeys {
     /// What the person runs at the workhorse to see its fingerprint.
     public static let compareCommand = "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
+
+    /// Where ssh would really connect for an address: the host name and port after the user's ssh
+    /// settings. A nil port leaves `ssh-keyscan` at its own default.
+    public struct Route: Equatable, Sendable {
+        public let host: String
+        public let port: Int?
+    }
+
+    /// `ssh -G` reads the settings; it is not expected to wait on anything.
+    static let routeTimeLimit: Duration = .seconds(10)
+
+    /// Asks `ssh -G -- user@address` where ssh would connect, so the key is scanned there.
+    /// `ssh-keyscan` has no option to read the ssh settings (man ssh-keyscan, SYNOPSIS and
+    /// DESCRIPTION, on this Mac, 14 December 2026), while every later ssh call reads them; `ssh -G`
+    /// "print[s] its configuration after evaluating Host and Match blocks and exit[s]" (man ssh,
+    /// `-G`), so it opens no connection. Throws `.throughAnotherHost` when the settings go through
+    /// another host (a `proxyjump` or `proxycommand` line: a run of `ssh -G` on this Mac printed
+    /// neither when it was unset or `none`), because `ssh-keyscan` can't follow that route and
+    /// would pin whatever answers at the address itself. When ssh fails or times out, it returns
+    /// the address as typed and no port, as before. When ssh answers without a host name, the
+    /// address as typed stands in for it, with the port ssh printed, if any.
+    public static func route(user: String, address: String, runner: CommandRunner) async throws -> Route {
+        let result = await runner.run("ssh", ["-G", "--", "\(user)@\(address)"], environment: [:], stdin: nil,
+                                      timeout: routeTimeLimit)
+        guard result.exitCode == 0, !result.timedOut else { return Route(host: address, port: nil) }
+        var settings: [String: String] = [:]
+        for line in result.stdout.split(whereSeparator: \.isNewline) {
+            let parts = line.split(separator: " ", maxSplits: 1)
+            guard parts.count == 2, settings[parts[0].lowercased()] == nil else { continue }
+            settings[parts[0].lowercased()] = parts[1].trimmingCharacters(in: .whitespaces)
+        }
+        for key in ["proxyjump", "proxycommand"] {
+            if let value = settings[key], !value.isEmpty, value.lowercased() != "none" {
+                throw HostKeyError.throughAnotherHost(address: address)
+            }
+        }
+        let host = settings["hostname"].flatMap { $0.isEmpty ? nil : $0 } ?? address
+        let port = settings["port"].flatMap(Int.init).flatMap { (1...65535).contains($0) ? $0 : nil }
+        return Route(host: host, port: port)
+    }
 
     /// `ssh-keyscan` waits up to 5 seconds itself; this is the outer limit.
     static let scanTimeLimit: Duration = .seconds(10)
