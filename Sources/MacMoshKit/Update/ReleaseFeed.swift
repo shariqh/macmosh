@@ -56,7 +56,8 @@ public enum ReleaseFeed {
     public static let checksumLimit = 4_096
     public static let sizeLimit: Int64 = 200_000_000
 
-    private static let downloadBase = "https://github.com/shariqh/macmosh/releases/download/"
+    /// Also where MacMosh's own build of mosh is published (design #261, step 10).
+    static let downloadBase = "https://github.com/shariqh/macmosh/releases/download/"
     private static let pageBase = "https://github.com/shariqh/macmosh/releases/tag/"
 
     public static func headers(appVersion: String) -> [String: String] {

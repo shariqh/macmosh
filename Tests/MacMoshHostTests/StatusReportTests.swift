@@ -460,7 +460,7 @@ extension HostScriptTests {
         let version = h.run(["version"])
         #expect(version.exitCode == 0)
         #expect(version.stdout == h.scriptVersion + "\n")
-        #expect(version.stdout == "0.16.0\n")
+        #expect(version.stdout == "0.17.0\n")
         let usage = h.run([])
         #expect(usage.exitCode == 2)
         #expect(usage.stderr.contains("attach [--cc] [--window @<id> | --new-window] [--label <word>] [--dry-run] <desk>"))
@@ -472,16 +472,21 @@ extension HostScriptTests {
         #expect(h.run(["nonsense"]).exitCode == 2)
     }
 
+    /// The forms in which the script may name tmux. Since 0.17.0 it runs the tmux in use, "$MM_TMUX" (issue #261),
+    /// and looks tmux up only to find it.
+    private static let allowedTmuxForms = [
+        #"command "${MM_TMUX:-tmux}" -u -L "$MACMOSH_SOCKET""#,
+        #"exec "${MM_TMUX:-tmux}" -L "$MACMOSH_SOCKET""#,
+        "command -v tmux",
+        "mm_tool_record tmux ",       // the name of a report line, not a command
+        "Your own tmux settings",     // the comment line written into tmux.conf
+        // Uninstall's file names for the tmux MacMosh got (issue #261), the whole line, so no call can hide in it.
+        #""$MACMOSH_HOME/tools/bin/tmux" "$MACMOSH_HOME"/tools/bin/tmux.new-* \"#,
+    ]
+
     /// The lines of a script that run tmux outside the allowed forms, so outside `mm_tmux`.
     private static func tmuxCallsOutsideTheSocket(in text: String) throws -> [String] {
-        let allowed = [
-            #"command tmux -u -L "$MACMOSH_SOCKET""#,
-            #"exec tmux -L "$MACMOSH_SOCKET""#,
-            "command -v tmux",
-            "tmux -V",
-            "mm_tool_record tmux ",       // the name of a report line, not a command
-            "Your own tmux settings",     // the comment line written into tmux.conf
-        ]
+        let allowed = allowedTmuxForms
         // A `/` before tmux ends a path, as in /opt/homebrew/bin/tmux, so it counts as a boundary.
         // A `/` after it does not: `.../.config}/tmux/tmux.conf` names a folder, not a call.
         let word = try Regex(#"(^|[^A-Za-z0-9_.-])tmux($|[^A-Za-z0-9_./-])"#)
@@ -501,9 +506,13 @@ extension HostScriptTests {
                               encoding: .utf8)
         let offenders = try Self.tmuxCallsOutsideTheSocket(in: text)
         #expect(offenders.isEmpty, "tmux run outside the allowed forms: \(offenders)")
-        #expect(text.contains("mm_tmux() { command tmux -u -L \"$MACMOSH_SOCKET\" \"$@\"; }"))
-        // The two lines that hand the terminal over are the only `exec tmux` in the script.
-        #expect(text.components(separatedBy: #"exec tmux -L "$MACMOSH_SOCKET""#).count - 1 == 2)
+        // A run of "$MM_TMUX" has no word tmux in it, so it is checked on its own.
+        let usesOfTheTmuxInUse = try Self.usesOfTheTmuxInUse(in: text, apartFrom: Self.allowedTmuxForms)
+        #expect(usesOfTheTmuxInUse.isEmpty, "MM_TMUX used outside the allowed forms: \(usesOfTheTmuxInUse)")
+        #expect(text.contains("mm_tmux() { command \"${MM_TMUX:-tmux}\" -u -L \"$MACMOSH_SOCKET\" \"$@\"; }"))
+        // The two lines that hand the terminal over are the only `exec` of tmux in the script.
+        #expect(text.components(separatedBy: #"exec "${MM_TMUX:-tmux}" -L "$MACMOSH_SOCKET""#).count - 1 == 2)
+        #expect(!text.contains("exec tmux"))
         // Only `start` starts the desk server, so tmux's start-server appears once, inside `cmd_start`.
         // (The subcommand `restart-server` ends in the same letters, so it is not counted.)
         let startServer = try Regex(#"(^|[^A-Za-z0-9_-])start-server"#)
@@ -511,6 +520,53 @@ extension HostScriptTests {
         let startBody = try #require(text.components(separatedBy: "cmd_start() {\n").last?
             .components(separatedBy: "\n}\n").first)
         #expect(startBody.contains(startServer))
+    }
+
+    /// The lines that set or test MM_TMUX, the tmux in use (issue #261), in `mm_find_tmux`, `mm_record_tmux` and the
+    /// tool record, which takes it as `path` and runs only `"$path" -V`. Any other line that names the variable runs it.
+    private static let linesThatSetOrTestTheTmuxInUse: Set<String> = [
+        #"MM_TMUX="""#,
+        #"IFS= read -r MM_TMUX 2>/dev/null < "$MM_TMUX_RECORD""#,
+        #"case "$MM_TMUX" in"#,
+        #"/*) if [ ! -f "$MM_TMUX" ] || [ ! -x "$MM_TMUX" ]; then MM_TMUX=""; fi ;;"#,
+        #"*) MM_TMUX="" ;;"#,
+        #"[ -n "$MM_TMUX" ] || MM_TMUX=$(command -v tmux 2>/dev/null)"#,
+        #"MM_TMUX=$(command -v tmux 2>/dev/null)"#,
+        #"if printf '%s\n' "$MM_TMUX" > "$tmp" 2>/dev/null && mv -f "$tmp" "$MM_TMUX_RECORD" 2>/dev/null; then"#,
+        #"path="$MM_TMUX""#,
+    ]
+
+    /// The non-comment lines of `text` that name MM_TMUX (not MM_TMUX_RECORD) once the `allowed` forms are taken out,
+    /// other than the lines that set or test it.
+    private static func usesOfTheTmuxInUse(in text: String, apartFrom allowed: [String]) throws -> [String] {
+        let variable = try Regex(#"MM_TMUX($|[^A-Za-z0-9_])"#)
+        var offenders: [String] = []
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("#") || linesThatSetOrTestTheTmuxInUse.contains(trimmed) { continue }
+            var rest = String(line)
+            for pattern in allowed { rest = rest.replacingOccurrences(of: pattern, with: "") }
+            if rest.contains(variable) { offenders.append(String(line)) }
+        }
+        return offenders
+    }
+
+    @Test func aRunOfTheTmuxInUseWithoutTheSocketIsCaught() throws {
+        let allowed = [#"command "${MM_TMUX:-tmux}" -u -L "$MACMOSH_SOCKET""#]
+        let planted = [
+            #"    "$MM_TMUX" kill-server"#,
+            #"    "${MM_TMUX}" list-sessions"#,
+            #"    exec "${MM_TMUX:-tmux}" attach-session"#,
+            #"    "${MM_TMUX:-tmux}" -u -L other list-sessions"#,
+        ]
+        let fine = [
+            #"mm_tmux() { command "${MM_TMUX:-tmux}" -u -L "$MACMOSH_SOCKET" "$@"; }"#,
+            #"    case "$MM_TMUX" in"#,
+            #"    rm -f "$tmp" "$MM_TMUX_RECORD" 2>/dev/null"#,
+            #"    # "$MM_TMUX" kill-server, in a comment"#,
+        ]
+        let found = try Self.usesOfTheTmuxInUse(in: (fine + planted).joined(separator: "\n"), apartFrom: allowed)
+        #expect(found == planted)
     }
 
     /// A tmux called by its full path skips `mm_tmux` just the same, so the rule reports it.

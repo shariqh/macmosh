@@ -10,20 +10,40 @@ enum HostScriptSource {
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.16.0
+MACMOSH_HOST_VERSION=0.17.0
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
 MACMOSH_HOME="${MACMOSH_HOME:-$HOME/.macmosh}"
 MACMOSH_SOCKET="${MACMOSH_SOCKET:-macmosh}"
-# Homebrew's folders go at the END of PATH, so a stand-in tool earlier on PATH wins in tests.
-PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+# Homebrew's folders go at the END of PATH, so a stand-in tool earlier on PATH wins in tests. MacMosh's own tools
+# folder comes after them (issue #261, 0.17.0): Homebrew's tmux is used wherever it is installed.
+PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$MACMOSH_HOME/tools/bin"
 export MACMOSH_HOME MACMOSH_SOCKET PATH
+
+# The tmux in use (issue #261, 0.17.0): the program that started the desk server, which cmd_start records in
+# tmux-in-use. Every call talks to the server with that program, so a tmux that comes first on PATH later (Homebrew's,
+# installed after MacMosh's) takes over only at the next start. Whether tmux clients and servers of different versions
+# work together is unverified; this avoids the case. Without a record that names a program, the tmux on PATH, as
+# before 0.17.0; empty when there is none.
+MM_TMUX_RECORD="$MACMOSH_HOME/tmux-in-use"
+mm_find_tmux() {
+    MM_TMUX=""
+    if [ -f "$MM_TMUX_RECORD" ]; then
+        IFS= read -r MM_TMUX 2>/dev/null < "$MM_TMUX_RECORD"
+    fi
+    case "$MM_TMUX" in
+        /*) if [ ! -f "$MM_TMUX" ] || [ ! -x "$MM_TMUX" ]; then MM_TMUX=""; fi ;;
+        *) MM_TMUX="" ;;
+    esac
+    [ -n "$MM_TMUX" ] || MM_TMUX=$(command -v tmux 2>/dev/null)
+}
+mm_find_tmux
 
 TAB=$'\t'
 
 # Every tmux call but the two that attach a terminal (see cmd_attach) goes through this one function, so it always
-# names the desk server's socket.
+# names the desk server's socket and runs the tmux in use. With no tmux at all, the bare name fails as before.
 #
 # -u makes it a UTF-8 client whatever the locale (issue #243, 0.14.1). When issue #243 was measured, an app opened by
 # macOS had none of LANG, LC_ALL and LC_CTYPE in its environment, so the MacMosh app's ssh had none to pass on. tmux
@@ -33,7 +53,7 @@ TAB=$'\t'
 # splits tmux's lines at a tab finds nothing.
 # man tmux (3.8), -u: "Write UTF-8 output to the terminal even if the first environment variable of LC_ALL,
 # LC_CTYPE, or LANG that is set does not contain "UTF-8" or "UTF8"."
-mm_tmux() { command tmux -u -L "$MACMOSH_SOCKET" "$@"; }
+mm_tmux() { command "${MM_TMUX:-tmux}" -u -L "$MACMOSH_SOCKET" "$@"; }
 
 # ---------------------------------------------------------------- log
 
@@ -145,6 +165,22 @@ mm_write_tmux_conf() {
     } > "$MACMOSH_HOME/tmux.conf"
 }
 
+# The server is down, so the tmux on PATH starts it: record it as the tmux in use (see MM_TMUX), through a temporary
+# file and mv. When it can't be recorded, no record is left, so later calls take the tmux on PATH, which is this one.
+mm_record_tmux() {
+    local tmp="$MM_TMUX_RECORD.$$.tmp"
+    MM_TMUX=$(command -v tmux 2>/dev/null)
+    case "$MM_TMUX" in
+        /*)
+            if printf '%s\n' "$MM_TMUX" > "$tmp" 2>/dev/null && mv -f "$tmp" "$MM_TMUX_RECORD" 2>/dev/null; then
+                return 0
+            fi
+            ;;
+    esac
+    rm -f "$tmp" "$MM_TMUX_RECORD" 2>/dev/null
+    return 0
+}
+
 cmd_start() {
     if mm_server_up; then
         mm_set_hook
@@ -156,6 +192,7 @@ cmd_start() {
         echo "macmosh-host: cannot write $MACMOSH_HOME/tmux.conf" >&2
         return 5
     fi
+    mm_record_tmux
     mm_tmux -f "$MACMOSH_HOME/tmux.conf" start-server >/dev/null 2>&1
     if mm_server_up; then
         # The hook first, so a reopened desk whose shell ends at once is handled like any other.
@@ -603,10 +640,13 @@ mm_require_server() {
     fi
     launchctl kickstart "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1
     while [ "$n" -lt 10 ]; do
+        # The agent's start may record another tmux than the one this call found.
+        mm_find_tmux
         if mm_server_up; then return 0; fi
         sleep 0.5
         n=$((n + 1))
     done
+    mm_find_tmux
     if mm_server_up; then return 0; fi
     if [ "$who" = other ]; then
         echo "Another account is logged in at this Mac's screen, so desks can't start. Log in first." >&2
@@ -1845,7 +1885,7 @@ cmd_attach() {
     unset TMUX
     if [ "$cc" = 1 ]; then
         # No -u here, on purpose (see mm_tmux): an attached client draws on the person's own terminal.
-        exec tmux -L "$MACMOSH_SOCKET" -CC attach-session -t "$sid"
+        exec "${MM_TMUX:-tmux}" -L "$MACMOSH_SOCKET" -CC attach-session -t "$sid"
     fi
     if [ -n "$vid" ]; then
         # The view goes when its tab goes: "on" destroys the session once it has no client. While the
@@ -1863,7 +1903,7 @@ cmd_attach() {
     fi
     # No -u here, on purpose (see mm_tmux): an attached client draws on the person's own terminal, and forcing
     # UTF-8 there would be wrong for a terminal that is not UTF-8.
-    exec tmux -L "$MACMOSH_SOCKET" "$@"
+    exec "${MM_TMUX:-tmux}" -L "$MACMOSH_SOCKET" "$@"
 }
 
 # first-window clone <folder> <address> | missing <folder>: the program in a desk's first window, put there by
@@ -1923,8 +1963,8 @@ cmd_first_window() {
 # which instructs tmux to create a login shell using the value of the default-shell option." man bash, exec: "If the
 # -l option is supplied, the shell places a dash at the beginning of the zeroth arg passed to command. This is what
 # login(1) does." The shell inherits what this script exports (MACMOSH_HOME, MACMOSH_SOCKET, and a PATH with
-# Homebrew's folders at its end), and this one pane skips a default-command from the person's ~/.tmux.conf; both
-# are harmless.
+# Homebrew's folders and MacMosh's tools folder at its end; whether a login shell's startup files keep that folder is
+# unverified), and this one pane skips a default-command from the person's ~/.tmux.conf; both are harmless.
 mm_first_window_shell() {
     local shell
     if ! cd -- "$1" 2>/dev/null; then cd -- "$HOME" 2>/dev/null || :; fi
@@ -2240,12 +2280,19 @@ cmd_uninstall() {
     # so this subcommand logs nothing: a log line would bring the folder back.
     # Remove only the names MacMosh makes there; a folder named by an environment variable
     # may hold other things. macmosh-host.previous and macmosh-host.new-* are the script update's
-    # kept copy and its temporary file (issue #253).
+    # kept copy and its temporary file (issue #253). Under tools are the tmux and mosh-server MacMosh
+    # got, their licences and their temporary files, and tmux-in-use records the tmux in use (issue #261).
     rm -f "$MACMOSH_HOME/macmosh-host" "$MACMOSH_HOME/macmosh-host.new" \
         "$MACMOSH_HOME/tmux.conf" "$MACMOSH_HOME/$DESKS_FILE_NAME" "$MACMOSH_HOME/host.log" \
         "$MACMOSH_HOME/macmosh-host.previous" "$MACMOSH_HOME"/macmosh-host.new-* \
-        "$MACMOSH_HOME/$DESKS_FILE_NAME".*.tmp "$MACMOSH_HOME/host.log".*.tmp
+        "$MACMOSH_HOME/$DESKS_FILE_NAME".*.tmp "$MACMOSH_HOME/host.log".*.tmp \
+        "$MACMOSH_HOME/tools/bin/tmux" "$MACMOSH_HOME"/tools/bin/tmux.new-* \
+        "$MACMOSH_HOME/tools/bin/mosh-server" "$MACMOSH_HOME"/tools/bin/mosh-server.new-* \
+        "$MACMOSH_HOME/tools/licenses/tmux-LICENSES.tar.gz" "$MACMOSH_HOME"/tools/licenses/tmux-LICENSES.tar.gz.new-* \
+        "$MACMOSH_HOME/tools/licenses/mosh-LICENSES.tar.gz" "$MACMOSH_HOME"/tools/licenses/mosh-LICENSES.tar.gz.new-* \
+        "$MM_TMUX_RECORD" "$MM_TMUX_RECORD".*.tmp
     rmdir "$MACMOSH_HOME/lock" 2>/dev/null
+    rmdir "$MACMOSH_HOME/tools/licenses" "$MACMOSH_HOME/tools/bin" "$MACMOSH_HOME/tools" 2>/dev/null
     if [ -e "$MACMOSH_HOME" ] && ! rmdir "$MACMOSH_HOME" 2>/dev/null; then
         echo "macmosh-host: kept $MACMOSH_HOME because it holds files MacMosh didn't put there" >&2
     fi
@@ -2490,10 +2537,11 @@ mm_tool_records() {
     fi
     mm_tool_record mosh-server "$path" "$version"
 
-    path=$(command -v tmux 2>/dev/null)
+    # The tmux in use, so the report (and the Full Disk Access step that names it) shows the program that runs.
+    path="$MM_TMUX"
     version=""
     if [ -n "$path" ]; then
-        version=$(tmux -V 2>/dev/null | awk '{ print $2; exit }')
+        version=$("$path" -V 2>/dev/null | awk '{ print $2; exit }')
     fi
     mm_tool_record tmux "$path" "$version"
 }
