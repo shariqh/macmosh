@@ -33,15 +33,20 @@ public struct CodeSignatureChecker: SignatureChecker {
     enum Requirement: Sendable { case runningApp; case text(String) }
 
     private let requirement: Requirement
+    /// Whether the running code passes dynamic validation. Handed in only so a test can see rule 3 refuse running
+    /// code that fails it: a test process cannot make its own signature invalid.
+    private let runningCodeIsValid: @Sendable (SecCode) -> Bool
 
     /// Rule 3 against the running app's own designated requirement, always.
     public init() {
         self.init(requirement: .runningApp)
     }
 
-    /// For tests (`@testable import`): a written requirement in place of the running app's.
-    init(requirement: Requirement) {
+    /// For tests (`@testable import`): a written requirement in place of the running app's, or another validity check.
+    init(requirement: Requirement,
+         runningCodeIsValid: @escaping @Sendable (SecCode) -> Bool = { SecCodeCheckValidity($0, [], nil) == errSecSuccess }) {
         self.requirement = requirement
+        self.runningCodeIsValid = runningCodeIsValid
     }
 
     public func runningIsDeveloperID() -> Bool {
@@ -65,7 +70,9 @@ public struct CodeSignatureChecker: SignatureChecker {
         case .runningApp:
             // SecCodeCopyDesignatedRequirement takes a static code; a running code is passed through its static
             // code, as SecCode.h describes. Unsigned code has no designated requirement, so this returns nil.
-            guard let me = Self.runningCode() else { return nil }
+            // The running code is validated here too, so this call refuses by itself and does not lean on rule 2 having
+            // been checked moments earlier [S4].
+            guard let me = Self.runningCode(), runningCodeIsValid(me) else { return nil }
             var staticCode: SecStaticCode?
             guard SecCodeCopyStaticCode(me, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
             var designated: SecRequirement?

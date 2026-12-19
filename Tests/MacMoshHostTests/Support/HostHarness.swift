@@ -1,11 +1,12 @@
 import Foundation
+import Testing
 
 /// Runs `host/macmosh-host` against a throwaway tmux socket and a temporary HOME.
 ///
 /// Safety rules, kept in one place:
 /// - the socket name always starts with `macmosh-test-`, and `init` fails otherwise;
 /// - `TMUX`, `TMUX_PANE`, `XDG_CONFIG_HOME` and `MACMOSH_HOME` are removed from the environment;
-/// - `launchctl` and `stat` are stand-ins from the start, so nothing reaches the real ones.
+/// - `launchctl` and `stat` are stand-ins from the start, so nothing reaches the real ones; so is `id -un`.
 final class HostHarness {
     struct Output {
         var exitCode: Int32
@@ -54,6 +55,14 @@ final class HostHarness {
                 exit 0
             fi
             exec /usr/bin/stat "$@"
+            """)
+        // The account the script runs as is tester too, so the account at the screen is this one.
+        try stub("id", script: """
+            if [ "$1" = "-un" ]; then
+                echo tester
+                exit 0
+            fi
+            exec /usr/bin/id "$@"
             """)
     }
 
@@ -162,7 +171,8 @@ final class HostHarness {
 
     // MARK: - Process plumbing
 
-    private func execute(_ executable: String, _ arguments: [String], stdin: String?) -> Output {
+    /// Every call goes through here. `limit` is in seconds; a test of the limit itself passes a short one.
+    func execute(_ executable: String, _ arguments: [String], stdin: String?, limit: TimeInterval = 60) -> Output {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -196,21 +206,45 @@ final class HostHarness {
         }
         try? inPipe.fileHandleForWriting.close()
 
-        let deadline = Date().addingTimeInterval(60)
+        let deadline = Date().addingTimeInterval(limit)
+        var ended = true
         while process.isRunning {
             if Date() > deadline {
-                process.terminate()
+                let call = ([URL(fileURLWithPath: executable).lastPathComponent] + arguments.prefix(1))
+                    .joined(separator: " ")
+                Issue.record("\(call) ran past \(String(format: "%g", limit)) seconds")
+                ended = stop(process)
                 break
             }
             Thread.sleep(forTimeInterval: 0.02)
         }
-        process.waitUntilExit()
+        // Only a call that has ended is waited for, so a call that outlives even SIGKILL cannot hold the run up.
+        if ended { process.waitUntilExit() }
         try? outHandle.close()
         try? errHandle.close()
 
         let stdout = (try? String(contentsOf: outURL, encoding: .utf8)) ?? ""
         let stderr = (try? String(contentsOf: errURL, encoding: .utf8)) ?? ""
-        return Output(exitCode: process.terminationStatus, stdout: stdout, stderr: stderr)
+        return Output(exitCode: ended ? process.terminationStatus : -1, stdout: stdout, stderr: stderr)
+    }
+
+    /// Ends a call that ran past its limit, with what it started in its process group (a tmux client, a sleep).
+    /// The script ignores SIGTERM while it makes a view, and a trap waits for the command in front to finish
+    /// (man bash, SIGNALS), so SIGKILL follows two seconds later. Only the call's own process, or the group it
+    /// leads, is signalled. `Process` has no setting for a process group, but each call has led a group of its
+    /// own (seen in HarnessTimeLimitTests on this Mac); if one does not, only its own process is signalled.
+    /// Returns whether the call has ended.
+    private func stop(_ process: Process) -> Bool {
+        let pid = process.processIdentifier
+        let target = getpgid(pid) == pid ? -pid : pid
+        kill(target, SIGTERM)
+        var until = Date().addingTimeInterval(2)
+        while process.isRunning && Date() < until { Thread.sleep(forTimeInterval: 0.02) }
+        // A child may ignore SIGTERM as the script can, so the group is killed even when the script has gone.
+        if target < 0 || process.isRunning { kill(target, SIGKILL) }
+        until = Date().addingTimeInterval(5)
+        while process.isRunning && Date() < until { Thread.sleep(forTimeInterval: 0.02) }
+        return !process.isRunning
     }
 
     static func repoRoot() -> URL {
@@ -220,11 +254,25 @@ final class HostHarness {
             .deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
     }
+
+    /// The functions `names` cut from `host/macmosh-host` as they are, after a `set -u` line, so a test can run the
+    /// very command lines the script runs. Each one must start with "name() {" and end with a "}" line of its own.
+    static func scriptFunctions(_ names: [String]) throws -> String {
+        let text = try String(contentsOf: repoRoot().appendingPathComponent("host/macmosh-host"), encoding: .utf8)
+        var script = "set -u\n"
+        for name in names {
+            guard let body = text.components(separatedBy: "\n\(name)() {\n").dropFirst().first?
+                .components(separatedBy: "\n}\n").first else { throw HarnessError.noSuchFunction(name) }
+            script += "\(name)() {\n\(body)\n}\n"
+        }
+        return script
+    }
 }
 
 enum HarnessError: Error {
     case badSocketName(String)
     case timedOut
+    case noSuchFunction(String)
 }
 
 /// Checks `condition` every tenth of a second; throws when `seconds` run out.

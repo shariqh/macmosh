@@ -51,6 +51,17 @@ private func form(_ version: String = "0.12.0", name: String = "web") -> NewDesk
         #expect(FirstWindow.problem("", desk: "web") == "Type a name.")
     }
 
+    /// The desk's own name is matched byte for byte (issue 166), not with Swift's `==`, which takes two spellings of
+    /// the same text as equal, as the first check shows. The two spellings of "éx" are different bytes, so the typed
+    /// one keeps the window-name rule, which refuses its accent.
+    @Test func theDesksOwnNameIsMatchedByteForByte() {
+        let composed = "\u{e9}" + "x", decomposed = "e\u{301}" + "x"
+        #expect(composed == decomposed)
+        #expect(FirstWindow.problem(decomposed, desk: composed) == "A window name uses letters, digits, spaces, -, _ and full stops only.")
+        #expect(FirstWindow.problem(composed, desk: composed) == nil)
+        #expect(FirstWindow.problem("web", desk: "web") == nil)
+    }
+
     @Test func whatIsSentForEachChoice() {
         #expect(FirstWindow.afterItsProgram.name(for: web) == nil)
         #expect(FirstWindow.deskName.name(for: web) == "web")
@@ -122,6 +133,28 @@ private func form(_ version: String = "0.12.0", name: String = "web") -> NewDesk
         g.windowSameAsDesk = false
         g.windowName = long
         #expect(g.canMake)
+    }
+
+    /// The desk's own name is allowed by the desk's name as it is now, not as it was when the field was filled
+    /// (issue 166): the 64-character name is refused while the desk is "web", taken once the desk has that name,
+    /// and refused again when the desk's name goes back.
+    @Test func theDesksOwnNameFollowsAChangeToTheDesksName() {
+        let tooLong = "A window name is 32 characters at most."
+        var f = form()
+        f.windowSameAsDesk = false
+        f.windowName = long
+        #expect(f.firstWindowProblem == tooLong)
+        #expect(!f.canMake && f.request == nil)
+
+        f.setName(long)
+        #expect(f.firstWindowProblem == nil)
+        #expect(f.canMake)
+        #expect(f.request?.firstWindow == .named(long))
+
+        f.setName("web")
+        #expect(f.firstWindowProblem == tooLong)
+        #expect(f.firstWindowLine == tooLong && f.firstWindowLineIsProblem)
+        #expect(!f.canMake && f.request == nil)
     }
 
     /// A name that breaks the rule shows the rule's sentence in red, and Make desk is off.

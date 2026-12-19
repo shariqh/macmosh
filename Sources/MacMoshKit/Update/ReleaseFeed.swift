@@ -48,6 +48,8 @@ public enum FeedReading: Sendable, Equatable {
 public enum ReleaseFeed {
     public static let latestAddress = URL(string: "https://api.github.com/repos/shariqh/macmosh/releases/latest")!
     public static let checkTimeout: Duration = .seconds(15)
+    /// The longest a whole check may take, the checksum file included. `checkTimeout` limits only silence.
+    public static let checkDeadline: Duration = .seconds(60)
     /// Bytes of the feed's body to accept.
     public static let answerLimit = 1_000_000
     /// Bytes of the `.sha256` file to accept.

@@ -87,10 +87,15 @@ extension HostScriptTests {
         #expect(h.tmux(["show-options", "-w", "-t", desk + ":", "automatic-rename"]).stdout == "automatic-rename off\n")
         #expect(windowLines(h.run(["status"]).stdout, "website") == ["window\twebsite\t0\tbuild logs"])
 
-        // Another program in the window: the name stays.
+        // Another program in the window: the name stays. A desk made without a name is the control (issue 166): its
+        // program changes after this one's has, so once tmux has renamed its window, tmux has had time to rename
+        // this one too, had it been going to.
+        #expect(h.run(["desk-new", "control", h.home.path]).exitCode == 0)
+        let control = try sid(h, "control")
         type(h, desk + ":", "sleep 4343")
         try wait(h) { program(h, desk) == "sleep" }
-        Thread.sleep(forTimeInterval: 1.5)
+        type(h, control + ":", "sleep 4343")
+        try wait(h) { firstName(h, control) == "sleep" }
         #expect(firstName(h, desk) == "build logs")
         #expect(windowLines(h.run(["status"]).stdout, "website") == ["window\twebsite\t0\tbuild logs"])
 

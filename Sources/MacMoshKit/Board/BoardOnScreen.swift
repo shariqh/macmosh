@@ -175,11 +175,16 @@ public final class BoardOnScreen: ObservableObject {
     /// Reads the saved list off the main thread and rebuilds the board with it. A list that can't be
     /// read keeps the last one and sets `listProblem`. A read that started before one already shown
     /// changes nothing.
+    ///
+    /// The read runs on a Dispatch queue, not on a thread of Swift's own pool: a slow disk then holds a Dispatch
+    /// thread, and the pool's few threads stay free for the rest of the app (#279).
     public func reloadList() async {
         reads &+= 1
         let mine = reads
         let load = self.load
-        let read = await Task.detached(operation: { Result { try load() } }).value
+        let read = await withCheckedContinuation { (c: CheckedContinuation<Result<[Workhorse], any Error>, Never>) in
+            DispatchQueue.global().async { c.resume(returning: Result { try load() }) }
+        }
         guard mine > shownRead else { return }
         shownRead = mine
         switch read {

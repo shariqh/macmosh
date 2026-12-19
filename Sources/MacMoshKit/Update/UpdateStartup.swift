@@ -11,7 +11,8 @@ import Foundation
 //     that folder has the stager's name and sits beside the recorded installed path, that path is a real directory
 //     naming this app's identifier, and no copy from the installed path runs;
 //   - anything else (a crash before the swap, an old copy started from elsewhere, a damaged record): the record is
-//     cleared, one line is logged and nothing is shown (step 3).
+//     cleared, one line is logged and nothing is shown (step 3);
+//   - a marker with no attempt on record: the marker is removed, so the waiter opens no second copy.
 // Nothing here throws: a state file that cannot be written leaves the record as it was, and the start carries on.
 
 /// What the caller does after `UpdateStartup.run()`.
@@ -113,13 +114,18 @@ public struct UpdateStartup: Sendable {
                 attemptStillRecorded = !change(store) { $0.attempt = nil }
                 log(UpdateLog.staleRecordCleared)
             }
+        } else {
+            // A marker with no attempt on record (the record was lost after the install) would keep the waiter
+            // waiting, and it would then open the old copy beside this one.
+            removeMarker()
         }
 
-        // Step 4 (design 4.5 step 3): shown once, then cleared.
+        // Step 4 (design 4.5 step 3): shown once, then cleared. A version this copy already runs, or a later one,
+        // was installed some other way since, so its line is not shown.
         if let version = state.notInstalled {
             _ = change(store) { $0.notInstalled = nil }
             log(UpdateLog.notInstalled(version))
-            if result == .carryOn { result = .showNotInstalled(version) }
+            if result == .carryOn, version > runningVersion { result = .showNotInstalled(version) }
         }
 
         // Step 5 (design 4.5 step 4). An attempt that could not be cleared still points at its staged folder, which

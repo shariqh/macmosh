@@ -130,7 +130,16 @@ extension HostScriptTests {
         try h.stub("stat", script: "echo root")
         #expect(h.run(["status"]).stdout.contains("\nconsole\t\n"))
         try h.stub("stat", script: "echo alex")
-        #expect(h.run(["status"]).stdout.contains("\nconsole\talex\n"))
+        #expect(h.run(["status"]).stdout.contains("\nconsole\talex\t"))
+    }
+
+    /// Another account at the screen gives this one no login session for its desk server (issue 294). The
+    /// harness's `id -un` answers tester.
+    @Test func theConsoleLineSaysWhetherTheScreenIsThisAccounts() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        #expect(h.run(["status"]).stdout.contains("\nconsole\ttester\tself\n"))
+        try h.stub("stat", script: "echo alex")
+        #expect(h.run(["status"]).stdout.contains("\nconsole\talex\tother\n"))
     }
 
     @Test func fileVaultAndAuthRestart() throws {
@@ -451,7 +460,7 @@ extension HostScriptTests {
         let version = h.run(["version"])
         #expect(version.exitCode == 0)
         #expect(version.stdout == h.scriptVersion + "\n")
-        #expect(version.stdout == "0.15.0\n")
+        #expect(version.stdout == "0.17.0\n")
         let usage = h.run([])
         #expect(usage.exitCode == 2)
         #expect(usage.stderr.contains("attach [--cc] [--window @<id> | --new-window] [--label <word>] [--dry-run] <desk>"))
@@ -463,7 +472,7 @@ extension HostScriptTests {
         #expect(h.run(["nonsense"]).exitCode == 2)
     }
 
-    /// The forms in which the script may name tmux. Since 0.15.0 it runs the tmux in use, "$MM_TMUX" (issue #261),
+    /// The forms in which the script may name tmux. Since 0.17.0 it runs the tmux in use, "$MM_TMUX" (issue #261),
     /// and looks tmux up only to find it.
     private static let allowedTmuxForms = [
         #"command "${MM_TMUX:-tmux}" -u -L "$MACMOSH_SOCKET""#,
