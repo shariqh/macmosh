@@ -23,9 +23,72 @@ target=$1
 mkdir -p .build
 log=".build/test-target-$target.log"
 
+# Why the watch (issue #426): in some runs of check (macos-15) the test output stopped for 28 to 120 seconds while
+# tests that had ended after 3 seconds waited to be printed, and the timed tests failed. When the log does not grow for
+# MACMOSH_QUIET_SECONDS (8), every process of the run is sampled once (`man sample`), at most three times a run, and
+# the samples are printed after the run. A quiet run prints nothing more.
+quiet_after=${MACMOSH_QUIET_SECONDS:-8}
+samples=$(mktemp -d "${TMPDIR:-/tmp}/test-target-quiet.XXXXXX")
+
+descendants() {
+    local child
+    for child in $(pgrep -P "$1" || true); do
+        echo "$child"
+        descendants "$child"
+    done
+}
+
+watch_quiet() {
+    local run=$1 last=-1 quiet=0 sampled=0 rounds=0 size pid
+    while kill -0 "$run" 2> /dev/null; do
+        # By its path: the scripts' test harness puts a stand-in sleep, which returns at once, first on PATH.
+        /bin/sleep 1
+        size=$(stat -f %z "$log" 2> /dev/null || echo 0)
+        if [ "$size" != "$last" ]; then
+            last=$size
+            quiet=0
+            sampled=0
+            continue
+        fi
+        quiet=$((quiet + 1))
+        if [ "$quiet" -ge "$quiet_after" ] && [ "$sampled" -eq 0 ] && [ "$rounds" -lt 3 ]; then
+            sampled=1
+            rounds=$((rounds + 1))
+            echo "the log of $target did not grow for $quiet seconds (round $rounds, $(date -u +%H:%M:%S) UTC)" \
+                > "$samples/round-$rounds.txt"
+            for pid in $(descendants "$run"); do
+                ps -o pid=,ppid=,stat=,command= -p "$pid" >> "$samples/round-$rounds.txt" 2> /dev/null || true
+                sample "$pid" 2 -file "$samples/round-$rounds-$pid.sample.txt" > /dev/null 2>&1 &
+            done
+            wait
+        fi
+    done
+}
+
 echo "test-target.sh: $target"
 # A test's full name starts with its target's name and a dot (`swift test list`, Swift 6.4.2).
-swift test --filter "^${target}\\." 2>&1 | tee "$log"
+: > "$log"
+(swift test --filter "^${target}\\." 2>&1 | tee "$log") &
+run=$!
+watch_quiet "$run" &
+watcher=$!
+status=0
+wait "$run" || status=$?
+wait "$watcher" || true
+
+for round in "$samples"/round-[0-9].txt; do
+    [ -f "$round" ] || continue
+    echo "test-target.sh: the output went quiet (issue #426): $(head -n 1 "$round")"
+    tail -n +2 "$round"
+    for report in "${round%.txt}"-*.sample.txt; do
+        [ -f "$report" ] || continue
+        echo "----- $(basename "$report")"
+        cat "$report"
+    done
+done
+if [ "$status" -ne 0 ]; then
+    exit "$status"
+fi
 
 # The run's summary line: "Test run with 1765 tests in 104 suites passed after 3.376 seconds." (Swift 6.4.2), and
 # "Test run with 2159 tests passed after 2609.160 seconds." (check (macos-15), 7 December 2026).

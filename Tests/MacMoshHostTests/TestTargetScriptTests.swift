@@ -17,6 +17,7 @@ extension HostScriptTests {
                 passed) echo "Test run started."; echo "Test run with 1765 tests in 104 suites passed after 3.376 seconds." ;;
                 passed-older) echo "Test run with 2159 tests passed after 2609.160 seconds." ;;
                 one) echo "Test run with 1 test in 1 suite passed after 0.001 seconds." ;;
+                quiet) echo "Test run started."; /bin/sleep 5; echo "Test run with 1 test in 1 suite passed after 5.001 seconds." ;;
                 none) echo "warning: No matching test cases were run" >&2 ;;
                 zero) echo "Test run with 0 tests in 0 suites passed after 0.001 seconds." ;;
                 failed) echo "Test run with 2320 tests failed after 3323.425 seconds with 6 issues."; exit 1 ;;
@@ -40,7 +41,24 @@ extension HostScriptTests {
                 // One call each time, for that target's tests only, and the run's own lines are passed on.
                 #expect(h.calls == Array(repeating: #"swift test --filter ^MacMoshKitTests\."#, count: index + 1), "\(answer)")
                 #expect(out.stdout.contains("Test run with "), "\(answer)")
+                #expect(!out.stdout.contains("went quiet"), "\(answer)")
                 #expect(!out.stderr.contains("FAILED"), "\(answer)") } }
+
+        /// Output that stops for `MACMOSH_QUIET_SECONDS` gets one round of samples of the run's processes, printed after
+        /// the run, and the run still passes (issue #426). `quiet` is made up: five seconds without a line, timed by the real
+        /// sleep, not the harness's stand-in.
+        @Test func aQuietRunIsSampledOnce() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["MacMoshKitTests"], script: "test-target.sh",
+                            environment: ["STANDIN_SWIFT": "quiet", "MACMOSH_QUIET_SECONDS": "2"])
+            #expect(out.exitCode == 0, "\(out.stderr)")
+            #expect(out.stdout.contains("test-target.sh: the output went quiet (issue #426): the log of MacMoshKitTests did not grow for 2 seconds (round 1,"))
+            #expect(out.stdout.components(separatedBy: "went quiet").count == 2)
+            #expect(out.stdout.contains("sleep 5"))
+            // The samples come after the run's own lines.
+            let summary = out.stdout.range(of: "Test run with 1 test")
+            let quiet = out.stdout.range(of: "went quiet")
+            #expect(summary != nil && quiet != nil && summary!.lowerBound < quiet!.lowerBound) }
 
         @Test func aRunInWhichNoTestRanFails() throws {
             let h = try harness(); defer { h.cleanUp() }
