@@ -32,7 +32,9 @@
 # refused, when Command-V, Command-A and Command-C, Command-X, Command-Z or Shift-Command-Z does not do its job in a
 # form's text field, when Command-W closes anything with a form or the menu open, does not close the window
 # without them, ends the app or stops the menu from opening, or when one of these keys sets off the menu-open
-# signal (issue #147). How a picture looks never fails it.
+# signal (issue #147). In every sample a check that waits for a sheet or other element to go fails when the app ended
+# or no longer has its one window once it went, and the run fails when MacMosh writes a crash report during it
+# (issue #303). How a picture looks never fails it.
 # Naming a window (issue 144) fails when a desk's details lack their Name… buttons or Name its window…, the
 # sheet does not open, refuse a name or name its window, Name or Name it after the program running in it (Use its
 # program's name before look step 4) does not send its exact arguments, or the row does not show the name after the
@@ -1353,14 +1355,16 @@ app_down() {
 # gone_id <identifier> <seconds>: until it has no such element. Only windowtool's exact notfound counts, which it gives
 # only when the app has its MacMosh window (windowtool.swift's guard that prints nowindow comes first). A closed window
 # answers nowindow, a crashed app most likely nowindow too (unverified, no run has shown it), and no app answers noapp.
-# None of them means the element closed, nor does a notfound after which app_down says the app ended or lost its one
-# window (issue #303). A caller's FAIL row gives "$(app_down "<its own detail>")", which says which.
+# None of them means the element closed. Nor does a notfound unless app_down then finds the app up with its one window,
+# and again 0.5 s later; otherwise it keeps asking until the time is up, so one failed windows read is no FAIL
+# (issue #303). A caller's FAIL row gives "$(app_down "<its own detail>")", which says which.
 gone_id() {
     local deadline=$((SECONDS + $2))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        if [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ]; then
-            [ -z "$(app_down)" ]
-            return
+        if [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ] && [ -z "$(app_down)" ]; then
+            # A window that closes a moment after the sheet is no pass either: the app must still be up 0.5 s on.
+            sleep 0.5
+            [ -z "$(app_down)" ] && return 0
         fi
         sleep 0.5
     done
@@ -5078,17 +5082,20 @@ window_behind_sample() {
     stop_app
 }
 
-# crash_reports <folder>: copies the app's crash reports there to crashes/, the menu's step's included. Each one newer
-# than this run's start (find -newermt: "a direct date specification") is a crash during these checks: one FAIL row
-# naming it (issue #303).
+# crash_reports <folder>: copies every MacMosh report there to crashes/, the menu's step's included. Each crash report
+# newer than this run's start (find -newermt: "a direct date specification") is a crash during these checks: one FAIL
+# row naming it (issue #303). Apple, "Interpreting the JSON format of a crash report": "Starting with iOS 15 and macOS
+# 12, apps that generate crash reports store the data as JSON in files with an .ips extension", and bug_type is "Type
+# 309 for the crash reports this article describes. You might encounter other types." So only a MacMosh*.ips file
+# whose bug_type is 309 counts; the name's MacMosh start is this script's own filter, which no Apple page states.
 crash_reports() {
     local report
     mkdir -p "$OUT/crashes"
-    while IFS= read -r report; do
-        cp "$report" "$OUT/crashes/"
-        result FAIL "MacMosh does not crash during the run" "crash report ${report##*/}"
-    done < <(find "$1" -name 'MacMosh*' -newermt "$run_since" 2>/dev/null)
     find "$1" -name 'MacMosh*' -exec cp {} "$OUT/crashes/" \; 2>/dev/null
+    while IFS= read -r report; do
+        grep -qE '"bug_type" *: *"?309"?[ ,}]' "$report" || continue
+        result FAIL "MacMosh does not crash during the run" "crash report ${report##*/}"
+    done < <(find "$1" -name 'MacMosh*.ips' -newermt "$run_since" 2>/dev/null)
 }
 
 ############################################################ the run
