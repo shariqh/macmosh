@@ -1357,11 +1357,16 @@ app_down() {
 # answers nowindow, a crashed app most likely nowindow too (unverified, no run has shown it), and no app answers noapp.
 # None of them means the element closed. Nor does a notfound unless app_down then finds the app up with its one window,
 # and again 0.5 s later; otherwise it keeps asking until the time is up, so one failed windows read is no FAIL
-# (issue #303). A caller's FAIL row gives "$(app_down "<its own detail>")", which says which.
+# (issue #303). A caller's FAIL row gives "$(app_down "<its own detail>")", which says which. With a third argument, an
+# element's id, it reads that element's value once into gone_read, at the first such notfound and before the 0.5 s
+# wait, for a row that holds a state only briefly (the "Updating…" checks).
+gone_read=""
 gone_id() {
-    local deadline=$((SECONDS + $2))
+    local deadline=$((SECONDS + $2)) row=${3:-}
+    gone_read=""
     while [ "$SECONDS" -lt "$deadline" ]; do
         if [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ] && [ -z "$(app_down)" ]; then
+            if [ -n "$row" ]; then gone_read=$(val "$row"); row=""; fi
             # A window that closes a moment after the sheet is no pass either: the app must still be up 0.5 s on.
             sleep 0.5
             [ -z "$(app_down)" ] && return 0
@@ -1893,12 +1898,12 @@ forms_sample() {
     # The box is ticked, so the first window gets the desk's name (issue 163).
     want="sample ssh: to=alex@192.168.1.20 batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host desk-new garden-planner '~/Development/garden-planner' --reopen --window-name garden-planner --command '$paste'"
     # The row is read before the log, which can take longer to read than the sample's 0.8-second check.
-    if gone_id "form.newDesk" 6; then
+    if gone_id "form.newDesk" 6 desk.garden-planner.status; then
         result PASS "the form closes once the desk is made" "form.newDesk gone"
     else
         result FAIL "the form closes once the desk is made" "$(app_down "the sheet is still there")"
     fi
-    v=$(val "desk.garden-planner.status")
+    v=$gone_read
     result "$([ "$v" = "Updating…" ] && echo PASS || echo DIFFERS)" "the new desk's row says Updating… until the check lands" "it reads: ${v:-nothing}"
     snap updating
     same_end "a new desk's state stands in the column while it has no Open" "garden-planner" "api"
@@ -2242,12 +2247,12 @@ repository_sample() {
     snap repository-making
     expect_line "Clone sends the exact arguments" "$since" \
         "sample ssh: to=alex@192.168.1.20 batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host desk-new garden '~/Development/garden' --reopen --window-name garden --clone git@example.com:alex/garden.git"
-    if gone_id "form.repository" 8; then
+    if gone_id "form.repository" 8 desk.garden.status; then
         result PASS "the form closes once the desk is made" "form.repository gone"
     else
         result FAIL "the form closes once the desk is made" "$(app_down "the sheet is still there")"
     fi
-    v=$(val "desk.garden.status")
+    v=$gone_read
     result "$([ "$v" = "Updating…" ] && echo PASS || echo DIFFERS)" "the new desk's row says Updating… until the check lands" "it reads: ${v:-nothing}"
     expect_value "the page says the desk was made and the clone runs in it" "page.result" \
         "Created the desk garden on Attic. The clone is running in it." 10
@@ -2534,12 +2539,12 @@ window_names_sample() {
     since=$(moment)
     tool keys 36 1 100 > /dev/null
     # The row is read before the log, which takes a second or two to read: the sample's check takes 0.8 s.
-    if gone_id "form.nameWindow" 6; then
+    if gone_id "form.nameWindow" 6 desk.website.status; then
         result PASS "the sheet closes once the window is named" "form.nameWindow gone"
     else
         result FAIL "the sheet closes once the window is named" "$(app_down "the sheet is still there")"
     fi
-    v=$(val "desk.website.status")
+    v=$gone_read
     result "$([ "$v" = "Updating…" ] && echo PASS || echo DIFFERS)" "the desk's row says Updating… until the check lands" "it reads: ${v:-nothing}"
     snap updating
     want="sample ssh: to=alex@192.168.1.20 batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host window-name website @6 'front end'"
