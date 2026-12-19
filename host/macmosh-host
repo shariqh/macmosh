@@ -4,22 +4,22 @@
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.16.0
+MACMOSH_HOST_VERSION=0.17.0
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
 MACMOSH_HOME="${MACMOSH_HOME:-$HOME/.macmosh}"
 MACMOSH_SOCKET="${MACMOSH_SOCKET:-macmosh}"
 # Homebrew's folders go at the END of PATH, so a stand-in tool earlier on PATH wins in tests. MacMosh's own tools
-# folder comes after them (issue #261, 0.15.0): Homebrew's tmux is used wherever it is installed.
+# folder comes after them (issue #261, 0.17.0): Homebrew's tmux is used wherever it is installed.
 PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$MACMOSH_HOME/tools/bin"
 export MACMOSH_HOME MACMOSH_SOCKET PATH
 
-# The tmux in use (issue #261, 0.15.0): the program that started the desk server, which cmd_start records in
+# The tmux in use (issue #261, 0.17.0): the program that started the desk server, which cmd_start records in
 # tmux-in-use. Every call talks to the server with that program, so a tmux that comes first on PATH later (Homebrew's,
 # installed after MacMosh's) takes over only at the next start. Whether tmux clients and servers of different versions
 # work together is unverified; this avoids the case. Without a record that names a program, the tmux on PATH, as
-# before 0.15.0; empty when there is none.
+# before 0.17.0; empty when there is none.
 MM_TMUX_RECORD="$MACMOSH_HOME/tmux-in-use"
 mm_find_tmux() {
     MM_TMUX=""

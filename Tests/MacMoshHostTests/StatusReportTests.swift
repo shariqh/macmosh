@@ -460,7 +460,7 @@ extension HostScriptTests {
         let version = h.run(["version"])
         #expect(version.exitCode == 0)
         #expect(version.stdout == h.scriptVersion + "\n")
-        #expect(version.stdout == "0.16.0\n")
+        #expect(version.stdout == "0.17.0\n")
         let usage = h.run([])
         #expect(usage.exitCode == 2)
         #expect(usage.stderr.contains("attach [--cc] [--window @<id> | --new-window] [--label <word>] [--dry-run] <desk>"))
@@ -472,7 +472,7 @@ extension HostScriptTests {
         #expect(h.run(["nonsense"]).exitCode == 2)
     }
 
-    /// The forms in which the script may name tmux. Since 0.15.0 it runs the tmux in use, "$MM_TMUX" (issue #261),
+    /// The forms in which the script may name tmux. Since 0.17.0 it runs the tmux in use, "$MM_TMUX" (issue #261),
     /// and looks tmux up only to find it.
     private static let allowedTmuxForms = [
         #"command "${MM_TMUX:-tmux}" -u -L "$MACMOSH_SOCKET""#,
