@@ -6,8 +6,9 @@ import Testing
 /// Safety rules, kept in one place:
 /// - `PATH` is `<root>/stubs:/usr/bin:/bin:/usr/sbin:/sbin`, and every tool that could sign, reach Apple, read the
 ///   keychain or reach GitHub (`codesign`, `xcrun`, `spctl`, `gh`, `curl`, `security`) is a stand-in there; `git`,
-///   `ditto`, `lipo`, `otool`, `openssl`, `hdiutil` and `sleep` are stand-ins too, so each call is written to
-///   `calls.log` (the bodies are in ReleaseStandIns.swift; the `hdiutil` image is a tar archive, and nothing is mounted);
+///   `ditto`, `lipo`, `otool`, `openssl`, `hdiutil`, `diskutil` and `sleep` are stand-ins too, so each call is written
+///   to `calls.log` (the bodies are in ReleaseStandIns.swift; the `diskutil` image is a tar archive, and nothing is
+///   mounted);
 /// - `HOME`, `TMPDIR` and `RUNNER_TEMP` are inside the harness folder, so the Trash, the `mktemp` folders and every
 ///   private file are too;
 /// - every `APPLE_*`, `MACMOSH_*`, `GH_*`, `GITHUB_*`, `RUNNER_*`, `STANDIN_*` and `GIT_*` variable the tests
@@ -170,6 +171,28 @@ final class ReleaseHarness {
             return (-1, "", "")
         }
         return execute(path.path, arguments, in: repo, environment: self.environment(fault, environment))
+    }
+
+    /// A stand-in disk image at `image` holding what `folder` holds (both relative to the checkout), made the way
+    /// make-disk-image.sh makes one (issue #276): a blank image, attached writable, the folder's contents copied in by
+    /// the real `ditto`, ejected, and converted. Its four `diskutil` calls are logged like any other.
+    func makeStandInImage(from folder: String, to image: String) throws {
+        let name = UUID().uuidString
+        let blank = root.appendingPathComponent("blank-\(name).dmg").path
+        let mount = root.appendingPathComponent("fill-\(name)")
+        try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
+        let steps: [[String]] = [["image", "create", "blank", "--format", "RAW", "--size", "100MiB", "--volumeName", "MacMosh", "-fs", "APFS", blank],
+                                 ["image", "attach", "--nobrowse", "--mountPoint", mount.path, blank]]
+        for arguments in steps {
+            let out = standIn("diskutil", arguments)
+            guard out.exitCode == 0 else { throw ReleaseHarnessError.setUp("diskutil \(arguments.joined(separator: " ")): \(out.stderr)") }
+        }
+        let copied = execute("/usr/bin/ditto", [repo.appendingPathComponent(folder).path, mount.path], in: repo, environment: baseEnvironment)
+        guard copied.exitCode == 0 else { throw ReleaseHarnessError.setUp("ditto \(folder): \(copied.stderr)") }
+        for arguments in [["eject", mount.path], ["image", "create", "from", "--format", "UDZO", blank, image]] {
+            let out = standIn("diskutil", arguments)
+            guard out.exitCode == 0 else { throw ReleaseHarnessError.setUp("diskutil \(arguments.joined(separator: " ")): \(out.stderr)") }
+        }
     }
 
     /// The real git, not the stand-in, so the harness's own calls stay out of `calls`.
