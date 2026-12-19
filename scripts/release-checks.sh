@@ -48,8 +48,9 @@
 # Exit codes: 0 when every check passed, 1 for a failed check, 2 for a usage error.
 set -euo pipefail
 
-# Entries hdiutil itself adds at an image's top level, from the listings of the Disk image pictures workflow on macos-15
-# and macos-26 (design rule 4.1.5); set in #246's stage 3, changed only with new listings.
+# Entries the making of an image itself adds at its top level, from the listings of the Disk image pictures workflow on
+# macos-15 and macos-26 (design rule 4.1.5); set in #246's stage 3, changed only with new listings (issue #276: the image
+# is now made with diskutil image, and the pictures run shows whether that adds any).
 image_allowed_extras=""
 
 usage() {
@@ -466,7 +467,9 @@ tidy_mount() {
 detach_image() {
     [ "$attached" -eq 1 ] || return 0
     attached=0
-    if hdiutil detach "$mount" > /dev/null; then
+    # hdiutil's "detach" is "diskutil eject" (the table in man hdiutil); a mount point names the disk: "In most cases, a
+    # "custom" mount point e.g. /your/custom/mountpoint/here is also accepted." [man diskutil, DEVICES]
+    if diskutil eject "$mount" > /dev/null; then
         tidy_mount
         return 0
     fi
@@ -491,15 +494,19 @@ image_net() {
     tidy_scratch
 }
 
-# hdiutil's own output goes nowhere on success: the stage prints its own sentences, and a tool's failure output.
+# diskutil's own output goes nowhere on success: the stage prints its own sentences, and a tool's failure output.
+# "If readOnly is specified, then the disk image is attached read-only"; "nobrowse can be supplied to hide the mounted
+# volume in the disk image from GUI applications (such as Finder)"; "In case mountPoint is supplied, then it will be used
+# as the path to view into the volume." [man diskutil, attach] "Starting with macOS 13.0, the verb "image" can be used to
+# allow attaching disk images" [man diskutil, HISTORY], so the macos-15 runners have it.
 attach_image() {
     local base
     base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
-    # Every -mountpoint is an absolute path.
+    # Every --mountPoint is an absolute path.
     case "$base" in /*) ;; *) base=$PWD/$base ;; esac
     mount=$(mktemp -d "${base%/}/macmosh-image-mount.XXXXXX") || fail "could not make a folder to attach $image_name at."
     trap image_net EXIT
-    hdiutil attach "$image" -readonly -nobrowse -noautoopen -mountpoint "$mount" > /dev/null ||
+    diskutil image attach --readOnly --nobrowse --mountPoint "$mount" "$image" > /dev/null ||
         fail "could not attach $image_name read-only."
     attached=1
 }
@@ -585,6 +592,10 @@ check_image_contents() {
 }
 
 # Everything image-built checks: the image verifies, and what it holds is right. It is detached again afterwards.
+# The one hdiutil call left (issue #276): diskutil image has no verb that checks an image's checksum ("diskutil image
+# provides subcommands for attach, create, resize, info, and chpass." [man hdiutil, WHAT'S NEW, macOS 27.3]), and
+# Apple names hdiutil for it: "You can verify the integrity of a disk image by running the hdiutil utility" [S2].
+# Kept on purpose; issue #440 tracks replacing it once diskutil can verify an image or hdiutil goes.
 check_image_built() {
     mkdir -p "$out"
     hdiutil verify "$image" > /dev/null || fail "the disk image $image_name did not verify (hdiutil verify)."

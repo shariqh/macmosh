@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// A source folder for the stand-in `hdiutil`: a file, a file in a folder, and a link.
+/// A source folder for a stand-in image: a file, a file in a folder, and a link.
 private func makeSource(_ h: ReleaseHarness) throws -> URL {
     let files = FileManager.default
     let source = h.repo.appendingPathComponent("dist/src")
@@ -45,24 +45,45 @@ private let arguments = ["--app", "dist/app/MacMosh.app", "--version", "0.1.0", 
 
 private let committedLayoutNames = ["background.png", "background.tiff", "background@2x.png", "draw-background.swift", "layout-settings.txt", "layout.DS_Store"]
 
-private func hdiutilCalls(_ h: ReleaseHarness) -> [String] { h.calls.filter { $0.hasPrefix("hdiutil ") } }
+/// The calls of the two disk image tools, `diskutil` and `hdiutil`.
+private func imageToolCalls(_ h: ReleaseHarness) -> [String] { h.calls.filter { $0.hasPrefix("diskutil ") || $0.hasPrefix("hdiutil ") } }
 
 private func trash(_ h: ReleaseHarness) throws -> [String] {
     (try? FileManager.default.contentsOfDirectory(atPath: h.home.appendingPathComponent(".Trash").path)) ?? []
 }
 
+/// What the stand-in `diskutil` holds as attached: one line per image, none when nothing is.
+private func attachedNow(_ h: ReleaseHarness) -> [String] {
+    let text = (try? String(contentsOf: h.root.appendingPathComponent("diskutil-attached"), encoding: .utf8)) ?? ""
+    return text.split(separator: "\n").map(String.init)
+}
+
+/// `du -sk <path>`'s number, the size make-disk-image.sh reads.
+private func kibibytes(_ path: URL) throws -> Int {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/du")
+    process.arguments = ["-sk", path.path]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    try process.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    let text = String(decoding: data, as: UTF8.self)
+    guard let number = Int(text.prefix { $0.isNumber }) else { throw ReleaseHarnessError.setUp("du -sk said \(text)") }
+    return number
+}
+
 extension HostScriptTests {
-    /// scripts/make-disk-image.sh and the stand-in `hdiutil` (issue #246). No test runs the real `hdiutil`: the
+    /// scripts/make-disk-image.sh and the stand-in `diskutil` (issues #246 and #276). No test runs the real `diskutil`: the
     /// harness puts its stand-in first on `PATH`, and the stand-in's image is a header line and a tar archive.
     @Suite struct ReleaseDiskImageTests {
         /// The base every later stand-in test stands on (Ruling 16): a stand-in staple appends bytes to the image, and
-        /// `attach` reads only the archive's own length. The image may stand first or last (pre-flight ruling P-2).
+        /// `attach` reads only the archive's own length. The options may stand in any order before the image.
         @Test func theStandInImageIgnoresBytesAfterItsArchive() throws {
             let h = try ReleaseHarness(scripts: [], standInBuild: false, diskImageLayout: true); defer { h.cleanUp() }
             let source = try makeSource(h)
             let image = "dist/stand-in.dmg"
-            let made = h.standIn("hdiutil", ["create", "-volname", "MacMosh", "-srcfolder", "dist/src", "-fs", "APFS", "-format", "UDZO", image])
-            #expect(made.exitCode == 0, "\(made.stderr)")
+            try h.makeStandInImage(from: "dist/src", to: image)
             let imageURL = h.repo.appendingPathComponent(image)
             let handle = try FileHandle(forWritingTo: imageURL)
             try handle.seekToEnd()
@@ -70,10 +91,11 @@ extension HostScriptTests {
             try handle.close()
             #expect(try String(contentsOf: imageURL, encoding: .isoLatin1).hasPrefix("stand-in disk image "))
 
-            for (name, arguments) in [("mount-first", ["attach", image, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint"]),
-                                      ("mount-last", ["attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint"])] {
+            for (name, options) in [("mount-last", ["--readOnly", "--nobrowse", "--mountPoint"]),
+                                    ("mount-first", ["--mountPoint"])] {
                 let mount = try makeMount(h, name)
-                let out = h.standIn("hdiutil", name == "mount-first" ? arguments + [mount.path] : arguments + [mount.path, image])
+                let given = name == "mount-last" ? options + [mount.path, image] : options + [mount.path, "--readOnly", "--nobrowse", image]
+                let out = h.standIn("diskutil", ["image", "attach"] + given)
                 #expect(out.exitCode == 0, "\(name): \(out.stderr)")
                 let files = FileManager.default
                 #expect(try files.contentsOfDirectory(atPath: mount.path).sorted() == ["a.txt", "link", "nested"], "\(name)")
@@ -83,8 +105,10 @@ extension HostScriptTests {
                         == files.destinationOfSymbolicLink(atPath: source.appendingPathComponent("link").path), "\(name)")
             }
 
-            let relative = h.standIn("hdiutil", ["attach", image, "-mountpoint", "mount-relative"])
+            let relative = h.standIn("diskutil", ["image", "attach", "--readOnly", "--mountPoint", "mount-relative", image])
             #expect(relative.exitCode == 97, "\(relative.stderr)")
+            let hidden = h.standIn("diskutil", ["image", "attach", "--readOnly", image])
+            #expect(hidden.exitCode == 97, "no mount point: \(hidden.stderr)")
         }
 
         /// The stand-in's own faults, which later tasks' tests rely on (Ruling 16, pre-flight rulings P-3, P-6, P-14).
@@ -97,15 +121,19 @@ extension HostScriptTests {
             try "stand-in app\n".write(to: source.appendingPathComponent("MacMosh.app/Contents/MacOS/MacMosh"), atomically: true, encoding: .utf8)
             try "stand-in layout\n".write(to: source.appendingPathComponent(".DS_Store"), atomically: true, encoding: .utf8)
             try files.createSymbolicLink(atPath: source.appendingPathComponent("MacMosh.app/Contents/Resources/current").path, withDestinationPath: "one")
-            #expect(h.standIn("hdiutil", ["create", "-srcfolder", "dist/src", "dist/i.dmg"]).exitCode == 0)
+            try h.makeStandInImage(from: "dist/src", to: "dist/i.dmg")
             #expect(h.standIn("hdiutil", ["verify", "dist/i.dmg"]).exitCode == 0)
             #expect(h.standIn("hdiutil", ["verify", "dist/i.dmg"], fault: "hdiutil-verify-fails").exitCode == 1)
-            #expect(h.standIn("hdiutil", ["create", "-srcfolder", "dist/src", "dist/j.dmg"], fault: "create-fails").exitCode == 1)
-            #expect(h.standIn("hdiutil", ["frobnicate"]).exitCode == 97)
+            // hdiutil stands in for `verify` only: anything else a script still asks of it fails.
+            for verb in [["create", "-srcfolder", "dist/src", "dist/k.dmg"], ["attach", "dist/i.dmg"], ["detach", h.root.path + "/x"], ["info"]] {
+                #expect(h.standIn("hdiutil", verb).exitCode == 97, "\(verb)") }
+            #expect(h.standIn("diskutil", ["image", "create", "from", "--format", "UDZO", "dist/i.dmg", "dist/j.dmg"], fault: "create-fails").exitCode == 1)
+            #expect(h.standIn("diskutil", ["image", "create", "blank", "--format", "RAW", "dist/b.dmg"], fault: "blank-fails").exitCode == 1)
+            #expect(h.standIn("diskutil", ["frobnicate"]).exitCode == 97)
 
-            func attach(_ name: String, fault: String? = nil) throws -> URL {
+            func attach(_ name: String, fault: String? = nil, readOnly: Bool = true) throws -> URL {
                 let mount = try makeMount(h, name)
-                let out = h.standIn("hdiutil", ["attach", "dist/i.dmg", "-mountpoint", mount.path], fault: fault)
+                let out = h.standIn("diskutil", ["image", "attach"] + (readOnly ? ["--readOnly"] : []) + ["--mountPoint", mount.path, "dist/i.dmg"], fault: fault)
                 #expect(out.exitCode == (fault == "attach-fails" ? 1 : 0), "\(name): \(out.stderr)")
                 return mount
             }
@@ -113,6 +141,9 @@ extension HostScriptTests {
             #expect(Set(try files.contentsOfDirectory(atPath: plain.path)) == [".DS_Store", "MacMosh.app"])
             let extra = try attach("extra", fault: "image-extra-entry")
             #expect(Set(try files.contentsOfDirectory(atPath: extra.path)) == [".DS_Store", "MacMosh.app", "stand-in-extra"])
+            // A writable attach is the making of an image, not a check of one: the faults do not show there.
+            let writable = try attach("writable", fault: "image-extra-entry", readOnly: false)
+            #expect(Set(try files.contentsOfDirectory(atPath: writable.path)) == [".DS_Store", "MacMosh.app"])
             let layout = try attach("layout", fault: "image-other-layout")
             #expect(try String(contentsOf: layout.appendingPathComponent(".DS_Store"), encoding: .utf8) == "stand-in other layout\n")
             let other = try attach("app", fault: "image-other-app")
@@ -122,17 +153,25 @@ extension HostScriptTests {
             #expect(try files.destinationOfSymbolicLink(atPath: link.appendingPathComponent("MacMosh.app/Contents/Resources/current").path) != "one")
             #expect(try files.destinationOfSymbolicLink(atPath: plain.appendingPathComponent("MacMosh.app/Contents/Resources/current").path) == "one")
             _ = try attach("fails", fault: "attach-fails")
+            let twice = h.standIn("diskutil", ["image", "attach", "--readOnly", "--mountPoint", plain.path, "dist/i.dmg"])
+            #expect(twice.exitCode == 1, "a second image at the same mount point: \(twice.stderr)")
 
-            let stuck = h.standIn("hdiutil", ["detach", plain.path], fault: "detach-fails")
+            let trashedBefore = try trash(h).count
+            let stuck = h.standIn("diskutil", ["eject", plain.path], fault: "eject-fails")
             #expect(stuck.exitCode != 0)
             #expect(try !files.contentsOfDirectory(atPath: plain.path).isEmpty)
-            let detached = h.standIn("hdiutil", ["detach", plain.path])
-            #expect(detached.exitCode == 0, "\(detached.stderr)")
+            let ejected = h.standIn("diskutil", ["eject", plain.path])
+            #expect(ejected.exitCode == 0, "\(ejected.stderr)")
+            #expect(ejected.stdout == "Disk \(plain.path) ejected\n", "\(ejected.stdout)")
             #expect(try files.contentsOfDirectory(atPath: plain.path).isEmpty)
-            #expect(try trash(h).contains("hdiutil-detached-1"))
+            #expect(try trash(h).count == trashedBefore + 1)
+            #expect(!attachedNow(h).contains { $0.hasPrefix(plain.path + "|") }, "\(attachedNow(h))")
+            #expect(h.standIn("diskutil", ["eject", "force", extra.path]).exitCode == 0)
+            let again = h.standIn("diskutil", ["eject", plain.path])
+            #expect(again.exitCode == 1, "nothing is attached there any more: \(again.stderr)")
         }
 
-        /// A wrong or empty variable in a script under test must never reach a real folder: `attach` and `detach` act only
+        /// A wrong or empty variable in a script under test must never reach a real folder: `attach` and `eject` act only
         /// inside the harness folder.
         @Test func theStandInTouchesNothingOutsideTheHarness() throws {
             let h = try ReleaseHarness(scripts: [], standInBuild: false, diskImageLayout: true); defer { h.cleanUp() }
@@ -142,64 +181,92 @@ extension HostScriptTests {
             defer { try? files.removeItem(at: outside) }
             try "known\n".write(to: outside.appendingPathComponent("keep.txt"), atomically: true, encoding: .utf8)
             _ = try makeSource(h)
-            #expect(h.standIn("hdiutil", ["create", "-srcfolder", "dist/src", "dist/i.dmg"]).exitCode == 0)
+            try h.makeStandInImage(from: "dist/src", to: "dist/i.dmg")
+            let trashed = try trash(h)
 
             func untouched(_ what: Comment) throws {
                 #expect(try files.contentsOfDirectory(atPath: outside.path) == ["keep.txt"], what)
                 #expect(try String(contentsOf: outside.appendingPathComponent("keep.txt"), encoding: .utf8) == "known\n", what)
             }
-            let attach = h.standIn("hdiutil", ["attach", "dist/i.dmg", "-mountpoint", outside.path])
+            let attach = h.standIn("diskutil", ["image", "attach", "--mountPoint", outside.path, "dist/i.dmg"])
             #expect(attach.exitCode == 97, "\(attach.stderr)")
             try untouched("attach")
-            let detach = h.standIn("hdiutil", ["detach", outside.path])
-            #expect(detach.exitCode == 97, "\(detach.stderr)")
-            try untouched("detach")
+            let eject = h.standIn("diskutil", ["eject", outside.path])
+            #expect(eject.exitCode == 97, "\(eject.stderr)")
+            try untouched("eject")
+            let forced = h.standIn("diskutil", ["eject", "force", outside.path])
+            #expect(forced.exitCode == 97, "\(forced.stderr)")
+            try untouched("eject force")
             let inside = try makeMount(h, "inside")
-            let dotted = h.standIn("hdiutil", ["detach", inside.path + "/../../" + outside.lastPathComponent])
+            let dotted = h.standIn("diskutil", ["eject", inside.path + "/../../" + outside.lastPathComponent])
             #expect(dotted.exitCode == 97, "\(dotted.stderr)")
-            try untouched("detach with ..")
-            let relative = h.standIn("hdiutil", ["detach", "dist"])
+            try untouched("eject with ..")
+            let relative = h.standIn("diskutil", ["eject", "dist"])
             #expect(relative.exitCode == 97, "\(relative.stderr)")
             #expect(files.fileExists(atPath: h.repo.appendingPathComponent("dist/src/a.txt").path))
-            let empty = h.standIn("hdiutil", ["detach", ""])
+            let empty = h.standIn("diskutil", ["eject", ""])
             #expect(empty.exitCode == 97, "\(empty.stderr)")
-            #expect(try trash(h).isEmpty)
+            #expect(try trash(h) == trashed)
             #expect(relative.stderr.contains("outside the harness"), "\(relative.stderr)")
         }
 
-        /// The real tool does not overwrite: `man hdiutil` says "-ov overwrite an existing file. The default is not to
-        /// overwrite existing files." So the stand-in refuses to, unless it is given -ov.
-        @Test func theStandInCreateRefusesAnExistingFile() throws {
+        /// The four steps make-disk-image.sh takes, on the stand-in alone: a blank image holds nothing; what is copied
+        /// into it while it is attached writable is in it once it is ejected; it is not converted while it is attached; and
+        /// `create from` writes over an existing file, as the real tool did on macOS 27.3 (a trial, 18 December 2026: the
+        /// manual does not say), which is why make-disk-image.sh refuses a folder that already holds an image.
+        @Test func theStandInKeepsWhatAWritableImageWasGiven() throws {
             let h = try ReleaseHarness(scripts: [], standInBuild: false, diskImageLayout: true); defer { h.cleanUp() }
-            _ = try makeSource(h)
-            let image = h.repo.appendingPathComponent("dist/i.dmg")
-            #expect(h.standIn("hdiutil", ["create", "-srcfolder", "dist/src", "dist/i.dmg"]).exitCode == 0)
-            let first = try Data(contentsOf: image)
-            try "three\n".write(to: h.repo.appendingPathComponent("dist/src/c.txt"), atomically: true, encoding: .utf8)
-            let second = h.standIn("hdiutil", ["create", "-srcfolder", "dist/src", "dist/i.dmg"])
-            #expect(second.exitCode == 1, "\(second.stderr)")
-            #expect(second.stderr == "hdiutil: create failed - File exists\n", "\(second.stderr)")
-            #expect(try Data(contentsOf: image) == first)
-            let forced = h.standIn("hdiutil", ["create", "-ov", "-srcfolder", "dist/src", "dist/i.dmg"])
-            #expect(forced.exitCode == 0, "\(forced.stderr)")
-            #expect(try Data(contentsOf: image) != first) }
+            let files = FileManager.default
+            let blank = h.root.appendingPathComponent("blank.dmg").path
+            #expect(h.standIn("diskutil", ["image", "create", "blank", "--size", "1MiB", "-fs", "APFS", blank]).exitCode == 97, "no --format RAW")
+            let made = h.standIn("diskutil", ["image", "create", "blank", "--format", "RAW", "--size", "1MiB", "--volumeName", "MacMosh", "-fs", "APFS", blank])
+            #expect(made.exitCode == 0, "\(made.stderr)")
+            let fill = try makeMount(h, "fill")
+            #expect(h.standIn("diskutil", ["image", "attach", "--nobrowse", "--mountPoint", fill.path, blank]).exitCode == 0)
+            #expect(try files.contentsOfDirectory(atPath: fill.path).isEmpty)
+            try "kept\n".write(to: fill.appendingPathComponent("kept.txt"), atomically: true, encoding: .utf8)
+            let early = h.standIn("diskutil", ["image", "create", "from", "--format", "UDZO", blank, "dist/early.dmg"])
+            #expect(early.exitCode == 1, "converted while attached: \(early.stderr)")
+            #expect(!files.fileExists(atPath: h.repo.appendingPathComponent("dist/early.dmg").path))
+            #expect(h.standIn("diskutil", ["eject", fill.path]).exitCode == 0)
+            try files.createDirectory(at: h.repo.appendingPathComponent("dist"), withIntermediateDirectories: true)
+            try "older\n".write(to: h.repo.appendingPathComponent("dist/i.dmg"), atomically: true, encoding: .utf8)
+            let converted = h.standIn("diskutil", ["image", "create", "from", "--format", "UDZO", blank, "dist/i.dmg"])
+            #expect(converted.exitCode == 0, "\(converted.stderr)")
+            let mount = try makeMount(h, "mount")
+            #expect(h.standIn("diskutil", ["image", "attach", "--readOnly", "--mountPoint", mount.path, "dist/i.dmg"]).exitCode == 0)
+            #expect(try files.contentsOfDirectory(atPath: mount.path) == ["kept.txt"])
+            #expect(try String(contentsOf: mount.appendingPathComponent("kept.txt"), encoding: .utf8) == "kept\n")
+            let notAnImage = h.standIn("diskutil", ["image", "attach", "--readOnly", "--mountPoint", fill.path, "dist/early.txt"])
+            #expect(notAnImage.exitCode == 1 && notAnImage.stderr == "Error: The disk image is corrupted\n", "\(notAnImage.stderr)") }
 
         @Test func everyDiskImageToolHasAStandIn() {
             let names = ReleaseHarness.stubs.map(\.0)
-            for tool in ["hdiutil", "codesign", "xcrun", "spctl", "ditto", "plutil"] { #expect(names.contains(tool), "\(tool)") } }
+            for tool in ["diskutil", "hdiutil", "codesign", "xcrun", "spctl", "ditto", "plutil"] { #expect(names.contains(tool), "\(tool)") } }
 
+        /// The image is made in four steps (issue #276): a blank APFS image named MacMosh, sized from the app, attached
+        /// writable and hidden in a scratch folder; the app, the link and the layout's two files copied in; ejected; and
+        /// converted to UDZO under its release name. Nothing stays attached, and the scratch folder goes to the Trash.
         @Test func makesTheImageFromTheSignedApp() throws {
             let h = try harness(); defer { h.cleanUp() }
             let out = h.run(arguments, script: script)
             #expect(out.exitCode == 0, "\(out.stderr)")
             #expect(lastLine(out.stdout) == "make-disk-image.sh: made MacMosh-0.1.0.dmg")
-            let calls = hdiutilCalls(h)
-            let prefix = "hdiutil create -volname MacMosh -srcfolder \(h.runnerTemp.path)/macmosh-disk-image."
-            #expect(calls.count == 1 && calls[0].hasPrefix(prefix) && calls[0].hasSuffix(" -fs APFS -format UDZO dist/out/MacMosh-0.1.0.dmg"), "\(calls)")
-            #expect(!calls.joined().contains("-ov"))
+            let calls = imageToolCalls(h)
+            try #require(calls.count == 4, "\(calls)")
+            let scratchPrefix = "\(h.runnerTemp.path)/macmosh-disk-image."
+            let kib = try kibibytes(h.repo.appendingPathComponent("dist/app/MacMosh.app"))
+            let size = (kib + kib / 4 + 32768) * 1024
+            let blankPrefix = "diskutil image create blank --format RAW --size \(size) --volumeName MacMosh -fs APFS \(scratchPrefix)"
+            #expect(calls[0].hasPrefix(blankPrefix) && calls[0].hasSuffix("/blank.dmg"), "\(calls)")
+            let scratch = String(calls[0].dropFirst("diskutil image create blank --format RAW --size \(size) --volumeName MacMosh -fs APFS ".count).dropLast("/blank.dmg".count))
+            #expect(calls[1] == "diskutil image attach --nobrowse --mountPoint \(scratch)/volume \(scratch)/blank.dmg", "\(calls)")
+            #expect(calls[2] == "diskutil eject \(scratch)/volume", "\(calls)")
+            #expect(calls[3] == "diskutil image create from --format UDZO \(scratch)/blank.dmg dist/out/MacMosh-0.1.0.dmg", "\(calls)")
+            #expect(attachedNow(h).isEmpty, "\(attachedNow(h))")
 
             let mount = try makeMount(h, "mount")
-            let attached = h.standIn("hdiutil", ["attach", "dist/out/MacMosh-0.1.0.dmg", "-readonly", "-mountpoint", mount.path])
+            let attached = h.standIn("diskutil", ["image", "attach", "--readOnly", "--mountPoint", mount.path, "dist/out/MacMosh-0.1.0.dmg"])
             #expect(attached.exitCode == 0, "\(attached.stderr)")
             let files = FileManager.default
             #expect(Set(try files.contentsOfDirectory(atPath: mount.path)) == [".DS_Store", ".background", "Applications", "MacMosh.app"])
@@ -218,10 +285,10 @@ extension HostScriptTests {
             let out = h.run(arguments, script: script)
             #expect(out.exitCode == 1)
             #expect(out.stderr == "make-disk-image.sh: FAILED: dist/out already holds a disk image (Other.dmg).\n", "\(out.stderr)")
-            #expect(hdiutilCalls(h).isEmpty) }
+            #expect(imageToolCalls(h).isEmpty) }
 
-        /// An existing image is refused whatever the case of its ending: on a disk that ignores case, `hdiutil create`
-        /// would fail on the same name, and the partial-image branch would then move a file this run did not write.
+        /// An existing image is refused whatever the case of its ending: on a disk that ignores case, `diskutil image create
+        /// from` would write over the same name, and the partial-image branch would then move a file this run did not write.
         @Test func refusesAFolderThatAlreadyHoldsADiskImageInAnyCase() throws {
             let h = try harness(); defer { h.cleanUp() }
             try FileManager.default.createDirectory(at: h.repo.appendingPathComponent("dist/out"), withIntermediateDirectories: true)
@@ -229,18 +296,45 @@ extension HostScriptTests {
             let out = h.run(arguments, script: script)
             #expect(out.exitCode == 1)
             #expect(out.stderr == "make-disk-image.sh: FAILED: dist/out already holds a disk image (Other.DMG).\n", "\(out.stderr)")
-            #expect(hdiutilCalls(h).isEmpty) }
+            #expect(imageToolCalls(h).isEmpty) }
 
-        @Test func leavesNoImageWhenHdiutilFails() throws {
+        /// Each of the four steps can fail; each failure leaves no image under the release name, nothing attached, and the
+        /// scratch folder in the Trash. A partial image from the last step goes to the Trash too.
+        @Test(arguments: [
+            ("blank-fails", "diskutil could not make a blank disk image for MacMosh-0.1.0.dmg; its output is above."),
+            ("attach-fails", "diskutil could not attach the blank disk image for MacMosh-0.1.0.dmg; its output is above."),
+            ("create-fails", "diskutil could not make MacMosh-0.1.0.dmg; its output is above.")])
+        func leavesNoImageWhenDiskutilFails(_ fault: String, _ sentence: String) throws {
             let h = try harness(); defer { h.cleanUp() }
-            let out = h.run(arguments, script: script, fault: "create-fails")
+            let out = h.run(arguments, script: script, fault: fault)
             #expect(out.exitCode == 1)
-            #expect(lastLine(out.stderr) == "make-disk-image.sh: FAILED: hdiutil could not make MacMosh-0.1.0.dmg; its output is above.", "\(out.stderr)")
-            #expect(out.stderr.hasSuffix("make-disk-image.sh: FAILED: hdiutil could not make MacMosh-0.1.0.dmg; its output is above.\n"))
+            #expect(lastLine(out.stderr) == "make-disk-image.sh: FAILED: " + sentence, "\(out.stderr)")
+            #expect(out.stderr.hasSuffix("make-disk-image.sh: FAILED: " + sentence + "\n"))
             #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/out/MacMosh-0.1.0.dmg").path))
+            #expect(attachedNow(h).isEmpty, "\(attachedNow(h))")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).filter { $0.hasPrefix("macmosh-disk-image.") }.isEmpty)
             let moved = try trash(h)
             #expect(moved.contains { $0.hasPrefix("macmosh-disk-image.") }, "\(moved)")
-            #expect(moved.contains("MacMosh-0.1.0.dmg"), "\(moved)") }
+            #expect(moved.contains("MacMosh-0.1.0.dmg") == (fault == "create-fails"), "\(moved)")
+            #expect(!imageToolCalls(h).contains { $0.hasPrefix("diskutil image create from ") } == (fault != "create-fails"), "\(imageToolCalls(h))") }
+
+        /// An image that will not eject is never converted, and its scratch folder stays where it is, with a line that says
+        /// where the image is still attached.
+        @Test func leavesTheScratchFolderWhenTheBlankImageWillNotEject() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(arguments, script: script, fault: "eject-fails")
+            #expect(out.exitCode == 1)
+            let calls = imageToolCalls(h)
+            let scratches = try FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).filter { $0.hasPrefix("macmosh-disk-image.") }
+            try #require(scratches.count == 1, "\(scratches)")
+            let scratch = "\(h.runnerTemp.path)/\(scratches[0])"
+            let lines = out.stderr.split(separator: "\n").map(String.init)
+            #expect(lines.contains("make-disk-image.sh: FAILED: diskutil could not eject the blank disk image for MacMosh-0.1.0.dmg; its output is above."), "\(out.stderr)")
+            #expect(lastLine(out.stderr) == "make-disk-image.sh: the blank disk image is still attached at \(scratch)/volume; \(scratch) stays.", "\(out.stderr)")
+            #expect(Array(calls.suffix(2)) == ["diskutil eject \(scratch)/volume", "diskutil eject force \(scratch)/volume"], "\(calls)")
+            #expect(!calls.contains { $0.hasPrefix("diskutil image create from ") }, "\(calls)")
+            #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/out/MacMosh-0.1.0.dmg").path))
+            #expect(!(try trash(h)).contains { $0.hasPrefix("macmosh-disk-image.") }) }
 
         @Test(arguments: ["layout.DS_Store", "background.tiff"])
         func refusesMissingLayoutFiles(_ file: String) throws {
@@ -250,9 +344,10 @@ extension HostScriptTests {
             let out = h.run(arguments, script: script)
             #expect(out.exitCode == 1)
             #expect(out.stderr == "make-disk-image.sh: FAILED: scripts/disk-image/\(file) is missing.\n", "\(out.stderr)")
-            #expect(hdiutilCalls(h).isEmpty) }
+            #expect(imageToolCalls(h).isEmpty) }
 
-        /// Design 4.2: every failure prints `FAILED: <what>`; a tool's own exit status is not always 1.
+        /// Design 4.2: every failure prints `FAILED: <what>`; a tool's own exit status is not always 1. A copy that fails
+        /// inside the attached blank image ejects it (forced, from the exit trap) and converts nothing.
         @Test func saysSoWhenTheContentsCannotBePrepared() throws {
             let h = try harness(); defer { h.cleanUp() }
             let picture = h.repo.appendingPathComponent("scripts/disk-image/background.tiff")
@@ -261,7 +356,9 @@ extension HostScriptTests {
             let out = h.run(arguments, script: script)
             #expect(out.exitCode == 1)
             #expect(out.stderr.hasSuffix("make-disk-image.sh: FAILED: could not prepare the contents of MacMosh-0.1.0.dmg; the failing command's output is above.\n"), "\(out.stderr)")
-            #expect(hdiutilCalls(h).isEmpty)
+            let calls = imageToolCalls(h)
+            #expect(calls.count == 3 && calls[2].hasPrefix("diskutil eject force "), "\(calls)")
+            #expect(attachedNow(h).isEmpty, "\(attachedNow(h))")
             #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/out/MacMosh-0.1.0.dmg").path))
             #expect(try FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).filter { $0.hasPrefix("macmosh-disk-image.") }.isEmpty)
             #expect(try trash(h).contains { $0.hasPrefix("macmosh-disk-image.") }) }
@@ -276,7 +373,8 @@ extension HostScriptTests {
             let out = h.run(arguments, script: script)
             #expect(out.exitCode == 1, "\(out.stderr)")
             #expect(lastLine(out.stderr) == "make-disk-image.sh: FAILED: could not prepare the contents of MacMosh-0.1.0.dmg; the failing command's output is above.", "\(out.stderr)")
-            #expect(hdiutilCalls(h).isEmpty)
+            #expect(!imageToolCalls(h).contains { $0.hasPrefix("diskutil image create from ") }, "\(imageToolCalls(h))")
+            #expect(attachedNow(h).isEmpty, "\(attachedNow(h))")
             #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/out/MacMosh-0.1.0.dmg").path))
             #expect(try FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).filter { $0.hasPrefix("macmosh-disk-image.") }.isEmpty)
             #expect(try trash(h).contains { $0.hasPrefix("macmosh-disk-image.") }) }
@@ -287,14 +385,14 @@ extension HostScriptTests {
             let out = h.run(["--app", "dist/app/MacMosh.app", "--version", "0.1.0", "--out", "dist/blocker/out"], script: script)
             #expect(out.exitCode == 1)
             #expect(out.stderr.hasSuffix("make-disk-image.sh: FAILED: could not make the folder dist/blocker/out.\n"), "\(out.stderr)")
-            #expect(hdiutilCalls(h).isEmpty) }
+            #expect(imageToolCalls(h).isEmpty) }
 
         @Test func refusesAMissingApp() throws {
             let h = try harness(); defer { h.cleanUp() }
             let out = h.run(["--app", "dist/none/MacMosh.app", "--version", "0.1.0", "--out", "dist/out"], script: script)
             #expect(out.exitCode == 1)
             #expect(out.stderr == "make-disk-image.sh: FAILED: dist/none/MacMosh.app does not exist.\n", "\(out.stderr)")
-            #expect(hdiutilCalls(h).isEmpty) }
+            #expect(imageToolCalls(h).isEmpty) }
 
         /// A path that exists and is not a folder is not "missing".
         @Test func refusesAnAppThatIsAFile() throws {
@@ -303,7 +401,7 @@ extension HostScriptTests {
             let out = h.run(["--app", "dist/afile", "--version", "0.1.0", "--out", "dist/out"], script: script)
             #expect(out.exitCode == 1)
             #expect(out.stderr == "make-disk-image.sh: FAILED: dist/afile is not a folder.\n", "\(out.stderr)")
-            #expect(hdiutilCalls(h).isEmpty) }
+            #expect(imageToolCalls(h).isEmpty) }
 
         @Test(arguments: [[], ["--app", "dist/app/MacMosh.app", "--version", "0.1.0"], arguments + ["--adhoc"],
                           ["--app", "dist/app/MacMosh.app", "--version", "", "--out", "dist/out"], ["--app", "dist/app/MacMosh.app", "--version", "0.1.0", "--out"]])
@@ -312,7 +410,7 @@ extension HostScriptTests {
             let out = h.run(given, script: script)
             #expect(out.exitCode == 2, "\(given)")
             #expect(out.stderr.hasPrefix(usage), "\(out.stderr)")
-            #expect(hdiutilCalls(h).isEmpty) }
+            #expect(imageToolCalls(h).isEmpty) }
 
         /// The layout job's settings (Ruling 3): exactly the design's six keys, as `key=value` lines the script reads
         /// with `sed`. No test runs the layout job: only a runner does (Gate G1).
@@ -366,7 +464,8 @@ extension HostScriptTests {
             let url = root.appendingPathComponent("scripts/ci/disk-image-layout.sh")
             let script = try String(contentsOf: url, encoding: .utf8)
             #expect(FileManager.default.isExecutableFile(atPath: url.path))
-            #expect(script.contains("-fs APFS -format UDRW") && script.contains("-volname MacMosh"))
+            // A blank writable APFS image named MacMosh (issue #276), filled while hidden, then attached for Finder.
+            #expect(script.contains("diskutil image create blank --format RAW --size 64MiB --volumeName MacMosh -fs APFS"))
             // "pipefail" is the shell's own option, not the Python installer; leave it out before looking for the tool.
             let withoutPipefail = script.replacingOccurrences(of: "pipefail", with: "")
             for banned in ["secrets.", "vars.", "curl", "pip", "brew", "npm", "dmgbuild", "defaults write", "/usr/bin/", "set -x"] {
@@ -382,7 +481,9 @@ extension HostScriptTests {
             let code = script.split(separator: "\n").map(String.init).filter {
                 let line = $0.trimmingCharacters(in: .whitespaces)
                 return !line.isEmpty && !line.hasPrefix("#") }
-            for pinned in ["tiffutil -cathidpicheck", "-readonly", "mktemp -d", "trap ", #"exists disk "MacMosh""#,
+            #expect(!code.contains { $0.contains("hdiutil") }, "the layout uses diskutil only (issue #276)")
+            for pinned in ["tiffutil -cathidpicheck", "--readOnly --nobrowse --mountPoint", "diskutil image attach --nobrowse --mountPoint",
+                           #"ditto "$staging" "$mount""#, "diskutil eject", "mktemp -d", "trap ", #"exists disk "MacMosh""#,
                            "set arrangement to not arranged", #"set position of item "MacMosh.app" to"#,
                            #"set position of item "Applications" to"#] {
                 #expect(code.contains { $0.contains(pinned) }, "\(pinned)") }
@@ -453,7 +554,7 @@ extension HostScriptTests {
             // its read-back, the failed part when it stayed light, the close and the reopen before the dark picture.
             #expect(picturesCode.contains(#"volume="/Volumes/MacMosh""#))
             #expect(ordered(body("part_pictures"), [
-                #"if [ -e "$volume" ]; then"#, "if ! text=$(lim 120 hdiutil attach -readonly -noautoopen",
+                #"if [ -e "$volume" ]; then"#, #"if ! text=$(lim 120 diskutil image attach --readOnly "$image""#,
                 #"show_window "the light picture" && take_picture "$light_picture" "the light picture""#,
                 "lim 30 osascript -e 'tell application \"System Events\" to tell appearance preferences to set dark mode to true'",
                 #"style=$(lim 10 defaults read -g AppleInterfaceStyle"#, #"if [ "$style" = Dark ]; then"#,
@@ -473,11 +574,13 @@ extension HostScriptTests {
             #expect(recording.contains { $0.contains(#"> "$app_executables""#) }, "\(recording)")
             #expect(recording.contains { $0.contains("are the same") } && recording.contains { $0.contains("differ") }, "\(recording)")
             #expect(!recording.contains { $0.contains("fail") }, "a record, never a failed part: \(recording)")
-            // image-built's check, and hdiutil info after it, whether or not there was an image.
-            #expect(ordered(body("part_built"), ["if need_image", "if ! lim 300 scripts/release-checks.sh image-built", "fi", "step \"what is attached now", "if ! lim 60 hdiutil info"]) == nil)
+            // image-built's check, and diskutil list after it, whether or not there was an image.
+            #expect(ordered(body("part_built"), ["if need_image", "if ! lim 300 scripts/release-checks.sh image-built", "fi", "step \"what is attached now", "if ! lim 60 diskutil list"]) == nil)
+            #expect(!picturesCode.contains { $0.contains("hdiutil") }, "the pictures use diskutil only (issue #276)")
             #expect(picturesCode.contains { $0.contains("codesign --display") }, "the script reads the two signature lines")
-            for pinned in ["trap ", "mktemp -d", "hdiutil info", "screencapture -x", "codesign --verify --strict", "release-checks.sh image-built",
-                           #"exists disk "MacMosh""#, "make-disk-image.sh --app", "-readonly -nobrowse -noautoopen -mountpoint"] {
+            for pinned in ["trap ", "mktemp -d", "diskutil list", "screencapture -x", "codesign --verify --strict", "release-checks.sh image-built",
+                           #"exists disk "MacMosh""#, "make-disk-image.sh --app", "diskutil image attach --readOnly --nobrowse --mountPoint",
+                           #"diskutil eject ${2:+"$2"} "$1""#] {
                 #expect(picturesCode.contains { $0.contains(pinned) }, "pictures: \(pinned)") }
             // No disk image in the folder that is uploaded (the repository is public): the image is made in the scratch area,
             // the image's folder of the brief is gone, and the last part looks for a *.dmg under PICTURES_OUT.
