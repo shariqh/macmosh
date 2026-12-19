@@ -1332,11 +1332,14 @@ wait_id() {
     return 1
 }
 
-# gone_id <identifier> <seconds>: until it has no such element.
+# gone_id <identifier> <seconds>: until it has no such element. Only windowtool's exact notfound counts, which it gives
+# only when the app has its MacMosh window (windowtool.swift's guard that prints nowindow comes first). A closed window
+# answers nowindow, a crashed app most likely nowindow too (unverified, no run has shown it), and no app answers noapp.
+# None of them means the element closed (issue #303).
 gone_id() {
     local deadline=$((SECONDS + $2))
     while [ "$SECONDS" -lt "$deadline" ]; do
-        grep -q '^found' <<<"$(wax find "$1")" || return 0
+        [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ] && return 0
         sleep 0.5
     done
     return 1
@@ -3495,7 +3498,7 @@ updates_current_sample() {
 # It fails when Check Now does not show the offer with the grey line that says why, or Download does not open the
 # release's page (the stand-in's log line) or shows a progress bar.
 updates_elsewhere_sample() {
-    local n since
+    local n since v
     if ! n=$(offered_version); then
         sample=window-updates-elsewhere
         result FAIL "the offered version is worked out" "no version in Sources/MacMoshKit/MacMoshKit.swift"
@@ -3518,10 +3521,11 @@ updates_elsewhere_sample() {
     since=$(moment)
     click_id "settings.about.update.button" > /dev/null
     expect_log "Download where the app can't update itself opens the release's page" "$since" "sample update opened: v$n"
-    if grep -q '^found' <<<"$(wax find "settings.about.update.progress")"; then
-        result FAIL "Download where the app can't update itself downloads nothing" "settings.about.update.progress is there"
-    else
+    v=$(wax find "settings.about.update.progress" | grep -E '^(found|notfound)' | tail -n 1)
+    if [ "$v" = notfound ]; then
         result PASS "Download where the app can't update itself downloads nothing" "no settings.about.update.progress"
+    else
+        result FAIL "Download where the app can't update itself downloads nothing" "settings.about.update.progress: ${v:-no answer}"
     fi
     stop_app
 }
