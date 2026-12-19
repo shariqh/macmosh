@@ -131,21 +131,26 @@ public struct Checklist: Sendable {
     private let checker: StatusChecker
     private let keys: KeyManager
     private let hints: HintsProvider
+    /// Where a tool for a remote Mac without Homebrew is fetched from (design #261, step 2): the real network in
+    /// `macmosh prepare`, a stand-in in tests.
+    private let network: UpdateNetwork
     private let local: LocalMac
 
     public init(runner: CommandRunner, paths: Paths, store: WorkhorseStore, checker: StatusChecker,
-                keys: KeyManager, hints: HintsProvider) {
-        self.init(runner: runner, paths: paths, store: store, checker: checker, keys: keys, hints: hints, local: .real)
+                keys: KeyManager, hints: HintsProvider, network: UpdateNetwork) {
+        self.init(runner: runner, paths: paths, store: store, checker: checker, keys: keys, hints: hints,
+                  network: network, local: .real)
     }
 
     init(runner: CommandRunner, paths: Paths, store: WorkhorseStore, checker: StatusChecker,
-         keys: KeyManager, hints: HintsProvider, local: LocalMac) {
+         keys: KeyManager, hints: HintsProvider, network: UpdateNetwork, local: LocalMac) {
         self.runner = runner
         self.paths = paths
         self.store = store
         self.checker = checker
         self.keys = keys
         self.hints = hints
+        self.network = network
         self.local = local
     }
 
