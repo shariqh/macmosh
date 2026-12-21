@@ -53,7 +53,11 @@ import Testing
         run.executableURL = URL(fileURLWithPath: "/bin/bash")
         run.arguments = [repoRoot().appendingPathComponent("scripts/ci/drive-menu-bar.sh").path,
             "--verdict", String(ink), String(tink), od, td]
-        return try await runCapturing(run, limit: .seconds(60)).stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let end = try await runCapturing(run, limit: .seconds(60))
+        if end.status != 0 || end.stopped {
+            Issue.record("drive-menu-bar.sh --verdict: exit \(end.status), stopped \(end.stopped): \(end.stderr)")
+        }
+        return end.stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// The check can fail for the fault it is there for. On the runners' dark bar (0.024) a mark the system left
     /// black is within bartool's 0.1 of the bar, so it has no ink at all: that is a FAIL, not NOT-SHOWN.

@@ -1,6 +1,6 @@
 import Foundation
 
-// Waits for a child process that suspend the test instead of blocking a thread of Swift's shared pool (issue #441).
+// Ways to wait for a child process that suspend the test instead of blocking a thread of Swift's shared pool (issue #441).
 // The pool has about as many threads as the Mac has CPUs (three on a CI runner, issue #278). A synchronous test that
 // sits in `waitUntilExit()`, a `Thread.sleep` loop or `readDataToEndOfFile()` holds one of them, and the timed tests
 // running beside it can then miss their times.

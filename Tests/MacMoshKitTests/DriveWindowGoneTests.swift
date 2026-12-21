@@ -8,7 +8,10 @@ import Testing
 /// sheet closed". Nor may a `notfound` after which the app's process has ended or it no longer has its one window:
 /// `app_down` says which. The script drives the real screen, so it is never run here: the test takes only the
 /// functions' text and gives them a stand-in for `wax`.
-@Suite struct DriveWindowGoneTests {
+///
+/// Serialized (issue #441): a case waits out `gone_id`'s deadline of a few seconds without holding a thread, so
+/// without it all its cases would start their scripts at once, beside the timed tests.
+@Suite(.serialized) struct DriveWindowGoneTests {
     func driver() throws -> String {
         try String(contentsOf: repoRoot().appendingPathComponent("scripts/ci/drive-window.sh"), encoding: .utf8) }
 
