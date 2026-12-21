@@ -180,6 +180,16 @@ public final class SettingsRunner: ObservableObject {
     /// `register()` block their thread, and a blocked thread of the pool (three on a CI runner) can hold up every
     /// other task in the process until it returns.
     private let order = DispatchQueue(label: "io.github.shariqh.macmosh.settings-runner")
+    /// The pieces asked through `inOrder`, the last one returned, and the callers waiting for their turn to return, by
+    /// place in the order. A resumed continuation goes back through Swift's shared pool before it reaches the main
+    /// actor, so two pieces that ended in one order can reach it in the other (issue #435); each caller waits here
+    /// until the one before it has returned.
+    private var asked = 0
+    private var returned = 0
+    private var turns: [Int: CheckedContinuation<Void, Never>] = [:]
+    /// Tests only: runs in `inOrder` after a piece's work has ended and before it waits for its turn, as a slow trip
+    /// back to the main actor would.
+    var holdReturn: (@MainActor @Sendable () async -> Void)?
 
     /// `store` is the saved list and settings (the real ones, or a sample's stand-in); `home` and `keyFileExists`
     /// check a key file's path; `pickForMe` is `TabOpener.terminal` with no setting; `log` takes `MenuLog`'s lines;
@@ -212,12 +222,22 @@ public final class SettingsRunner: ObservableObject {
     }
 
     /// Runs `work` off the main thread after every piece of work asked earlier through this function has ended, and
-    /// returns its value (`order`). The place in the order is taken before the first suspension, so two calls made one
-    /// after the other on the main actor keep that order.
+    /// returns its value (`order`) once every call asked earlier has returned, so what each caller does on the main
+    /// actor next, up to its next suspension, runs in the same order (`turns`). The place in the order is taken before
+    /// the first suspension, so two calls made one after the other on the main actor keep that order.
     func inOrder<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { (done: CheckedContinuation<T, Never>) in
+        asked &+= 1
+        let mine = asked
+        let value = await withCheckedContinuation { (done: CheckedContinuation<T, Never>) in
             order.async { done.resume(returning: work()) }
         }
+        if let holdReturn { await holdReturn() }
+        if returned != mine &- 1 {
+            await withCheckedContinuation { (turn: CheckedContinuation<Void, Never>) in turns[mine] = turn }
+        }
+        returned = mine
+        turns.removeValue(forKey: mine &+ 1)?.resume()
+        return value
     }
 
     /// What is stored for that field now, as the page shows it: a field goes back to it after a refusal.
