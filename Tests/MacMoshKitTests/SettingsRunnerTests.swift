@@ -700,11 +700,10 @@ import Testing
 
 
 /// The tests that hold a call of the runner's work, `register()` or `status()` until they let it go. A held call blocks
-/// one thread of Swift's shared pool while it is held, because the runner runs that work off the main thread by design,
-/// and the pool is small (three threads on a CI runner; see the comment at the top of
-/// `Tests/MacMoshHostTests/Support/HostScriptTests.swift`). `.serialized` keeps it to one held call at a time in the
-/// whole run, each held for at most a few hundred milliseconds; the stand-in's wait for a held call to begin
-/// (`FakeLoginItem.registerBegan()`, `statusBegan()`) runs on a Dispatch queue, outside the pool.
+/// the thread of the runner's own serial Dispatch queue (`SettingsRunner.order`), not a thread of Swift's shared pool
+/// (issue #441). `.serialized` keeps it to one held call at a time in the whole run, each held for at most a few
+/// hundred milliseconds; the stand-in's wait for a held call to begin (`FakeLoginItem.registerBegan()`, `statusBegan()`) runs on a Dispatch
+/// queue, outside the pool.
 extension SettingsRunnerTests {
     @MainActor @Suite(.serialized) struct HeldCalls {
         /// The enclosing suite's rig and its two workhorses.
