@@ -1,0 +1,255 @@
+import Foundation
+import Testing
+
+/// `gone_id` in `scripts/ci/drive-window.sh` (issue #303): an element counts as gone only when windowtool answers an
+/// exact `notfound`, which it gives only when the app has its MacMosh window (`scripts/ci/windowtool.swift` prints
+/// `nowindow` before any lookup). A closed window answers `nowindow`, a crashed app most likely `nowindow` too
+/// (unverified, no run has shown it), no app `noapp`, and a stopped windowtool nothing. None of them may read as "the
+/// sheet closed". Nor may a `notfound` after which the app's process has ended or it no longer has its one window:
+/// `app_down` says which. The script drives the real screen, so it is never run here: the test takes only the
+/// functions' text and gives them a stand-in for `wax`.
+@Suite struct DriveWindowGoneTests {
+    func driver() throws -> String {
+        try String(contentsOf: repoRoot().appendingPathComponent("scripts/ci/drive-window.sh"), encoding: .utf8) }
+
+    /// The text of the driver's function `name`: its one line, or from its first line to the closing brace at the
+    /// start of a line.
+    func function(_ name: String) throws -> String {
+        let lines = try driver().components(separatedBy: "\n")
+        let start = try #require(lines.firstIndex { $0.hasPrefix("\(name)() {") }, "no \(name) in drive-window.sh")
+        if lines[start].hasSuffix("}") { return lines[start] }
+        let end = try #require(lines[start...].firstIndex(of: "}"))
+        return lines[start...end].joined(separator: "\n")
+    }
+
+    /// How the app's process stands while `gone_id` runs: still running (a `sleep` the test starts, which ends by
+    /// itself), or ended (a `true` the test starts and does not wait for, as the driver does not wait for the app).
+    enum App { case running, ended }
+
+    struct Run { let status: Int32; let left: String; let why: String; let read: String; let vals: String }
+
+    /// `gone_id form.newDesk <seconds>` when `wax find` gives these answers in turn, the last one again and again, and
+    /// `wax windows` gives `windows` the same way. An empty answer prints nothing, as `wax` does when windowtool is
+    /// stopped at its time limit. `left` is the find answers not given yet when `gone_id` returned; `why` is what
+    /// `app_down "the sheet is still there"` printed after it. With `read`, the call is `gone_id form.newDesk <seconds>
+    /// <read>`; the stand-in `val` answers "Updating…" until `wax windows` has been asked once (app_down's check) and
+    /// "No tab" after, as the row does once the sample's 0.8-second check lands: only a read straight after the notfound,
+    /// with nothing between, sees "Updating…".
+    /// `read` in the result is `$gone_read` after gone_id, and `vals` the ids `val` was asked for, one a line.
+    func run(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running, seconds: Int = 2,
+             read: String? = nil) throws -> Run {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macmosh-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let list = folder.appendingPathComponent("answers")
+        try Data(answers.map { $0 + "\n" }.joined().utf8).write(to: list)
+        let counts = folder.appendingPathComponent("windows")
+        try Data(windows.map { $0 + "\n" }.joined().utf8).write(to: counts)
+        let why = folder.appendingPathComponent("why")
+        let asked = folder.appendingPathComponent("asked")
+        let vals = folder.appendingPathComponent("vals")
+        let readOut = folder.appendingPathComponent("read")
+        try Data().write(to: asked)
+        try Data().write(to: vals)
+        let start = app == .running ? "sleep 8 &\napp_pid=$!" : "/usr/bin/true &\napp_pid=$!\nsleep 0.5"
+        let script = """
+            set -uo pipefail
+            pop() {
+                local a
+                a=$(head -n 1 "$1")
+                if [ "$(wc -l < "$1")" -gt 1 ]; then
+                    tail -n +2 "$1" > "$1.next" && mv "$1.next" "$1"
+                fi
+                if [ -n "$a" ]; then printf '%s\\n' "$a"; fi
+            }
+            wax() {
+                if [ "$1" = windows ]; then echo asked >> \(asked.path); pop \(counts.path); else pop \(list.path); fi
+            }
+            val() {
+                echo "$1" >> \(vals.path)
+                if [ "$(wc -l < \(asked.path))" -lt 1 ]; then echo "Updating…"; else echo "No tab"; fi
+            }
+            \(start)
+            \(try function("windows"))
+            \(try function("app_down"))
+            \(try function("gone_id"))
+            gone_id form.newDesk \(seconds)\(read.map { " " + $0 } ?? "")
+            status=$?
+            printf '%s' "${gone_read:-}" > \(readOut.path)
+            app_down "the sheet is still there" > \(why.path)
+            exit "$status"
+            """
+        let file = folder.appendingPathComponent("gone.sh")
+        try Data(script.utf8).write(to: file)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [file.path]
+        try process.run()
+        process.waitUntilExit()
+        return Run(status: process.terminationStatus, left: try String(contentsOf: list, encoding: .utf8),
+            why: (try? String(contentsOf: why, encoding: .utf8)) ?? "",
+            read: (try? String(contentsOf: readOut, encoding: .utf8)) ?? "",
+            vals: (try? String(contentsOf: vals, encoding: .utf8)) ?? "")
+    }
+
+    func gone(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running) throws -> Int32 {
+        try run(answers, windows: windows, app: app).status
+    }
+
+    @Test func anExactNotfoundIsGone() throws {
+        #expect(try gone(["notfound"]) == 0)
+    }
+
+    /// Still there in an app that is up: the caller's own detail.
+    @Test func anElementStillThereIsNotGone() throws {
+        let run = try run(["found 640 400 AXSheet"])
+        #expect(run.status == 1)
+        #expect(run.why == "the sheet is still there")
+    }
+
+    /// A closed window (and, unverified, a crashed app): windowtool has no MacMosh window. No app started or it was
+    /// stopped: the driver has no app. windowtool stopped at its time limit: no answer.
+    @Test(arguments: ["nowindow", "noapp", ""])
+    func noWindowNoAppOrNoAnswerIsNotGone(_ answer: String) throws {
+        #expect(try gone([answer]) == 1)
+    }
+
+    /// It keeps asking past answers that say nothing about the sheet, and the sheet is gone once it says notfound. The
+    /// answers left show it asked all three times: stopping at the first would leave `noapp` and `notfound` unasked.
+    @Test func itKeepsWaitingPastNoWindow() throws {
+        let run = try run(["nowindow", "noapp", "notfound"], seconds: 4)
+        #expect(run.status == 0)
+        #expect(run.left == "notfound\n")
+    }
+
+    /// The sheet's element went, and then so did the app (Escape that crashes MacMosh, issue #303).
+    @Test func aNotfoundFromAnAppThatEndedIsNotGone() throws {
+        let run = try run(["notfound"], app: .ended)
+        #expect(run.status == 1)
+        #expect(run.why.hasPrefix("the app ended (pid "))
+    }
+
+    /// The sheet's element went, and then so did the window (Escape that closes the whole window), or a second window
+    /// came: either way the app no longer has its one window.
+    @Test(arguments: [("windows 0", "the app has no window (windows=0)\n"),
+        ("windows 2", "the app has 2 windows, not 1\n"), ("", "the app has no window (windows=no answer)\n")])
+    func aNotfoundWithoutTheOneWindowIsNotGone(_ windows: String, _ why: String) throws {
+        let run = try run(["notfound"], windows: [windows])
+        #expect(run.status == 1)
+        #expect(run.why == why)
+    }
+
+    /// With an element's id, gone_id reads its value once, at the first exact notfound and before app_down's windows
+    /// read and the 0.5 s recheck, as the checks read it before #436: a row that says "Updating…" for the sample's
+    /// 0.8-second check is read while it still does (issue #303).
+    @Test func itReadsTheRowStraightAfterTheNotfound() throws {
+        let run = try run(["notfound"], read: "desk.garden-planner.status")
+        #expect(run.status == 0)
+        #expect(run.read == "Updating…")
+        #expect(run.vals == "desk.garden-planner.status\n")
+    }
+
+    /// Without one it reads nothing.
+    @Test func itReadsNothingWithoutAnID() throws {
+        let run = try run(["notfound"])
+        #expect(run.status == 0)
+        #expect(run.read.isEmpty && run.vals.isEmpty)
+    }
+
+    /// The three "…row says Updating… until the check lands" checks take the row gone_id read.
+    @Test func theUpdatingChecksUseTheReadRow() throws {
+        let text = try driver()
+        for call in ["gone_id \"form.newDesk\" 6 desk.garden-planner.status",
+                     "gone_id \"form.repository\" 8 desk.garden.status",
+                     "gone_id \"form.nameWindow\" 6 desk.website.status"] {
+            #expect(text.contains("    if \(call); then\n"), "\(call)")
+        }
+        #expect(text.components(separatedBy: "\n    v=$gone_read\n").count == 4)
+    }
+
+    /// One windows read that fails just as the sheet closes is no FAIL: it asks again until the time is up.
+    @Test func aFailedWindowsReadAsTheSheetClosesIsNoFail() throws {
+        #expect(try run(["notfound"], windows: ["", "windows 1"], seconds: 3).status == 0)
+    }
+
+    /// The sheet's element goes and the window closes a moment later: the second read, 0.5 s on, catches it.
+    @Test func aWindowThatClosesJustAfterTheSheetIsNotGone() throws {
+        let run = try run(["notfound"], windows: ["windows 1", "windows 0"])
+        #expect(run.status == 1)
+        #expect(run.why == "the app has no window (windows=0)\n")
+    }
+
+    /// After the samples the run copies the app's reports (issue #303): every MacMosh report goes to `crashes/`, and
+    /// each crash report (an `.ips` file with bug_type 309) newer than the run's start is one FAIL row naming it, which
+    /// counts in the run's failures, so the job fails. An older crash (the menu's step before this run), a newer report
+    /// of another type (288, a stackshot), a `.diag` report and other apps' reports fail nothing. The driver's own
+    /// `result` writes the row: were the loop fed by `find | while`, its count would stay in a subshell and this fails.
+    /// The reports are made up, with made-up times.
+    @Test func aCrashReportFromTheRunFailsIt() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macmosh-test-\(UUID().uuidString)", isDirectory: true)
+        let reports = folder.appendingPathComponent("DiagnosticReports")
+        try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = [
+            "MacMosh-2023-01-02-080000.ips": ("202301020800", #"{"app_name":"MacMosh","bug_type":"309"}"#),
+            "MacMosh-2025-03-04-101500.ips": ("202503041015", #"{"app_name":"MacMosh","bug_type":"309"}"#),
+            "MacMosh-2025-03-04-101600.ips": ("202503041016", #"{"app_name":"MacMosh","bug_type":"288"}"#),
+            "MacMosh_2025-03-04-101700_Attic.cpu_resource.diag": ("202503041017", #"{"bug_type":"309"}"#),
+            "Finder-2025-03-04-101500.ips": ("202503041015", #"{"app_name":"Finder","bug_type":"309"}"#),
+        ]
+        for (name, (_, text)) in files {
+            try Data((text + "\n{\"pid\":4242}\n").utf8).write(to: reports.appendingPathComponent(name))
+        }
+        let out = folder.appendingPathComponent("out")
+        let count = folder.appendingPathComponent("failures")
+        let script = """
+            set -uo pipefail
+            OUT=\(out.path)
+            mkdir -p "$OUT"
+            LOG="$OUT/driver.log"
+            RESULTS="$OUT/results.tsv"
+            os=macos99
+            sample=""
+            failures=0
+            run_since='2024-06-01 12:00:00'
+            \(files.map { "touch -t \($0.value.0) \(reports.appendingPathComponent($0.key).path)" }.joined(separator: "\n"))
+            \(try function("now"))
+            \(try function("say"))
+            \(try function("result"))
+            \(try function("crash_reports"))
+            crash_reports \(reports.path)
+            echo "$failures" > \(count.path)
+            """
+        let file = folder.appendingPathComponent("crashes.sh")
+        try Data(script.utf8).write(to: file)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [file.path]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+        #expect((try? String(contentsOf: count, encoding: .utf8)) == "1\n")
+        #expect((try? String(contentsOf: out.appendingPathComponent("results.tsv"), encoding: .utf8))
+            == "FAIL\tmacos99\t\tMacMosh does not crash during the run\tcrash report MacMosh-2025-03-04-101500.ips\n")
+        let copied = try FileManager.default.contentsOfDirectory(atPath: out.appendingPathComponent("crashes").path)
+        #expect(copied.sorted() == files.keys.filter { $0.hasPrefix("MacMosh") }.sorted())
+    }
+
+    /// The run calls it on the Mac's own reports, once the samples are done.
+    @Test func theRunChecksTheMacsCrashReports() throws {
+        #expect(try driver().contains("\ncrash_reports \"$HOME/Library/Logs/DiagnosticReports\"\n"))
+    }
+
+    /// The check of Download outside Applications reads the same way: no progress bar is a PASS only on an exact
+    /// notfound, so a crash after the click is a FAIL.
+    @Test func downloadsNothingPassesOnlyOnNotfound() throws {
+        let text = try driver()
+        #expect(text.contains("""
+                v=$(wax find "settings.about.update.progress" | grep -E '^(found|notfound)' | tail -n 1)
+                if [ "$v" = notfound ]; then
+            """))
+        #expect(!text.contains("grep -q '^found' <<<\"$(wax find \"settings.about.update.progress\")\""))
+    }
+}
