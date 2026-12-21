@@ -36,7 +36,7 @@ private let imagePath = "dist/signed/MacMosh-0.1.0.dmg"
 private let imageArguments = ["--disk-image", imagePath, "--out", "dist/signed/notary"]
 private let imagePrefix = "notarize.sh: disk image: "
 
-/// A harness with notarize.sh and a stand-in disk image (the stand-in `hdiutil`'s header and archive) in dist/signed.
+/// A harness with notarize.sh and a stand-in disk image (the stand-in `diskutil`'s header and archive) in dist/signed.
 private func imageHarness() throws -> ReleaseHarness {
     let h = try ReleaseHarness(scripts: [script], standInBuild: false)
     let files = FileManager.default
@@ -44,8 +44,7 @@ private func imageHarness() throws -> ReleaseHarness {
     try files.createDirectory(at: contents, withIntermediateDirectories: true)
     try "stand-in app\n".write(to: contents.appendingPathComponent("MacMosh"), atomically: true, encoding: .utf8)
     try files.createDirectory(at: h.repo.appendingPathComponent("dist/signed"), withIntermediateDirectories: true)
-    let made = h.standIn("hdiutil", ["create", "-volname", "MacMosh", "-srcfolder", "dist/src", imagePath])
-    #expect(made.exitCode == 0, "\(made.stderr)")
+    try h.makeStandInImage(from: "dist/src", to: imagePath)
     return h
 }
 

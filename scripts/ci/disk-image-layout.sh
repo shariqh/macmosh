@@ -15,7 +15,7 @@
 # What the window looks like is set in scripts/disk-image/layout-settings.txt, read here with sed and never sourced.
 #
 # Every step says what it is about to do on a line starting "disk-image-layout: ". Every call that can wait on Finder, on
-# a mount or on the screen has a time limit, and says so; `hdiutil detach` has four tries instead of a limit, and
+# a mount or on the screen has a time limit, and says so; `diskutil eject` has four tries instead of a limit, and
 # sw_vers, stat, cp and ls have none. A step that fails prints the tool's own output first, then "disk-image-layout:
 # FAILED: <what>" and exits 1, so a run that stops says which step and why. A call that hangs ends as such a failure
 # line, not as the workflow's kill.
@@ -118,14 +118,16 @@ mount_attached=""
 work=""
 stuck=""
 
-# Detaches what is attached at $1, giving the busy device a few tries: `hdiutil detach` takes a mount point as its
-# argument ("As of Mac OS X 10.4, dev_name can also be a mountpoint" [P1]). Prints the tool's own output above any
-# failure. $2 is "-force" only in the exit trap ("-force ignore open files on mounted volumes, etc." [S8]). Its own
-# tries are its limit.
+# Ejects what is attached at $1, giving the busy device a few tries. The disk images are made and attached with
+# `diskutil image`, not the deprecated hdiutil (issue #276): "In macOS 27.0, hdiutil is deprecated. Use diskutil image
+# instead for all disk image operations." [man hdiutil] hdiutil's "detach" is "diskutil eject" (the table in man
+# hdiutil), which takes a mount point: "In most cases, a "custom" mount point e.g. /your/custom/mountpoint/here is also
+# accepted." [man diskutil, DEVICES] Prints the tool's own output above any failure. $2 is "force" only in the exit trap
+# ("eject [force] device"; "Force will force-unmount the volumes" [man diskutil]). Its own tries are its limit.
 detach() {
     local attempt=1
     while [ "$attempt" -le 4 ]; do
-        if hdiutil detach "$1" ${2:+"$2"}; then
+        if diskutil eject ${2:+"$2"} "$1"; then
             return 0
         fi
         echo "disk-image-layout: detach of $1 failed (try $attempt of 4)" >&2
@@ -141,10 +143,10 @@ tidy() {
     local status=$?
     trap - EXIT
     if [ -n "$writable_attached" ]; then
-        detach "$volume" -force || stuck="$volume"
+        detach "$volume" force || stuck="$volume"
     fi
     if [ -n "$mount_attached" ]; then
-        detach "$mount" -force || stuck="$mount"
+        detach "$mount" force || stuck="$mount"
     fi
     if [ -n "$stuck" ]; then
         echo "disk-image-layout: could not detach $stuck; it is still attached, and the scratch folders stay." >&2
@@ -167,8 +169,8 @@ fi
 mkdir -p "$out" || fail "could not make the folder $out."
 out=$(cd "$out" && pwd)
 
-# The templates are given in full: the mount point must be absolute ("-mountpoint path" [P1]) and mktemp -t would use
-# the per-user temporary folder before TMPDIR.
+# The templates are given in full: a mount point is given as an absolute path, and mktemp -t would use the per-user
+# temporary folder before TMPDIR.
 base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 work=$(mktemp -d "${base%/}/macmosh-disk-image-layout.XXXXXX") || fail "could not make a scratch folder under $base."
 
@@ -209,31 +211,49 @@ mkdir "$staging" "$staging/MacMosh.app" "$staging/.background" || fail "could no
 ln -s /Applications "$staging/Applications" || fail "could not make the Applications link in the staging folder."
 cp "$out/background.tiff" "$staging/.background/background.tiff" || fail "could not copy background.tiff into the staging folder."
 
-# 4. "UDRW - UDIF read/write image" [S8]; "-fs filesystem where filesystem is one of several options such as HFS+, HFS+J
-# (JHFS+), HFSX, JHFS+X, APFS, ..." [S8]; "-volname volname The newly-created filesystem will be named volname." [S8];
-# "-srcfolder source ... Its size will be that of the source data plus some padding for filesystem overhead." [S8]
+# 4. A blank writable APFS image named MacMosh, then filled while attached hidden, and ejected. "RAW - RAW read-write
+# format (previously known as UDRW)"; "name creates a filesystem with the requested volume name on the image";
+# "filesystemFormat creates a filesystem in the specified format, one of APFS / ExFAT / MS-DOS / None (default: APFS)"
+# [man diskutil, macOS 27.3]. No file-system option is given: macOS 15's diskutil image create blank has none, and
+# refused `-fs APFS` (macOS 15.8.3, the Disk image pictures run 50721907950; make-disk-image.sh step 1). 64 MiB holds
+# the picture and an empty folder with room to spare. "nobrowse can be supplied to hide the mounted volume in the disk
+# image from GUI applications (such as Finder)" [man diskutil, attach], so
+# Finder first sees the disk in step 5, already holding what it holds, as it did when hdiutil made the image from the
+# staging folder. "ditto src_directory dst_directory copies the contents of src_directory into dst_directory" [man ditto].
 # The release image is APFS (design 4.1.3), so the layout is made on the same kind of disk it is shown on. The layout
 # finds the picture through an Alias record, of which "The format of this structure is not documented" [S14], and whether
 # Finder finds the picture on another disk of the same name is not known (design section 8, risk 1); so the disk's name
 # is kept the same as the release image's, MacMosh.
 image="$work/layout.dmg"
-step "making a writable APFS disk image named MacMosh with hdiutil create (limit 120 seconds)"
-if ! lim 120 hdiutil create -volname MacMosh -srcfolder "$staging" -fs APFS -format UDRW "$image"; then
-    fail "hdiutil could not make the writable image, or ran past its 120 seconds; its output is above."
+step "making a blank writable APFS disk image named MacMosh with diskutil image create blank (limit 120 seconds)"
+if ! lim 120 diskutil image create blank --format RAW --size 64MiB --volumeName MacMosh "$image"; then
+    fail "diskutil could not make the writable image, or ran past its 120 seconds; its output is above."
 fi
-[ -f "$image" ] || fail "hdiutil create left no $image."
+[ -f "$image" ] || fail "diskutil image create blank left no $image."
+mount=$(mktemp -d "${base%/}/macmosh-image-mount.XXXXXX") || fail "could not make a folder to attach the image at."
+step "attaching it hidden at $mount and copying the staging folder in (limit 120 seconds)"
+if ! attached=$(lim 120 diskutil image attach --nobrowse --mountPoint "$mount" "$image" 2>&1); then
+    echo "$attached" >&2
+    fail "diskutil could not attach the blank image, or ran past its 120 seconds; its output is above."
+fi
+echo "$attached"
+mount_attached=1
+ditto "$staging" "$mount" || fail "could not copy the staging folder into the image."
+detach "$mount" || fail "could not eject $mount; it is still attached."
+mount_attached=""
 
-# 5. Attached for Finder. [S8]: "-nobrowse render any volumes invisible in applications such as the macOS Finder." It is
-# not given here, because the design's job attaches the disk "visible to Finder" at /Volumes/MacMosh. ([S25] attaches with
-# -nobrowse and still addresses the disk in Finder, so -nobrowse does not hide a disk from Finder's scripting.) No
-# -mountpoint, so the volume mounts "in /Volumes" [P1]. [S25] names the disk by the last part of its mount point; ours
-# is /Volumes/MacMosh with the volume name MacMosh, so both readings give the name MacMosh. "hdiutil defaults to
-# -noautoopen" [S8], so no window opens until the script asks for one.
+# 5. Attached for Finder, without --nobrowse, because the design's job attaches the disk "visible to Finder" at
+# /Volumes/MacMosh. ([S25] attaches with -nobrowse and still addresses the disk in Finder, so hiding does not keep a disk
+# from Finder's scripting.) No --mountPoint, so the volume mounts where macOS mounts a volume of that name; the check
+# below stops when that is not $volume. [S25] names the disk by the last part of its mount point; ours is
+# /Volumes/MacMosh with the volume name MacMosh, so both readings give the name MacMosh. The manual names no counterpart
+# of hdiutil's -noautoopen among attach's options [man diskutil]; if Finder opens a window on its own, it is the window
+# step 7 sets.
 [ ! -e "$volume" ] || fail "$volume already exists; the layout needs the name MacMosh for its own disk."
 step "attaching the writable image at $volume, visible to Finder (limit 120 seconds)"
-if ! attached=$(lim 120 hdiutil attach -noautoopen "$image" 2>&1); then
+if ! attached=$(lim 120 diskutil image attach "$image" 2>&1); then
     echo "$attached" >&2
-    fail "hdiutil could not attach the writable image, or ran past its 120 seconds; its output is above."
+    fail "diskutil could not attach the writable image, or ran past its 120 seconds; its output is above."
 fi
 echo "$attached"
 writable_attached=1
@@ -425,18 +445,17 @@ if [ -z "$saved" ]; then
 fi
 step ".DS_Store is $saved bytes after about $waited seconds"
 
-# 9. Detach, then attach again read-only at a folder of our own, so the file that is copied out is the one on the disk.
-# Detaching first is an assumption no source states: that Finder has then written everything it holds. "-readonly force
-# the resulting device to be read-only" [S8]; "-nobrowse render any volumes invisible in applications such as the macOS
-# Finder" [S8].
-step "detaching the writable image"
-detach "$volume" || fail "could not detach $volume; it is still attached."
+# 9. Eject, then attach again read-only at the folder of step 4, so the file that is copied out is the one on the disk.
+# Ejecting first is an assumption no source states: that Finder has then written everything it holds. "If readOnly is
+# specified, then the disk image is attached read-only"; "nobrowse can be supplied to hide the mounted volume in the disk
+# image from GUI applications (such as Finder)" [man diskutil, attach].
+step "ejecting the writable image"
+detach "$volume" || fail "could not eject $volume; it is still attached."
 writable_attached=""
-mount=$(mktemp -d "${base%/}/macmosh-image-mount.XXXXXX") || fail "could not make a folder to attach the image at."
 step "attaching the image again, read-only, at $mount (limit 120 seconds)"
-if ! attached=$(lim 120 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$image" 2>&1); then
+if ! attached=$(lim 120 diskutil image attach --readOnly --nobrowse --mountPoint "$mount" "$image" 2>&1); then
     echo "$attached" >&2
-    fail "hdiutil could not attach the image read-only, or ran past its 120 seconds; its output is above."
+    fail "diskutil could not attach the image read-only, or ran past its 120 seconds; its output is above."
 fi
 echo "$attached"
 mount_attached=1
@@ -453,8 +472,8 @@ fi
 cp "$mount/.DS_Store" "$out/layout.DS_Store" || fail "could not copy .DS_Store to $out/layout.DS_Store."
 [ -s "$out/layout.DS_Store" ] || fail "$out/layout.DS_Store is empty."
 
-step "detaching the read-only image"
-detach "$mount" || fail "could not detach $mount; it is still attached."
+step "ejecting the read-only image"
+detach "$mount" || fail "could not eject $mount; it is still attached."
 mount_attached=""
 
 # The four files, and nothing else.
