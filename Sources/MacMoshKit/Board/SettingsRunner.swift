@@ -164,9 +164,12 @@ public final class SettingsRunner: ObservableObject {
     /// in no fixed order, and four things go wrong: Show in menu bar cleared then ticked can leave `false` in the file
     /// while the box and the M show on, so the M is gone at the next start; Open at login ticked then cleared can run
     /// `unregister()` before `register()`, so macOS keeps the login item while the box is clear; a read asked before a
-    /// change of Open at login can show its older status after the change's newer one; and the saves of the terminal,
-    /// the updates box and the menu-bar box each read `settings.json`, change one key and write the whole file, so two
-    /// at once can lose one key's change.
+    /// change of Open at login can ask macOS for its status after the change; and the saves of the terminal, the
+    /// updates box and the menu-bar box each read `settings.json`, change one key and write the whole file, so two at
+    /// once can lose one key's change. The queue orders only the work, not what each caller then does on the main
+    /// actor: that is the turn wait in `inOrder` (`turns`), without which a read asked before a change of Open at login
+    /// could still show its older status after the change's newer one, and the log lines of two changes could swap
+    /// (issue #435).
     ///
     /// A workhorse field's save (`save(_:of:typed:shown:)`, another file, under the store's own lock) does not go
     /// through it, and nor do the removals, which are not this runner's.

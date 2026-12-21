@@ -569,9 +569,10 @@ import Testing
         return (gate, ended)
     }
 
-    /// Whether `condition` holds within a minute, looked at between other main-actor work.
+    /// Whether `condition` holds within 20 seconds, looked at between other main-actor work. With the gate's 30 seconds,
+    /// a test held up as in issue #267 still ends within its one-minute limit.
     private func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(60)
+        let deadline = ContinuousClock.now + .seconds(20)
         while !condition(), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -580,11 +581,11 @@ import Testing
 
     /// A read asked before a tick, whose work ended first but reached the main actor last: its older status never
     /// clears the box.
-    @Test func anOlderReadShownAfterAChangeDoesNotUndoIt() async throws {
+    @Test(.timeLimit(.minutes(1))) func anOlderReadShownAfterAChangeDoesNotUndoIt() async throws {
         let r = try await rig()
         let (gate, ended) = holdFirstReturn(r.runner)
         let read = Task { await r.runner.reload() }
-        #expect(await gate.reached())
+        #expect(await gate.reached(within: .seconds(30)))
         let tick = Task { await r.runner.setOpenAtLogin(true) }
         #expect(await eventually { ended.value == 2 })
         await gate.open()
@@ -595,12 +596,12 @@ import Testing
 
     /// The same order for a page opening asked before a refused tick: the refusal's line stays, because the page
     /// opened before the tick (ruling 5).
-    @Test func anOlderPageOpeningShownAfterAChangeKeepsItsLine() async throws {
+    @Test(.timeLimit(.minutes(1))) func anOlderPageOpeningShownAfterAChangeKeepsItsLine() async throws {
         let login = FakeLoginItem(status: .notRegistered, register: .failed, registered: .notRegistered)
         let r = try await rig(login: login)
         let (gate, ended) = holdFirstReturn(r.runner)
         let read = Task { await r.runner.reload(clearingLines: true) }
-        #expect(await gate.reached())
+        #expect(await gate.reached(within: .seconds(30)))
         let tick = Task { await r.runner.setOpenAtLogin(true) }
         #expect(await eventually { ended.value == 2 })
         await gate.open()
@@ -610,11 +611,11 @@ import Testing
     }
 
     /// A tick then a clear, the tick's reaching the main actor last: the log lines and the box follow the clicks.
-    @Test func aTickThenAClearLogInTheOrderClicked() async throws {
+    @Test(.timeLimit(.minutes(1))) func aTickThenAClearLogInTheOrderClicked() async throws {
         let r = try await rig()
         let (gate, ended) = holdFirstReturn(r.runner)
         let tick = Task { await r.runner.setOpenAtLogin(true) }
-        #expect(await gate.reached())
+        #expect(await gate.reached(within: .seconds(30)))
         let clear = Task { await r.runner.setOpenAtLogin(false) }
         #expect(await eventually { ended.value == 2 })
         await gate.open()
@@ -797,9 +798,10 @@ actor Gate {
         held = nil
     }
 
-    /// Whether a task is held within five seconds.
-    func reached() async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
+    /// Whether a task is held within `within`: five seconds unless a test asks for longer, as the tests of issue #435 do
+    /// because a test run can be held up for longer than ten seconds (issue #267).
+    func reached(within: Duration = .seconds(5)) async -> Bool {
+        let deadline = ContinuousClock.now + within
         while held == nil, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
