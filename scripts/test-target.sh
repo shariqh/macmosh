@@ -27,6 +27,10 @@ log=".build/test-target-$target.log"
 # tests that had ended after 3 seconds waited to be printed, and the timed tests failed. When the log does not grow for
 # MACMOSH_QUIET_SECONDS (8), every process of the run is sampled once (`man sample`), at most three times a run, and
 # the samples are printed after the run. A quiet run prints nothing more.
+#
+# The three rounds start again once the log has "Test run started" (issue #441): the build before it could use all three,
+# and no sample then covered the 29-second stalls in the test phase of check (macos-26). The rounds are numbered
+# across both phases (`taken`), so the test phase's files do not overwrite the build's.
 quiet_after=${MACMOSH_QUIET_SECONDS:-8}
 samples=$(mktemp -d "${TMPDIR:-/tmp}/test-target-quiet.XXXXXX")
 
@@ -39,10 +43,14 @@ descendants() {
 }
 
 watch_quiet() {
-    local run=$1 last=-1 quiet=0 sampled=0 rounds=0 size pid
+    local run=$1 last=-1 quiet=0 sampled=0 rounds=0 taken=0 started=0 size pid
     while kill -0 "$run" 2> /dev/null; do
         # By its path: the scripts' test harness puts a stand-in sleep, which returns at once, first on PATH.
         /bin/sleep 1
+        if [ "$started" -eq 0 ] && grep -q "Test run started" "$log" 2> /dev/null; then
+            started=1
+            rounds=0
+        fi
         size=$(stat -f %z "$log" 2> /dev/null || echo 0)
         if [ "$size" != "$last" ]; then
             last=$size
@@ -54,11 +62,12 @@ watch_quiet() {
         if [ "$quiet" -ge "$quiet_after" ] && [ "$sampled" -eq 0 ] && [ "$rounds" -lt 3 ]; then
             sampled=1
             rounds=$((rounds + 1))
-            echo "the log of $target did not grow for $quiet seconds (round $rounds, $(date -u +%H:%M:%S) UTC)" \
-                > "$samples/round-$rounds.txt"
+            taken=$((taken + 1))
+            echo "the log of $target did not grow for $quiet seconds (round $taken, $(date -u +%H:%M:%S) UTC)" \
+                > "$samples/round-$taken.txt"
             for pid in $(descendants "$run"); do
-                ps -o pid=,ppid=,stat=,command= -p "$pid" >> "$samples/round-$rounds.txt" 2> /dev/null || true
-                sample "$pid" 2 -file "$samples/round-$rounds-$pid.sample.txt" > /dev/null 2>&1 &
+                ps -o pid=,ppid=,stat=,command= -p "$pid" >> "$samples/round-$taken.txt" 2> /dev/null || true
+                sample "$pid" 2 -file "$samples/round-$taken-$pid.sample.txt" > /dev/null 2>&1 &
             done
             wait
         fi
