@@ -1380,10 +1380,14 @@ gone_id() {
 }
 
 # absent_id <identifier>: the window has no such element now. One find and no wait, by gone_id's rule: only an exact
-# notfound counts, and only when app_down then finds the app up with its one window (issue #438). A caller's FAIL row
-# gives "$(app_down "<its own detail>")".
+# notfound counts, and only when app_down then finds the app up with its one window (issue #438). One failed windows
+# read is no FAIL: app_down is asked again 0.5 s on and that answer counts, as in gone_id; find is not asked again. A
+# caller's FAIL row gives "$(app_down "<its own detail>")".
 absent_id() {
-    [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ] && [ -z "$(app_down)" ]
+    [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ] || return 1
+    [ -z "$(app_down)" ] && return 0
+    sleep 0.5
+    [ -z "$(app_down)" ]
 }
 
 # val <identifier>: that element's text, or nothing.

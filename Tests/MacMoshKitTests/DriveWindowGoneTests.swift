@@ -275,6 +275,13 @@ import Testing
         #expect(run.why == why)
     }
 
+    /// One windows read that fails or reads 0 is no FAIL: app_down is asked again 0.5 s on, and that answer counts,
+    /// as in gone_id (#436). Only the app check is asked again: find is asked once.
+    @Test(arguments: ["", "windows 0"])
+    func oneFailedWindowsReadIsNoFail(_ first: String) throws {
+        #expect(try absent(["notfound"], windows: [first, "windows 1"]).status == 0)
+    }
+
     /// It asks once and does not wait: a nowindow then a notfound is no pass, and the notfound is left unasked.
     @Test func itAsksOnce() throws {
         let run = try absent(["nowindow", "notfound"])
