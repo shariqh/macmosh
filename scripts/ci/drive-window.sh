@@ -1249,10 +1249,11 @@ windows_sample() {
 unreadable_list() {
     start_app unreadable-list || return
     if ! open_window; then stop_app; return; fi
-    if grep -q '^found' <<<"$(wax find "page.listProblem")" && ! grep -q '^found' <<<"$(wax find "page.addMac")"; then
+    if grep -q '^found' <<<"$(wax find "page.listProblem")" && absent_id "page.addMac"; then
         result PASS "an unreadable list shows the menu's sentence, not Add a Mac" "page.listProblem found"
     else
-        result DIFFERS "an unreadable list shows the menu's sentence, not Add a Mac" "page.listProblem not found, or page.addMac found"
+        result DIFFERS "an unreadable list shows the menu's sentence, not Add a Mac" \
+            "$(app_down "page.listProblem not found, or page.addMac found")"
     fi
     # Look step 2: a heading, the menu's sentence and the next step (ListProblemPage; the two fixed parts proposed).
     local h p x
@@ -1376,6 +1377,13 @@ gone_id() {
         sleep 0.5
     done
     return 1
+}
+
+# absent_id <identifier>: the window has no such element now. One find and no wait, by gone_id's rule: only an exact
+# notfound counts, and only when app_down then finds the app up with its one window (issue #438). A caller's FAIL row
+# gives "$(app_down "<its own detail>")".
+absent_id() {
+    [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ] && [ -z "$(app_down)" ]
 }
 
 # val <identifier>: that element's text, or nothing.
@@ -1639,10 +1647,10 @@ forms_sample() {
     # The first window's line (issue 163): at script 0.12.0 its box is there and ticked at first, with no field.
     v=$(checked "form.sameAsDesk")
     result "$([ "$v" = "checked 1" ] && echo PASS || echo FAIL)" "the first window's box is there and ticked at first" "${v:-no answer}"
-    if grep -q '^found' <<<"$(wax find "form.firstWindowName")"; then
-        result FAIL "ticked, the form has no field for the window's own name" "form.firstWindowName is there"
-    else
+    if absent_id "form.firstWindowName"; then
         result PASS "ticked, the form has no field for the window's own name" "no form.firstWindowName"
+    else
+        result FAIL "ticked, the form has no field for the window's own name" "$(app_down "form.firstWindowName is there")"
     fi
 
     # A taken name is refused as it is typed, and Make desk is off.
@@ -1656,9 +1664,11 @@ forms_sample() {
     else
         result FAIL "Make desk is off while the name is taken" "${v:-no answer}"
     fi
-    v=$(wax find "form.make.reason" | grep -E '^(found|notfound)' | tail -n 1)
-    result "$([ "$v" = notfound ] && echo PASS || echo FAIL)" "a taken name's reason is under its field only" \
-        "form.make.reason: ${v:-no answer}"
+    if absent_id "form.make.reason"; then
+        result PASS "a taken name's reason is under its field only" "no form.make.reason"
+    else
+        result FAIL "a taken name's reason is under its field only" "$(app_down "form.make.reason reads: $(val form.make.reason)")"
+    fi
     snap taken-name
 
     # A typed path that is neither full nor starts with ~ says why under the field, and Make desk stays off.
@@ -2121,11 +2131,11 @@ forms_older_script() {
     # shellcheck disable=SC2088 # the text typed into the field, a tilde and all
     tool type "~/Development/shop" > /dev/null
     expect_value "a typed path names the desk" "form.name" "shop" 3
-    v=$(checked "form.sameAsDesk")
-    if [ "$v" = "notfound" ] && ! grep -q '^found' <<<"$(wax find "form.firstWindowName")"; then
+    if absent_id "form.sameAsDesk" && absent_id "form.firstWindowName"; then
         result PASS "with an older script the form has no first-window line" "no form.sameAsDesk, no form.firstWindowName"
     else
-        result FAIL "with an older script the form has no first-window line" "form.sameAsDesk: ${v:-no answer}"
+        result FAIL "with an older script the form has no first-window line" \
+            "$(app_down "form.sameAsDesk: $(checked "form.sameAsDesk"), or form.firstWindowName is there")"
     fi
     snap older-script-form
     since=$(moment)
@@ -2595,10 +2605,10 @@ window_names_sample() {
     # blog has one window, so no list: its strip has Name its window….
     click_id "desk.blog" > /dev/null
     sleep 1
-    if grep -q '^found' <<<"$(wax find "desk.blog.name.@3")"; then
-        result FAIL "a desk with one window lists no window" "desk.blog.name.@3 is there"
-    else
+    if absent_id "desk.blog.name.@3"; then
         result PASS "a desk with one window lists no window" "no desk.blog.name.@3"
+    else
+        result FAIL "a desk with one window lists no window" "$(app_down "desk.blog.name.@3 is there")"
     fi
     v=$(val "button.nameWindow")
     result "$([ "$v" = "Name its window…" ] && echo PASS || echo FAIL)" "a desk with one window has Name its window…" "button.nameWindow reads: ${v:-nothing}"
@@ -2653,10 +2663,10 @@ ended_sample() {
     sleep 2
 
     # MacMosh started with nothing listed: every desk is open, and there is no Ended group.
-    if grep -q '^found' <<<"$(wax find "ended.heading")"; then
-        result FAIL "nothing is listed as ended at first" "the Ended group is there before any desk ended"
-    else
+    if absent_id "ended.heading"; then
         result PASS "nothing is listed as ended at first" "no ended.heading"
+    else
+        result FAIL "nothing is listed as ended at first" "$(app_down "the Ended group is there before any desk ended")"
     fi
     snap at-start
 
@@ -2666,10 +2676,11 @@ ended_sample() {
     since=$(moment)
     click_id "button.checkNow" > /dev/null
     if wait_id "ended.garden" 10; then
-        if grep -q '^found' <<<"$(wax find "ended.recipes")"; then
-            result DIFFERS "a desk with reopen waits one more check" "ended.recipes already there (a background check may have landed)"
-        else
+        if absent_id "ended.recipes"; then
             result PASS "a desk with reopen waits one more check" "ended.garden there, no ended.recipes yet"
+        else
+            result DIFFERS "a desk with reopen waits one more check" \
+                "$(app_down "ended.recipes already there (a background check may have landed)")"
         fi
     else
         result FAIL "a desk without reopen shows under Ended at the next check" "no ended.garden within 10 s of Check now"
@@ -2697,10 +2708,11 @@ ended_sample() {
     fi
     # website is permanent: it stays among the desks as closed, and is not under Ended.
     v=$(val "desk.website")
-    if [[ "$v" == *"Closed"* ]] && ! grep -q '^found' <<<"$(wax find "ended.website")"; then
+    if [[ "$v" == *"Closed"* ]] && absent_id "ended.website"; then
         result PASS "a permanent desk that closed stays among the desks" "desk.website reads: $v; no ended.website"
     else
-        result FAIL "a permanent desk that closed stays among the desks" "desk.website reads: ${v:-nothing}"
+        result FAIL "a permanent desk that closed stays among the desks" \
+            "$(app_down "desk.website reads: ${v:-nothing}, or ended.website is there")"
     fi
     missing=""
     for b in "startAgain:Start again" "keep:Start again and keep it" "forget:Forget"; do
@@ -3005,10 +3017,12 @@ settings_sample() {
     deadline=$((SECONDS + 3))
     while v=$(val "settings.spare.connection.inTerminal"); [ "$v" != "This Mac opens tabs in Terminal, so Mosh is used instead." ] \
             && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.5; done
-    want=$(wax find "settings.attic.connection.inTerminal" | grep -E '^(found|notfound)' | tail -n 1)
-    result "$([ "$v" = "This Mac opens tabs in Terminal, so Mosh is used instead." ] && [ "$want" = notfound ] && echo PASS || echo FAIL)" \
-        "with tabs in Terminal Spare's Tabs says Mosh is used instead, and Mosh's Attic says nothing" \
-        "settings.spare.connection.inTerminal reads: ${v:-nothing}; settings.attic.connection.inTerminal: ${want:-no answer}"
+    want="with tabs in Terminal Spare's Tabs says Mosh is used instead, and Mosh's Attic says nothing"
+    if [ "$v" = "This Mac opens tabs in Terminal, so Mosh is used instead." ] && absent_id "settings.attic.connection.inTerminal"; then
+        result PASS "$want" "settings.spare.connection.inTerminal reads: $v; no settings.attic.connection.inTerminal"
+    else
+        result FAIL "$want" "$(app_down "settings.spare.connection.inTerminal reads: ${v:-nothing}, or settings.attic.connection.inTerminal is there")"
+    fi
     into_view settings.spare.remove.about
     rest_on_title
     snap spare-panel
@@ -3097,10 +3111,10 @@ settings_sample() {
         "Saved. New desk has no folders to list until it is set." 3
 
     # Advanced, closed at first, holds the ssh key file.
-    if grep -q '^found' <<<"$(wax find "settings.attic.keyFile")"; then
-        result FAIL "Advanced is closed at first" "settings.attic.keyFile is there"
-    else
+    if absent_id "settings.attic.keyFile"; then
         result PASS "Advanced is closed at first" "no settings.attic.keyFile"
+    else
+        result FAIL "Advanced is closed at first" "$(app_down "settings.attic.keyFile is there")"
     fi
     into_view settings.attic.advanced
     if click_id "settings.attic.advanced" && wait_id "settings.attic.keyFile" 4; then
@@ -3554,11 +3568,11 @@ updates_elsewhere_sample() {
     since=$(moment)
     click_id "settings.about.update.button" > /dev/null
     expect_log "Download where the app can't update itself opens the release's page" "$since" "sample update opened: v$n"
-    v=$(wax find "settings.about.update.progress" | grep -E '^(found|notfound)' | tail -n 1)
-    if [ "$v" = notfound ]; then
+    if absent_id "settings.about.update.progress"; then
         result PASS "Download where the app can't update itself downloads nothing" "no settings.about.update.progress"
     else
-        result FAIL "Download where the app can't update itself downloads nothing" "settings.about.update.progress: ${v:-no answer}"
+        result FAIL "Download where the app can't update itself downloads nothing" \
+            "$(app_down "settings.about.update.progress is there")"
     fi
     stop_app
 }
