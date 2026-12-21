@@ -35,9 +35,10 @@ import Testing
     /// <read>`; the stand-in `val` answers "Updating…" until `wax windows` has been asked once (app_down's check) and
     /// "No tab" after, as the row does once the sample's 0.8-second check lands: only a read straight after the notfound,
     /// with nothing between, sees "Updating…".
-    /// `read` in the result is `$gone_read` after gone_id, and `vals` the ids `val` was asked for, one a line.
+    /// `read` in the result is `$gone_read` after gone_id, and `vals` the ids `val` was asked for, one a line. With
+    /// `call`, the script runs that line in place of gone_id, with `absent_id` defined too.
     func run(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running, seconds: Int = 2,
-             read: String? = nil) throws -> Run {
+             read: String? = nil, call: String? = nil) throws -> Run {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("macmosh-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -74,7 +75,8 @@ import Testing
             \(try function("windows"))
             \(try function("app_down"))
             \(try function("gone_id"))
-            gone_id form.newDesk \(seconds)\(read.map { " " + $0 } ?? "")
+            \(try call.map { _ in try function("absent_id") } ?? "")
+            \(call ?? "gone_id form.newDesk \(seconds)\(read.map { " " + $0 } ?? "")")
             status=$?
             printf '%s' "${gone_read:-}" > \(readOut.path)
             app_down "the sheet is still there" > \(why.path)
@@ -242,14 +244,62 @@ import Testing
         #expect(try driver().contains("\ncrash_reports \"$HOME/Library/Logs/DiagnosticReports\"\n"))
     }
 
-    /// The check of Download outside Applications reads the same way: no progress bar is a PASS only on an exact
-    /// notfound, so a crash after the click is a FAIL.
-    @Test func downloadsNothingPassesOnlyOnNotfound() throws {
+    /// `absent_id form.newDesk`: the element is not there right now (issue #438). One find, no wait, and the same
+    /// rule as gone_id: only an exact notfound counts, and only with the app up with its one window.
+    func absent(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running) throws -> Run {
+        try run(answers, windows: windows, app: app, call: "absent_id form.newDesk")
+    }
+
+    @Test func anExactNotfoundIsAbsent() throws {
+        #expect(try absent(["notfound"]).status == 0)
+    }
+
+    /// A closed window, no app, a stopped windowtool, or the element there: none is "absent".
+    @Test(arguments: ["nowindow", "noapp", "", "found 640 400 AXSheet"])
+    func anythingButNotfoundIsNotAbsent(_ answer: String) throws {
+        #expect(try absent([answer]).status == 1)
+    }
+
+    /// A notfound from an app that ended, or with no window or two, is not "absent" either; app_down says which.
+    @Test func aNotfoundFromAnAppThatEndedIsNotAbsent() throws {
+        let run = try absent(["notfound"], app: .ended)
+        #expect(run.status == 1)
+        #expect(run.why.hasPrefix("the app ended (pid "))
+    }
+
+    @Test(arguments: [("windows 0", "the app has no window (windows=0)\n"),
+        ("windows 2", "the app has 2 windows, not 1\n")])
+    func aNotfoundWithoutTheOneWindowIsNotAbsent(_ windows: String, _ why: String) throws {
+        let run = try absent(["notfound"], windows: [windows])
+        #expect(run.status == 1)
+        #expect(run.why == why)
+    }
+
+    /// One windows read that fails or reads 0 is no FAIL: app_down is asked again 0.5 s on, and that answer counts,
+    /// as in gone_id (#436). Only the app check is asked again: find is asked once.
+    @Test(arguments: ["", "windows 0"])
+    func oneFailedWindowsReadIsNoFail(_ first: String) throws {
+        #expect(try absent(["notfound"], windows: [first, "windows 1"]).status == 0)
+    }
+
+    /// It asks once and does not wait: a nowindow then a notfound is no pass, and the notfound is left unasked.
+    @Test func itAsksOnce() throws {
+        let run = try absent(["nowindow", "notfound"])
+        #expect(run.status == 1)
+        #expect(run.left == "notfound\n")
+    }
+
+    /// The checks whose PASS means an element is not there ask absent_id, not `! grep -q '^found'` or a notfound read
+    /// of their own (issue #438).
+    @Test func theAbsentChecksUseAbsentID() throws {
         let text = try driver()
-        #expect(text.contains("""
-                v=$(wax find "settings.about.update.progress" | grep -E '^(found|notfound)' | tail -n 1)
-                if [ "$v" = notfound ]; then
-            """))
-        #expect(!text.contains("grep -q '^found' <<<\"$(wax find \"settings.about.update.progress\")\""))
+        for id in ["page.addMac", "form.firstWindowName", "form.sameAsDesk", "ended.website",
+                   "settings.about.update.progress", "form.make.reason", "desk.blog.name.@3", "ended.heading",
+                   "ended.recipes", "settings.attic.connection.inTerminal", "settings.attic.keyFile"] {
+            #expect(text.contains("absent_id \"\(id)\""), "\(id)")
+        }
+        #expect(!text.contains("! grep -q '^found'"))
+        #expect(text.components(separatedBy: "= notfound ]").count == 3, "only gone_id and absent_id compare")
+        #expect(!text.contains("= \"notfound\" ]"))
     }
 }
