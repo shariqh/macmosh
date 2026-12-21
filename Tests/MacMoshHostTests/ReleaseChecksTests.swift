@@ -521,12 +521,14 @@ extension HostScriptTests {
             #expect(out.stderr.isEmpty, "\(out.stderr)")
             let calls = imageToolCalls(h, since: before)
             let mount = "\(h.runnerTemp.path)/\(imageMountPrefix)"
-            try #require(calls.count == 3, "\(calls)")
+            try #require(calls.count == 4, "\(calls)")
             #expect(calls[0] == "hdiutil verify \(imageFile)", "\(calls)")
             #expect(calls[1].hasPrefix(attachLine(mount)) && calls[1].hasSuffix(" \(imageFile)"), "\(calls)")
-            #expect(calls[2].hasPrefix("diskutil eject \(mount)"), "\(calls)")
-            #expect(calls[1].replacingOccurrences(of: attachLine(""), with: "").replacingOccurrences(of: " \(imageFile)", with: "")
-                    == calls[2].replacingOccurrences(of: "diskutil eject ", with: ""), "\(calls)")
+            #expect(calls[3].hasPrefix("diskutil eject \(mount)"), "\(calls)")
+            let mounted = calls[1].replacingOccurrences(of: attachLine(""), with: "").replacingOccurrences(of: " \(imageFile)", with: "")
+            // The volume is checked where the image is attached: APFS, named MacMosh (issue #276).
+            #expect(calls[2] == "diskutil info \(mounted)", "\(calls)")
+            #expect(mounted == calls[3].replacingOccurrences(of: "diskutil eject ", with: ""), "\(calls)")
             #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("codesign ") }, "the stage calls no codesign")
             let checked = h.repo.appendingPathComponent("dist/checks")
             #expect(try FileManager.default.contentsOfDirectory(atPath: checked.path).sorted()
@@ -546,6 +548,9 @@ extension HostScriptTests {
         @Test(arguments: [
             ("hdiutil-verify-fails", "the disk image \(imageName) did not verify (hdiutil verify)."),
             ("attach-fails", "could not attach \(imageName) read-only."),
+            ("info-fails", "could not read diskutil info for the volume of \(imageName)."),
+            ("volume-not-apfs", "the volume of \(imageName) is not APFS (File System Personality: ExFAT)."),
+            ("volume-other-name", "the volume of \(imageName) is not named MacMosh (Volume Name: untitled)."),
             ("image-extra-entry", "\(imageName) holds stand-in-extra at its top level, which is not allowed."),
             ("image-other-layout", ".DS_Store in \(imageName) is not scripts/disk-image/layout.DS_Store."),
             ("image-other-app", "the app in \(imageName) is not \(imageApp) file for file.")])
@@ -561,6 +566,8 @@ extension HostScriptTests {
             // A failed verify attaches nothing; a failed attach has nothing to detach; every other stop detaches.
             #expect(calls.contains { $0.hasPrefix("diskutil image attach ") } == (fault != "hdiutil-verify-fails"), "\(calls)")
             #expect(calls.contains { $0.hasPrefix("diskutil eject ") } == !["hdiutil-verify-fails", "attach-fails"].contains(fault), "\(calls)")
+            // Of diskutil info only the file system and the volume name are ever printed.
+            #expect(!out.stdout.contains("STAND-IN-VOLUME-UUID") && !out.stderr.contains("STAND-IN-VOLUME-UUID"))
             #expect(try mountFolders(h).isEmpty) }
 
         /// Images the test makes itself: a link to somewhere else, a folder for the link, and no `.background`.
@@ -831,12 +838,13 @@ extension HostScriptTests {
             #expect(out.stdout == "release-checks.sh: image-signed: \(imageName) passed\n", "\(out.stdout)")
             let calls = h.calls.dropFirst(before).filter { $0.hasPrefix("hdiutil ") || $0.hasPrefix("diskutil ") || $0.hasPrefix("codesign ") || $0.hasPrefix("openssl ") }
             let mount = "\(h.runnerTemp.path)/\(imageMountPrefix)"
-            try #require(calls.count == 7, "\(calls)")
+            try #require(calls.count == 8, "\(calls)")
             // Everything image-built checks, then the signature, in the brief's order.
             #expect(calls[0] == "hdiutil verify \(imageFile)", "\(calls)")
             #expect(calls[1].hasPrefix(attachLine(mount)) && calls[1].hasSuffix(" \(imageFile)"), "\(calls)")
-            #expect(calls[2].hasPrefix("diskutil eject \(mount)"), "\(calls)")
-            #expect(Array(calls[3...]) == ["codesign --verify --strict --verbose=2 \(imageFile)",
+            #expect(calls[2].hasPrefix("diskutil info \(mount)"), "\(calls)")
+            #expect(calls[3].hasPrefix("diskutil eject \(mount)"), "\(calls)")
+            #expect(Array(calls[4...]) == ["codesign --verify --strict --verbose=2 \(imageFile)",
                                             "codesign --display --verbose=4 \(imageFile)",
                                             "codesign --display --extract-certificates=dist/checks/certificate-disk-image- \(imageFile)",
                                             "openssl x509 -inform DER -in dist/checks/certificate-disk-image-0 -noout -fingerprint -sha1"], "\(calls)")

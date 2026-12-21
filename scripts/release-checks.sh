@@ -535,6 +535,25 @@ executable_list() {
     )
 }
 
+# volume_field <name> <diskutil info text>: the value of the line "<name>: <value>", leading blanks taken off; on macOS
+# 27.3 diskutil info printed "   Volume Name:               MacMosh" and "   File System Personality:   APFS" for a
+# volume of an attached image (a trial, 20 December 2026).
+volume_field() {
+    printf '%s\n' "$2" | sed -n "s/^[[:space:]]*$1:[[:space:]]*//p" | head -n 1
+}
+
+# The volume is APFS and named MacMosh (design 4.1.3; issue #276). make-disk-image.sh gives diskutil image create blank no
+# file-system option, because macOS 15 has none, and no manual of macOS 15 or 26 at hand says APFS is their default; so
+# this is the check. Of diskutil info's answer only those two values are ever printed.
+check_image_volume() {
+    local info personality volume_name
+    info=$(diskutil info "$mount" 2>&1) || fail "could not read diskutil info for the volume of $image_name."
+    personality=$(volume_field "File System Personality" "$info")
+    volume_name=$(volume_field "Volume Name" "$info")
+    [ "$personality" = APFS ] || fail "the volume of $image_name is not APFS (File System Personality: $personality)."
+    [ "$volume_name" = MacMosh ] || fail "the volume of $image_name is not named MacMosh (Volume Name: $volume_name)."
+}
+
 # Everything after the image verified and is attached at $mount.
 check_image_contents() {
     local entry listing="$out/image-listing.txt" allowed_entry known
@@ -600,6 +619,7 @@ check_image_built() {
     mkdir -p "$out"
     hdiutil verify "$image" > /dev/null || fail "the disk image $image_name did not verify (hdiutil verify)."
     attach_image
+    check_image_volume
     check_image_contents
     detach_image
 }

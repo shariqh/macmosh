@@ -228,6 +228,24 @@ extension ReleaseHarness {
             esac
             echo arm64
             """#),
+        // `stat -f %d <path>` answers a made-up device number for a folder the `diskutil` stand-in holds as attached, as
+        // a mounted volume is another device than the folder it is mounted in; everything else is the real stat. Its
+        // calls are not logged, so no script's list of calls changes.
+        ("stat", #"""
+            #!/bin/bash
+            if [ "$#" -eq 3 ] && [ "$1" = -f ] && [ "$2" = %d ] && [ -n "${STANDIN_LOG:-}" ]; then
+                attached="$(dirname "$STANDIN_LOG")/diskutil-attached"
+                if [ -f "$attached" ]; then
+                    while IFS='|' read -r at _ _; do
+                        if [ -n "$at" ] && [ "$at" = "$3" ]; then
+                            echo 999999
+                            exit 0
+                        fi
+                    done < "$attached"
+                fi
+            fi
+            exec /usr/bin/stat "$@"
+            """#),
         ("ditto", #"""
             #!/bin/bash
             echo "ditto $*" >> "$STANDIN_LOG"
@@ -263,7 +281,10 @@ extension ReleaseHarness {
         // the macos-26 runner, which wrote .fseventsd onto a writable blank (the same run): a writable attach makes the
         // folder, and its eject writes a log into it before packing, unless .fseventsd/no_log was in the image when it was
         // attached (`rwq`). That the service reads no_log only at the mount is this model's assumption; Apple's guide
-        // says only to make the file.
+        // says only to make the file. `info <mount point>` answers for an attached image only, with the made-up lines below:
+        // an APFS volume named MacMosh, unless the fault `volume-not-apfs` (ExFAT) or `volume-other-name` (untitled) is
+        // set; `info-fails` makes it fail. Its other lines hold a made-up identifier that no script may print. The faults
+        // `attach-fails-2` and `eject-fails-2` fail only the second attach or the second eject of a harness.
         ("diskutil", #"""
             #!/bin/bash
             echo "diskutil $*" >> "$STANDIN_LOG"
@@ -375,7 +396,7 @@ extension ReleaseHarness {
                     [ "${#words[@]}" -eq 3 ] || exit 97
                     image=${words[2]}
                     inside "$mount" || refuse "$mount"
-                    if has attach-fails; then
+                    if has attach-fails || { has attach-fails-2 && [ "$(grep -c '^diskutil image attach ' "$STANDIN_LOG")" -eq 2 ]; }; then
                         echo "Error: stand-in attach failed" >&2
                         exit 1
                     fi
@@ -419,6 +440,35 @@ extension ReleaseHarness {
                     exit 0
                     ;;
             esac
+            if [ "${words[0]:-}" = info ]; then
+                [ "${#words[@]}" -eq 2 ] || exit 97
+                device=${words[1]}
+                inside "$device" || refuse "$device"
+                if has info-fails; then
+                    echo "Could not find disk: $device" >&2
+                    exit 1
+                fi
+                found=""
+                while IFS='|' read -r at _ _; do
+                    [ "$at" != "$device" ] || found=1
+                done < "$attached"
+                if [ -z "$found" ]; then
+                    echo "Could not find disk: $device" >&2
+                    exit 1
+                fi
+                personality=APFS
+                has volume-not-apfs && personality=ExFAT
+                volume_name=MacMosh
+                has volume-other-name && volume_name=untitled
+                printf '   Device Identifier:         disk10s1\n'
+                printf '   Volume Name:               %s\n' "$volume_name"
+                printf '   Mounted:                   Yes\n'
+                printf '   Mount Point:               %s\n' "$device"
+                printf '   File System Personality:   %s\n' "$personality"
+                printf '   Volume UUID:               STAND-IN-VOLUME-UUID-0000\n'
+                printf '   Owners:                    Disabled\n'
+                exit 0
+            fi
             if [ "${words[0]:-}" = eject ]; then
                 case "${#words[@]} ${words[1]:-}" in
                     "2 "*) device=${words[1]} ;;
@@ -426,7 +476,7 @@ extension ReleaseHarness {
                     *) exit 97 ;;
                 esac
                 inside "$device" || refuse "$device"
-                if has eject-fails; then
+                if has eject-fails || { has eject-fails-2 && [ "$(grep -c '^diskutil eject ' "$STANDIN_LOG")" -eq 2 ]; }; then
                     echo "Error: stand-in: $device is busy" >&2
                     exit 1
                 fi

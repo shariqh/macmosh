@@ -210,7 +210,7 @@ extension HostScriptTests {
             #expect(relative.stderr.contains("outside the harness"), "\(relative.stderr)")
         }
 
-        /// The four steps make-disk-image.sh takes, on the stand-in alone: a blank image holds nothing; what is copied
+        /// The four verbs make-disk-image.sh uses, on the stand-in alone: a blank image holds nothing; what is copied
         /// into it while it is attached writable is in it once it is ejected; it is not converted while it is attached; and
         /// `create from` writes over an existing file, as the real tool did on macOS 27.3 (a trial, 18 December 2026: the
         /// manual does not say), which is why make-disk-image.sh refuses a folder that already holds an image.
@@ -285,8 +285,8 @@ extension HostScriptTests {
             for tool in ["diskutil", "hdiutil", "codesign", "xcrun", "spctl", "ditto", "plutil"] { #expect(names.contains(tool), "\(tool)") } }
 
         /// The image is made in four steps (issue #276): a blank APFS image named MacMosh, sized from the app, with no
-        /// file-system option (macOS 15 has none); attached writable and hidden in a scratch folder to write
-        /// .fseventsd/no_log, and ejected; attached again, the app, the link and the layout's two files copied in, the
+        /// file-system option (macOS 15 has none); attached writable and hidden in a scratch folder, its volume checked
+        /// with `diskutil info`, .fseventsd/no_log written, and ejected; attached again, the app, the link and the layout's two files copied in, the
         /// .fseventsd folder moved out, and ejected; and converted to UDZO under its release name. Nothing stays attached,
         /// and the scratch folder goes to the Trash. The image holds no .fseventsd, also when the stand-in's events service
         /// logs on every writable attach made without no_log.
@@ -297,17 +297,19 @@ extension HostScriptTests {
             #expect(out.exitCode == 0, "\(out.stderr)")
             #expect(lastLine(out.stdout) == "make-disk-image.sh: made MacMosh-0.1.0.dmg")
             let calls = imageToolCalls(h)
-            try #require(calls.count == 6, "\(calls)")
+            try #require(calls.count == 7, "\(calls)")
             let scratchPrefix = "\(h.runnerTemp.path)/macmosh-disk-image."
             let kib = try kibibytes(h.repo.appendingPathComponent("dist/app/MacMosh.app"))
             let size = (kib + kib / 4 + 32768) * 1024
             let blankPrefix = "diskutil image create blank --format RAW --size \(size) --volumeName MacMosh \(scratchPrefix)"
             #expect(calls[0].hasPrefix(blankPrefix) && calls[0].hasSuffix("/blank.dmg"), "\(calls)")
             let scratch = String(calls[0].dropFirst("diskutil image create blank --format RAW --size \(size) --volumeName MacMosh ".count).dropLast("/blank.dmg".count))
-            for index in [1, 3] {
-                #expect(calls[index] == "diskutil image attach --nobrowse --mountPoint \(scratch)/volume \(scratch)/blank.dmg", "\(calls)")
-                #expect(calls[index + 1] == "diskutil eject \(scratch)/volume", "\(calls)") }
-            #expect(calls[5] == "diskutil image create from --format UDZO \(scratch)/blank.dmg dist/out/MacMosh-0.1.0.dmg", "\(calls)")
+            for index in [1, 4] {
+                #expect(calls[index] == "diskutil image attach --nobrowse --mountPoint \(scratch)/volume \(scratch)/blank.dmg", "\(calls)") }
+            #expect(calls[2] == "diskutil info \(scratch)/volume", "\(calls)")
+            for index in [3, 5] { #expect(calls[index] == "diskutil eject \(scratch)/volume", "\(calls)") }
+            #expect(!out.stdout.contains("STAND-IN-VOLUME-UUID") && !out.stderr.contains("STAND-IN-VOLUME-UUID"))
+            #expect(calls[6] == "diskutil image create from --format UDZO \(scratch)/blank.dmg dist/out/MacMosh-0.1.0.dmg", "\(calls)")
             #expect(attachedNow(h).isEmpty, "\(attachedNow(h))")
 
             let mount = try makeMount(h, "mount")
@@ -343,11 +345,18 @@ extension HostScriptTests {
             #expect(out.stderr == "make-disk-image.sh: FAILED: dist/out already holds a disk image (Other.DMG).\n", "\(out.stderr)")
             #expect(imageToolCalls(h).isEmpty) }
 
-        /// Each of the four steps can fail; each failure leaves no image under the release name, nothing attached, and the
-        /// scratch folder in the Trash. A partial image from the last step goes to the Trash too.
+        /// Each step can fail: the blank, either attach, the check of the volume, the second eject, and the conversion. Each
+        /// failure leaves no image under the release name, nothing attached, and the scratch folder in the Trash; the exit
+        /// trap force-ejects only an image that is still mounted. A partial image from the last step goes to the Trash too.
+        /// Of `diskutil info` only the file system and the volume name are ever printed.
         @Test(arguments: [
             ("blank-fails", "diskutil could not make a blank disk image for MacMosh-0.1.0.dmg; its output is above."),
             ("attach-fails", "diskutil could not attach the blank disk image for MacMosh-0.1.0.dmg; its output is above."),
+            ("attach-fails-2", "diskutil could not attach the blank disk image for MacMosh-0.1.0.dmg; its output is above."),
+            ("info-fails", "diskutil could not read the volume of the blank disk image for MacMosh-0.1.0.dmg."),
+            ("volume-not-apfs", "the blank disk image for MacMosh-0.1.0.dmg is not an APFS volume named MacMosh (File System Personality: ExFAT; Volume Name: MacMosh)."),
+            ("volume-other-name", "the blank disk image for MacMosh-0.1.0.dmg is not an APFS volume named MacMosh (File System Personality: APFS; Volume Name: untitled)."),
+            ("eject-fails-2", "diskutil could not eject the blank disk image for MacMosh-0.1.0.dmg; its output is above."),
             ("create-fails", "diskutil could not make MacMosh-0.1.0.dmg; its output is above.")])
         func leavesNoImageWhenDiskutilFails(_ fault: String, _ sentence: String) throws {
             let h = try harness(); defer { h.cleanUp() }
@@ -361,7 +370,12 @@ extension HostScriptTests {
             let moved = try trash(h)
             #expect(moved.contains { $0.hasPrefix("macmosh-disk-image.") }, "\(moved)")
             #expect(moved.contains("MacMosh-0.1.0.dmg") == (fault == "create-fails"), "\(moved)")
-            #expect(!imageToolCalls(h).contains { $0.hasPrefix("diskutil image create from ") } == (fault != "create-fails"), "\(imageToolCalls(h))") }
+            #expect(!imageToolCalls(h).contains { $0.hasPrefix("diskutil image create from ") } == (fault != "create-fails"), "\(imageToolCalls(h))")
+            let forced = ["info-fails", "volume-not-apfs", "volume-other-name", "eject-fails-2"].contains(fault)
+            #expect(imageToolCalls(h).contains { $0.hasPrefix("diskutil eject force ") } == forced, "\(imageToolCalls(h))")
+            let attaches = ["blank-fails": 0, "attach-fails": 1, "info-fails": 1, "volume-not-apfs": 1, "volume-other-name": 1][fault] ?? 2
+            #expect(imageToolCalls(h).filter { $0.hasPrefix("diskutil image attach ") }.count == attaches, "\(imageToolCalls(h))")
+            #expect(!out.stdout.contains("STAND-IN-VOLUME-UUID") && !out.stderr.contains("STAND-IN-VOLUME-UUID")) }
 
         /// An image that will not eject is never converted, and its scratch folder stays where it is, with a line that says
         /// where the image is still attached.
@@ -402,8 +416,8 @@ extension HostScriptTests {
             #expect(out.exitCode == 1)
             #expect(out.stderr.hasSuffix("make-disk-image.sh: FAILED: could not prepare the contents of MacMosh-0.1.0.dmg; the failing command's output is above.\n"), "\(out.stderr)")
             let calls = imageToolCalls(h)
-            // The blank, the attach that writes no_log and its eject, the attach that fills, and the forced eject.
-            #expect(calls.count == 5 && calls[4].hasPrefix("diskutil eject force "), "\(calls)")
+            // The blank, the attach that writes no_log, its check and its eject, the attach that fills, and the forced eject.
+            #expect(calls.count == 6 && calls[5].hasPrefix("diskutil eject force "), "\(calls)")
             #expect(attachedNow(h).isEmpty, "\(attachedNow(h))")
             #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/out/MacMosh-0.1.0.dmg").path))
             #expect(try FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).filter { $0.hasPrefix("macmosh-disk-image.") }.isEmpty)

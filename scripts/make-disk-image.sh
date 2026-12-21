@@ -73,13 +73,22 @@ done
 shopt -u nocaseglob
 mkdir -p "$out" || fail "could not make the folder $out."
 
-# Ejects the blank image if it is still attached ("eject [force] device"; "Force will force-unmount the volumes"
-# [man diskutil]), then moves the scratch folder to the Trash; mktemp gave it a name that is its own. A folder an image
-# is still attached at stays, with a line that says so.
+# Ejects the blank image if it may still be attached and something is mounted at the mount point ("eject [force]
+# device"; "Force will force-unmount the volumes" [man diskutil]), then moves the scratch folder to the Trash; mktemp gave
+# it a name that is its own. A folder an image is still attached at stays, with a line that says so. A volume mounted at
+# the folder is another device than the scratch folder that holds it; stat -f %d gives, of the format field d, "Device
+# upon which file resides (st_dev)." [man stat, macOS 27.3]
 scratch=""
 attached=0
+mounted() {
+    local here there
+    [ -d "$mount" ] || return 1
+    here=$(stat -f %d "$mount" 2> /dev/null) || return 1
+    there=$(stat -f %d "$scratch" 2> /dev/null) || return 1
+    [ "$here" != "$there" ]
+}
 tidy() {
-    if [ "$attached" -eq 1 ]; then
+    if [ "$attached" -eq 1 ] && mounted; then
         attached=0
         if ! diskutil eject force "$mount" > /dev/null; then
             echo "make-disk-image.sh: the blank disk image is still attached at $mount; $scratch stays." >&2
@@ -112,8 +121,9 @@ mkdir "$mount" || fail "$prepared"
 # --help, macOS 27.3] No file-system option is given: macOS 15 has none, and refused `-fs APFS` with "Error: The value
 # 'APFS' is invalid for '-f <format>'" and the usage "diskutil image create blank [--encrypt] [--verbose]
 # [--stdinpassphrase] [--plist] [--format <format>] --size <size> [--volumeName <volumeName>] <image-path>" (macOS
-# 15.8.3, the Disk image pictures run 50721907950). No manual of macOS 15 or 26 at hand says APFS is their default; the
-# volume their attach lists is the proof (Apple_APFS_Volume in that workflow's log). Its size is the app's
+# 15.8.3, the Disk image pictures run 50721907950). No manual of macOS 15 or 26 at hand says APFS is their default, and no
+# run has shown it yet (that macos-26 run still gave -fs APFS; the macos-15 one never attached), so step 2 checks the
+# volume, and release-checks.sh image-built checks it again on the finished image. Its size is the app's
 # (du -sk: "Display block counts in 1024-byte (1 kiB) blocks." [man du]), a quarter more for the file system's own records
 # and the two layout files, and 32 MiB more so that a small app still leaves room for APFS; given in bytes, since "An
 # integer without a suffix is taken to mean an exact number of bytes" [man diskutil, SIZES]. The free space is zeros
@@ -126,11 +136,12 @@ diskutil image create blank --format RAW --size "$size" --volumeName MacMosh "$b
 
 # Attached writable and hidden in the scratch folder: "nobrowse can be supplied to hide the mounted volume in the disk
 # image from GUI applications (such as Finder)"; "In case mountPoint is supplied, then it will be used as the path to view
-# into the volume." [man diskutil, attach]
+# into the volume." [man diskutil, attach] It counts as attached from the call on, so that the exit trap ejects an image an
+# attach left mounted when it failed.
 attach_blank() {
+    attached=1
     diskutil image attach --nobrowse --mountPoint "$mount" "$blank" ||
         fail "diskutil could not attach the blank disk image for $name; its output is above."
-    attached=1
 }
 # Ejected: hdiutil's "detach" is "diskutil eject" (the table in man hdiutil); "The disk's volumes will first be
 # unmounted." [man diskutil, eject] A mount point names the disk: "In most cases, a "custom" mount point e.g.
@@ -146,8 +157,16 @@ eject_blank() {
 # Event Storage": "To disable logging on a per-volume basis (for creating a backup volume, for example), you must do the
 # following: Create a .fseventsd directory at the top level of the volume. Create an empty no_log file in that
 # directory." The guide does not say whether the service reads no_log only when a volume mounts, so the blank is
-# attached once to write it, and ejected; the folder may already be there, made by the service.
+# attached once to write it, and ejected; the folder may already be there, made by the service. While it is attached,
+# its volume is checked: APFS, named MacMosh. On macOS 27.3 diskutil info printed "   Volume Name:               MacMosh"
+# and "   File System Personality:   APFS" for it (a trial, 20 December 2026); only those two values are ever printed.
 attach_blank
+info=$(diskutil info "$mount" 2>&1) || fail "diskutil could not read the volume of the blank disk image for $name."
+personality=$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*File System Personality:[[:space:]]*//p' | head -n 1)
+volume_name=$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*Volume Name:[[:space:]]*//p' | head -n 1)
+if [ "$personality" != APFS ] || [ "$volume_name" != MacMosh ]; then
+    fail "the blank disk image for $name is not an APFS volume named MacMosh (File System Personality: $personality; Volume Name: $volume_name)."
+fi
 mkdir -p "$mount/.fseventsd" || fail "$prepared"
 : > "$mount/.fseventsd/no_log" || fail "$prepared"
 eject_blank
@@ -162,7 +181,9 @@ ln -s /Applications "$mount/Applications" || fail "$prepared"
 mkdir "$mount/.background" || fail "$prepared"
 cp scripts/disk-image/background.tiff "$mount/.background/background.tiff" || fail "$prepared"
 cp scripts/disk-image/layout.DS_Store "$mount/.DS_Store" || fail "$prepared"
-mv "$mount/.fseventsd" "$scratch/fseventsd" || fail "$prepared"
+if [ -e "$mount/.fseventsd" ]; then
+    mv "$mount/.fseventsd" "$scratch/fseventsd" || fail "$prepared"
+fi
 eject_blank
 
 # 4. Converted: "UDZO - UDIF read-only zlib-compressed" [man diskutil, create from], the format the image has always had.

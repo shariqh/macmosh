@@ -215,8 +215,9 @@ cp "$out/background.tiff" "$staging/.background/background.tiff" || fail "could 
 # format (previously known as UDRW)"; "name creates a filesystem with the requested volume name on the image";
 # "filesystemFormat creates a filesystem in the specified format, one of APFS / ExFAT / MS-DOS / None (default: APFS)"
 # [man diskutil, macOS 27.3]. No file-system option is given: macOS 15's diskutil image create blank has none, and
-# refused `-fs APFS` (macOS 15.8.3, the Disk image pictures run 50721907950; make-disk-image.sh step 1). 64 MiB holds the picture and an empty folder with room to spare. "nobrowse can be
-# supplied to hide the mounted volume in the disk image from GUI applications (such as Finder)" [man diskutil, attach], so
+# refused `-fs APFS` (macOS 15.8.3, the Disk image pictures run 50721907950; make-disk-image.sh step 1). 64 MiB holds
+# the picture and an empty folder with room to spare. "nobrowse can be supplied to hide the mounted volume in the disk
+# image from GUI applications (such as Finder)" [man diskutil, attach], so
 # Finder first sees the disk in step 5, already holding what it holds, as it did when hdiutil made the image from the
 # staging folder. "ditto src_directory dst_directory copies the contents of src_directory into dst_directory" [man ditto].
 # The release image is APFS (design 4.1.3), so the layout is made on the same kind of disk it is shown on. The layout
