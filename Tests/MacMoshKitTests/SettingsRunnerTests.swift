@@ -555,6 +555,76 @@ import Testing
         #expect(r.runner.page.workhorses[0].name == "Loft")
     }
 
+    // MARK: Issue #435: each caller's main-actor part runs in the order its work ended
+
+    /// Holds the first piece of the runner's work that ends from now on, before it takes its turn to return, and counts
+    /// every piece that ends. A resumed continuation goes back through Swift's shared pool before it reaches the main
+    /// actor, so this order happens by itself now and then; the hold makes it happen every time.
+    private func holdFirstReturn(_ runner: SettingsRunner) -> (Gate, Box<Int>) {
+        let gate = Gate(), ended = Box(0)
+        runner.holdReturn = {
+            ended.value += 1
+            if ended.value == 1 { await gate.hold() }
+        }
+        return (gate, ended)
+    }
+
+    /// Whether `condition` holds within 20 seconds, looked at between other main-actor work. With the gate's 30 seconds,
+    /// a test held up as in issue #267 still ends within its one-minute limit.
+    private func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
+    }
+
+    /// A read asked before a tick, whose work ended first but reached the main actor last: its older status never
+    /// clears the box.
+    @Test(.timeLimit(.minutes(1))) func anOlderReadShownAfterAChangeDoesNotUndoIt() async throws {
+        let r = try await rig()
+        let (gate, ended) = holdFirstReturn(r.runner)
+        let read = Task { await r.runner.reload() }
+        #expect(await gate.reached(within: .seconds(30)))
+        let tick = Task { await r.runner.setOpenAtLogin(true) }
+        #expect(await eventually { ended.value == 2 })
+        await gate.open()
+        await read.value
+        await tick.value
+        #expect(r.runner.openAtLogin)
+    }
+
+    /// The same order for a page opening asked before a refused tick: the refusal's line stays, because the page
+    /// opened before the tick (ruling 5).
+    @Test(.timeLimit(.minutes(1))) func anOlderPageOpeningShownAfterAChangeKeepsItsLine() async throws {
+        let login = FakeLoginItem(status: .notRegistered, register: .failed, registered: .notRegistered)
+        let r = try await rig(login: login)
+        let (gate, ended) = holdFirstReturn(r.runner)
+        let read = Task { await r.runner.reload(clearingLines: true) }
+        #expect(await gate.reached(within: .seconds(30)))
+        let tick = Task { await r.runner.setOpenAtLogin(true) }
+        #expect(await eventually { ended.value == 2 })
+        await gate.open()
+        await read.value
+        await tick.value
+        #expect(r.runner.loginLine == .failed)
+    }
+
+    /// A tick then a clear, the tick's reaching the main actor last: the log lines and the box follow the clicks.
+    @Test(.timeLimit(.minutes(1))) func aTickThenAClearLogInTheOrderClicked() async throws {
+        let r = try await rig()
+        let (gate, ended) = holdFirstReturn(r.runner)
+        let tick = Task { await r.runner.setOpenAtLogin(true) }
+        #expect(await gate.reached(within: .seconds(30)))
+        let clear = Task { await r.runner.setOpenAtLogin(false) }
+        #expect(await eventually { ended.value == 2 })
+        await gate.open()
+        await tick.value
+        await clear.value
+        #expect(r.log.value == ["login item: on ok", "login item: off ok"])
+        #expect(!r.runner.openAtLogin)
+    }
+
     // MARK: One order for the runner's work (the tests that hold a call are in `HeldCalls`, below)
 
     /// Off then on, asked one after the other: the file, the box and the M end on, every time.
@@ -728,9 +798,10 @@ actor Gate {
         held = nil
     }
 
-    /// Whether a task is held within five seconds.
-    func reached() async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
+    /// Whether a task is held within `within`: five seconds unless a test asks for longer, as the tests of issue #435 do
+    /// because a test run can be held up for longer than ten seconds (issue #267).
+    func reached(within: Duration = .seconds(5)) async -> Bool {
+        let deadline = ContinuousClock.now + within
         while held == nil, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(10))
         }
