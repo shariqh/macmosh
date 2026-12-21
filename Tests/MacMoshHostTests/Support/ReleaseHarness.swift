@@ -175,13 +175,14 @@ final class ReleaseHarness {
 
     /// A stand-in disk image at `image` holding what `folder` holds (both relative to the checkout), made the way
     /// make-disk-image.sh makes one (issue #276): a blank image, attached writable, the folder's contents copied in by
-    /// the real `ditto`, ejected, and converted. Its four `diskutil` calls are logged like any other.
+    /// the real `ditto`, ejected, and converted. Its four `diskutil` calls are logged like any other. The attach that
+    /// writes .fseventsd/no_log is left out: the stand-in writes no .fseventsd unless the fault `fseventsd-logs` is set.
     func makeStandInImage(from folder: String, to image: String) throws {
         let name = UUID().uuidString
         let blank = root.appendingPathComponent("blank-\(name).dmg").path
         let mount = root.appendingPathComponent("fill-\(name)")
         try FileManager.default.createDirectory(at: mount, withIntermediateDirectories: true)
-        let steps: [[String]] = [["image", "create", "blank", "--format", "RAW", "--size", "100MiB", "--volumeName", "MacMosh", "-fs", "APFS", blank],
+        let steps: [[String]] = [["image", "create", "blank", "--format", "RAW", "--size", "100MiB", "--volumeName", "MacMosh", blank],
                                  ["image", "attach", "--nobrowse", "--mountPoint", mount.path, blank]]
         for arguments in steps {
             let out = standIn("diskutil", arguments)

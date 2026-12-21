@@ -257,8 +257,13 @@ extension ReleaseHarness {
         // mounted: attach unpacks into the mount point, and eject moves what is there to the Trash; ejecting an image
         // attached writable first packs what is at the mount point back into the image. `create blank` makes an image
         // that holds nothing, and `create from` copies an image that is not attached. What is attached is one
-        // `<mount point>|<rw or ro>|<image>` line each in `diskutil-attached`, beside $STANDIN_LOG. A fault named
-        // `image-*` shows on an image attached read-only only.
+        // `<mount point>|<rw, rwq or ro>|<image>` line each in `diskutil-attached`, beside $STANDIN_LOG. A fault named
+        // `image-*` shows on an image attached read-only only. `create blank` refuses a file-system option, as macOS 15
+        // did (issue #276, run 50721907950). The fault `fseventsd-logs` stands in for the file-system events service on
+        // the macos-26 runner, which wrote .fseventsd onto a writable blank (the same run): a writable attach makes the
+        // folder, and its eject writes a log into it before packing, unless .fseventsd/no_log was in the image when it was
+        // attached (`rwq`). That the service reads no_log only at the mount is this model's assumption; Apple's guide
+        // says only to make the file.
         ("diskutil", #"""
             #!/bin/bash
             echo "diskutil $*" >> "$STANDIN_LOG"
@@ -311,7 +316,7 @@ extension ReleaseHarness {
                 case "$previous" in
                     --mountPoint) mount=$word ;;
                     --format) format=$word ;;
-                    --size | --volumeName | -fs) ;;
+                    --size | --volumeName) ;;
                     *)
                         case "$word" in
                             --readOnly) read_only=1 ;;
@@ -324,6 +329,14 @@ extension ReleaseHarness {
             done
             case "${words[0]:-} ${words[1]:-} ${words[2]:-}" in
                 "image create blank")
+                    for word in "$@"; do
+                        case "$word" in
+                            -fs | --fs)
+                                echo "Error: the stand-in, as macOS 15, has no file-system option: $word" >&2
+                                exit 97
+                                ;;
+                        esac
+                    done
                     [ "${#words[@]}" -eq 4 ] && [ "$format" = RAW ] || exit 97
                     if has blank-fails; then
                         echo "Error: stand-in blank image failed" >&2
@@ -382,6 +395,12 @@ extension ReleaseHarness {
                     mkdir -p "$mount"
                     tail -c +$(( skip + 1 )) "$image" | head -c "$size" | /usr/bin/tar -xpf - -C "$mount" || exit 1
                     mode=rw
+                    if [ "$read_only" -eq 0 ] && [ -e "$mount/.fseventsd/no_log" ]; then
+                        mode=rwq
+                    elif [ "$read_only" -eq 0 ] && has fseventsd-logs; then
+                        mkdir -p "$mount/.fseventsd"
+                        : > "$mount/.fseventsd/fseventsd-uuid"
+                    fi
                     if [ "$read_only" -eq 1 ]; then
                         mode=ro
                         has image-extra-entry && : > "$mount/stand-in-extra"
@@ -424,6 +443,10 @@ extension ReleaseHarness {
                 if [ -z "$found" ]; then
                     echo "Could not find disk: $device" >&2
                     exit 1
+                fi
+                if [ "$found" = rw ] && has fseventsd-logs; then
+                    mkdir -p "$device/.fseventsd"
+                    : > "$device/.fseventsd/0000000000000001"
                 fi
                 [ "$found" = ro ] || pack "$device" "$source"
                 mkdir -p "$HOME/.Trash"

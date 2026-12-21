@@ -2,15 +2,16 @@
 # Makes the disk image people download, from the signed app (issue #246; design section 4.2; issue #276).
 #
 #   scripts/make-disk-image.sh --app <MacMosh.app> --version <X.Y.Z> --out <folder>
-#       makes a blank APFS disk image named MacMosh, attaches it hidden from Finder, puts in a copy of the app, a link
-#       named Applications to /Applications, the committed background picture and the committed window layout
-#       (scripts/disk-image/), ejects it, and converts it into <folder>/MacMosh-<X.Y.Z>.dmg, compressed (UDZO)
+#       makes a blank APFS disk image named MacMosh, attaches it hidden from Finder to turn off the file-system events
+#       log on it, attaches it again and puts in a copy of the app, a link named Applications to /Applications, the
+#       committed background picture and the committed window layout (scripts/disk-image/), ejects it, and converts it
+#       into <folder>/MacMosh-<X.Y.Z>.dmg, compressed (UDZO)
 #
 # It uses `diskutil image`: "In macOS 27.0, hdiutil is deprecated. Use diskutil image instead for all disk image
 # operations." [man hdiutil] "Starting with macOS 13.0, the verb "image" can be used to allow attaching disk images" and
 # "Starting with macOS 14.0, disk images can be created and resized." [man diskutil, HISTORY] So it runs on the macos-15
 # and macos-26 runners. `diskutil image` makes no image from a folder: "source-path should be the source for the disk
-# image to be created from (e.g. disk3 / existing disk image)." [man diskutil, create from] Hence the four steps.
+# image to be created from (e.g. disk3 / existing disk image)." [man diskutil, create from] Hence the steps below.
 #
 # It verifies nothing: those are checks (scripts/release-checks.sh), which run after the signing key is gone. It refuses
 # an --out folder that already holds a disk image, so no stage passes on a second one. The scratch folder (the blank
@@ -104,9 +105,15 @@ blank="$scratch/blank.dmg"
 mount="$scratch/volume"
 mkdir "$mount" || fail "$prepared"
 
-# 1. A blank APFS image named MacMosh: "blank [--format format] [--size size] [--volumeName name] [-fs filesystemFormat]
-# image-path"; "RAW - RAW read-write format (previously known as UDRW)"; "name creates a filesystem with the requested
-# volume name on the image"; "one of APFS / ExFAT / MS-DOS / None (default: APFS)" [man diskutil]. Its size is the app's
+# 1. A blank APFS image named MacMosh: "RAW - RAW read-write format (previously known as UDRW)"; "name creates a
+# filesystem with the requested volume name on the image"; "filesystemFormat creates a filesystem in the specified
+# format, one of APFS / ExFAT / MS-DOS / None (default: APFS)" [man diskutil, macOS 27.3]; "After image creation an APFS
+# volume with specified volume name (default: untitled) will be created on the disk image." [diskutil image create blank
+# --help, macOS 27.3] No file-system option is given: macOS 15 has none, and refused `-fs APFS` with "Error: The value
+# 'APFS' is invalid for '-f <format>'" and the usage "diskutil image create blank [--encrypt] [--verbose]
+# [--stdinpassphrase] [--plist] [--format <format>] --size <size> [--volumeName <volumeName>] <image-path>" (macOS
+# 15.8.3, the Disk image pictures run 50721907950). No manual of macOS 15 or 26 at hand says APFS is their default; the
+# volume their attach lists is the proof (Apple_APFS_Volume in that workflow's log). Its size is the app's
 # (du -sk: "Display block counts in 1024-byte (1 kiB) blocks." [man du]), a quarter more for the file system's own records
 # and the two layout files, and 32 MiB more so that a small app still leaves room for APFS; given in bytes, since "An
 # integer without a suffix is taken to mean an exact number of bytes" [man diskutil, SIZES]. The free space is zeros
@@ -114,27 +121,49 @@ mkdir "$mount" || fail "$prepared"
 # 13,824-byte UDZO image (a trial, 18 December 2026).
 app_kib=$(du -sk "$app" | sed 's/[^0-9].*//') || fail "$prepared"
 size=$(((app_kib + app_kib / 4 + 32768) * 1024))
-diskutil image create blank --format RAW --size "$size" --volumeName MacMosh -fs APFS "$blank" ||
+diskutil image create blank --format RAW --size "$size" --volumeName MacMosh "$blank" ||
     fail "diskutil could not make a blank disk image for $name; its output is above."
 
-# 2. Attached writable and hidden in the scratch folder, and filled: "nobrowse can be supplied to hide the mounted volume
-# in the disk image from GUI applications (such as Finder)"; "In case mountPoint is supplied, then it will be used as the
-# path to view into the volume." [man diskutil, attach]
-diskutil image attach --nobrowse --mountPoint "$mount" "$blank" ||
-    fail "diskutil could not attach the blank disk image for $name; its output is above."
-attached=1
+# Attached writable and hidden in the scratch folder: "nobrowse can be supplied to hide the mounted volume in the disk
+# image from GUI applications (such as Finder)"; "In case mountPoint is supplied, then it will be used as the path to view
+# into the volume." [man diskutil, attach]
+attach_blank() {
+    diskutil image attach --nobrowse --mountPoint "$mount" "$blank" ||
+        fail "diskutil could not attach the blank disk image for $name; its output is above."
+    attached=1
+}
+# Ejected: hdiutil's "detach" is "diskutil eject" (the table in man hdiutil); "The disk's volumes will first be
+# unmounted." [man diskutil, eject] A mount point names the disk: "In most cases, a "custom" mount point e.g.
+# /your/custom/mountpoint/here is also accepted." [man diskutil, DEVICES] On macOS 27.3 ejecting the mount point released
+# the whole image (a trial, 18 December 2026).
+eject_blank() {
+    diskutil eject "$mount" || fail "diskutil could not eject the blank disk image for $name; its output is above."
+    attached=0
+}
+
+# 2. The file-system events service kept off the image. On the macos-26 runner it wrote .fseventsd onto the attached
+# blank, and the image held it (run 50721907950). Apple's File System Events Programming Guide, "Preventing File System
+# Event Storage": "To disable logging on a per-volume basis (for creating a backup volume, for example), you must do the
+# following: Create a .fseventsd directory at the top level of the volume. Create an empty no_log file in that
+# directory." The guide does not say whether the service reads no_log only when a volume mounts, so the blank is
+# attached once to write it, and ejected; the folder may already be there, made by the service.
+attach_blank
+mkdir -p "$mount/.fseventsd" || fail "$prepared"
+: > "$mount/.fseventsd/no_log" || fail "$prepared"
+eject_blank
+
+# 3. Attached again, with no_log there from the start, and filled. The folder itself must not reach the image
+# (release-checks.sh image-built refuses it), so it goes into the scratch folder, and so to the Trash, just before the
+# eject; with no_log read at the mount, nothing should write it again. Nothing documented promises that, so
+# release-checks.sh image-built, which attaches the finished image read-only, is the check that it is gone.
+attach_blank
 ditto "$app" "$mount/MacMosh.app" || fail "$prepared"
 ln -s /Applications "$mount/Applications" || fail "$prepared"
 mkdir "$mount/.background" || fail "$prepared"
 cp scripts/disk-image/background.tiff "$mount/.background/background.tiff" || fail "$prepared"
 cp scripts/disk-image/layout.DS_Store "$mount/.DS_Store" || fail "$prepared"
-
-# 3. Ejected: hdiutil's "detach" is "diskutil eject" (the table in man hdiutil); "The disk's volumes will first be
-# unmounted." [man diskutil, eject] A mount point names the disk: "In most cases, a "custom" mount point e.g.
-# /your/custom/mountpoint/here is also accepted." [man diskutil, DEVICES] On macOS 27.3 ejecting the mount point released
-# the whole image (a trial, 18 December 2026).
-diskutil eject "$mount" || fail "diskutil could not eject the blank disk image for $name; its output is above."
-attached=0
+mv "$mount/.fseventsd" "$scratch/fseventsd" || fail "$prepared"
+eject_blank
 
 # 4. Converted: "UDZO - UDIF read-only zlib-compressed" [man diskutil, create from], the format the image has always had.
 if ! diskutil image create from --format UDZO "$blank" "$out/$name"; then

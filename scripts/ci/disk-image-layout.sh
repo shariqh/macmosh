@@ -211,10 +211,11 @@ mkdir "$staging" "$staging/MacMosh.app" "$staging/.background" || fail "could no
 ln -s /Applications "$staging/Applications" || fail "could not make the Applications link in the staging folder."
 cp "$out/background.tiff" "$staging/.background/background.tiff" || fail "could not copy background.tiff into the staging folder."
 
-# 4. A blank writable APFS image named MacMosh, then filled while attached hidden, and ejected. "blank [--format format]
-# [--size size] [--volumeName name] [-fs filesystemFormat] image-path"; "RAW - RAW read-write format (previously known as
-# UDRW)"; "name creates a filesystem with the requested volume name on the image"; "one of APFS / ExFAT / MS-DOS / None
-# (default: APFS)" [man diskutil]. 64 MiB holds the picture and an empty folder with room to spare. "nobrowse can be
+# 4. A blank writable APFS image named MacMosh, then filled while attached hidden, and ejected. "RAW - RAW read-write
+# format (previously known as UDRW)"; "name creates a filesystem with the requested volume name on the image";
+# "filesystemFormat creates a filesystem in the specified format, one of APFS / ExFAT / MS-DOS / None (default: APFS)"
+# [man diskutil, macOS 27.3]. No file-system option is given: macOS 15's diskutil image create blank has none, and
+# refused `-fs APFS` (macOS 15.8.3, the Disk image pictures run 50721907950; make-disk-image.sh step 1). 64 MiB holds the picture and an empty folder with room to spare. "nobrowse can be
 # supplied to hide the mounted volume in the disk image from GUI applications (such as Finder)" [man diskutil, attach], so
 # Finder first sees the disk in step 5, already holding what it holds, as it did when hdiutil made the image from the
 # staging folder. "ditto src_directory dst_directory copies the contents of src_directory into dst_directory" [man ditto].
@@ -224,7 +225,7 @@ cp "$out/background.tiff" "$staging/.background/background.tiff" || fail "could 
 # is kept the same as the release image's, MacMosh.
 image="$work/layout.dmg"
 step "making a blank writable APFS disk image named MacMosh with diskutil image create blank (limit 120 seconds)"
-if ! lim 120 diskutil image create blank --format RAW --size 64MiB --volumeName MacMosh -fs APFS "$image"; then
+if ! lim 120 diskutil image create blank --format RAW --size 64MiB --volumeName MacMosh "$image"; then
     fail "diskutil could not make the writable image, or ran past its 120 seconds; its output is above."
 fi
 [ -f "$image" ] || fail "diskutil image create blank left no $image."

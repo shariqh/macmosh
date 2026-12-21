@@ -218,8 +218,13 @@ extension HostScriptTests {
             let h = try ReleaseHarness(scripts: [], standInBuild: false, diskImageLayout: true); defer { h.cleanUp() }
             let files = FileManager.default
             let blank = h.root.appendingPathComponent("blank.dmg").path
-            #expect(h.standIn("diskutil", ["image", "create", "blank", "--size", "1MiB", "-fs", "APFS", blank]).exitCode == 97, "no --format RAW")
-            let made = h.standIn("diskutil", ["image", "create", "blank", "--format", "RAW", "--size", "1MiB", "--volumeName", "MacMosh", "-fs", "APFS", blank])
+            #expect(h.standIn("diskutil", ["image", "create", "blank", "--size", "1MiB", blank]).exitCode == 97, "no --format RAW")
+            // macOS 15 has no file-system option (run 50721907950), so the stand-in refuses one in either spelling.
+            for option in ["-fs", "--fs"] {
+                let refused = h.standIn("diskutil", ["image", "create", "blank", "--format", "RAW", "--size", "1MiB", option, "APFS", blank])
+                #expect(refused.exitCode == 97 && refused.stderr.contains("no file-system option: \(option)"), "\(option): \(refused.stderr)")
+                #expect(!files.fileExists(atPath: blank), "\(option)") }
+            let made = h.standIn("diskutil", ["image", "create", "blank", "--format", "RAW", "--size", "1MiB", "--volumeName", "MacMosh", blank])
             #expect(made.exitCode == 0, "\(made.stderr)")
             let fill = try makeMount(h, "fill")
             #expect(h.standIn("diskutil", ["image", "attach", "--nobrowse", "--mountPoint", fill.path, blank]).exitCode == 0)
@@ -240,29 +245,69 @@ extension HostScriptTests {
             let notAnImage = h.standIn("diskutil", ["image", "attach", "--readOnly", "--mountPoint", fill.path, "dist/early.txt"])
             #expect(notAnImage.exitCode == 1 && notAnImage.stderr == "Error: The disk image is corrupted\n", "\(notAnImage.stderr)") }
 
+        /// The stand-in's events service (the fault `fseventsd-logs`, issue #276): a writable attach made without
+        /// .fseventsd/no_log gets the folder back at its eject even when it was moved out, so one attach that writes no_log
+        /// and moves the folder out is not enough; an attach made with no_log already there writes nothing.
+        @Test func theStandInEventsServiceLogsUnlessNoLogWasThereAtTheAttach() throws {
+            let h = try ReleaseHarness(scripts: [], standInBuild: false, diskImageLayout: true); defer { h.cleanUp() }
+            let files = FileManager.default
+            let blank = h.root.appendingPathComponent("blank.dmg").path
+            let fault = "fseventsd-logs"
+            #expect(h.standIn("diskutil", ["image", "create", "blank", "--format", "RAW", "--size", "1MiB", blank]).exitCode == 0)
+            let fill = try makeMount(h, "fill")
+            let away = h.root.appendingPathComponent("away")
+            func topLevel() throws -> [String] {
+                let mount = try makeMount(h, "look")
+                #expect(h.standIn("diskutil", ["image", "attach", "--readOnly", "--mountPoint", mount.path, blank]).exitCode == 0)
+                let names = try files.contentsOfDirectory(atPath: mount.path).sorted()
+                #expect(h.standIn("diskutil", ["eject", mount.path]).exitCode == 0)
+                return names }
+
+            #expect(h.standIn("diskutil", ["image", "attach", "--nobrowse", "--mountPoint", fill.path, blank], fault: fault).exitCode == 0)
+            #expect(files.fileExists(atPath: fill.appendingPathComponent(".fseventsd").path), "the service makes its folder at the attach")
+            try "kept\n".write(to: fill.appendingPathComponent("kept.txt"), atomically: true, encoding: .utf8)
+            try files.createDirectory(at: away, withIntermediateDirectories: true)
+            try files.moveItem(at: fill.appendingPathComponent(".fseventsd"), to: away.appendingPathComponent("first"))
+            #expect(h.standIn("diskutil", ["eject", fill.path], fault: fault).exitCode == 0)
+            #expect(try topLevel() == [".fseventsd", "kept.txt"], "written again at the eject")
+
+            #expect(h.standIn("diskutil", ["image", "attach", "--nobrowse", "--mountPoint", fill.path, blank], fault: fault).exitCode == 0)
+            try Data().write(to: fill.appendingPathComponent(".fseventsd/no_log"))
+            #expect(h.standIn("diskutil", ["eject", fill.path], fault: fault).exitCode == 0)
+            #expect(h.standIn("diskutil", ["image", "attach", "--nobrowse", "--mountPoint", fill.path, blank], fault: fault).exitCode == 0)
+            #expect(try files.contentsOfDirectory(atPath: fill.appendingPathComponent(".fseventsd").path).contains("no_log"))
+            try files.moveItem(at: fill.appendingPathComponent(".fseventsd"), to: away.appendingPathComponent("second"))
+            #expect(h.standIn("diskutil", ["eject", fill.path], fault: fault).exitCode == 0)
+            #expect(try topLevel() == ["kept.txt"], "no_log was there at the attach") }
+
         @Test func everyDiskImageToolHasAStandIn() {
             let names = ReleaseHarness.stubs.map(\.0)
             for tool in ["diskutil", "hdiutil", "codesign", "xcrun", "spctl", "ditto", "plutil"] { #expect(names.contains(tool), "\(tool)") } }
 
-        /// The image is made in four steps (issue #276): a blank APFS image named MacMosh, sized from the app, attached
-        /// writable and hidden in a scratch folder; the app, the link and the layout's two files copied in; ejected; and
-        /// converted to UDZO under its release name. Nothing stays attached, and the scratch folder goes to the Trash.
-        @Test func makesTheImageFromTheSignedApp() throws {
+        /// The image is made in four steps (issue #276): a blank APFS image named MacMosh, sized from the app, with no
+        /// file-system option (macOS 15 has none); attached writable and hidden in a scratch folder to write
+        /// .fseventsd/no_log, and ejected; attached again, the app, the link and the layout's two files copied in, the
+        /// .fseventsd folder moved out, and ejected; and converted to UDZO under its release name. Nothing stays attached,
+        /// and the scratch folder goes to the Trash. The image holds no .fseventsd, also when the stand-in's events service
+        /// logs on every writable attach made without no_log.
+        @Test(arguments: [nil, "fseventsd-logs"])
+        func makesTheImageFromTheSignedApp(_ fault: String?) throws {
             let h = try harness(); defer { h.cleanUp() }
-            let out = h.run(arguments, script: script)
+            let out = h.run(arguments, script: script, fault: fault)
             #expect(out.exitCode == 0, "\(out.stderr)")
             #expect(lastLine(out.stdout) == "make-disk-image.sh: made MacMosh-0.1.0.dmg")
             let calls = imageToolCalls(h)
-            try #require(calls.count == 4, "\(calls)")
+            try #require(calls.count == 6, "\(calls)")
             let scratchPrefix = "\(h.runnerTemp.path)/macmosh-disk-image."
             let kib = try kibibytes(h.repo.appendingPathComponent("dist/app/MacMosh.app"))
             let size = (kib + kib / 4 + 32768) * 1024
-            let blankPrefix = "diskutil image create blank --format RAW --size \(size) --volumeName MacMosh -fs APFS \(scratchPrefix)"
+            let blankPrefix = "diskutil image create blank --format RAW --size \(size) --volumeName MacMosh \(scratchPrefix)"
             #expect(calls[0].hasPrefix(blankPrefix) && calls[0].hasSuffix("/blank.dmg"), "\(calls)")
-            let scratch = String(calls[0].dropFirst("diskutil image create blank --format RAW --size \(size) --volumeName MacMosh -fs APFS ".count).dropLast("/blank.dmg".count))
-            #expect(calls[1] == "diskutil image attach --nobrowse --mountPoint \(scratch)/volume \(scratch)/blank.dmg", "\(calls)")
-            #expect(calls[2] == "diskutil eject \(scratch)/volume", "\(calls)")
-            #expect(calls[3] == "diskutil image create from --format UDZO \(scratch)/blank.dmg dist/out/MacMosh-0.1.0.dmg", "\(calls)")
+            let scratch = String(calls[0].dropFirst("diskutil image create blank --format RAW --size \(size) --volumeName MacMosh ".count).dropLast("/blank.dmg".count))
+            for index in [1, 3] {
+                #expect(calls[index] == "diskutil image attach --nobrowse --mountPoint \(scratch)/volume \(scratch)/blank.dmg", "\(calls)")
+                #expect(calls[index + 1] == "diskutil eject \(scratch)/volume", "\(calls)") }
+            #expect(calls[5] == "diskutil image create from --format UDZO \(scratch)/blank.dmg dist/out/MacMosh-0.1.0.dmg", "\(calls)")
             #expect(attachedNow(h).isEmpty, "\(attachedNow(h))")
 
             let mount = try makeMount(h, "mount")
@@ -357,7 +402,8 @@ extension HostScriptTests {
             #expect(out.exitCode == 1)
             #expect(out.stderr.hasSuffix("make-disk-image.sh: FAILED: could not prepare the contents of MacMosh-0.1.0.dmg; the failing command's output is above.\n"), "\(out.stderr)")
             let calls = imageToolCalls(h)
-            #expect(calls.count == 3 && calls[2].hasPrefix("diskutil eject force "), "\(calls)")
+            // The blank, the attach that writes no_log and its eject, the attach that fills, and the forced eject.
+            #expect(calls.count == 5 && calls[4].hasPrefix("diskutil eject force "), "\(calls)")
             #expect(attachedNow(h).isEmpty, "\(attachedNow(h))")
             #expect(!FileManager.default.fileExists(atPath: h.repo.appendingPathComponent("dist/out/MacMosh-0.1.0.dmg").path))
             #expect(try FileManager.default.contentsOfDirectory(atPath: h.runnerTemp.path).filter { $0.hasPrefix("macmosh-disk-image.") }.isEmpty)
@@ -465,7 +511,9 @@ extension HostScriptTests {
             let script = try String(contentsOf: url, encoding: .utf8)
             #expect(FileManager.default.isExecutableFile(atPath: url.path))
             // A blank writable APFS image named MacMosh (issue #276), filled while hidden, then attached for Finder.
-            #expect(script.contains("diskutil image create blank --format RAW --size 64MiB --volumeName MacMosh -fs APFS"))
+            // No file-system option: macOS 15 has none (run 50721907950).
+            #expect(script.contains("diskutil image create blank --format RAW --size 64MiB --volumeName MacMosh \"$image\""))
+            #expect(!script.contains(" -fs ") && !script.contains(" --fs "))
             // "pipefail" is the shell's own option, not the Python installer; leave it out before looking for the tool.
             let withoutPipefail = script.replacingOccurrences(of: "pipefail", with: "")
             for banned in ["secrets.", "vars.", "curl", "pip", "brew", "npm", "dmgbuild", "defaults write", "/usr/bin/", "set -x"] {
