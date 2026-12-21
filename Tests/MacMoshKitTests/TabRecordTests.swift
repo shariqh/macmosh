@@ -247,11 +247,10 @@ struct FakeProcessProbe: ProcessProbe {
         #expect(started <= now && started > now - 86_400 * 1_000_000)
     }
 
-    @Test func theRealProbeDoesNotSeeAProcessThatEnded() throws {
+    @Test func theRealProbeDoesNotSeeAProcessThatEnded() async throws {
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
-        try child.run()
-        child.waitUntilExit()
+        _ = try await runToExit(child)
         let probe = SystemProcessProbe()
         #expect(!probe.exists(child.processIdentifier))
         #expect(probe.startTime(of: child.processIdentifier) == nil)
@@ -265,14 +264,21 @@ struct FakeProcessProbe: ProcessProbe {
 
     /// A process that has ended but not yet been collected by its parent (a zombie) still has its number and
     /// start time, so its start time is not given and its record is not trusted.
-    @Test func anEndedProcessNotYetCollectedHasNoStartTime() throws {
+    @Test func anEndedProcessNotYetCollectedHasNoStartTime() async throws {
         var pid: pid_t = 0
         let argv: [UnsafeMutablePointer<CChar>?] = [strdup("/usr/bin/true"), nil]
         defer { argv.forEach { free($0) } }
         #expect(posix_spawn(&pid, "/usr/bin/true", nil, nil, argv, nil) == 0)
-        // Waits for it to end but leaves it uncollected (WNOWAIT), then collects it.
-        var info = siginfo_t()
-        #expect(waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) == 0)
+        // Waits for it to end but leaves it uncollected (WNOWAIT), then collects it. The wait looks (WNOHANG) and
+        // sleeps between looks, so it holds no thread of Swift's shared pool (issue #441).
+        var info = siginfo_t(), looked: Int32 = 0
+        for _ in 0..<500 {
+            info = siginfo_t()
+            looked = waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT | WNOHANG)
+            if looked != 0 || info.si_pid == pid { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(looked == 0 && info.si_pid == pid)
         let probe = SystemProcessProbe()
         let started = probe.startTime(of: pid)
         var status: Int32 = 0

@@ -36,9 +36,10 @@ import Testing
     /// "No tab" after, as the row does once the sample's 0.8-second check lands: only a read straight after the notfound,
     /// with nothing between, sees "Updating…".
     /// `read` in the result is `$gone_read` after gone_id, and `vals` the ids `val` was asked for, one a line. With
-    /// `call`, the script runs that line in place of gone_id, with `absent_id` defined too.
+    /// `call`, the script runs that line in place of gone_id, with `absent_id` defined too. The script's end is awaited,
+    /// so its seconds of waiting hold no thread of Swift's shared pool (issue #441).
     func run(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running, seconds: Int = 2,
-             read: String? = nil, call: String? = nil) throws -> Run {
+             read: String? = nil, call: String? = nil) async throws -> Run {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("macmosh-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -87,25 +88,24 @@ import Testing
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = [file.path]
-        try process.run()
-        process.waitUntilExit()
-        return Run(status: process.terminationStatus, left: try String(contentsOf: list, encoding: .utf8),
+        let status = try await runToExit(process)
+        return Run(status: status, left: try String(contentsOf: list, encoding: .utf8),
             why: (try? String(contentsOf: why, encoding: .utf8)) ?? "",
             read: (try? String(contentsOf: readOut, encoding: .utf8)) ?? "",
             vals: (try? String(contentsOf: vals, encoding: .utf8)) ?? "")
     }
 
-    func gone(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running) throws -> Int32 {
-        try run(answers, windows: windows, app: app).status
+    func gone(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running) async throws -> Int32 {
+        try await run(answers, windows: windows, app: app).status
     }
 
-    @Test func anExactNotfoundIsGone() throws {
-        #expect(try gone(["notfound"]) == 0)
+    @Test func anExactNotfoundIsGone() async throws {
+        #expect(try await gone(["notfound"]) == 0)
     }
 
     /// Still there in an app that is up: the caller's own detail.
-    @Test func anElementStillThereIsNotGone() throws {
-        let run = try run(["found 640 400 AXSheet"])
+    @Test func anElementStillThereIsNotGone() async throws {
+        let run = try await run(["found 640 400 AXSheet"])
         #expect(run.status == 1)
         #expect(run.why == "the sheet is still there")
     }
@@ -113,21 +113,21 @@ import Testing
     /// A closed window (and, unverified, a crashed app): windowtool has no MacMosh window. No app started or it was
     /// stopped: the driver has no app. windowtool stopped at its time limit: no answer.
     @Test(arguments: ["nowindow", "noapp", ""])
-    func noWindowNoAppOrNoAnswerIsNotGone(_ answer: String) throws {
-        #expect(try gone([answer]) == 1)
+    func noWindowNoAppOrNoAnswerIsNotGone(_ answer: String) async throws {
+        #expect(try await gone([answer]) == 1)
     }
 
     /// It keeps asking past answers that say nothing about the sheet, and the sheet is gone once it says notfound. The
     /// answers left show it asked all three times: stopping at the first would leave `noapp` and `notfound` unasked.
-    @Test func itKeepsWaitingPastNoWindow() throws {
-        let run = try run(["nowindow", "noapp", "notfound"], seconds: 4)
+    @Test func itKeepsWaitingPastNoWindow() async throws {
+        let run = try await run(["nowindow", "noapp", "notfound"], seconds: 4)
         #expect(run.status == 0)
         #expect(run.left == "notfound\n")
     }
 
     /// The sheet's element went, and then so did the app (Escape that crashes MacMosh, issue #303).
-    @Test func aNotfoundFromAnAppThatEndedIsNotGone() throws {
-        let run = try run(["notfound"], app: .ended)
+    @Test func aNotfoundFromAnAppThatEndedIsNotGone() async throws {
+        let run = try await run(["notfound"], app: .ended)
         #expect(run.status == 1)
         #expect(run.why.hasPrefix("the app ended (pid "))
     }
@@ -136,8 +136,8 @@ import Testing
     /// came: either way the app no longer has its one window.
     @Test(arguments: [("windows 0", "the app has no window (windows=0)\n"),
         ("windows 2", "the app has 2 windows, not 1\n"), ("", "the app has no window (windows=no answer)\n")])
-    func aNotfoundWithoutTheOneWindowIsNotGone(_ windows: String, _ why: String) throws {
-        let run = try run(["notfound"], windows: [windows])
+    func aNotfoundWithoutTheOneWindowIsNotGone(_ windows: String, _ why: String) async throws {
+        let run = try await run(["notfound"], windows: [windows])
         #expect(run.status == 1)
         #expect(run.why == why)
     }
@@ -145,16 +145,16 @@ import Testing
     /// With an element's id, gone_id reads its value once, at the first exact notfound and before app_down's windows
     /// read and the 0.5 s recheck, as the checks read it before #436: a row that says "Updating…" for the sample's
     /// 0.8-second check is read while it still does (issue #303).
-    @Test func itReadsTheRowStraightAfterTheNotfound() throws {
-        let run = try run(["notfound"], read: "desk.garden-planner.status")
+    @Test func itReadsTheRowStraightAfterTheNotfound() async throws {
+        let run = try await run(["notfound"], read: "desk.garden-planner.status")
         #expect(run.status == 0)
         #expect(run.read == "Updating…")
         #expect(run.vals == "desk.garden-planner.status\n")
     }
 
     /// Without one it reads nothing.
-    @Test func itReadsNothingWithoutAnID() throws {
-        let run = try run(["notfound"])
+    @Test func itReadsNothingWithoutAnID() async throws {
+        let run = try await run(["notfound"])
         #expect(run.status == 0)
         #expect(run.read.isEmpty && run.vals.isEmpty)
     }
@@ -171,13 +171,13 @@ import Testing
     }
 
     /// One windows read that fails just as the sheet closes is no FAIL: it asks again until the time is up.
-    @Test func aFailedWindowsReadAsTheSheetClosesIsNoFail() throws {
-        #expect(try run(["notfound"], windows: ["", "windows 1"], seconds: 3).status == 0)
+    @Test func aFailedWindowsReadAsTheSheetClosesIsNoFail() async throws {
+        #expect(try await run(["notfound"], windows: ["", "windows 1"], seconds: 3).status == 0)
     }
 
     /// The sheet's element goes and the window closes a moment later: the second read, 0.5 s on, catches it.
-    @Test func aWindowThatClosesJustAfterTheSheetIsNotGone() throws {
-        let run = try run(["notfound"], windows: ["windows 1", "windows 0"])
+    @Test func aWindowThatClosesJustAfterTheSheetIsNotGone() async throws {
+        let run = try await run(["notfound"], windows: ["windows 1", "windows 0"])
         #expect(run.status == 1)
         #expect(run.why == "the app has no window (windows=0)\n")
     }
@@ -188,7 +188,7 @@ import Testing
     /// of another type (288, a stackshot), a `.diag` report and other apps' reports fail nothing. The driver's own
     /// `result` writes the row: were the loop fed by `find | while`, its count would stay in a subshell and this fails.
     /// The reports are made up, with made-up times.
-    @Test func aCrashReportFromTheRunFailsIt() throws {
+    @Test func aCrashReportFromTheRunFailsIt() async throws {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("macmosh-test-\(UUID().uuidString)", isDirectory: true)
         let reports = folder.appendingPathComponent("DiagnosticReports")
@@ -229,9 +229,7 @@ import Testing
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = [file.path]
-        try process.run()
-        process.waitUntilExit()
-        #expect(process.terminationStatus == 0)
+        #expect(try await runToExit(process) == 0)
         #expect((try? String(contentsOf: count, encoding: .utf8)) == "1\n")
         #expect((try? String(contentsOf: out.appendingPathComponent("results.tsv"), encoding: .utf8))
             == "FAIL\tmacos99\t\tMacMosh does not crash during the run\tcrash report MacMosh-2025-03-04-101500.ips\n")
@@ -246,31 +244,31 @@ import Testing
 
     /// `absent_id form.newDesk`: the element is not there right now (issue #438). One find, no wait, and the same
     /// rule as gone_id: only an exact notfound counts, and only with the app up with its one window.
-    func absent(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running) throws -> Run {
-        try run(answers, windows: windows, app: app, call: "absent_id form.newDesk")
+    func absent(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running) async throws -> Run {
+        try await run(answers, windows: windows, app: app, call: "absent_id form.newDesk")
     }
 
-    @Test func anExactNotfoundIsAbsent() throws {
-        #expect(try absent(["notfound"]).status == 0)
+    @Test func anExactNotfoundIsAbsent() async throws {
+        #expect(try await absent(["notfound"]).status == 0)
     }
 
     /// A closed window, no app, a stopped windowtool, or the element there: none is "absent".
     @Test(arguments: ["nowindow", "noapp", "", "found 640 400 AXSheet"])
-    func anythingButNotfoundIsNotAbsent(_ answer: String) throws {
-        #expect(try absent([answer]).status == 1)
+    func anythingButNotfoundIsNotAbsent(_ answer: String) async throws {
+        #expect(try await absent([answer]).status == 1)
     }
 
     /// A notfound from an app that ended, or with no window or two, is not "absent" either; app_down says which.
-    @Test func aNotfoundFromAnAppThatEndedIsNotAbsent() throws {
-        let run = try absent(["notfound"], app: .ended)
+    @Test func aNotfoundFromAnAppThatEndedIsNotAbsent() async throws {
+        let run = try await absent(["notfound"], app: .ended)
         #expect(run.status == 1)
         #expect(run.why.hasPrefix("the app ended (pid "))
     }
 
     @Test(arguments: [("windows 0", "the app has no window (windows=0)\n"),
         ("windows 2", "the app has 2 windows, not 1\n")])
-    func aNotfoundWithoutTheOneWindowIsNotAbsent(_ windows: String, _ why: String) throws {
-        let run = try absent(["notfound"], windows: [windows])
+    func aNotfoundWithoutTheOneWindowIsNotAbsent(_ windows: String, _ why: String) async throws {
+        let run = try await absent(["notfound"], windows: [windows])
         #expect(run.status == 1)
         #expect(run.why == why)
     }
@@ -278,13 +276,13 @@ import Testing
     /// One windows read that fails or reads 0 is no FAIL: app_down is asked again 0.5 s on, and that answer counts,
     /// as in gone_id (#436). Only the app check is asked again: find is asked once.
     @Test(arguments: ["", "windows 0"])
-    func oneFailedWindowsReadIsNoFail(_ first: String) throws {
-        #expect(try absent(["notfound"], windows: [first, "windows 1"]).status == 0)
+    func oneFailedWindowsReadIsNoFail(_ first: String) async throws {
+        #expect(try await absent(["notfound"], windows: [first, "windows 1"]).status == 0)
     }
 
     /// It asks once and does not wait: a nowindow then a notfound is no pass, and the notfound is left unasked.
-    @Test func itAsksOnce() throws {
-        let run = try absent(["nowindow", "notfound"])
+    @Test func itAsksOnce() async throws {
+        let run = try await absent(["nowindow", "notfound"])
         #expect(run.status == 1)
         #expect(run.left == "notfound\n")
     }

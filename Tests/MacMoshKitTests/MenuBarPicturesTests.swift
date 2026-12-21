@@ -48,27 +48,22 @@ import Testing
     }
 
     /// The driver's verdict for "the system recolours the mark", run as `drive-menu-bar.sh --verdict`.
-    func verdict(ours ink: Int, theirs tink: Int, oursFar od: String, theirsFar td: String) throws -> String {
+    func verdict(ours ink: Int, theirs tink: Int, oursFar od: String, theirsFar td: String) async throws -> String {
         let run = Process()
         run.executableURL = URL(fileURLWithPath: "/bin/bash")
         run.arguments = [repoRoot().appendingPathComponent("scripts/ci/drive-menu-bar.sh").path,
             "--verdict", String(ink), String(tink), od, td]
-        let pipe = Pipe()
-        run.standardOutput = pipe
-        try run.run()
-        let out = pipe.fileHandleForReading.readDataToEndOfFile()
-        run.waitUntilExit()
-        return String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+        return try await runCapturing(run, limit: .seconds(60)).stdout.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// The check can fail for the fault it is there for. On the runners' dark bar (0.024) a mark the system left
     /// black is within bartool's 0.1 of the bar, so it has no ink at all: that is a FAIL, not NOT-SHOWN.
-    @Test func theRecolourCheckFailsOnAMarkLeftBlack() throws {
-        #expect(try verdict(ours: 0, theirs: 232, oursFar: "0.000", theirsFar: "0.826") == "FAIL")     // black, dark bar
-        #expect(try verdict(ours: 55, theirs: 232, oursFar: "0.730", theirsFar: "0.826") == "PASS")    // recoloured, dark
-        #expect(try verdict(ours: 55, theirs: 232, oursFar: "-0.730", theirsFar: "0.826") == "FAIL")   // sides differ
-        #expect(try verdict(ours: 55, theirs: 232, oursFar: "-0.730", theirsFar: "-0.730") == "PASS")  // light bar
-        #expect(try verdict(ours: 55, theirs: 3, oursFar: "0.730", theirsFar: "0.000") == "NOT-SHOWN") // no system ink
-        #expect(try verdict(ours: 55, theirs: 232, oursFar: "0.200", theirsFar: "0.826") == "NOT-SHOWN")
+    @Test func theRecolourCheckFailsOnAMarkLeftBlack() async throws {
+        #expect(try await verdict(ours: 0, theirs: 232, oursFar: "0.000", theirsFar: "0.826") == "FAIL")     // black, dark bar
+        #expect(try await verdict(ours: 55, theirs: 232, oursFar: "0.730", theirsFar: "0.826") == "PASS")    // recoloured, dark
+        #expect(try await verdict(ours: 55, theirs: 232, oursFar: "-0.730", theirsFar: "0.826") == "FAIL")   // sides differ
+        #expect(try await verdict(ours: 55, theirs: 232, oursFar: "-0.730", theirsFar: "-0.730") == "PASS")  // light bar
+        #expect(try await verdict(ours: 55, theirs: 3, oursFar: "0.730", theirsFar: "0.000") == "NOT-SHOWN") // no system ink
+        #expect(try await verdict(ours: 55, theirs: 232, oursFar: "0.200", theirsFar: "0.826") == "NOT-SHOWN")
     }
 
     /// The words are kept in one place: the driver expects `MenuBarMark.spokenName` of each sample's symbol.
