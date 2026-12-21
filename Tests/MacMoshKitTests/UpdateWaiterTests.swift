@@ -79,7 +79,7 @@ import Testing
         private let process = Process()
         private let ended = DispatchSemaphore(value: 0)
         private let lock = NSLock()
-        private var gone = false
+        private var gone: Bool?
 
         init() throws {
             process.executableURL = URL(fileURLWithPath: "/bin/sleep")
@@ -90,13 +90,30 @@ import Testing
 
         var pid: Int32 { process.processIdentifier }
 
-        /// Ends the process and waits for its end handler. False when the handler has not run within a minute.
+        /// True while `kill -0` on the pid succeeds, as the waiter's own check does.
+        var alive: Bool { kill(pid, 0) == 0 || errno != ESRCH }
+
+        /// Seconds the first `end()` took, for failure messages.
+        var endSeconds: Double? { lock.withLock { took } }
+        private var took: Double?
+
+        /// Ends the process and waits for its end handler, then for `kill -0` on the pid to fail, as the waiter
+        /// sees it. False when the handler has not run within a minute or the pid still answers five seconds later.
+        /// Foundation collects the process before it calls the handler, so the second wait normally ends at once.
         @discardableResult func end() -> Bool {
             lock.withLock {
-                if gone { return true }
+                if let gone { return gone }
+                let began = Date()
                 process.terminate()
-                gone = ended.wait(timeout: .now() + 60) == .success
-                return gone
+                var ok = ended.wait(timeout: .now() + 60) == .success
+                let deadline = Date().addingTimeInterval(5)
+                while ok && alive {
+                    if Date() >= deadline { ok = false; break }
+                    usleep(10_000)
+                }
+                took = Date().timeIntervalSince(began)
+                gone = ok
+                return ok
             }
         }
     }
@@ -196,6 +213,12 @@ import Testing
 
     /// `launch` returns while the waiter is still waiting, the waiter opens nothing while the process lives,
     /// opens the installed app once it ends, and runs in `/` with only the waiter's own `PATH`.
+    ///
+    /// The waiter gives up after `exitPolls` half-second looks, counted from its own start. This test once failed
+    /// on CI (issue #437) after 16.8 seconds: the waiter had used its 20 looks (10 s) before the test ended the
+    /// process, so the test reached `end()` about ten seconds late (its sleep resumed late, or `end()` was slow, on a
+    /// busy runner). It now gives the waiter two minutes of looks; the waiter still opens the app within half a
+    /// second of the end, and the end always comes, from the test or its `defer`.
     @Test func theLauncherStartsItDetached() async throws {
         let box = try Sandbox()
         defer { box.remove() }
@@ -204,7 +227,8 @@ import Testing
         defer { unsetenv("MACMOSH_TEST_LEAK") }
         let sleeper = try Sleeper()
         defer { sleeper.end() }
-        let script = UpdateWaiter.script(open: open, exitPolls: 20, markerPolls: 4)
+        let exitPolls = 240
+        let script = UpdateWaiter.script(open: open, exitPolls: exitPolls, markerPolls: 4)
 
         let started = Date()
         try ProcessWaiterLauncher().launch(script, arguments: [String(sleeper.pid), box.installed, "-", "-"])
@@ -215,12 +239,23 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: box.opened.path))
 
         // `kill -0` still succeeds on a process that has ended and has not been collected. Foundation started this
-        // one: the waiter's line below does not come unless the process was collected after its end.
-        #expect(sleeper.end())
-        #expect(await box.waitForLines(1))
-        #expect(box.lines == [box.installed])
+        // one: the waiter's line below does not come unless the process was collected after its end. `end()` returns
+        // only once `kill -0` fails.
+        let endCalled = Date().timeIntervalSince(started)
+        let ended = sleeper.end()
+        let report = { () -> Comment in
+            let called = String(format: "%.2f", endCalled)
+            let took = sleeper.endSeconds.map { String(format: "%.2f s", $0) } ?? "unknown"
+            let state = sleeper.alive ? "still alive" : "gone"
+            return Comment(rawValue: "end() called \(called) s after launch; it took \(took); the sleeper is \(state) "
+                + "by kill -0 now; the waiter gives up \(exitPolls / 2) s after its start")
+        }
+        #expect(ended, report())
+        #expect(await box.waitForLines(1, seconds: 15), report())
+        #expect(box.lines == [box.installed], report())
 
-        let seen = try String(contentsOf: box.root.appendingPathComponent("seen.txt"), encoding: .utf8)
+        let seen = try #require(try? String(contentsOf: box.root.appendingPathComponent("seen.txt"), encoding: .utf8),
+                                report())
         #expect(seen.contains("cwd=/\n"))
         #expect(seen.contains("PATH=/usr/bin:/bin:/usr/sbin:/sbin\n"))
         #expect(seen.contains("leak=unset\n"))
