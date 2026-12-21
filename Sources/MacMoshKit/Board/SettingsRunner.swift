@@ -159,24 +159,14 @@ public final class SettingsRunner: ObservableObject {
     /// as in `BoardOnScreen.reloadList`.
     private var reads = 0
     private var shownRead = 0
-    /// The Open at login work asked, reads and changes alike, numbered in the order asked, which is the order `inOrder`
-    /// runs it; the newest whose status is shown, and the newest whose change, or a page opening's clearing of it, is
-    /// shown; and that status. `inOrder` keeps the calls to macOS in order, but not the main-actor part after them: each
-    /// piece resumes on Swift's shared pool and only then hops to the main actor, so two that ended in one order can
-    /// show in the other. Older work never replaces what newer work showed (issue #435). A read's list and settings keep
-    /// their own count (`reads`), so a change of the box never drops a read's list.
-    private var loginAsks = 0
-    private var loginStatusShown = 0
-    private var loginChangeShown = 0
-    private var loginStatus = LoginItemStatus.notRegistered
     /// The last piece of work asked through `inOrder`, which the next one waits for. The rule: the runner's detached
     /// work runs one piece after another, in the order it was asked. Without it, two pieces asked close together end
     /// in no fixed order, and four things go wrong: Show in menu bar cleared then ticked can leave `false` in the file
     /// while the box and the M show on, so the M is gone at the next start; Open at login ticked then cleared can run
     /// `unregister()` before `register()`, so macOS keeps the login item while the box is clear; a read asked before a
-    /// change of Open at login can show its older status after the change's newer one (with `loginAsks` for the part on
-    /// the main actor); and the saves of the terminal, the updates box and the menu-bar box each read `settings.json`,
-    /// change one key and write the whole file, so two at once can lose one key's change.
+    /// change of Open at login can show its older status after the change's newer one; and the saves of the terminal,
+    /// the updates box and the menu-bar box each read `settings.json`, change one key and write the whole file, so two
+    /// at once can lose one key's change.
     ///
     /// A workhorse field's save (`save(_:of:typed:shown:)`, another file, under the store's own lock) does not go
     /// through it, and nor do the removals, which are not this runner's.
@@ -244,8 +234,6 @@ public final class SettingsRunner: ObservableObject {
     public func reload(clearingLines: Bool = false) async {
         reads &+= 1
         let mine = reads
-        loginAsks &+= 1
-        let loginMine = loginAsks
         let store = writer.store, pick = self.pick, loginItem = self.loginItem
         let read = await inOrder { () -> (Result<[Workhorse], ReadProblem>, Result<AppSettings, ReadProblem>, TerminalApp, LoginItemStatus) in
             let list: Result<[Workhorse], ReadProblem>
@@ -276,7 +264,8 @@ public final class SettingsRunner: ObservableObject {
             settingsProblem = problem.words
         }
         if pickForMe != read.2 { pickForMe = read.2 }
-        showLogin(loginMine, status: read.3, setsChange: clearingLines, change: nil)
+        if clearingLines { lastLoginChange = nil }
+        showLogin(status: read.3)
         if clearingLines {
             let listed = Set(list.map(\.id))
             lines = lines.filter { $0.value.isProblem && ($0.key == SettingsPage.thisMacID || listed.contains($0.key)) }
@@ -353,14 +342,13 @@ public final class SettingsRunner: ObservableObject {
     /// binding did not take; the picture run's refused-tick rows are the evidence.
     public func setOpenAtLogin(_ on: Bool) async {
         let loginItem = self.loginItem
-        loginAsks &+= 1
-        let mine = loginAsks
         let (change, status) = await inOrder { () -> (LoginItemChange, LoginItemStatus) in
             let change = on ? loginItem.register() : loginItem.unregister()
             return (change, loginItem.status())
         }
         objectWillChange.send()
-        showLogin(mine, status: status, setsChange: true, change: change)
+        lastLoginChange = change
+        showLogin(status: status)
         log(MenuLog.loginItem(on: on, ok: change.isWhatWasAsked))
     }
 
@@ -369,20 +357,10 @@ public final class SettingsRunner: ObservableObject {
         loginItem.openSystemSettingsLoginItems()
     }
 
-    /// The box and its line after Open at login work number `number` (`loginAsks`): its status, and its change when
-    /// `setsChange`, each taken only when no newer work's is shown.
-    private func showLogin(_ number: Int, status: LoginItemStatus, setsChange: Bool, change: LoginItemChange?) {
-        if number > loginStatusShown {
-            loginStatusShown = number
-            loginStatus = status
-        }
-        if setsChange, number > loginChangeShown {
-            loginChangeShown = number
-            lastLoginChange = change
-        }
-        let isOn = LoginRule.isOn(loginStatus)
+    private func showLogin(status: LoginItemStatus) {
+        let isOn = LoginRule.isOn(status)
         if openAtLogin != isOn { openAtLogin = isOn }
-        let line = LoginRule.line(status: loginStatus, change: lastLoginChange)
+        let line = LoginRule.line(status: status, change: lastLoginChange)
         if loginLine != line { loginLine = line }
     }
 

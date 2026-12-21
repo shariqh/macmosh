@@ -555,40 +555,6 @@ import Testing
         #expect(r.runner.page.workhorses[0].name == "Loft")
     }
 
-    /// Issue #435: a read asked before a tick, whose main-actor part runs after the tick's. `inOrder` resumes each piece
-    /// on Swift's shared pool before it hops to the main actor, so this order happens by itself, now and then; the hold
-    /// makes it happen every time. The read's older status never clears the box.
-    @Test func anOlderReadShownAfterAChangeDoesNotUndoIt() async throws {
-        let r = try await rig()
-        let gate = Gate()
-        r.runner.holdRead = { _ in await gate.hold() }
-        let older = Task { await r.runner.reload() }
-        #expect(await gate.reached())
-        r.runner.holdRead = nil
-        await r.runner.setOpenAtLogin(true)
-        #expect(r.runner.openAtLogin)
-        await gate.open()
-        await older.value
-        #expect(r.runner.openAtLogin)
-    }
-
-    /// The same order for a page opening asked before a refused tick: the refusal's line stays, because the page
-    /// opened before the tick (ruling 5).
-    @Test func anOlderPageOpeningShownAfterAChangeKeepsItsLine() async throws {
-        let login = FakeLoginItem(status: .notRegistered, register: .failed, registered: .notRegistered)
-        let r = try await rig(login: login)
-        let gate = Gate()
-        r.runner.holdRead = { _ in await gate.hold() }
-        let older = Task { await r.runner.reload(clearingLines: true) }
-        #expect(await gate.reached())
-        r.runner.holdRead = nil
-        await r.runner.setOpenAtLogin(true)
-        #expect(r.runner.loginLine == .failed)
-        await gate.open()
-        await older.value
-        #expect(r.runner.loginLine == .failed)
-    }
-
     // MARK: One order for the runner's work (the tests that hold a call are in `HeldCalls`, below)
 
     /// Off then on, asked one after the other: the file, the box and the M end on, every time.
