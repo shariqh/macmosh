@@ -66,7 +66,8 @@ import Testing
     /// handler, for at most a minute, and not with `waitUntilExit()`: these tests await between starting it and
     /// ending it, so the wait can run in another thread than the one that called `run()`. There `waitUntilExit()`
     /// returned late or never (issue #273): one CI test run on macOS 15 never ended, and in a scratch program on
-    /// macOS 27.3, 1,902 of 1,958 such waits took over a tenth of a second and six more never returned.
+    /// macOS 27.3, 1,902 of 1,958 such waits took over a tenth of a second and six more never returned. The waits
+    /// in `end()` look every 10 ms and sleep between looks, so they hold no thread of Swift's shared pool (issue #441).
     ///
     /// Apple, Process.waitUntilExit() (macOS 10.0,
     /// https://developer.apple.com/documentation/foundation/process/waituntilexit()): "Then it polls the current run
@@ -77,8 +78,8 @@ import Testing
     /// receiver was already launched and has already finished executing."
     final class Sleeper: @unchecked Sendable {
         private let process = Process()
-        private let ended = DispatchSemaphore(value: 0)
         private let lock = NSLock()
+        private var handled = false
         private var gone: Bool?
 
         /// How long the sleep runs if no test ends it: longer than the waiter's looks in `theLauncherStartsItDetached`,
@@ -88,7 +89,7 @@ import Testing
         init() throws {
             process.executableURL = URL(fileURLWithPath: "/bin/sleep")
             process.arguments = [String(Sleeper.seconds)]
-            process.terminationHandler = { [ended] _ in ended.signal() }
+            process.terminationHandler = { [weak self] _ in self?.lock.withLock { self?.handled = true } }
             try process.run()
         }
 
@@ -104,31 +105,40 @@ import Testing
         /// Ends the process and waits for its end handler, then for `kill -0` on the pid to fail, as the waiter
         /// sees it. False when the handler has not run within a minute or the pid still answers five seconds later.
         /// Foundation collects the process before it calls the handler, so the second wait normally ends at once.
-        @discardableResult func end() -> Bool {
-            lock.withLock {
-                if let gone { return gone }
-                let began = Date()
-                process.terminate()
-                var ok = ended.wait(timeout: .now() + 60) == .success
-                let deadline = Date().addingTimeInterval(5)
-                while ok && alive {
-                    if Date() >= deadline { ok = false; break }
-                    usleep(10_000)
-                }
-                took = Date().timeIntervalSince(began)
-                gone = ok
-                return ok
+        /// The first answer stands: a later call returns it.
+        @discardableResult func end() async -> Bool {
+            if let gone = lock.withLock({ gone }) { return gone }
+            let began = Date()
+            process.terminate()
+            var ok = await Self.within(60) { self.lock.withLock { self.handled } }
+            if ok { ok = await Self.within(5) { !self.alive } }
+            return lock.withLock {
+                if gone == nil { took = Date().timeIntervalSince(began); gone = ok }
+                return gone ?? ok
             }
+        }
+
+        /// Sends the end signal and waits for nothing, for a `defer`, which cannot await. A process that has ended
+        /// is not touched (see `terminate()` above).
+        func stop() { process.terminate() }
+
+        /// True once `holds` is, looked at every 10 ms for up to `seconds`.
+        private static func within(_ seconds: Double, _ holds: () -> Bool) async -> Bool {
+            let deadline = Date().addingTimeInterval(seconds)
+            while !holds() {
+                if Date() >= deadline { return false }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return true
         }
     }
 
-    /// The pid of a `/usr/bin/true` that has already ended and been waited on. No `await` stands between `run()`
-    /// and the wait, so both run in one thread (see `Sleeper`).
-    func endedPid() throws -> String {
+    /// The pid of a `/usr/bin/true` that has already ended and been collected: its end handler has run (see
+    /// `Sleeper`).
+    func endedPid() async throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/true")
-        try p.run()
-        p.waitUntilExit()
+        _ = try await runToExit(p)
         return String(p.processIdentifier)
     }
 
@@ -144,10 +154,11 @@ import Testing
         let box = try Sandbox()
         defer { box.remove() }
         let sleeper = try Sleeper()
-        defer { #expect(sleeper.end()) }
+        defer { sleeper.stop() }
         let code = try await box.run([String(sleeper.pid), box.installed, "-", "-"], exitPolls: 4)
         #expect(code == 75)
         #expect(!FileManager.default.fileExists(atPath: box.opened.path))
+        #expect(await sleeper.end())
     }
 
     @Test func aMarkerAlreadyGoneOpensOnlyTheNewApp() async throws {
@@ -231,7 +242,7 @@ import Testing
         setenv("MACMOSH_TEST_LEAK", "1", 1)
         defer { unsetenv("MACMOSH_TEST_LEAK") }
         let sleeper = try Sleeper()
-        defer { sleeper.end() }
+        defer { sleeper.stop() }
         let exitPolls = 240
         let cap = min(exitPolls / 2, Sleeper.seconds)
         let script = UpdateWaiter.script(open: open, exitPolls: exitPolls, markerPolls: 4)
@@ -250,7 +261,7 @@ import Testing
         // one: the waiter's line below does not come unless the process was collected after its end. `end()` returns
         // only once `kill -0` fails.
         let endCalled = Date().timeIntervalSince(started)
-        let ended = sleeper.end()
+        let ended = await sleeper.end()
         let report = { () -> Comment in
             let called = String(format: "%.2f", endCalled)
             let took = sleeper.endSeconds.map { String(format: "%.2f s", $0) } ?? "unknown"
@@ -280,16 +291,11 @@ import Testing
     /// The pid of a `/bin/sleep` of `seconds` whose parent shell has already ended, so this test process never has
     /// to collect it: `kill -0` succeeds on a process that has ended and has not been collected (see
     /// `theLauncherStartsItDetached`).
-    func orphanPid(sleeping seconds: String) throws -> String {
+    func orphanPid(sleeping seconds: String) async throws -> String {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "/bin/sleep \(seconds) </dev/null >/dev/null 2>&1 & echo $!"]
-        let out = Pipe()
-        p.standardOutput = out
-        try p.run()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await runCapturing(p, limit: .seconds(60)).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// With `exitPolls` 1 the waiter finds the process alive once, waits half a second and looks again. A process
