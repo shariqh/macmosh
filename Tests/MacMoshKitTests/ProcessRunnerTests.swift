@@ -131,13 +131,16 @@ private let timeLimitWithRoom: Duration = .seconds(15)
 
     @Test func aCommandThatIgnoresSIGTERMIsKilledAfterTheGrace() async {
         // The shell's child inherits the ignored SIGTERM (execve(2), DESCRIPTION), so only SIGKILL stops either.
+        // The limit leaves a slow machine time to start the shell; "up" shows the trap was set before it ran out.
         let clock = ContinuousClock(); let start = clock.now
-        let r = await runner.run("/bin/sh", ["-c", "trap '' TERM; /bin/sleep 30"],
-                                 environment: [:], stdin: nil, timeout: .milliseconds(300))
+        let r = await runner.run("/bin/sh", ["-c", "trap '' TERM; echo up; /bin/sleep 30"],
+                                 environment: [:], stdin: nil, timeout: .seconds(2))
         let elapsed = clock.now - start
+        #expect(r.stdout == "up\n", "the shell had not set its trap when the time limit ran out")
         #expect(r.timedOut)
         #expect(r.exitCode == -1)
-        #expect(elapsed >= .seconds(2))
+        // The 2 s limit, then the 2 s grace before SIGKILL, less a little room for the clocks.
+        #expect(elapsed >= .milliseconds(3_900))
         #expect(elapsed < timeLimitWithRoom)
     }
 
@@ -159,14 +162,16 @@ private let timeLimitWithRoom: Duration = .seconds(15)
 
     #if compiler(>=6.2)
     // Issue #446. These pin Swift's shared threads or Dispatch's global queue, so they run in a process of
-    // their own that Swift Testing starts; the rest of the test run is never held up.
+    // their own that Swift Testing starts. While that process runs, Swift Testing keeps one of this process's
+    // shared threads reading what it sends back, so the two run one at a time to hold no more than one.
+    @Suite(.serialized) struct BusyThreads {
+        @Test func aTimeoutStopsTheCommandWhileSwiftsSharedThreadsAreBusy() async {
+            await #expect(processExitsWith: .success) { await timeoutWhileSwiftsSharedThreadsAreBusy() }
+        }
 
-    @Test func aTimeoutStopsTheCommandWhileSwiftsSharedThreadsAreBusy() async {
-        await #expect(processExitsWith: .success) { await timeoutWhileSwiftsSharedThreadsAreBusy() }
-    }
-
-    @Test func aStopAndItsSIGKILLLandWhileDispatchsGlobalThreadsAreBusy() async {
-        await #expect(processExitsWith: .success) { await stopWhileDispatchsGlobalThreadsAreBusy() }
+        @Test func aStopAndItsSIGKILLLandWhileDispatchsGlobalThreadsAreBusy() async {
+            await #expect(processExitsWith: .success) { await stopWhileDispatchsGlobalThreadsAreBusy() }
+        }
     }
     #endif
 
@@ -259,7 +264,7 @@ private let timeLimitWithRoom: Duration = .seconds(15)
 //
 // Each runs only in the process an exit test starts, and ends it with one of these codes:
 // 0: the command was stopped in time (pass).
-// 1: the command was not stopped in time.
+// 1: the command was not stopped in time, or its output was not read.
 // 2: the shared threads were not really busy, so a pass would prove nothing.
 // 3: the command never started.
 
@@ -308,19 +313,20 @@ private func stopWhileDispatchsGlobalThreadsAreBusy() async -> Never {
     let dir = makeExitTestDirectory()
     if canary.isSet { endExitTest(2, dir: dir, leftover: nil) }
 
-    // Swift's shared threads are a separate pool and still free, so this side can await and sleep.
+    // Swift's shared threads are a separate pool and still free, so this side can await and sleep. The trap
+    // comes first, so a pid file shows SIGTERM is already ignored; "up" is read only if the pipe readers run.
     let pidFile = dir.appendingPathComponent("pid").path
     let box = ResultBox()
     Task {
         box.set(await ProcessRunner().run(
-            "/bin/sh", ["-c", "echo $$ > \(ShellQuote.posix(pidFile)); trap '' TERM; exec /bin/sleep 30"],
-            environment: [:], stdin: nil, timeout: .seconds(1)))
+            "/bin/sh", ["-c", "trap '' TERM; echo $$ > \(ShellQuote.posix(pidFile)); echo up; exec /bin/sleep 30"],
+            environment: [:], stdin: nil, timeout: .seconds(3)))
     }
     guard let pid = await waitForPid(in: pidFile) else { endExitTest(3, dir: dir, leftover: nil) }
     let deadline = ContinuousClock.now + .seconds(12)
     while ContinuousClock.now < deadline {
         if let r = box.result {
-            endExitTest(r.exitCode == -1 && r.timedOut ? 0 : 1, dir: dir, leftover: nil)
+            endExitTest(r.exitCode == -1 && r.timedOut && r.stdout == "up\n" ? 0 : 1, dir: dir, leftover: nil)
         }
         try? await Task.sleep(for: .milliseconds(100))
     }
