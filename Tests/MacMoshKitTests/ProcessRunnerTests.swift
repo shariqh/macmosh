@@ -139,8 +139,9 @@ private let timeLimitWithRoom: Duration = .seconds(15)
         #expect(r.stdout == "up\n", "the shell had not set its trap when the time limit ran out")
         #expect(r.timedOut)
         #expect(r.exitCode == -1)
-        // The 2 s limit, then the 2 s grace before SIGKILL, less a little room for the clocks.
-        #expect(elapsed >= .milliseconds(3_900))
+        // The 2 s limit, then the 2 s grace before SIGKILL. The bound is a second short of that, because the
+        // limit and the grace follow the wall clock, which a machine may correct while this runs.
+        #expect(elapsed >= .seconds(3))
         #expect(elapsed < timeLimitWithRoom)
     }
 
