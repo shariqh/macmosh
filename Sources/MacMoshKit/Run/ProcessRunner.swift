@@ -51,25 +51,25 @@ public struct ProcessRunner: CommandRunner, InteractiveRunner {
         err.start(fd: errPipe.read, group: group)
         if let inPipe, let stdin { Spawn.feed(stdin, to: inPipe.write) }
 
-        let timer = Task {
-            try? await Task.sleep(for: timeout)
-            if !Task.isCancelled { child.stop(afterGrace: Self.killDelay, timedOut: true) }
-        }
+        // A timer source with its own small leeway, because asyncAfter may fire a tenth of the interval late.
+        let deadline = DispatchSource.makeTimerSource(flags: .strict, queue: deadlineQueue)
+        deadline.schedule(wallDeadline: .now() + timeout.asSeconds, leeway: .milliseconds(20))
+        deadline.setEventHandler { child.stop(afterGrace: Self.killDelay, timedOut: true) }
+        deadline.activate()
         let status = await withTaskCancellationHandler {
             await withCheckedContinuation { (c: CheckedContinuation<Int32, Never>) in
-                DispatchQueue.global().async { c.resume(returning: child.waitAndReap()) }
+                Spawn.onOwnThread {
+                    let status = child.waitAndReap()
+                    _ = group.wait(timeout: .now() + Self.drainGrace)
+                    c.resume(returning: status)
+                }
             }
         } onCancel: {
             child.stop(afterGrace: Self.killDelay, timedOut: false)
         }
-        timer.cancel()
+        // Once the child is reaped a late deadline sends nothing; this only tidies up.
+        deadline.cancel()
 
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().async {
-                _ = group.wait(timeout: .now() + Self.drainGrace)
-                c.resume()
-            }
-        }
         let stopped = child.wasStopped
         return CommandResult(exitCode: stopped.stopped ? -1 : Spawn.exitCode(fromWaitStatus: status),
                              stdout: String(decoding: out.data, as: UTF8.self),
@@ -99,7 +99,7 @@ public struct ProcessRunner: CommandRunner, InteractiveRunner {
         case .success(let pid):
             let child = Child(pid: pid)
             let status = await withCheckedContinuation { (c: CheckedContinuation<Int32, Never>) in
-                DispatchQueue.global().async { c.resume(returning: child.waitAndReap()) }
+                Spawn.onOwnThread { c.resume(returning: child.waitAndReap()) }
             }
             return Spawn.exitCode(fromWaitStatus: status)
         }
@@ -107,6 +107,16 @@ public struct ProcessRunner: CommandRunner, InteractiveRunner {
 }
 
 // MARK: - Helpers
+
+/// Time limits and SIGKILL follow-ups fire here. A serial queue with no target runs on Dispatch's overcommit
+/// threads, so a stop lands even when every one of Swift's shared threads and Dispatch's global threads is busy.
+/// Deadlines are wall-clock, so time the Mac spends asleep still counts, as it did with Task.sleep; a change to
+/// the clock moves them too.
+private let deadlineQueue = DispatchQueue(label: "ProcessRunner.deadlines")
+
+private extension Duration {
+    var asSeconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
+}
 
 /// One running child. All signalling goes through the lock, and stops once the child is
 /// reaped, so a recycled process number is never signalled.
@@ -144,7 +154,7 @@ private final class Child: @unchecked Sendable {
             return true
         }
         guard sent else { return }
-        DispatchQueue.global().asyncAfter(deadline: .now() + afterGrace) { [self] in
+        deadlineQueue.asyncAfter(wallDeadline: .now() + afterGrace) { [self] in
             lock.withLock { if !reaped { kill(-pid, SIGKILL) } }
         }
     }
@@ -159,7 +169,7 @@ private final class Collector: @unchecked Sendable {
 
     func start(fd: Int32, group: DispatchGroup) {
         group.enter()
-        DispatchQueue.global().async { [self] in
+        Spawn.onOwnThread { [self] in
             var chunk = [UInt8](repeating: 0, count: 65536)
             while true {
                 let n = read(fd, &chunk, chunk.count)
@@ -228,10 +238,13 @@ private enum Spawn {
         return (fds[0], fds[1])
     }
 
+    /// Runs blocking work on a thread of its own, so it starts at once however busy the shared threads are.
+    static func onOwnThread(_ work: @escaping @Sendable () -> Void) { Thread(block: work).start() }
+
     /// Writes `data` to `fd` on its own thread, then closes it. A child that quits early is not an error.
     static func feed(_ data: Data, to fd: Int32) {
         _ = fcntl(fd, F_SETNOSIGPIPE, 1)
-        DispatchQueue.global().async {
+        onOwnThread {
             data.withUnsafeBytes { raw in
                 var offset = 0
                 while offset < raw.count {
