@@ -47,7 +47,7 @@ import Testing
         let readOut = folder.appendingPathComponent("read")
         let rows = folder.appendingPathComponent("rows")
         try Data().write(to: rows)
-        let start = app == .running ? "sleep 8 &\napp_pid=$!" : "/usr/bin/true &\napp_pid=$!\nsleep 0.5"
+        let start = app == .running ? "sleep 30 &\napp_pid=$!" : "/usr/bin/true &\napp_pid=$!\nsleep 0.5"
         // The running stand-in is stopped by the pid the script recorded, so no sleep is left behind.
         let stop = app == .running ? "kill \"$app_pid\" 2>/dev/null" : ""
         let script = """
@@ -71,6 +71,7 @@ import Testing
             \(try function("absent_id"))
             \(try function("empty_id"))
             \(try function("no_messages"))
+            \(try function("expect_value"))
             \(call)
             status=$?
             printf '%s' "${empty_read:-}" > \(readOut.path)
@@ -106,11 +107,20 @@ import Testing
     }
 
     /// Not read: no such element, a closed window, no app, or a stopped windowtool. val reads each as empty text.
+    /// empty_read holds the answer, or "no answer" when there was none, for the FAIL row.
     @Test(arguments: ["notfound", "nowindow", "noapp", ""])
     func anAnswerThatIsNotAValueIsNotEmpty(_ answer: String) async throws {
         let run = try await run([answer])
         #expect(run.status == 1)
-        #expect(run.read == answer)
+        #expect(run.read == (answer.isEmpty ? "no answer" : answer))
+    }
+
+    /// An expected empty value that was not read fails with app_down's words: here the window is closed.
+    @Test func anExpectedEmptyValueFailsWithAppDownsWords() async throws {
+        let run = try await run(["nowindow"], windows: ["windows 0"],
+            call: "expect_value \"Folder stays empty\" form.repository.folder \"\" 1")
+        #expect(run.status == 1)
+        #expect(run.rows == "FAIL\tFolder stays empty\tthe app has no window (windows=0)\n")
     }
 
     /// Found and empty, and then the app had no window (or a second one): app_down says which.
@@ -196,5 +206,7 @@ import Testing
         #expect(messages.contains("absent_id \"$id\" || empty_id \"$id\""))
         #expect(!messages.contains("val "))
         #expect(try function("expect_value").contains("empty_id \"$2\""), "an expected empty value asks empty_id")
+        let folder = try #require(lines.firstIndex { $0.contains("result FAIL \"text not left before the window closed") })
+        #expect(lines[folder + 1].contains("$(app_down \""), "a saved empty folder's FAIL says why")
     }
 }

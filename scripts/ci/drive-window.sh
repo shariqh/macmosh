@@ -1398,13 +1398,14 @@ val() { wax value "$1" | grep '^value' | tail -n 1 | sed 's/^value //'; }
 # with no text answers "value " and nothing after); val reads notfound, nowindow and noapp as empty text too, and a
 # closed window or an app that quit answers one of them (issue #445). It counts only when app_down then finds the app
 # up with its one window, asked again 0.5 s on, as in absent_id; value is not asked again. empty_read holds what it
-# read, the text or the answer that was no value line, for a caller's FAIL row, which gives "$(app_down "<its own
-# detail>")".
+# read, the text, the answer that was no value line, or "no answer" when there was none, for a caller's FAIL row, which
+# gives "$(app_down "<its own detail>")".
 empty_read=""
 empty_id() {
     local r
     r=$(wax value "$1" | grep -E '^(value |notfound$|nowindow$|noapp$)' | head -n 1)
-    empty_read=${r#value }
+    empty_read=${r:-no answer}
+    empty_read=${empty_read#value }
     [ "$r" = "value " ] || return 1
     [ -z "$(app_down)" ] && return 0
     sleep 0.5
@@ -1563,7 +1564,9 @@ expect_value() {
         fi
         sleep 0.5
     done
-    result FAIL "$1" "$2 reads: ${v:-nothing} (expected: $3)"
+    v="$2 reads: ${v:-nothing} (expected: $3)"
+    [ -n "$3" ] || v=$(app_down "$v")
+    result FAIL "$1" "$v"
     return 1
 }
 
@@ -2200,7 +2203,7 @@ no_messages() {
     [ "$#" -gt 0 ] || set -- form.repository.address.message form.repository.mac.message \
         form.repository.folder.message form.repository.name.message
     for id in "$@"; do
-        absent_id "$id" || empty_id "$id" || wrong="$wrong [$id: ${empty_read:-no answer}]"
+        absent_id "$id" || empty_id "$id" || wrong="$wrong [$id: ${empty_read:-nothing}]"
     done
     if [ -z "$wrong" ]; then
         result PASS "$check" "the message lines read: nothing"
@@ -3213,7 +3216,7 @@ settings_sample() {
     result "$([ -z "$v" ] && echo PASS || echo FAIL)" "the page's log lines have fixed words only" "${v:-only 'setting ok' and 'setting failed'}"
 
     # Text typed and not left, then another sidebar line chosen: what the page shows afterwards is what is saved.
-    local typed_since cx cy rest_since signals
+    local typed_since cx cy rest_since signals typed_log
     typed_since=$(moment)
     rest_since=$typed_since
     into_view settings.spare.name
@@ -3273,9 +3276,15 @@ settings_sample() {
     sleep 1.5
     want=$(python3 -I -c 'import json,sys; print(next(w.get("projectsFolder", "") for w in json.load(open(sys.argv[1]))["workhorses"] if w["id"] == "spare"))' "$file" 2>/dev/null)
     v=$(val settings.spare.projectsFolder)
-    # A saved empty folder is met only by a found field with no text (issue #445).
-    result "$([ "$v" = "$want" ] && { [ -n "$want" ] || empty_id settings.spare.projectsFolder; } && echo PASS || echo FAIL)" "text not left before the window closed shows as saved or not at all" \
-        "the field reads: ${v:-nothing}; saved: ${want:-nothing}; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
+    typed_log=$(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')
+    # A saved empty folder is met only by a found field with no text, and its FAIL says why (issue #445).
+    if [ -n "$want" ] || empty_id settings.spare.projectsFolder; then
+        result "$([ "$v" = "$want" ] && echo PASS || echo FAIL)" "text not left before the window closed shows as saved or not at all" \
+            "the field reads: ${v:-nothing}; saved: ${want:-nothing}; log: $typed_log"
+    else
+        result FAIL "text not left before the window closed shows as saved or not at all" \
+            "$(app_down "the field reads: ${empty_read:-nothing}; saved: nothing; log: $typed_log")"
+    fi
     v="$(val settings.attic.name)|$(chosen settings.attic.connection)|$(chosen settings.attic.prediction)|$(val settings.attic.projectsFolder)|$(chosen settings.thisMac.terminal)"
     result "$([ "$v" = "Attic|Mosh|Adaptive||Pick for me" ] && echo PASS || echo FAIL)" "the window opened again shows the saved values" "$v"
     snap reopened
