@@ -1393,6 +1393,24 @@ absent_id() {
 # val <identifier>: that element's text, or nothing.
 val() { wax value "$1" | grep '^value' | tail -n 1 | sed 's/^value //'; }
 
+# empty_id <identifier>: the window has that element and its text is empty. One value read, by absent_id's rule: only
+# windowtool's exact "value " counts (windowtool.swift prints "value " and the element's text, so an element found
+# with no text answers "value " and nothing after); val reads notfound, nowindow and noapp as empty text too, and a
+# closed window or an app that quit answers one of them (issue #445). It counts only when app_down then finds the app
+# up with its one window, asked again 0.5 s on, as in absent_id; value is not asked again. empty_read holds what it
+# read, the text or the answer that was no value line, for a caller's FAIL row, which gives "$(app_down "<its own
+# detail>")".
+empty_read=""
+empty_id() {
+    local r
+    r=$(wax value "$1" | grep -E '^(value |notfound$|nowindow$|noapp$)' | head -n 1)
+    empty_read=${r#value }
+    [ "$r" = "value " ] || return 1
+    [ -z "$(app_down)" ] && return 0
+    sleep 0.5
+    [ -z "$(app_down)" ]
+}
+
 # box <identifier>: that element's "x y w h", or nothing. right <identifier>: its right edge, or nothing.
 box() { wax box "$1" | grep '^box' | tail -n 1 | sed 's/^box //'; }
 right() { box "$1" | awk 'NF == 4 { print $1 + $3 }'; }
@@ -1535,8 +1553,14 @@ expect_log() {
 expect_value() {
     local deadline=$((SECONDS + $4)) v=""
     while [ "$SECONDS" -lt "$deadline" ]; do
-        v=$(val "$2")
-        [ "$v" = "$3" ] && { result PASS "$1" "$2 reads: $v"; return 0; }
+        if [ -z "$3" ]; then
+            # An empty want is met only by a found element with no text (issue #445).
+            empty_id "$2" && { result PASS "$1" "$2 reads: "; return 0; }
+            v=$empty_read
+        else
+            v=$(val "$2")
+            [ "$v" = "$3" ] && { result PASS "$1" "$2 reads: $v"; return 0; }
+        fi
         sleep 0.5
     done
     result FAIL "$1" "$2 reads: ${v:-nothing} (expected: $3)"
@@ -1774,12 +1798,12 @@ forms_sample() {
     sleep 0.3
     tool chord x cmd > /dev/null
     sleep 0.6
-    v=$(val "form.command")
     clip=$(pbpaste)
-    if [ -z "$v" ] && [ "$clip" = "$paste" ]; then
+    if empty_id "form.command" && [ "$clip" = "$paste" ]; then
         result PASS "Command-X cuts the field's text" "the field is empty, pbpaste reads: $clip"
     else
-        result FAIL "Command-X cuts the field's text" "the field reads: ${v:-nothing}; pbpaste reads: ${clip:-nothing}"
+        result FAIL "Command-X cuts the field's text" \
+            "$(app_down "the field reads: ${empty_read:-nothing}; pbpaste reads: ${clip:-nothing}")"
     fi
     snap after-cut
 
@@ -1802,11 +1826,10 @@ forms_sample() {
     else
         tool chord z shiftcmd > /dev/null
         sleep 0.6
-        v=$(val "form.command")
-        if [ -z "$v" ]; then
+        if empty_id "form.command"; then
             result PASS "Shift-Command-Z redoes the cut" "the field is empty"
         else
-            result FAIL "Shift-Command-Z redoes the cut" "the field reads: $v"
+            result FAIL "Shift-Command-Z redoes the cut" "$(app_down "the field reads: ${empty_read:-nothing}")"
         fi
     fi
 
@@ -2168,12 +2191,22 @@ forms_older_script() {
     stop_app
 }
 
-# no_messages <check>: none of the form's four message lines is on the sheet (a message shows only while something is
-# wrong, under the field it is about).
+# no_messages <check> [<identifier>...]: none of those message lines, by default the form's four, is on the sheet (a
+# message shows only while something is wrong, under the field it is about). RepositoryDeskSheet draws no line while
+# there is no message, so each must be absent by absent_id or, should one be drawn empty, empty by empty_id (#445).
 no_messages() {
-    local v
-    v=$(val "form.repository.address.message")$(val "form.repository.mac.message")$(val "form.repository.folder.message")$(val "form.repository.name.message")
-    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "$1" "the message lines read: ${v:-nothing}"
+    local check=$1 id wrong=""
+    shift
+    [ "$#" -gt 0 ] || set -- form.repository.address.message form.repository.mac.message \
+        form.repository.folder.message form.repository.name.message
+    for id in "$@"; do
+        absent_id "$id" || empty_id "$id" || wrong="$wrong [$id: ${empty_read:-no answer}]"
+    done
+    if [ -z "$wrong" ]; then
+        result PASS "$check" "the message lines read: nothing"
+    else
+        result FAIL "$check" "$(app_down "the message lines read:$wrong")"
+    fi
 }
 
 # Clone Repository (issue #218), the "window-repository" sample: Attic (Ready, script 0.14.0, ~/Development), Den (Ready,
@@ -2225,8 +2258,7 @@ repository_sample() {
         "Remove the password from the address." 3
     v=$(wax enabled "form.make" | grep '^enabled' | tail -n 1)
     result "$([ "$v" = "enabled false" ] && echo PASS || echo FAIL)" "Clone is off while the address is refused" "form.make: ${v:-no answer}"
-    v=$(val "form.repository.folder.message")$(val "form.repository.name.message")
-    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "a refused address leaves the folder and the name without a message" "they read: ${v:-nothing}"
+    no_messages "a refused address leaves the folder and the name without a message" form.repository.folder.message form.repository.name.message
     snap repository-refused
 
     clear_field "form.repository.address"
@@ -3124,8 +3156,11 @@ settings_sample() {
     if click_id "settings.attic.advanced" && wait_id "settings.attic.keyFile" 4; then
         result PASS "Advanced opens with a click" "settings.attic.keyFile found"
         into_view settings.attic.keyFile
-        v=$(val settings.attic.keyFile)
-        result "$([ -z "$v" ] && echo PASS || echo FAIL)" "the key file is empty for MacMosh's own key" "it reads: ${v:-nothing}"
+        if empty_id settings.attic.keyFile; then
+            result PASS "the key file is empty for MacMosh's own key" "it reads: nothing"
+        else
+            result FAIL "the key file is empty for MacMosh's own key" "$(app_down "it reads: ${empty_read:-nothing}")"
+        fi
         snap advanced-open
         # shellcheck disable=SC2088 # the text typed, a tilde and all
         settings_step "a key file with no file there is refused" workhorses.json "" failed \
@@ -3238,7 +3273,8 @@ settings_sample() {
     sleep 1.5
     want=$(python3 -I -c 'import json,sys; print(next(w.get("projectsFolder", "") for w in json.load(open(sys.argv[1]))["workhorses"] if w["id"] == "spare"))' "$file" 2>/dev/null)
     v=$(val settings.spare.projectsFolder)
-    result "$([ "$v" = "$want" ] && echo PASS || echo FAIL)" "text not left before the window closed shows as saved or not at all" \
+    # A saved empty folder is met only by a found field with no text (issue #445).
+    result "$([ "$v" = "$want" ] && { [ -n "$want" ] || empty_id settings.spare.projectsFolder; } && echo PASS || echo FAIL)" "text not left before the window closed shows as saved or not at all" \
         "the field reads: ${v:-nothing}; saved: ${want:-nothing}; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
     v="$(val settings.attic.name)|$(chosen settings.attic.connection)|$(chosen settings.attic.prediction)|$(val settings.attic.projectsFolder)|$(chosen settings.thisMac.terminal)"
     result "$([ "$v" = "Attic|Mosh|Adaptive||Pick for me" ] && echo PASS || echo FAIL)" "the window opened again shows the saved values" "$v"
@@ -3279,9 +3315,13 @@ PY
         if wait_id "settings.attic.keyFile.line" 5; then
             expect_value "a key file refused as the page was left is still explained there" "settings.attic.keyFile.line" \
                 "There is no file at ~/.ssh/still_no_key on this Mac, so it was not saved." 3
-            v=$(val settings.attic.keyFile)
-            result "$([ -z "$v" ] && echo PASS || echo FAIL)" "the refused key file's field shows what is stored" \
-                "it reads: ${v:-nothing}; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
+            if empty_id settings.attic.keyFile; then
+                result PASS "the refused key file's field shows what is stored" \
+                    "it reads: nothing; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
+            else
+                result FAIL "the refused key file's field shows what is stored" \
+                    "$(app_down "it reads: ${empty_read:-nothing}; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')")"
+            fi
             snap refusal-kept
         else
             result FAIL "a key file refused as the page was left is still explained there" \
