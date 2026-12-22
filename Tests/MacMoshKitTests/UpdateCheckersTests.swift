@@ -22,11 +22,14 @@ import Testing
         return folder.appendingPathComponent("MacMosh.app")
     }
 
-    /// What Security says of `app` with rule 3's flags and no requirement.
-    func validity(_ app: URL) throws -> OSStatus {
-        var code: SecStaticCode?
-        try #require(SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess)
-        return SecStaticCodeCheckValidityWithErrors(try #require(code), CodeSignatureChecker.flags, nil, nil)
+    /// What Security says of `app` with rule 3's flags and no requirement, asked on a thread of its own (issue #441).
+    func validity(_ app: URL) async throws -> OSStatus {
+        let status = try await runOnOwnThread { () -> OSStatus? in
+            var code: SecStaticCode?
+            guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+            return SecStaticCodeCheckValidityWithErrors(code, CodeSignatureChecker.flags, nil, nil)
+        }
+        return try #require(status, "SecStaticCodeCreateWithPath failed")
     }
 
     @Test func theRequirementAndFlagsAreTheDesigns() {
@@ -34,15 +37,17 @@ import Testing
         #expect(CodeSignatureChecker.flags.rawValue == SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate).rawValue)
     }
 
-    @Test func theTestProcessIsNotADeveloperIDBuild() {
-        #expect(!CodeSignatureChecker().runningIsDeveloperID())
+    @Test func theTestProcessIsNotADeveloperIDBuild() async throws {
+        let developerID = try await runOnOwnThread { CodeSignatureChecker().runningIsDeveloperID() }
+        #expect(!developerID)
     }
 
     @Test func theShippingCheckerRefusesAnAdHocApp() async throws {
         // The branch the app uses: the running process's own designated requirement, which an ad hoc copy never meets.
         let adHocApp = try freshApp()
         try await TestApps.make(at: adHocApp, version: "1.1.0", sign: .adHoc)
-        #expect(!CodeSignatureChecker().satisfiesRunningApp(adHocApp))
+        let satisfied = try await runOnOwnThread { CodeSignatureChecker().satisfiesRunningApp(adHocApp) }
+        #expect(!satisfied)
     }
 
     @Test func anUnsignedAppWithTheIdentifierIsRefused() async throws {
@@ -54,43 +59,56 @@ import Testing
         let result = await ProcessRunner().run("/usr/bin/codesign", ["--remove-signature", executable.path],
                                                environment: [:], stdin: nil, timeout: .seconds(60))
         try #require(result.exitCode == 0 && !result.timedOut)
-        #expect(try validity(app) == OSStatus(errSecCSUnsigned))
-        #expect(!CodeSignatureChecker(requirement: .text(identifier)).satisfiesRunningApp(app))
+        let status = try await validity(app)
+        #expect(status == OSStatus(errSecCSUnsigned))
+        let checker = CodeSignatureChecker(requirement: .text(identifier))
+        let satisfied = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
+        #expect(!satisfied)
     }
 
     @Test func anAdHocAppWithAnotherIdentifierIsRefused() async throws {
         // The signature itself is sound, so the identifier is the one reason left to refuse it.
         let app = try freshApp()
         try await TestApps.make(at: app, id: "io.example.macmosh", version: "1.1.0", sign: .adHoc)
-        #expect(try validity(app) == errSecSuccess)
-        #expect(!CodeSignatureChecker(requirement: .text(identifier)).satisfiesRunningApp(app))
+        let status = try await validity(app)
+        #expect(status == errSecSuccess)
+        let checker = CodeSignatureChecker(requirement: .text(identifier))
+        let satisfied = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
+        #expect(!satisfied)
     }
 
     @Test func anAdHocAppIsRefusedByAnAppleAnchor() async throws {
         let app = try freshApp()
         try await TestApps.make(at: app, version: "1.1.0", sign: .adHoc)
         let checker = CodeSignatureChecker(requirement: .text("anchor apple generic and \(identifier)"))
-        #expect(!checker.satisfiesRunningApp(app))
+        let satisfied = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
+        #expect(!satisfied)
     }
 
     @Test func anAdHocAppPassesItsIdentifierUntilItIsChanged() async throws {
         let app = try freshApp()
         try await TestApps.make(at: app, version: "1.1.0", sign: .adHoc)
         let checker = CodeSignatureChecker(requirement: .text(identifier))
-        #expect(checker.satisfiesRunningApp(app))
+        let satisfiedBefore = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
+        #expect(satisfiedBefore)
 
         let handle = try FileHandle(forWritingTo: app.appendingPathComponent("Contents/Resources/version.txt"))
         try handle.seekToEnd()
         try handle.write(contentsOf: Data([0x0A]))
         try handle.close()
-        #expect(!checker.satisfiesRunningApp(app))
+        let satisfiedAfter = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
+        #expect(!satisfiedAfter)
     }
 
     @Test func aMissingAppOrARequirementThatDoesNotCompileIsRefused() async throws {
         let app = try freshApp()
-        #expect(!CodeSignatureChecker(requirement: .text(identifier)).satisfiesRunningApp(app))
+        let checker = CodeSignatureChecker(requirement: .text(identifier))
+        let missingSatisfied = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
+        #expect(!missingSatisfied)
         try await TestApps.make(at: app, version: "1.1.0", sign: .adHoc)
-        #expect(!CodeSignatureChecker(requirement: .text("not a requirement (")).satisfiesRunningApp(app))
+        let broken = CodeSignatureChecker(requirement: .text("not a requirement ("))
+        let brokenSatisfied = try await runOnOwnThread { broken.satisfiesRunningApp(app) }
+        #expect(!brokenSatisfied)
     }
 
     @Test func spctlIsAskedExactlyAndOnlyZeroAccepts() async {
