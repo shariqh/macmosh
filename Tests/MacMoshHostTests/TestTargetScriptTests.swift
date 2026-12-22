@@ -9,7 +9,8 @@ extension HostScriptTests {
         /// summary lines are those of real runs, without the mark that begins them: Swift 6.4.2 on 8 December 2026
         /// (`passed`), `check (macos-15)` on 7 December 2026 (`passed-older`) and on 8 December 2026 (`failed`). The
         /// warning is all that Swift 6.4.2 printed after its build lines, with exit code 0, for a pattern that matches
-        /// no test. `one` and `zero` are made up.
+        /// no test. `one`, `zero`, `quiet`, `stuck` and `slow-build` are made up. `stuck` ignores SIGTERM, as does the
+        /// sleep it starts, and writes both process numbers to `swift-pids` in the harness folder.
         static let swift = #"""
             #!/bin/bash
             echo "swift $*" >> "$STANDIN_LOG"
@@ -17,7 +18,10 @@ extension HostScriptTests {
                 passed) echo "Test run started."; echo "Test run with 1765 tests in 104 suites passed after 3.376 seconds." ;;
                 passed-older) echo "Test run with 2159 tests passed after 2609.160 seconds." ;;
                 one) echo "Test run with 1 test in 1 suite passed after 0.001 seconds." ;;
-                quiet) echo "Test run started."; /bin/sleep 5; echo "Test run with 1 test in 1 suite passed after 5.001 seconds." ;;
+                quiet) echo "Test run started."; /bin/sleep 6; echo "Test run with 1 test in 1 suite passed after 6.001 seconds." ;;
+                stuck) echo "Test run started."; trap '' TERM; /bin/sleep 30 & echo "$$ $!" > "$(dirname "$STANDIN_LOG")/swift-pids"; wait
+                    echo "Test run with 1 test in 1 suite passed after 30.001 seconds." ;;
+                slow-build) echo "Compiling MacMoshKit"; /bin/sleep 7; echo "Test run started."; echo "Test run with 1 test in 1 suite passed after 0.001 seconds." ;;
                 none) echo "warning: No matching test cases were run" >&2 ;;
                 zero) echo "Test run with 0 tests in 0 suites passed after 0.001 seconds." ;;
                 failed) echo "Test run with 2320 tests failed after 3323.425 seconds with 6 issues."; exit 1 ;;
@@ -44,21 +48,65 @@ extension HostScriptTests {
                 #expect(!out.stdout.contains("went quiet"), "\(answer)")
                 #expect(!out.stderr.contains("FAILED"), "\(answer)") } }
 
-        /// Output that stops for `MACMOSH_QUIET_SECONDS` gets one round of samples of the run's processes, printed after
-        /// the run, and the run still passes (issue #426). `quiet` is made up: five seconds without a line, timed by the real
-        /// sleep, not the harness's stand-in.
-        @Test func aQuietRunIsSampledOnce() throws {
+        /// Output that stops for `MACMOSH_QUIET_SECONDS` gets one round of samples of the run's processes, printed as soon
+        /// as it is taken and not again after the run, and the run still passes (issues #426 and #452). A quiet stretch
+        /// shorter than `MACMOSH_STUCK_SECONDS` does not stop the run. `quiet` is six seconds without a line, timed by the
+        /// real sleep, not the harness's stand-in.
+        @Test func aQuietRunIsSampledOnceAndPrintedAtOnce() throws {
             let h = try harness(); defer { h.cleanUp() }
             let out = h.run(["MacMoshKitTests"], script: "test-target.sh",
-                            environment: ["STANDIN_SWIFT": "quiet", "MACMOSH_QUIET_SECONDS": "2"])
+                            environment: ["STANDIN_SWIFT": "quiet", "MACMOSH_QUIET_SECONDS": "1", "MACMOSH_STUCK_SECONDS": "8"])
             #expect(out.exitCode == 0, "\(out.stderr)")
-            #expect(out.stdout.contains("test-target.sh: the output went quiet (issue #426): the log of MacMoshKitTests did not grow for 2 seconds (round 1,"))
+            #expect(out.stdout.contains("test-target.sh: the output went quiet (issue #426): the log of MacMoshKitTests did not grow for 1 seconds (round 1,"))
             #expect(out.stdout.components(separatedBy: "went quiet").count == 2)
-            #expect(out.stdout.contains("sleep 5"))
-            // The samples come after the run's own lines.
+            let reports = out.stdout.split(separator: "\n").filter { $0.hasPrefix("----- ") }
+            #expect(Set(reports).count == reports.count, "\(reports)")
+            #expect(!out.stdout.contains("stopping the run"))
+            // Each process line gives its number, its parent, its group, its state, its command and its threads.
+            let sleep = out.stdout.split(separator: "\n").first { $0.contains("/bin/sleep 6") }.map(String.init) ?? ""
+            #expect(sleep.range(of: #"^ *[0-9]+ +[0-9]+ +[0-9]+ +\S+ +/bin/sleep 6 \(threads: 1\)$"#, options: .regularExpression) != nil, "\(sleep)")
+            // The round comes while the run is quiet, before its summary line.
             let summary = out.stdout.range(of: "Test run with 1 test")
             let quiet = out.stdout.range(of: "went quiet")
-            #expect(summary != nil && quiet != nil && summary!.lowerBound < quiet!.lowerBound) }
+            let process = out.stdout.range(of: "/bin/sleep 6 (threads:")
+            #expect(summary != nil && quiet != nil && process != nil
+                    && quiet!.lowerBound < summary!.lowerBound && process!.lowerBound < summary!.lowerBound, "\(out.stdout)") }
+
+        /// A run whose log stands still for `MACMOSH_STUCK_SECONDS` after "Test run started" gets one more round, printed,
+        /// and is stopped: every process of the run ends, though `stuck` ignores SIGTERM, and the script fails (issue #452).
+        @Test func aStuckRunIsSampledAndStopped() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let started = Date()
+            let out = h.run(["MacMoshKitTests"], script: "test-target.sh",
+                            environment: ["STANDIN_SWIFT": "stuck", "MACMOSH_QUIET_SECONDS": "100", "MACMOSH_STUCK_SECONDS": "2"])
+            #expect(Date().timeIntervalSince(started) < 20)
+            #expect(out.exitCode == 1, "\(out.stdout)")
+            #expect(!out.stdout.contains("Test run with"))
+            let round = out.stdout.range(of: "test-target.sh: the output went quiet (issue #426): the log of MacMoshKitTests did not grow for 2 seconds (round 1,")
+            let stopping = out.stdout.range(of: "test-target.sh: stopping the run of MacMoshKitTests: its log did not grow for 2 seconds after the tests started.")
+            #expect(round != nil && stopping != nil && round!.lowerBound < stopping!.lowerBound, "\(out.stdout)")
+            #expect(out.stdout.contains("/bin/sleep 30 (threads: 1)"))
+            #expect(out.stdout.components(separatedBy: "went quiet").count == 2)
+            #expect(out.stderr.contains("test-target.sh: FAILED: the tests of MacMoshKitTests were stopped after 2 quiet seconds."), "\(out.stderr)")
+            // Both stand-in processes are gone; an ended process can take a moment to be reaped, so the wait has a limit.
+            let pids = ((try? String(contentsOf: h.root.appendingPathComponent("swift-pids"), encoding: .utf8)) ?? "")
+                .split(whereSeparator: \.isWhitespace).compactMap { pid_t($0) }
+            #expect(pids.count == 2)
+            let deadline = Date().addingTimeInterval(5)
+            while pids.contains(where: { kill($0, 0) == 0 }) && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+            for pid in pids {
+                #expect(kill(pid, 0) == -1 && errno == ESRCH, "process \(pid) is still there")
+                if kill(pid, 0) == 0 { kill(pid, SIGKILL) } } }
+
+        /// The build before "Test run started" is never stopped, however long its log stands still (issue #452).
+        @Test func theBuildIsNeverStopped() throws {
+            let h = try harness(); defer { h.cleanUp() }
+            let out = h.run(["MacMoshKitTests"], script: "test-target.sh",
+                            environment: ["STANDIN_SWIFT": "slow-build", "MACMOSH_QUIET_SECONDS": "100", "MACMOSH_STUCK_SECONDS": "1"])
+            #expect(out.exitCode == 0, "\(out.stdout)\(out.stderr)")
+            #expect(out.stdout.contains("Test run with 1 test"))
+            #expect(!out.stdout.contains("stopping the run"))
+            #expect(!out.stderr.contains("FAILED")) }
 
         @Test func aRunInWhichNoTestRanFails() throws {
             let h = try harness(); defer { h.cleanUp() }

@@ -25,13 +25,21 @@ log=".build/test-target-$target.log"
 
 # Why the watch (issue #426): in some runs of check (macos-15) the test output stopped for 28 to 120 seconds while
 # tests that had ended after 3 seconds waited to be printed, and the timed tests failed. When the log does not grow for
-# MACMOSH_QUIET_SECONDS (8), every process of the run is sampled once (`man sample`), at most three times a run, and
-# the samples are printed after the run. A quiet run prints nothing more.
+# MACMOSH_QUIET_SECONDS (8), every process of the run is sampled once (`man sample`), at most three times a phase. A
+# quiet run prints nothing more. Each round is printed as soon as it is taken (issue #452): the samples were printed
+# after the run, so a run that never ended was cancelled at the job's limit with none shown (pull request #448).
 #
 # The three rounds start again once the log has "Test run started" (issue #441): the build before it could use all three,
 # and no sample then covered the 29-second stalls in the test phase of check (macos-26). The rounds are numbered
 # across both phases (`taken`), so the test phase's files do not overwrite the build's.
+#
+# Why the stop (issue #452): when the log has not grown for MACMOSH_STUCK_SECONDS (600) after "Test run started", one
+# more round is taken and every process of the run is ended, so the job fails in minutes and shows where the run stood.
+# Not less: the test output reaches the log in blocks (about 16 KiB on CI), so a healthy run's log stands still from
+# its last full block until the process exits, 36 seconds in one green run and perhaps minutes on a slow runner. The
+# build before "Test run started" is never stopped.
 quiet_after=${MACMOSH_QUIET_SECONDS:-8}
+stuck_after=${MACMOSH_STUCK_SECONDS:-600}
 samples=$(mktemp -d "${TMPDIR:-/tmp}/test-target-quiet.XXXXXX")
 
 descendants() {
@@ -42,8 +50,40 @@ descendants() {
     done
 }
 
+# Prints a round at once: its heading, a line for each process (a stopped state or thousands of threads answers a
+# question at once), then the samples once all of them have ended.
+take_round() {
+    local run=$1 quiet=$2 taken=$3 pid line threads report
+    echo "test-target.sh: the output went quiet (issue #426): the log of $target did not grow for $quiet seconds" \
+        "(round $taken, $(date -u +%H:%M:%S) UTC)"
+    for pid in $(descendants "$run"); do
+        line=$(ps -o pid=,ppid=,pgid=,stat=,command= -p "$pid" 2> /dev/null) || continue
+        # `ps -M` prints a heading line, then one line a thread.
+        threads=$(ps -M -p "$pid" 2> /dev/null | awk 'NR > 1 { n++ } END { print n + 0 }' || true)
+        echo "$line (threads: $threads)"
+        sample "$pid" 2 -file "$samples/round-$taken-$pid.sample.txt" > /dev/null 2>&1 &
+    done
+    wait
+    for report in "$samples/round-$taken"-*.sample.txt; do
+        [ -f "$report" ] || continue
+        echo "----- $(basename "$report")"
+        cat "$report"
+    done
+}
+
+# Ends the run's processes by their recorded numbers, never by a pattern: SIGTERM, then SIGKILL two seconds later.
+stop_run() {
+    local run=$1 quiet=$2 pids pid
+    pids="$(descendants "$run") $run"
+    echo "test-target.sh: stopping the run of $target: its log did not grow for $quiet seconds after the tests started."
+    echo "$quiet" > "$samples/stopped"
+    for pid in $pids; do kill -TERM "$pid" 2> /dev/null || true; done
+    /bin/sleep 2
+    for pid in $pids; do kill -KILL "$pid" 2> /dev/null || true; done
+}
+
 watch_quiet() {
-    local run=$1 last=-1 quiet=0 sampled=0 rounds=0 taken=0 started=0 size pid
+    local run=$1 last=-1 quiet=0 sampled=0 rounds=0 taken=0 started=0 size
     while kill -0 "$run" 2> /dev/null; do
         # By its path: the scripts' test harness puts a stand-in sleep, which returns at once, first on PATH.
         /bin/sleep 1
@@ -59,17 +99,18 @@ watch_quiet() {
             continue
         fi
         quiet=$((quiet + 1))
+        if [ "$started" -eq 1 ] && [ "$quiet" -ge "$stuck_after" ]; then
+            taken=$((taken + 1))
+            take_round "$run" "$quiet" "$taken"
+            # A run that ended while it was sampled is not stopped: it has its own exit status.
+            if kill -0 "$run" 2> /dev/null; then stop_run "$run" "$quiet"; fi
+            return
+        fi
         if [ "$quiet" -ge "$quiet_after" ] && [ "$sampled" -eq 0 ] && [ "$rounds" -lt 3 ]; then
             sampled=1
             rounds=$((rounds + 1))
             taken=$((taken + 1))
-            echo "the log of $target did not grow for $quiet seconds (round $taken, $(date -u +%H:%M:%S) UTC)" \
-                > "$samples/round-$taken.txt"
-            for pid in $(descendants "$run"); do
-                ps -o pid=,ppid=,stat=,command= -p "$pid" >> "$samples/round-$taken.txt" 2> /dev/null || true
-                sample "$pid" 2 -file "$samples/round-$taken-$pid.sample.txt" > /dev/null 2>&1 &
-            done
-            wait
+            take_round "$run" "$quiet" "$taken"
         fi
     done
 }
@@ -85,16 +126,10 @@ status=0
 wait "$run" || status=$?
 wait "$watcher" || true
 
-for round in "$samples"/round-[0-9].txt; do
-    [ -f "$round" ] || continue
-    echo "test-target.sh: the output went quiet (issue #426): $(head -n 1 "$round")"
-    tail -n +2 "$round"
-    for report in "${round%.txt}"-*.sample.txt; do
-        [ -f "$report" ] || continue
-        echo "----- $(basename "$report")"
-        cat "$report"
-    done
-done
+if [ -f "$samples/stopped" ]; then
+    echo "test-target.sh: FAILED: the tests of $target were stopped after $(cat "$samples/stopped") quiet seconds." >&2
+    exit 1
+fi
 if [ "$status" -ne 0 ]; then
     exit "$status"
 fi
