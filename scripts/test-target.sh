@@ -59,6 +59,10 @@ watch_quiet() {
             continue
         fi
         quiet=$((quiet + 1))
+        # Diagnostic for pull request #448 (to be taken out before it merges): a second round at 60 quiet seconds of
+        # the test phase, every round printed as soon as it is taken with each process's thread count, and the run
+        # stopped after that second round, so a run that never ends shows where it stands in minutes.
+        if [ "$started" -eq 1 ] && [ "$quiet" -eq 60 ]; then sampled=0; fi
         if [ "$quiet" -ge "$quiet_after" ] && [ "$sampled" -eq 0 ] && [ "$rounds" -lt 3 ]; then
             sampled=1
             rounds=$((rounds + 1))
@@ -66,10 +70,24 @@ watch_quiet() {
             echo "the log of $target did not grow for $quiet seconds (round $taken, $(date -u +%H:%M:%S) UTC)" \
                 > "$samples/round-$taken.txt"
             for pid in $(descendants "$run"); do
-                ps -o pid=,ppid=,stat=,command= -p "$pid" >> "$samples/round-$taken.txt" 2> /dev/null || true
+                ps -o pid=,ppid=,pgid=,stat=,command= -p "$pid" >> "$samples/round-$taken.txt" 2> /dev/null || true
+                echo "threads of $pid: $(ps -M -p "$pid" 2> /dev/null | wc -l)" >> "$samples/round-$taken.txt"
                 sample "$pid" 2 -file "$samples/round-$taken-$pid.sample.txt" > /dev/null 2>&1 &
             done
             wait
+            if [ "$started" -eq 1 ]; then
+                echo "test-target.sh: diagnostic: $(head -n 1 "$samples/round-$taken.txt")"
+                tail -n +2 "$samples/round-$taken.txt"
+                for report in "$samples/round-$taken"-*.sample.txt; do
+                    [ -f "$report" ] || continue
+                    echo "----- $(basename "$report")"
+                    cat "$report"
+                done
+                if [ "$quiet" -ge 60 ]; then
+                    echo "test-target.sh: diagnostic: stopping the run after 60 quiet seconds"
+                    for pid in $(descendants "$run"); do kill -KILL "$pid" 2> /dev/null || true; done
+                fi
+            fi
         fi
     done
 }
