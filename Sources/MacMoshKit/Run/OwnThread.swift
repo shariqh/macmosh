@@ -1,0 +1,17 @@
+import Foundation
+
+// Blocking work that must not hold one of Swift's shared threads (issue #451). Security's code-signature checks hand
+// part of their work to Dispatch and wait for it; in the tests, three such checks at once held every shared thread on a
+// CI runner and the run stalled (pull request #450). The update's checks, and the work around them, run here instead.
+
+/// Runs `work` on a new thread of its own, never one of Swift's shared threads, and suspends the caller until it is
+/// done. Returns what `work` returns and throws what it throws, with its type. Unlike `Spawn.onOwnThread`, it waits.
+/// Cancelling the caller does not stop `work`: the caller still waits for it to end.
+func awaitOnOwnThread<T: Sendable, E: Error>(_ work: @escaping @Sendable () throws(E) -> T) async throws(E) -> T {
+    let result = await withCheckedContinuation { (done: CheckedContinuation<Result<T, E>, Never>) in
+        let thread = Thread { done.resume(returning: Result(catching: work)) }
+        thread.name = "MacMoshKit.awaitOnOwnThread"
+        thread.start()
+    }
+    return try result.get()
+}

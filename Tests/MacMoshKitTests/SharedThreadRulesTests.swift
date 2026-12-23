@@ -8,7 +8,8 @@ import Testing
 /// opens straight after `runOnOwnThread` (or after its `(`) to that closure's end. A check is one of `checks` written
 /// as `name(`, on a line that does not start with `//`, and not as the name a `func` declares. What it cannot see:
 /// - a check reached under another name, such as `Sources/` code given a real `CodeSignatureChecker()` (`UpdateStager`,
-///   `StagedCopy.check`), or a Security call missing from `checks`;
+///   `StagedCopy.check`), or a Security call missing from `checks`. The app's own checks run in `awaitOnOwnThread`
+///   (#451), which `UpdateStagerTests` and `UpdateControllerTests` see by the name of the thread, not this rule;
 /// - a check written with no `(` straight after its name, such as a method passed as a value;
 /// - braces inside strings or block comments, which throw its count off.
 /// It also fails a test helper whose body makes a check even when every caller wraps the whole helper in
