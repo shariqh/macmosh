@@ -1,3 +1,4 @@
+import Compression
 import Darwin
 import Foundation
 import Testing
@@ -372,6 +373,30 @@ struct ToolUnpackTests {
     @Test func aLargeProgramIsInflatedToTheEnd() throws {
         #expect(Self.largeArchive.count < Self.large.count * 3 / 4)
         #expect(try unpack(Self.largeArchive, member: largeMember) == Self.large)
+    }
+
+    /// The large-archive tests guard the repeated call only while this holds: one finishing call to
+    /// `compression_stream_process` does not end `largeArchive`'s body. If a Compression framework ends it in one
+    /// call, this fails on that system and `large` must grow.
+    @Test func theLargeArchiveNeedsMoreThanOneCall() throws {
+        // `ToolArchives.gzip` without optional fields: a 10-byte header, the DEFLATE body, an 8-byte trailer.
+        let body = [UInt8](Self.largeArchive.dropFirst(10).dropLast(8))
+        var room = [UInt8](repeating: 0, count: Self.large.count + ToolFetcher.headroom)
+        let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
+        defer { stream.deallocate() }
+        let ready = compression_stream_init(stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB)
+        try #require(ready == COMPRESSION_STATUS_OK)
+        defer { compression_stream_destroy(stream) }
+        let status = try body.withUnsafeBufferPointer { source in
+            try room.withUnsafeMutableBufferPointer { destination in
+                stream.pointee.src_ptr = try #require(source.baseAddress)
+                stream.pointee.src_size = source.count
+                stream.pointee.dst_ptr = try #require(destination.baseAddress)
+                stream.pointee.dst_size = destination.count
+                return compression_stream_process(stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+            }
+        }
+        #expect(status == COMPRESSION_STATUS_OK)
     }
 
     /// The 512 KiB program's archive cut short is refused: the repeated call ends in an error or in a call that
