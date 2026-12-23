@@ -569,11 +569,13 @@ import Testing
         return (gate, ended)
     }
 
-    /// Whether `condition` holds within 20 seconds, looked at between other main-actor work. With the gate's 30 seconds,
-    /// a test held up as in issue #267 still ends within its one-minute limit.
+    /// Whether `condition` comes to hold, looked at between other main-actor work: 2,000 looks, 10 ms apart, so 20
+    /// seconds when nothing holds the test up. It counts looks, not time, because a test run can be held up for longer
+    /// than that (issue #267): a wait that ended by the clock gave up after a single look. With the gate's 30 seconds
+    /// of looks, a test still ends within its one-minute limit when nothing holds it up.
     private func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(20)
-        while !condition(), ContinuousClock.now < deadline {
+        for _ in 0..<2_000 {
+            if condition() { return true }
             try? await Task.sleep(for: .milliseconds(10))
         }
         return condition()
@@ -797,13 +799,38 @@ actor Gate {
         held = nil
     }
 
-    /// Whether a task is held within `within`: five seconds unless a test asks for longer, as the tests of issue #435 do
-    /// because a test run can be held up for longer than ten seconds (issue #267).
+    /// Whether a task comes to be held. It looks every 10 ms for as many looks as fit in `within`: 500 by default, so
+    /// five seconds when nothing holds the test up, and more where a test asks for longer, as the tests of issue #435
+    /// do. It counts looks, not time, because a test run can be held up for longer than five seconds (issue #267): a
+    /// wait that ended by the clock gave up after a single look, straight after a sleep that came back late.
     func reached(within: Duration = .seconds(5)) async -> Bool {
-        let deadline = ContinuousClock.now + within
-        while held == nil, ContinuousClock.now < deadline {
+        for _ in 0..<Int(within / .milliseconds(10)) {
+            if held != nil { return true }
             try? await Task.sleep(for: .milliseconds(10))
         }
         return held != nil
+    }
+}
+
+/// The gate's own wait (issue #270): it must still say no when nothing is ever held, and yes when the hold comes late.
+@Suite struct GateTests {
+    @Test func aGateNothingReachesSaysSo() async {
+        #expect(await Gate().reached(within: .milliseconds(50)) == false)
+    }
+
+    @Test func aHoldThatComesLateIsSeen() async {
+        let gate = Gate()
+        let held = Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            await gate.hold()
+        }
+        // A hold nobody saw is not waited for: opening the gate before the hold would leave it held for good.
+        guard await gate.reached() else {
+            held.cancel()
+            Issue.record("the hold was never seen")
+            return
+        }
+        await gate.open()
+        await held.value
     }
 }
