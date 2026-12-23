@@ -33,13 +33,15 @@ log=".build/test-target-$target.log"
 # and no sample then covered the 29-second stalls in the test phase of check (macos-26). The rounds are numbered
 # across both phases (`taken`), so the test phase's files do not overwrite the build's.
 #
-# Why the stop (issue #452): when the log has not grown for MACMOSH_STUCK_SECONDS (600) after "Test run started", one
-# more round is taken and every process of the run is ended, so the job fails in minutes and shows where the run stood.
-# Not less: the test output reaches the log in blocks (about 16 KiB on CI), so a healthy run's log stands still from
-# its last full block until the process exits, 36 seconds in one green run and perhaps minutes on a slow runner. The
-# build before "Test run started" is never stopped.
+# Why the stop (issue #452): when the log has not grown for MACMOSH_STUCK_SECONDS (1500) after "Test run started", one
+# more round is taken and every process of the run is ended, so the job fails before its limit and shows where the run
+# stood. Not less: the test output reaches the log in blocks (about 16 KiB on CI), so a healthy run's log stands still
+# from one block to the next. In four green runs of check (21 and 22 December 2026) that was up to 35 seconds for
+# MacMoshKitTests and up to 675 seconds for MacMoshHostTests. Not more: the host tests start about 15 minutes into the
+# 90-minute job and take about 60, and 1500 seconds still stops a run that sticks in their first 50 minutes. The build
+# before "Test run started" is never stopped.
 quiet_after=${MACMOSH_QUIET_SECONDS:-8}
-stuck_after=${MACMOSH_STUCK_SECONDS:-600}
+stuck_after=${MACMOSH_STUCK_SECONDS:-1500}
 samples=$(mktemp -d "${TMPDIR:-/tmp}/test-target-quiet.XXXXXX")
 
 descendants() {
@@ -63,6 +65,10 @@ take_round() {
         echo "$line (threads: $threads)"
         sample "$pid" 2 -file "$samples/round-$taken-$pid.sample.txt" > /dev/null 2>&1 &
     done
+    # A sample takes 2 seconds. One still there after 30 is ended, so a sample that hangs cannot hold back the stop.
+    # `jobs -pr` lists only samples this shell has not seen end, so no number used again by another process is signalled.
+    for _ in $(seq 300); do [ -n "$(jobs -pr)" ] || break; /bin/sleep 0.1; done
+    for pid in $(jobs -pr); do kill -KILL "$pid" 2> /dev/null || true; done
     wait
     for report in "$samples/round-$taken"-*.sample.txt; do
         [ -f "$report" ] || continue
@@ -79,6 +85,8 @@ stop_run() {
     echo "$quiet" > "$samples/stopped"
     for pid in $pids; do kill -TERM "$pid" 2> /dev/null || true; done
     /bin/sleep 2
+    # With any child a process that ignored SIGTERM started in those two seconds.
+    for pid in $pids; do pids="$pids $(descendants "$pid")"; done
     for pid in $pids; do kill -KILL "$pid" 2> /dev/null || true; done
 }
 
@@ -126,7 +134,8 @@ status=0
 wait "$run" || status=$?
 wait "$watcher" || true
 
-if [ -f "$samples/stopped" ]; then
+# A run that ended by itself between the check and the stop keeps its own exit status 0; a stopped run has a signal's.
+if [ -f "$samples/stopped" ] && [ "$status" -ne 0 ]; then
     echo "test-target.sh: FAILED: the tests of $target were stopped after $(cat "$samples/stopped") quiet seconds." >&2
     exit 1
 fi
