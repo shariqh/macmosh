@@ -318,6 +318,54 @@ struct ToolUnpackTests {
         #expect(throws: ToolFetchProblem.mismatch) { try unpack([ToolArchives.entry("mosh-server", body: program)]) }
     }
 
+    /// Made-up bytes that compress only partly: each is one of sixteen values, picked by a fixed-seed xorshift, so
+    /// DEFLATE's codes shrink them by about half and it finds few long repeats.
+    static func partlyCompressible(_ count: Int, seed: UInt64 = 0x2545_f491_4f6c_dd1d) -> Data {
+        var state = seed
+        var bytes = [UInt8](repeating: 0, count: count)
+        for index in bytes.indices {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            bytes[index] = UInt8(truncatingIfNeeded: state >> 60) &* 13 &+ 0x41
+        }
+        return Data(bytes)
+    }
+
+    /// A program of 2 MiB, about the size of a real one, whose DEFLATE body the Compression framework does not
+    /// inflate in one call to `compression_stream_process`: the call is repeated until the stream ends.
+    @Test func aLargeProgramIsInflatedToTheEnd() throws {
+        let large = Self.partlyCompressible(2 * 1024 * 1024)
+        let archive = ToolArchives.gzip(ToolArchives.tar([ToolArchives.entry("tmux", body: large)]))
+        #expect(archive.count < large.count * 3 / 4)
+        #expect(try unpack(archive, member: ToolArchives.member(large)) == large)
+    }
+
+    /// A large body cut short is refused: the repeated call ends in an error or in a call that moves nothing.
+    @Test func aLargeProgramCutShortIsRefused() {
+        let large = Self.partlyCompressible(2 * 1024 * 1024)
+        let archive = ToolArchives.gzip(ToolArchives.tar([ToolArchives.entry("tmux", body: large)]))
+        let member = ToolArchives.member(large)
+        for cut in [archive.prefix(archive.count / 2), archive.dropLast(4096), archive.dropLast(9)] {
+            #expect(throws: ToolFetchProblem.mismatch) { try unpack(Data(cut), member: member) }
+        }
+    }
+
+    /// With a large program the room is still its size plus 64 KiB, and no more, however many calls inflating takes.
+    @Test func aLargeBodyPastTheRoomIsRefused() throws {
+        let large = Self.partlyCompressible(2 * 1024 * 1024)
+        let member = ToolArchives.member(large)
+        func archive(filler: Int) -> Data {
+            let filler = ToolArchives.entry("filler", body: Self.partlyCompressible(filler, seed: 5))
+            return ToolArchives.gzip(ToolArchives.tar([filler, ToolArchives.entry("tmux", body: large)]))
+        }
+        #expect(try unpack(archive(filler: 60 * 1024), member: member) == large)
+        #expect(throws: ToolFetchProblem.mismatch) { try unpack(archive(filler: 64 * 1024), member: member) }
+        // The small program's pin leaves room for about 67 KiB, far less than the 2 MiB the body inflates to.
+        let oversized = ToolArchives.gzip(ToolArchives.tar([ToolArchives.entry("tmux", body: large)]))
+        #expect(throws: ToolFetchProblem.mismatch) { try unpack(oversized, member: self.member) }
+    }
+
     @Test func anEntryCutShortIsRefused() {
         let whole = ToolArchives.entry("tmux", body: program)
         let tar = whole.prefix(512 + program.count / 2)
