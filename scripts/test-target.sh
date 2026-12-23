@@ -38,7 +38,7 @@ log=".build/test-target-$target.log"
 # stood. Not less: the test output reaches the log in blocks (about 16 KiB on CI), so a healthy run's log stands still
 # from one block to the next. In four green runs of check (21 and 22 December 2026) that was up to 35 seconds for
 # MacMoshKitTests and up to 675 seconds for MacMoshHostTests. Not more: the host tests start about 15 minutes into the
-# 90-minute job and take about 60, and 1500 seconds still stops a run that sticks in their first 50 minutes. The build
+# 90-minute job and take about 60, and 1500 seconds still stops a run that sticks in their first 45 minutes. The build
 # before "Test run started" is never stopped.
 quiet_after=${MACMOSH_QUIET_SECONDS:-8}
 stuck_after=${MACMOSH_STUCK_SECONDS:-1500}
@@ -65,9 +65,10 @@ take_round() {
         echo "$line (threads: $threads)"
         sample "$pid" 2 -file "$samples/round-$taken-$pid.sample.txt" > /dev/null 2>&1 &
     done
-    # A sample takes 2 seconds. One still there after 30 is ended, so a sample that hangs cannot hold back the stop.
+    # A sample takes 2 seconds and then names what it saw, which is slow for a large process on a busy runner. One still
+    # there after 120 seconds is ended, so a sample that hangs cannot hold back the stop.
     # `jobs -pr` lists only samples this shell has not seen end, so no number used again by another process is signalled.
-    for _ in $(seq 300); do [ -n "$(jobs -pr)" ] || break; /bin/sleep 0.1; done
+    for _ in $(seq 1200); do [ -n "$(jobs -pr)" ] || break; /bin/sleep 0.1; done
     for pid in $(jobs -pr); do kill -KILL "$pid" 2> /dev/null || true; done
     wait
     for report in "$samples/round-$taken"-*.sample.txt; do
