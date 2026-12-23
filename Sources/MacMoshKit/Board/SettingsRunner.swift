@@ -171,7 +171,7 @@ public final class SettingsRunner: ObservableObject {
     /// could swap (issue #435).
     ///
     /// A workhorse field's save (`save(_:of:typed:shown:)`, another file, under the store's own lock) does not go
-    /// through it, and nor do the removals, which are not this runner's.
+    /// through it, and runs on a thread of its own instead; nor do the removals, which are not this runner's.
     ///
     /// Two caveats. The order between two clicks rests on the main-actor tasks that call the runner starting in the
     /// order they were created: the place in the order is taken when the call reaches the runner. And a `status()`
@@ -297,7 +297,9 @@ public final class SettingsRunner: ObservableObject {
     /// Saves one field of one workhorse: a choice when it is clicked, a text field when it is left or Return is
     /// pressed. A value equal to the stored one does nothing. `shown` is what a text field showed before the person
     /// typed: text equal to it is no change, whatever the file holds now, so a field passed through without typing
-    /// never writes back a value another writer (`macmosh set`) has changed since.
+    /// never writes back a value another writer (`macmosh set`) has changed since. The save runs on a thread of its
+    /// own (`awaitOnOwnThread`), not on Swift's shared pool: it waits on the store's lock while `macmosh set` or a
+    /// check holds it, and a pool thread held that way can hold up every other task in the process (issue #279).
     @discardableResult
     public func save(_ field: SettingField, of id: String, typed: String, shown: String? = nil) async -> SettingOutcome {
         if let shown, SettingsRules.sameAsShown(field, typed: typed, shown: shown) { return .unchanged }
@@ -307,7 +309,7 @@ public final class SettingsRunner: ObservableObject {
         defer { saving.remove(key) }
         let name = list.first { $0.id == id }?.name ?? id
         let writer = self.writer
-        let outcome = await Task.detached { writer.save(field, of: id, name: name, typed: typed) }.value
+        let outcome = await awaitOnOwnThread { writer.save(field, of: id, name: name, typed: typed) }
         await finish(outcome, section: id, field: field)
         return outcome
     }
