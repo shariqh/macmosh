@@ -329,7 +329,7 @@ struct ToolUnpackTests {
     /// One archive made by `/usr/bin/tar` in a temporary folder, the way tmux-builds' release is a `.tar.gz`, with
     /// and without `COPYFILE_DISABLE=1`. The file carries an extended attribute, so tar has something to write as a
     /// `._tmux` entry; whether it does is unverified, and the hand-built `._tmux` case covers it either way.
-    @Test(arguments: [true, false]) func anArchiveMadeByTar(copyfileDisabled: Bool) throws {
+    @Test(arguments: [true, false]) func anArchiveMadeByTar(copyfileDisabled: Bool) async throws {
         let folder = try temporaryFolder()
         let file = folder.appendingPathComponent("tmux")
         try program.write(to: file)
@@ -341,9 +341,9 @@ struct ToolUnpackTests {
         var environment = ["PATH": "/usr/bin:/bin"]
         if copyfileDisabled { environment["COPYFILE_DISABLE"] = "1" }
         tar.environment = environment
-        try tar.run()
-        tar.waitUntilExit()
-        #expect(tar.terminationStatus == 0)
+        let end = try await runToExit(tar, limit: .seconds(60))
+        #expect(!end.stopped)
+        #expect(end.status == 0)
         let archive = try Data(contentsOf: out)
         #expect(try unpack(archive, member: member) == program)
     }
