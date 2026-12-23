@@ -87,13 +87,22 @@ enum ToolArchives {
         return out.prefix(written)
     }
 
+    /// gzip's CRC-32 (the reflected polynomial 0xedb88320), a byte at a time from a 256-entry table.
     static func crc32(_ data: Data) -> UInt32 {
         var crc: UInt32 = 0xffff_ffff
-        for byte in data {
-            crc ^= UInt32(byte)
-            for _ in 0..<8 { crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xedb8_8320 : crc >> 1 }
+        crcTable.withUnsafeBufferPointer { table in
+            data.withUnsafeBytes { bytes in
+                for byte in bytes { crc = table[Int((crc ^ UInt32(byte)) & 0xff)] ^ (crc >> 8) }
+            }
         }
         return ~crc
+    }
+
+    /// Each byte's CRC-32 step, worked out bit by bit once.
+    private static let crcTable: [UInt32] = (0..<256).map { value in
+        var crc = UInt32(value)
+        for _ in 0..<8 { crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xedb8_8320 : crc >> 1 }
+        return crc
     }
 
     static func sha256(_ data: Data) -> String {
