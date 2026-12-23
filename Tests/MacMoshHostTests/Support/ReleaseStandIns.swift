@@ -228,6 +228,24 @@ extension ReleaseHarness {
             esac
             echo arm64
             """#),
+        // `stat -f %d <path>` answers a made-up device number for a folder the `diskutil` stand-in holds as attached, as
+        // a mounted volume is another device than the folder it is mounted in; everything else is the real stat. Its
+        // calls are not logged, so no script's list of calls changes.
+        ("stat", #"""
+            #!/bin/bash
+            if [ "$#" -eq 3 ] && [ "$1" = -f ] && [ "$2" = %d ] && [ -n "${STANDIN_LOG:-}" ]; then
+                attached="$(dirname "$STANDIN_LOG")/diskutil-attached"
+                if [ -f "$attached" ]; then
+                    while IFS='|' read -r at _ _; do
+                        if [ -n "$at" ] && [ "$at" = "$3" ]; then
+                            echo 999999
+                            exit 0
+                        fi
+                    done < "$attached"
+                fi
+            fi
+            exec /usr/bin/stat "$@"
+            """#),
         ("ditto", #"""
             #!/bin/bash
             echo "ditto $*" >> "$STANDIN_LOG"
@@ -235,13 +253,41 @@ extension ReleaseHarness {
             [ "${1:-}" = -c ] && has zip-fails && exit 1
             exec /usr/bin/ditto "$@"
             """#),
-        // A disk image is one header line, `stand-in disk image <n>`, and then a tar archive of its source folder, <n>
-        // bytes long. attach reads exactly those <n> bytes, so bytes a stand-in staple appends are never read. Nothing is
-        // mounted: attach unpacks into the mount point, and detach moves what is there to the Trash. A fault named
-        // `image-*` shows on an attached image only.
+        // `hdiutil verify` only: `diskutil image` has no verb that checks an image's checksum ("diskutil image provides
+        // subcommands for attach, create, resize, info, and chpass." man hdiutil, macOS 27.3), so release-checks.sh keeps
+        // that one call (issue #276). Every other hdiutil verb is refused, so a script that still makes, attaches or
+        // detaches an image with hdiutil fails its tests.
         ("hdiutil", #"""
             #!/bin/bash
             echo "hdiutil $*" >> "$STANDIN_LOG"
+            \#(has)
+            if [ "${1:-}" = verify ] && [ "$#" -eq 2 ]; then
+                if has hdiutil-verify-fails; then
+                    echo "hdiutil: verify failed: stand-in" >&2
+                    exit 1
+                fi
+                exit 0
+            fi
+            exit 97
+            """#),
+        // A disk image is one header line, `stand-in disk image <n>`, and then a tar archive of what it holds, <n> bytes
+        // long. attach reads exactly those <n> bytes, so bytes a stand-in staple appends are never read. Nothing is
+        // mounted: attach unpacks into the mount point, and eject moves what is there to the Trash; ejecting an image
+        // attached writable first packs what is at the mount point back into the image. `create blank` makes an image
+        // that holds nothing, and `create from` copies an image that is not attached. What is attached is one
+        // `<mount point>|<rw, rwq or ro>|<image>` line each in `diskutil-attached`, beside $STANDIN_LOG. A fault named
+        // `image-*` shows on an image attached read-only only. `create blank` refuses a file-system option, as macOS 15
+        // did (issue #276, run 50721907950). The fault `fseventsd-logs` stands in for the file-system events service on
+        // the macos-26 runner, which wrote .fseventsd onto a writable blank (the same run): a writable attach makes the
+        // folder, and its eject writes a log into it before packing, unless .fseventsd/no_log was in the image when it was
+        // attached (`rwq`). That the service reads no_log only at the mount is this model's assumption; Apple's guide
+        // says only to make the file. `info <mount point>` answers for an attached image only, with the made-up lines below:
+        // an APFS volume named MacMosh, unless the fault `volume-not-apfs` (ExFAT) or `volume-other-name` (untitled) is
+        // set; `info-fails` makes it fail. Its other lines hold a made-up identifier that no script may print. The faults
+        // `attach-fails-2` and `eject-fails-2` fail only the second attach or the second eject of a harness.
+        ("diskutil", #"""
+            #!/bin/bash
+            echo "diskutil $*" >> "$STANDIN_LOG"
             \#(has)
             export COPYFILE_DISABLE=1
             # A mount point must lie inside the harness folder, the folder of $STANDIN_LOG (the harness sets it for every
@@ -257,118 +303,211 @@ extension ReleaseHarness {
                 return 0
             }
             refuse() {
-                echo "hdiutil: the stand-in refuses a path outside the harness: ${1:-(none)}" >&2
+                echo "diskutil: the stand-in refuses a path outside the harness: ${1:-(none)}" >&2
                 exit 97
             }
-            verb=${1:-}
-            [ "$#" -eq 0 ] || shift
-            case "$verb" in
-                create)
-                    src=""
-                    previous=""
-                    for last in "$@"; do
-                        [ "$previous" = -srcfolder ] && src=$last
-                        previous=$last
-                    done
-                    [ -d "$src" ] && [ -n "$last" ] || exit 97
-                    # The real tool does not overwrite unless given -ov (man hdiutil: "-ov overwrite an existing file. The
-                    # default is not to overwrite existing files."), so neither does the stand-in.
-                    if [ -e "$last" ] || [ -L "$last" ]; then
-                        case " $* " in
-                            *" -ov "*) ;;
-                            *)
-                                echo "hdiutil: create failed - File exists" >&2
-                                exit 1
+            [ -n "${STANDIN_LOG:-}" ] || exit 97
+            attached="$(dirname "$STANDIN_LOG")/diskutil-attached"
+            touch "$attached"
+            # pack <folder> <image>; an empty <folder> makes an image that holds nothing.
+            pack() {
+                local size
+                if [ -z "$1" ]; then
+                    size=$(/usr/bin/tar -cf - -T /dev/null | wc -c | tr -d '[:space:]')
+                    { printf 'stand-in disk image %s\n' "$size"; /usr/bin/tar -cf - -T /dev/null; } > "$2"
+                    return
+                fi
+                size=$(/usr/bin/tar -cf - -C "$1" . | wc -c | tr -d '[:space:]')
+                { printf 'stand-in disk image %s\n' "$size"; /usr/bin/tar -cf - -C "$1" .; } > "$2"
+            }
+            # The header of a stand-in image, or nothing; the real tool said "Error: The disk image is corrupted" when given
+            # a file that is not an image (macOS 27.3, a trial).
+            header() {
+                local line
+                line=$(head -n 1 "$1" 2> /dev/null || true)
+                case "$line" in "stand-in disk image "[0-9]*) echo "$line" ;; esac
+            }
+            # The words that are neither an option nor an option's value, in order; the values of --mountPoint and --format.
+            words=()
+            mount=""
+            format=""
+            read_only=0
+            previous=""
+            for word in "$@"; do
+                case "$previous" in
+                    --mountPoint) mount=$word ;;
+                    --format) format=$word ;;
+                    --size | --volumeName) ;;
+                    *)
+                        case "$word" in
+                            --readOnly) read_only=1 ;;
+                            -*) ;;
+                            *) words+=("$word") ;;
+                        esac
+                        ;;
+                esac
+                previous=$word
+            done
+            case "${words[0]:-} ${words[1]:-} ${words[2]:-}" in
+                "image create blank")
+                    for word in "$@"; do
+                        case "$word" in
+                            -fs | --fs)
+                                echo "Error: the stand-in, as macOS 15, has no file-system option: $word" >&2
+                                exit 97
                                 ;;
                         esac
+                    done
+                    [ "${#words[@]}" -eq 4 ] && [ "$format" = RAW ] || exit 97
+                    if has blank-fails; then
+                        echo "Error: stand-in blank image failed" >&2
+                        exit 1
+                    fi
+                    pack "" "${words[3]}"
+                    echo "${words[3]} created"
+                    exit 0
+                    ;;
+                "image create from")
+                    [ "${#words[@]}" -eq 5 ] && [ -n "$format" ] || exit 97
+                    source=${words[3]}
+                    destination=${words[4]}
+                    while IFS='|' read -r _ _ image; do
+                        if [ "$image" = "$source" ]; then
+                            echo "Error: stand-in: $source is attached" >&2
+                            exit 1
+                        fi
+                    done < "$attached"
+                    if [ -z "$(header "$source")" ]; then
+                        echo "Error: The disk image is corrupted" >&2
+                        exit 1
                     fi
                     if has create-fails; then
-                        printf 'stand-in partial image' > "$last"
-                        echo "hdiutil: create failed: stand-in" >&2
+                        printf 'stand-in partial image' > "$destination"
+                        echo "Error: stand-in create failed" >&2
                         exit 1
                     fi
-                    size=$(/usr/bin/tar -cf - -C "$src" . | wc -c | tr -d '[:space:]')
-                    {
-                        printf 'stand-in disk image %s\n' "$size"
-                        /usr/bin/tar -cf - -C "$src" .
-                    } > "$last"
+                    # The real tool wrote over an existing destination and said nothing of it (macOS 27.3, a trial; the
+                    # manual does not say), so the stand-in does too.
+                    cat "$source" > "$destination"
+                    echo "$destination created"
                     exit 0
                     ;;
-                verify)
-                    if has hdiutil-verify-fails; then
-                        echo "hdiutil: verify failed: stand-in" >&2
-                        exit 1
-                    fi
-                    exit 0
-                    ;;
-                attach)
-                    # The image is the one word that is neither an option nor the value of -mountpoint, wherever it stands.
-                    image=""
-                    mount=""
-                    previous=""
-                    for word in "$@"; do
-                        if [ "$previous" = -mountpoint ]; then
-                            mount=$word
-                        else
-                            case "$word" in
-                                -*) ;;
-                                *)
-                                    [ -z "$image" ] || exit 97
-                                    image=$word
-                                    ;;
-                            esac
-                        fi
-                        previous=$word
-                    done
-                    [ -n "$image" ] || exit 97
+                "image attach "*)
+                    [ "${#words[@]}" -eq 3 ] || exit 97
+                    image=${words[2]}
                     inside "$mount" || refuse "$mount"
-                    if has attach-fails; then
-                        echo "hdiutil: attach failed: stand-in" >&2
+                    if has attach-fails || { has attach-fails-2 && [ "$(grep -c '^diskutil image attach ' "$STANDIN_LOG")" -eq 2 ]; }; then
+                        echo "Error: stand-in attach failed" >&2
                         exit 1
                     fi
-                    header=$(head -n 1 "$image" 2> /dev/null || true)
-                    case "$header" in
-                        "stand-in disk image "[0-9]*) ;;
-                        *)
-                            echo "hdiutil: attach failed: $image is not a stand-in disk image" >&2
+                    while IFS='|' read -r at _ _; do
+                        if [ "$at" = "$mount" ]; then
+                            echo "Error: stand-in: something is attached at $mount already" >&2
                             exit 1
-                            ;;
-                    esac
-                    size=${header#stand-in disk image }
-                    skip=$(( ${#header} + 1 ))
+                        fi
+                    done < "$attached"
+                    first=$(header "$image")
+                    if [ -z "$first" ]; then
+                        echo "Error: The disk image is corrupted" >&2
+                        exit 1
+                    fi
+                    size=${first#stand-in disk image }
+                    skip=$(( ${#first} + 1 ))
                     mkdir -p "$mount"
                     tail -c +$(( skip + 1 )) "$image" | head -c "$size" | /usr/bin/tar -xpf - -C "$mount" || exit 1
-                    has image-extra-entry && : > "$mount/stand-in-extra"
-                    has image-other-layout && echo "stand-in other layout" > "$mount/.DS_Store"
-                    if has image-other-app && [ -f "$mount/MacMosh.app/Contents/MacOS/MacMosh" ]; then
-                        printf 'X' | dd of="$mount/MacMosh.app/Contents/MacOS/MacMosh" bs=1 seek=0 conv=notrunc 2> /dev/null
+                    mode=rw
+                    if [ "$read_only" -eq 0 ] && [ -e "$mount/.fseventsd/no_log" ]; then
+                        mode=rwq
+                    elif [ "$read_only" -eq 0 ] && has fseventsd-logs; then
+                        mkdir -p "$mount/.fseventsd"
+                        : > "$mount/.fseventsd/fseventsd-uuid"
                     fi
-                    if has image-other-link; then
-                        link=$(find "$mount/MacMosh.app" -type l 2> /dev/null | sort | head -n 1)
-                        [ -z "$link" ] || ln -sfn /stand-in-elsewhere "$link"
+                    if [ "$read_only" -eq 1 ]; then
+                        mode=ro
+                        has image-extra-entry && : > "$mount/stand-in-extra"
+                        has image-other-layout && echo "stand-in other layout" > "$mount/.DS_Store"
+                        if has image-other-app && [ -f "$mount/MacMosh.app/Contents/MacOS/MacMosh" ]; then
+                            printf 'X' | dd of="$mount/MacMosh.app/Contents/MacOS/MacMosh" bs=1 seek=0 conv=notrunc 2> /dev/null
+                        fi
+                        if has image-other-link; then
+                            link=$(find "$mount/MacMosh.app" -type l 2> /dev/null | sort | head -n 1)
+                            [ -z "$link" ] || ln -sfn /stand-in-elsewhere "$link"
+                        fi
                     fi
-                    echo "/dev/disk9s1 Apple_APFS $mount"
-                    exit 0
-                    ;;
-                detach)
-                    mount=""
-                    for word in "$@"; do
-                        case "$word" in -*) ;; *) mount=$word ;; esac
-                    done
-                    inside "$mount" || refuse "$mount"
-                    if has detach-fails; then
-                        echo "hdiutil: couldn't unmount \"$mount\" - Resource busy" >&2
-                        exit 16
-                    fi
-                    [ -d "$mount" ] || exit 1
-                    mkdir -p "$HOME/.Trash"
-                    n=1
-                    while [ -e "$HOME/.Trash/hdiutil-detached-$n" ]; do n=$((n + 1)); done
-                    mkdir "$HOME/.Trash/hdiutil-detached-$n"
-                    find "$mount" -mindepth 1 -maxdepth 1 -exec mv {} "$HOME/.Trash/hdiutil-detached-$n/" \;
+                    echo "$mount|$mode|$image" >> "$attached"
+                    printf '/dev/disk9\tGUID_partition_scheme\n/dev/disk9s1\tApple_APFS\n/dev/disk10\tApple_APFS_Container\n'
+                    printf '/dev/disk10s1\tApple_APFS_Volume\t%s\n' "$mount"
                     exit 0
                     ;;
             esac
+            if [ "${words[0]:-}" = info ]; then
+                [ "${#words[@]}" -eq 2 ] || exit 97
+                device=${words[1]}
+                inside "$device" || refuse "$device"
+                if has info-fails; then
+                    echo "Could not find disk: $device" >&2
+                    exit 1
+                fi
+                found=""
+                while IFS='|' read -r at _ _; do
+                    [ "$at" != "$device" ] || found=1
+                done < "$attached"
+                if [ -z "$found" ]; then
+                    echo "Could not find disk: $device" >&2
+                    exit 1
+                fi
+                personality=APFS
+                has volume-not-apfs && personality=ExFAT
+                volume_name=MacMosh
+                has volume-other-name && volume_name=untitled
+                printf '   Device Identifier:         disk10s1\n'
+                printf '   Volume Name:               %s\n' "$volume_name"
+                printf '   Mounted:                   Yes\n'
+                printf '   Mount Point:               %s\n' "$device"
+                printf '   File System Personality:   %s\n' "$personality"
+                printf '   Volume UUID:               STAND-IN-VOLUME-UUID-0000\n'
+                printf '   Owners:                    Disabled\n'
+                exit 0
+            fi
+            if [ "${words[0]:-}" = eject ]; then
+                case "${#words[@]} ${words[1]:-}" in
+                    "2 "*) device=${words[1]} ;;
+                    "3 force") device=${words[2]} ;;
+                    *) exit 97 ;;
+                esac
+                inside "$device" || refuse "$device"
+                if has eject-fails || { has eject-fails-2 && [ "$(grep -c '^diskutil eject ' "$STANDIN_LOG")" -eq 2 ]; }; then
+                    echo "Error: stand-in: $device is busy" >&2
+                    exit 1
+                fi
+                found=""
+                rest=""
+                while IFS='|' read -r at mode image; do
+                    if [ -z "$found" ] && [ "$at" = "$device" ]; then
+                        found=$mode
+                        source=$image
+                    elif [ -n "$at" ]; then
+                        rest="${rest}${at}|${mode}|${image}"$'\n'
+                    fi
+                done < "$attached"
+                if [ -z "$found" ]; then
+                    echo "Could not find disk: $device" >&2
+                    exit 1
+                fi
+                if [ "$found" = rw ] && has fseventsd-logs; then
+                    mkdir -p "$device/.fseventsd"
+                    : > "$device/.fseventsd/0000000000000001"
+                fi
+                [ "$found" = ro ] || pack "$device" "$source"
+                mkdir -p "$HOME/.Trash"
+                n=1
+                while [ -e "$HOME/.Trash/diskutil-ejected-$n" ]; do n=$((n + 1)); done
+                mkdir "$HOME/.Trash/diskutil-ejected-$n"
+                find "$device" -mindepth 1 -maxdepth 1 -exec mv {} "$HOME/.Trash/diskutil-ejected-$n/" \;
+                printf '%s' "$rest" > "$attached"
+                echo "Disk $device ejected"
+                exit 0
+            fi
             exit 97
             """#),
         ("xcrun", #"""

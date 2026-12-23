@@ -22,7 +22,7 @@
 #   disk-image-$PICTURES_OS-light.png          the screen with the image's window open, in light
 #   disk-image-$PICTURES_OS-dark.png           the same after the runner switched to dark and the window was opened again
 #
-# The parts, in order: the version and the bundle identifier; the image; its listing; image-built (and hdiutil info
+# The parts, in order: the version and the bundle identifier; the image; its listing; image-built (and diskutil list
 # after it, to show nothing is still attached); the signature lines; the signed copy before and after an attach; the
 # pictures. Each part runs even when an earlier one failed, wherever it still can: a part that needs the image says so
 # when there is none. A failed part prints "disk-image-pictures: FAILED: <what>" at once, and at the very end the script
@@ -75,13 +75,16 @@ mounts=""
 work=""
 stuck=""
 
-# Detaches what is attached at $1, giving a busy device a few tries: `hdiutil detach` takes a mount point as its
-# argument ("As of Mac OS X 10.4, dev_name can also be a mountpoint" [man hdiutil]). $2 is "-force" only in the exit trap
-# ("-force ignore open files on mounted volumes, etc." [man hdiutil]). Each try has its limit of 60 seconds.
+# Ejects what is attached at $1, giving a busy device a few tries. Images are attached with `diskutil image`, not the
+# deprecated hdiutil (issue #276): "In macOS 27.0, hdiutil is deprecated. Use diskutil image instead for all disk image
+# operations." [man hdiutil] hdiutil's "detach" is "diskutil eject" (the table in man hdiutil), which takes a mount
+# point: "In most cases, a "custom" mount point e.g. /your/custom/mountpoint/here is also accepted." [man diskutil,
+# DEVICES] $2 is "force" only in the exit trap ("eject [force] device"; "Force will force-unmount the volumes" [man
+# diskutil]). Each try has its limit of 60 seconds.
 detach() {
     local attempt=1
     while [ "$attempt" -le 3 ]; do
-        if lim 60 hdiutil detach "$1" ${2:+"$2"}; then
+        if lim 60 diskutil eject ${2:+"$2"} "$1"; then
             return 0
         fi
         echo "disk-image-pictures: detach of $1 failed (try $attempt of 3)" >&2
@@ -115,11 +118,11 @@ tidy() {
     local status=$? line
     trap - EXIT
     if [ -n "$shown_attached" ]; then
-        detach "$volume" -force || stuck="$volume"
+        detach "$volume" force || stuck="$volume"
     fi
     while IFS= read -r line; do
         if [ -n "$line" ]; then
-            detach "$line" -force || stuck="$line"
+            detach "$line" force || stuck="$line"
         fi
     done <<< "$mounts"
     if [ -n "$stuck" ]; then
@@ -152,8 +155,8 @@ if ! mkdir -p "$PICTURES_OUT"; then
 fi
 out=$(cd "$PICTURES_OUT" && pwd)
 
-# The templates are given in full: a mount point must be absolute ("-mountpoint path" [man hdiutil]) and mktemp -t would
-# use the per-user temporary folder before TMPDIR.
+# The templates are given in full: a mount point is given as an absolute path, as release-checks.sh gives its own, and
+# mktemp -t would use the per-user temporary folder before TMPDIR.
 base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 case "$base" in /*) ;; *) base=$PWD/$base ;; esac
 work=$(mktemp -d "${base%/}/macmosh-disk-image-pictures.XXXXXX") || {
@@ -193,8 +196,9 @@ record() {
 }
 
 # attach_hidden <image> <part>: attaches the image read-only, hidden from Finder, at a folder of our own (an absolute path),
-# as release-checks.sh does. "-readonly force the resulting device to be read-only"; "-nobrowse render any volumes
-# invisible in applications such as the macOS Finder."; "hdiutil defaults to -noautoopen" [man hdiutil]. Sets $mount.
+# as release-checks.sh does. "If readOnly is specified, then the disk image is attached read-only"; "nobrowse can be
+# supplied to hide the mounted volume in the disk image from GUI applications (such as Finder)" [man diskutil, attach].
+# Sets $mount.
 mount=""
 attach_hidden() {
     local text
@@ -204,9 +208,9 @@ attach_hidden() {
         return 1
     }
     step "attaching ${1##*/} read-only and hidden at $mount (limit 120 seconds)"
-    if ! text=$(lim 120 hdiutil attach "$1" -readonly -nobrowse -noautoopen -mountpoint "$mount" 2>&1); then
+    if ! text=$(lim 120 diskutil image attach --readOnly --nobrowse --mountPoint "$mount" "$1" 2>&1); then
         echo "$text" >&2
-        part_failed "$2: hdiutil could not attach ${1##*/} read-only, or ran past its 120 seconds; its output is above."
+        part_failed "$2: diskutil could not attach ${1##*/} read-only, or ran past its 120 seconds; its output is above."
         trash_folder "$mount"
         mount=""
         return 1
@@ -285,7 +289,7 @@ part_make() {
     step "the image is $image"
 }
 
-# Part 3. The image's top level, as hdiutil and its volume make it: release-checks.sh allows only four entries and
+# Part 3. The image's top level, as diskutil and its volume make it: release-checks.sh allows only four entries and
 # what image_allowed_extras lists, so this listing is what the list is read from (plan Ruling 6; Gate G3). Printed first,
 # so that a listing exists even when image-built refuses an entry.
 part_listing() {
@@ -322,10 +326,10 @@ part_listing() {
     detach_hidden "the listing" || return 1
 }
 
-# Part 4. release-checks.sh image-built; its own output is shown, pass or fail. Then hdiutil info, so that the run shows
-# whether anything is still attached (pre-flight ruling P-16: the manual does not say whether detaching a mount point
-# releases the whole image). "info display information about DiskImages.framework, the disk image driver, and any images
-# that are currently attached." [man hdiutil]
+# Part 4. release-checks.sh image-built; its own output is shown, pass or fail. Then diskutil list, so that the run shows
+# whether anything is still attached (pre-flight ruling P-16: the manual does not say whether ejecting a mount point
+# releases the whole image; on macOS 27.3 it did, a trial of 18 December 2026). "List disks, including internal and
+# external disks, whole disks and partitions, and various kinds of virtual or offline disks." [man diskutil]
 part_built() {
     if need_image "image-built"; then
         step "checking the image with release-checks.sh image-built (limit 300 seconds)"
@@ -334,9 +338,9 @@ part_built() {
         fi
     fi
     # Printed whether or not there was an image to check, so that the run shows what is attached either way.
-    step "what is attached now: hdiutil info (limit 60 seconds)"
-    if ! lim 60 hdiutil info; then
-        echo "disk-image-pictures: hdiutil info did not answer" >&2
+    step "what is attached now: diskutil list (limit 60 seconds)"
+    if ! lim 60 diskutil list; then
+        echo "disk-image-pictures: diskutil list did not answer" >&2
     fi
 }
 
@@ -409,13 +413,13 @@ part_signatures() {
     step "the app's line: $app_line"
 }
 
-# Part 6. Whether one attach disturbs a signed image (pre-flight ruling P-17). "If hdiutil can write to an image it has
-# verified, attach will store an attribute with the image so that it will not be verified again unless its timestamp
-# changes." [man hdiutil, -[no]verify] Nothing says whether that breaks `codesign --verify --strict` on a signed image,
-# so the copy is verified, attached once as image-built attaches, detached and verified again. image-built runs `hdiutil
-# verify` before it attaches and the copy is only attached, without that: the manual says "By default, hdiutil attach
-# attempts to intelligently verify images that contain checksums before attaching them.", so the attach itself is what may
-# store the attribute, and that is the thing this step looks for; the extended attributes
+# Part 6. Whether one attach disturbs a signed image (pre-flight ruling P-17). Of hdiutil's attach its manual says "If
+# hdiutil can write to an image it has verified, attach will store an attribute with the image so that it will not be
+# verified again unless its timestamp changes." [man hdiutil, -[no]verify]; of `diskutil image attach` the manual says
+# nothing either way [man diskutil]. Nothing says whether such an attribute breaks `codesign --verify --strict` on a signed
+# image, so the copy is verified, attached once as image-built attaches, ejected and verified again. image-built runs
+# `hdiutil verify` before it attaches and the copy is only attached, without that, so the attach itself is what may store
+# an attribute, and that is the thing this step looks for; the extended attributes
 # of the copy and of the original image are written down. "--strict ... apply additional restrictions beyond the
 # defaults" [man codesign]. A failed verify is a finding that is recorded, not a failed part.
 part_verify() {
@@ -500,8 +504,10 @@ take_picture() {
     fi
 }
 
-# Part 7. The pictures: the image as a person sees it. Attached without -nobrowse, so that it stands at /Volumes/MacMosh
-# ("-nobrowse render any volumes invisible in applications such as the macOS Finder." [man hdiutil]); the signed copy,
+# Part 7. The pictures: the image as a person sees it. Attached without --nobrowse and without --mountPoint, so that it
+# stands at /Volumes/MacMosh ("nobrowse can be supplied to hide the mounted volume in the disk image from GUI applications
+# (such as Finder)" [man diskutil, attach]); the check below stops when it is not there. The manual names no counterpart
+# of hdiutil's -noautoopen [man diskutil]; show_window opens the window either way. The signed copy,
 # which has the same volume name, is never attached at the same time (part 6 detached it).
 part_pictures() {
     local text started known answer style
@@ -512,9 +518,9 @@ part_pictures() {
         return 1
     fi
     step "attaching ${image##*/} read-only, visible to Finder, at $volume (limit 120 seconds)"
-    if ! text=$(lim 120 hdiutil attach -readonly -noautoopen "$image" 2>&1); then
+    if ! text=$(lim 120 diskutil image attach --readOnly "$image" 2>&1); then
         echo "$text" >&2
-        part_failed "the pictures: hdiutil could not attach ${image##*/}, or ran past its 120 seconds; its output is above."
+        part_failed "the pictures: diskutil could not attach ${image##*/}, or ran past its 120 seconds; its output is above."
         return 1
     fi
     echo "$text"

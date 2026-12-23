@@ -29,6 +29,11 @@ swiftc -typecheck scripts/disk-image/draw-background.swift
 echo "check.sh: swift build"
 swift build
 
+# The limits the timed tests run under, for reading a stall in the log (issue #441). A key this macOS lacks prints
+# nothing and fails nothing.
+echo "check.sh: $(sysctl -n hw.ncpu 2> /dev/null || true) CPUs, $(sysctl -n hw.activecpu 2> /dev/null || true) active," \
+    "kern.wq_max_constrained_threads $(sysctl -n kern.wq_max_constrained_threads 2> /dev/null || true)"
+
 echo "check.sh: swift test, a process for each test target"
 # The host tests keep threads of Swift's shared pool that the timed tests of MacMoshKitTests need (issue #278).
 scripts/test-target.sh MacMoshKitTests
