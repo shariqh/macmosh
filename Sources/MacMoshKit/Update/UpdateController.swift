@@ -302,10 +302,11 @@ public final class UpdateController: ObservableObject {
         }
     }
 
-    /// Removes a staged copy that will not be installed, off the main actor, as it is the size of the app.
+    /// Removes a staged copy that will not be installed, off the main actor, as it is the size of the app, and on a
+    /// thread of its own rather than one of Swift's shared threads (#451).
     private func discard(_ staged: StagedUpdate) async {
         let stager = parts.stager
-        await Task.detached { stager.discard(staged) }.value
+        await awaitOnOwnThread { stager.discard(staged) }
     }
 
     /// Stops the download, or the staging, that is running; the phase goes back to the offer when it has stopped.
@@ -335,8 +336,10 @@ public final class UpdateController: ObservableObject {
             return
         }
         phase = .installing(offer)
+        // The install checks the staged copy's signature again, which waits for work handed to Dispatch, so it runs
+        // on a thread of its own rather than one of Swift's shared threads (#451).
         let installer = parts.installer, from = parts.runningVersion
-        let result = await Task.detached { installer.install(staged, from: from, to: offer.version) }.value
+        let result = await awaitOnOwnThread { installer.install(staged, from: from, to: offer.version) }
         switch result {
         case .installed:
             // The staged folder now holds the old app, the way back (design 4.4 step 5 and 4.5): it stays.

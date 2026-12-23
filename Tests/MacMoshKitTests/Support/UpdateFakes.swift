@@ -32,14 +32,16 @@ extension FeedSamples {
 }
 
 /// A stand-in `SignatureChecker` (design section 5, rules 2 and 3) that answers `developerID` for the running app and
-/// `accepts` for every staged app, and records what it was asked. `probe`, when given, is called with each staged app
-/// at the moment it is asked, so a test can look at the disk then.
+/// `accepts` for every staged app, and records what it was asked and the name of the thread each staged app was asked
+/// on. `probe`, when given, is called with each staged app at the moment it is asked, so a test can look at the disk
+/// then.
 final class StubSignature: SignatureChecker, @unchecked Sendable {
     private let accepts: Bool
     private let developerID: Bool
     private let probe: (@Sendable (URL) -> Void)?
     private let lock = NSLock()
     private var apps: [URL] = []
+    private var threadNames: [String?] = []
     private var runningCount = 0
 
     init(accepts: Bool = true, developerID: Bool = true, probe: (@Sendable (URL) -> Void)? = nil) {
@@ -50,6 +52,8 @@ final class StubSignature: SignatureChecker, @unchecked Sendable {
 
     /// The apps `satisfiesRunningApp` was asked about, oldest first.
     var asked: [URL] { lock.withLock { apps } }
+    /// The names of the threads the staged apps were asked about on, in the same order.
+    var askedOn: [String?] { lock.withLock { threadNames } }
     /// How many times `runningIsDeveloperID` was asked.
     var runningAsked: Int { lock.withLock { runningCount } }
 
@@ -59,7 +63,8 @@ final class StubSignature: SignatureChecker, @unchecked Sendable {
     }
 
     func satisfiesRunningApp(_ app: URL) -> Bool {
-        lock.withLock { apps.append(app) }
+        let name = Thread.current.name
+        lock.withLock { apps.append(app); threadNames.append(name) }
         probe?(app)
         return accepts
     }
@@ -209,13 +214,15 @@ final class FakeDownloader: UpdateDownloading, @unchecked Sendable {
 
 /// A stand-in `UpdateStaging` that returns `result` on every call and records the zips it was given. With a `gate`,
 /// the first call holds on it and then returns `result` whether or not its task was cancelled (a stager whose last
-/// step has run, or whose `ditto` was stopped, answers so). It records the staged copies it was asked to discard.
+/// step has run, or whose `ditto` was stopped, answers so). It records the staged copies it was asked to discard, and
+/// the name of the thread each discard ran on.
 final class FakeStager: UpdateStaging, @unchecked Sendable {
     private let result: Result<StagedUpdate, UpdateFailure>
     private let gate: Gate?
     private let lock = NSLock()
     private var recorded: [URL] = []
     private var discards: [StagedUpdate] = []
+    private var discardThreadNames: [String?] = []
 
     init(_ result: Result<StagedUpdate, UpdateFailure>, gate: Gate? = nil) {
         self.result = result
@@ -226,6 +233,8 @@ final class FakeStager: UpdateStaging, @unchecked Sendable {
     var zips: [URL] { lock.withLock { recorded } }
     /// The staged copies `discard` was given, oldest first.
     var discarded: [StagedUpdate] { lock.withLock { discards } }
+    /// The names of the threads the discards ran on, in the same order.
+    var discardedOn: [String?] { lock.withLock { discardThreadNames } }
 
     func stage(zip: URL, offer: UpdateOffer) async throws -> StagedUpdate {
         let first = lock.withLock { recorded.append(zip); return recorded.count == 1 }
@@ -234,12 +243,13 @@ final class FakeStager: UpdateStaging, @unchecked Sendable {
     }
 
     func discard(_ staged: StagedUpdate) {
-        lock.withLock { discards.append(staged) }
+        let name = Thread.current.name
+        lock.withLock { discards.append(staged); discardThreadNames.append(name) }
     }
 }
 
 /// A stand-in `UpdateInstalling` whose `feasibility()` gives `feasibility` in turn, the last one repeating, and whose
-/// `install` records the call, and whether it ran on the main thread, and returns `result`.
+/// `install` records the call, whether it ran on the main thread and the name of its thread, and returns `result`.
 final class FakeInstaller: UpdateInstalling, @unchecked Sendable {
     struct Install: Equatable {
         var staged: StagedUpdate
@@ -253,6 +263,7 @@ final class FakeInstaller: UpdateInstalling, @unchecked Sendable {
     private var answers: [Infeasible?]
     private var asked = 0
     private var recorded: [Install] = []
+    private var threadNames: [String?] = []
 
     init(feasibility: [Infeasible?] = [nil], result: InstallResult = .installed) {
         self.answers = feasibility
@@ -261,6 +272,8 @@ final class FakeInstaller: UpdateInstalling, @unchecked Sendable {
 
     var feasibilityAsked: Int { lock.withLock { asked } }
     var installs: [Install] { lock.withLock { recorded } }
+    /// The names of the threads the installs ran on, in the same order.
+    var installedOn: [String?] { lock.withLock { threadNames } }
 
     func feasibility() -> Infeasible? {
         lock.withLock {
@@ -271,8 +284,11 @@ final class FakeInstaller: UpdateInstalling, @unchecked Sendable {
     }
 
     func install(_ staged: StagedUpdate, from: UpdateVersion, to: UpdateVersion) -> InstallResult {
-        let main = Thread.isMainThread
-        lock.withLock { recorded.append(Install(staged: staged, from: from, to: to, onMainThread: main)) }
+        let main = Thread.isMainThread, name = Thread.current.name
+        lock.withLock {
+            recorded.append(Install(staged: staged, from: from, to: to, onMainThread: main))
+            threadNames.append(name)
+        }
         return result
     }
 }
