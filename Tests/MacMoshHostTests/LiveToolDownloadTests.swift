@@ -79,11 +79,11 @@ extension HostScriptTests {
                 do {
                     let tar = try ToolFetcher.gunzip([UInt8](archive), limit: diagnosisCap)
                     say("\(pin.name): gunzip: \(tar.count) bytes inflated (the fetcher allows \(limit))")
-                } catch { say("\(pin.name): gunzip: throws \(error)") }
+                } catch { say("\(pin.name): gunzip: throws \(named(error))") }
                 do {
                     _ = try ToolFetcher.unpack(archive, members: pin.members)
                     say("\(pin.name): unpack: works")
-                } catch { say("\(pin.name): unpack: throws \(error)") }
+                } catch { say("\(pin.name): unpack: throws \(named(error))") }
             }
             _ = await received(pin.licences, "licence file", of: pin.name)
         }
@@ -108,8 +108,20 @@ extension HostScriptTests {
                     + "(pinned \(file.size) bytes, SHA-256 \(file.sha256))")
                 return bytes
             } catch {
-                say("\(name): \(what) as received: none, \(error)")
+                say("\(name): \(what) as received: none, \(named(error))")
                 return nil
+            }
+        }
+
+        /// An error as the log may hold it. MacMosh's own problems print as their case names. Any other error prints
+        /// as its domain and code only: a URL error's description holds the signed address the download was sent on to.
+        private static func named(_ error: Error) -> String {
+            switch error {
+            case is ToolFetchProblem, is FetchProblem, is CollectProblem, is DiagnosisTimedOut, is CancellationError:
+                return "\(error)"
+            default:
+                let other = error as NSError
+                return "\(other.domain) \(other.code)"
             }
         }
 
@@ -127,7 +139,7 @@ extension HostScriptTests {
             do {
                 fetched = try await ToolFetcher(network: URLSessionUpdateNetwork()).fetch(pin)
             } catch {
-                Self.say("\(pin.name): fetch threw \(error)")
+                Self.say("\(pin.name): fetch threw \(Self.named(error))")
                 await Self.diagnose(pin)
                 throw error
             }
