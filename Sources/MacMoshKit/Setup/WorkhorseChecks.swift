@@ -16,6 +16,56 @@ enum InstalledScript: Sendable, Equatable {
 /// trusted, no fix is automatic and no password tab is offered. And a fix that changes power,
 /// sharing or security settings, or closes desks, is never `.automatic`.
 enum WorkhorseChecks {
+    /// What `--fix` does about the tools row (design #261, step 5).
+    enum ToolsFix: Sendable, Equatable {
+        /// `brew install` of these formulas on the remote Mac.
+        case homebrew([String])
+        /// These programs, `tmux` then `mosh-server`, fetched on this Mac and copied with their licences into
+        /// `~/.macmosh/tools` on the remote Mac.
+        case fetch([String])
+    }
+
+    /// What `--fix` does when the tools row asks for it (`.automatic`); nil when there is nothing to do. Wherever
+    /// Homebrew is installed, `brew install` of the missing tools only, so a tmux in use is never replaced; without it,
+    /// MacMosh's own copies of the missing programs and of its own programs that don't work.
+    ///
+    /// Until step 4's table turns this on (design #261, task 11), the row asks for a fix only where Homebrew is
+    /// installed, so nothing reaches the fetch ("Shipping in one release"; `ToolsStayAsTodayTests`). Step 4's rows 2 and
+    /// 2m, which fetch MacMosh's broken program again where Homebrew is installed too, come with that table.
+    static func toolsFix(_ s: HostStatus, pins: [ToolPin] = ToolPins.all) -> ToolsFix? {
+        func tool(_ name: String) -> HostStatus.Tool? { s.tools.first { $0.name == name && $0.path != nil } }
+        if tool("brew") != nil {
+            let formulas = ["mosh-server", "tmux"].filter { tool($0) == nil }.map { $0 == "mosh-server" ? "mosh" : $0 }
+            return formulas.isEmpty ? nil : .homebrew(formulas)
+        }
+        let wanted = ["tmux", "mosh-server"].filter { name in
+            tool(name).map { !works($0, next: s.tools.first { $0.name == "\(name)-next" }, pins: pins) } ?? true
+        }
+        return wanted.isEmpty ? nil : .fetch(wanted)
+    }
+
+    /// MacMosh's own program, in `~/.macmosh/tools/bin`, works when it reports its pin's version (design #261, step 4),
+    /// or when `next`, the report's `<name>-next` line, names MacMosh's newer copy waiting at `<name>.next` and reports
+    /// the pin's version: it goes into place at the desk server's next start, so it is not fetched again ("Later: new
+    /// pins"). With no pin for it, MacMosh's program works when it reports any version. Any other program works when it
+    /// has a path, as today.
+    static func works(_ t: HostStatus.Tool, next: HostStatus.Tool? = nil, pins: [ToolPin]) -> Bool {
+        guard let path = t.path else { return false }
+        guard path.hasSuffix("/.macmosh/tools/bin/\(t.name)") else { return true }
+        guard let pin = pins.first(where: { pin in pin.members.contains { $0.path == t.name } }) else {
+            return t.version != nil
+        }
+        if t.version == pin.version { return true }
+        guard let next, next.path?.hasSuffix("/.macmosh/tools/bin/\(t.name).next") == true else { return false }
+        return next.version == pin.version
+    }
+
+    /// Whether the report's tmux, the one in use, is MacMosh's own in `~/.macmosh/tools/bin`. A newer one then waits
+    /// at `tmux.next` (design #261, "Later: new pins"); a first copy goes to `tmux`.
+    static func ownTmuxInPlace(_ s: HostStatus) -> Bool {
+        s.tools.first { $0.name == "tmux" }?.path?.hasSuffix("/.macmosh/tools/bin/tmux") == true
+    }
+
     static func outcomes(_ r: CheckResult, saved: Workhorse, installed: InstalledScript, builtIn: String) -> [CheckOutcome] {
         let c = Context(r: r, saved: saved)
         return [remoteLogin(c), screenSharing(c), keyAccepted(c), osAndChip(c), tools(c),
