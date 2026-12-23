@@ -119,7 +119,13 @@ jobs:
             line=$({ grep -F "live-tools: $1" "$log" || true; } | head -n 1 | sed "s/^.*live-tools: $1//")
             printf '%s' "${line:-not recorded}"
           }
+          # The first five come only when ToolFetcher refuses the download: the test then prints which stage refused it.
           {
+            printf 'ToolFetcher.fetch of tmux threw\t%s\n' "$(after 'tmux: fetch threw ')"
+            printf 'tmux archive as received\t%s\n' "$(after 'tmux: archive as received: ')"
+            printf 'gunzip of that archive\t%s\n' "$(after 'tmux: gunzip: ')"
+            printf 'unpack of that archive\t%s\n' "$(after 'tmux: unpack: ')"
+            printf 'tmux licence file as received\t%s\n' "$(after 'tmux: licence file as received: ')"
             printf 'tmux in the archive\t%s\n' "$(after 'tmux: stored path ')"
             printf 'tmux as written, before the copy\t%s\n' "$(after 'tmux: as written, ')"
             printf 'xattr -l, tmux as written\t%s\n' "$(after 'tmux: written to ' | sed 's/^.*; xattr -l: //')"

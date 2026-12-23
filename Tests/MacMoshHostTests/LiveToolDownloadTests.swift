@@ -1,9 +1,13 @@
 import CryptoKit
 import Foundation
-import MacMoshKit
+@testable import MacMoshKit
 import Testing
 
 private let environment = ProcessInfo.processInfo.environment
+
+private struct DiagnosisTimedOut: Error, CustomStringConvertible {
+    var description: String { "no whole file within 120 seconds" }
+}
 
 extension HostScriptTests {
     /// Design #261, task 1: the tools probe (`.github/workflows/tools-probe.yml`) runs this on GitHub's Macs, and only
@@ -64,6 +68,51 @@ extension HostScriptTests {
             return (line, "'\(line)' (exit \(v.exitCode), stderr '\(stderr)')")
         }
 
+        /// The diagnosis's cap on a download and on gunzip's output, well above any pinned size.
+        private static let diagnosisCap = 64 * 1024 * 1024
+
+        /// Which stage refused the pin, printed only, after `fetch` threw: the archive as received, gunzip and unpack
+        /// of it, and the licence file as received. Nothing here throws, so the test reports `fetch`'s own error.
+        private static func diagnose(_ pin: ToolPin) async {
+            if let archive = await received(pin.archive, "archive", of: pin.name) {
+                let limit = pin.members.map(\.size).reduce(ToolFetcher.headroom, +)
+                do {
+                    let tar = try ToolFetcher.gunzip([UInt8](archive), limit: diagnosisCap)
+                    say("\(pin.name): gunzip: \(tar.count) bytes inflated (the fetcher allows \(limit))")
+                } catch { say("\(pin.name): gunzip: throws \(error)") }
+                do {
+                    _ = try ToolFetcher.unpack(archive, members: pin.members)
+                    say("\(pin.name): unpack: works")
+                } catch { say("\(pin.name): unpack: throws \(error)") }
+            }
+            _ = await received(pin.licences, "licence file", of: pin.name)
+        }
+
+        /// The file as received, the fetcher's way (`UpdateFetch`, its User-Agent and idle limit) but capped at
+        /// `diagnosisCap` and given two minutes in all; its size and SHA-256 are printed next to the pin's.
+        private static func received(_ file: PinnedFile, _ what: String, of name: String) async -> Data? {
+            do {
+                let (bytes, digest) = try await withThrowingTaskGroup(of: (Data, String).self) { group in
+                    group.addTask {
+                        let body = try await UpdateFetch.follow(file.address, network: URLSessionUpdateNetwork(),
+                                                                headers: ["User-Agent": "MacMosh/\(MacMoshInfo.version)"],
+                                                                timeout: UpdateDownloader.idleTimeout,
+                                                                byteLimit: Int64(diagnosisCap))
+                        return try await UpdateFetch.collect(body, maxBytes: diagnosisCap)
+                    }
+                    group.addTask { try await Task.sleep(for: .seconds(120)); throw DiagnosisTimedOut() }
+                    defer { group.cancelAll() }
+                    return try await group.next()!
+                }
+                say("\(name): \(what) as received: \(bytes.count) bytes, SHA-256 \(digest) "
+                    + "(pinned \(file.size) bytes, SHA-256 \(file.sha256))")
+                return bytes
+            } catch {
+                say("\(name): \(what) as received: none, \(error)")
+                return nil
+            }
+        }
+
         @Test(.enabled(if: environment["MACMOSH_LIVE_TOOLS"] == "1",
                        "downloads the real tools; the tools probe sets MACMOSH_LIVE_TOOLS=1"),
               arguments: ToolPins.all)
@@ -74,7 +123,14 @@ extension HostScriptTests {
             let facts = side.appendingPathComponent(Self.factsFolder)
             try FileManager.default.createDirectory(at: facts, withIntermediateDirectories: true)
 
-            let fetched = try await ToolFetcher(network: URLSessionUpdateNetwork()).fetch(pin)
+            let fetched: FetchedTool
+            do {
+                fetched = try await ToolFetcher(network: URLSessionUpdateNetwork()).fetch(pin)
+            } catch {
+                Self.say("\(pin.name): fetch threw \(error)")
+                await Self.diagnose(pin)
+                throw error
+            }
             Self.say("\(pin.name) \(pin.version): archive \(pin.archive.address.absoluteString), \(pin.archive.size) bytes, "
                      + "SHA-256 \(pin.archive.sha256) (checked by ToolFetcher)")
             Self.say("\(pin.name): licences \(pin.licences.address.absoluteString), \(fetched.licences.count) bytes, "
