@@ -43,7 +43,8 @@ import Testing
     func shComesBackWithTheSameText(_ s: String) async {
         let r = await ProcessRunner().run("/bin/sh", ["-c", "printf %s " + ShellQuote.posix(s)],
                                           environment: [:], stdin: nil, timeout: .seconds(5))
-        #expect(r.exitCode == 0 && r.stdout == s, "stderr: \(r.stderr)")
+        // An exit code of -1 is a child the runner stopped: its end was not collected within the 5 s (issue #441).
+        #expect(r.exitCode == 0 && r.stdout == s, "exit \(r.exitCode), timedOut \(r.timedOut), stderr: \(r.stderr)")
     }
 
     /// The issue's description of fish is that inside single quotes only a backslash or a quote reads

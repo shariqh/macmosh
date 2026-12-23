@@ -84,7 +84,7 @@ private func text(_ path: String) throws -> String {
     @Test func theRunbookNamesTheDiskImage() throws {
         let page = try text("docs/releasing.md")
         let added = [
-            "- A **disk image** (`.dmg`) is a file that opens as a disk; `hdiutil` makes it. `codesign` signs the app and the disk image. `notarytool` sends each to Apple's notary service, Apple's automatic check for malware. `stapler` attaches Apple's ticket, the record that the check passed, to the app and to the disk image. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app or disk image first opens.",
+            "- A **disk image** (`.dmg`) is a file that opens as a disk; `diskutil image` makes it. `codesign` signs the app and the disk image. `notarytool` sends each to Apple's notary service, Apple's automatic check for malware. `stapler` attaches Apple's ticket, the record that the check passed, to the app and to the disk image. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app or disk image first opens.",
             "  - `scripts/release-checks.sh` checks the app at each stage: built, signed, notarized, and as a downloaded copy; and the disk image when it is made, signed and notarized.",
             "  - `scripts/make-disk-image.sh` makes the disk image from the signed app and the window's layout in `scripts/disk-image/`.",
             "  - `scripts/sign-disk-image.sh` signs the disk image.",

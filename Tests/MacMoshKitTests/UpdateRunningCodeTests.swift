@@ -28,23 +28,30 @@ import Testing
 
     /// The validity check only ever adds a "no": the answer is the old answer when the running code is valid, and "no"
     /// when it is not, on any machine.
-    @Test func theValidityCheckOnlyAddsARefusal() throws {
-        var me: SecCode?
-        try #require(SecCodeCopySelf([], &me) == errSecSuccess)
-        let runningCodeIsValid = SecCodeCheckValidity(try #require(me), [], nil) == errSecSuccess
+    @Test func theValidityCheckOnlyAddsARefusal() async throws {
+        // Security's checks run on a thread of their own, never on one of Swift's shared threads (issue #441).
+        let validity = try await runOnOwnThread { () -> Bool? in
+            var me: SecCode?
+            guard SecCodeCopySelf([], &me) == errSecSuccess, let me else { return nil }
+            return SecCodeCheckValidity(me, [], nil) == errSecSuccess
+        }
+        let runningCodeIsValid = try #require(validity, "SecCodeCopySelf failed")
         let file = try runningCodeOnDisk()
         let withoutTheValidityCheck = CodeSignatureChecker(requirement: .runningApp, runningCodeIsValid: { _ in true })
-        #expect(CodeSignatureChecker().satisfiesRunningApp(file)
-            == (runningCodeIsValid && withoutTheValidityCheck.satisfiesRunningApp(file)))
+        let shipping = try await runOnOwnThread { CodeSignatureChecker().satisfiesRunningApp(file) }
+        let without = try await runOnOwnThread { withoutTheValidityCheck.satisfiesRunningApp(file) }
+        #expect(shipping == (runningCodeIsValid && without))
     }
 
-    @Test func runningCodeThatFailsValidationRefusesEvenItsOwnFile() throws {
+    @Test func runningCodeThatFailsValidationRefusesEvenItsOwnFile() async throws {
         let asks = Asks()
         let checker = CodeSignatureChecker(requirement: .runningApp, runningCodeIsValid: { _ in
             asks.add()
             return false
         })
-        #expect(!checker.satisfiesRunningApp(try runningCodeOnDisk()))
+        let file = try runningCodeOnDisk()
+        let satisfied = try await runOnOwnThread { checker.satisfiesRunningApp(file) }
+        #expect(!satisfied)
         #expect(asks.count == 1)
     }
 }

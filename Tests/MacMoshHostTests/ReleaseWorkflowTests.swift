@@ -101,9 +101,10 @@ enum ReleaseWorkflows {
     /// The regular expression the Build job gives `swift test --filter`: one whole suite segment named `Release…Tests`.
     static let testFilter = "[./]Release[A-Za-z]*Tests/"
 
-    /// The steps that run `hdiutil` (design section 4.4), each as `<job id>/<step name>`, in the design's order. A task
-    /// that adds such a step appends its entry here; the entry fails the limit rule below until the step exists.
-    static let hdiutilSteps = ["build/Make and check an ad hoc disk image", "sign/Make the disk image", "sign/Check the disk image",
+    /// The steps that run a disk image tool, `diskutil` or `hdiutil` (design section 4.4; issue #276), each as
+    /// `<job id>/<step name>`, in the design's order. A task that adds such a step appends its entry here; the entry fails
+    /// the limit rule below until the step exists.
+    static let imageToolSteps = ["build/Make and check an ad hoc disk image", "sign/Make the disk image", "sign/Check the disk image",
                                "notarize/Check the disk image again", "notarize/Check the stapled disk image",
                                "check-download/Open the disk image", "check-download/Close the disk image"]
 
@@ -113,9 +114,9 @@ enum ReleaseWorkflows {
 
     static func workflowPath(job: String) -> String { protectedJobs.contains(job) ? protectedPath : producerPath }
 
-    /// What is wrong with the steps that run `hdiutil`: a listed step that is missing or has no ten-minute limit, and a
-    /// step outside the list with a line (by text) that contains `hdiutil`.
-    static func hdiutilProblems(producer: WorkflowFile, protected: WorkflowFile, listed: [String] = hdiutilSteps) -> [String] {
+    /// What is wrong with the steps that run a disk image tool: a listed step that is missing or has no ten-minute limit,
+    /// and a step outside the list with a line (by text) that contains `diskutil` or `hdiutil`.
+    static func imageToolProblems(producer: WorkflowFile, protected: WorkflowFile, listed: [String] = imageToolSteps) -> [String] {
         var problems: [String] = []
         for entry in listed {
             let parts = entry.split(separator: "/", maxSplits: 1).map(String.init)
@@ -126,8 +127,9 @@ enum ReleaseWorkflows {
         }
         for (path, file) in [(producerPath, producer), (protectedPath, protected)] {
             for job in file.jobs {
-                for step in job.steps where (step.run ?? "").contains("hdiutil") && !listed.contains("\(job.id)/\(step.name ?? "")") {
-                    problems.append("\(path) \(job.id): \(label(step)) runs hdiutil and is not in the list") } } }
+                for step in job.steps where ["diskutil", "hdiutil"].contains(where: { (step.run ?? "").contains($0) })
+                    && !listed.contains("\(job.id)/\(step.name ?? "")") {
+                    problems.append("\(path) \(job.id): \(label(step)) runs a disk image tool and is not in the list") } } }
         return problems
     }
 
@@ -351,7 +353,8 @@ enum ReleaseWorkflows {
                                         + "grep -m 1 '^source=' dist/download/gatekeeper-disk-image.txt || true\nexit \"$status\"\n"), "image gatekeeper")
         let open = named("Open the disk image").run ?? ""
         expect(open.contains("mkdir -p dist/download/volume\n")
-               && open.contains("hdiutil attach -readonly -nobrowse -noautoopen -mountpoint \"$GITHUB_WORKSPACE/dist/download/volume\" \(image)\n")
+               && open.contains("diskutil image attach --readOnly --nobrowse --mountPoint \"$GITHUB_WORKSPACE/dist/download/volume\" \(image)\n")
+               && !open.contains("hdiutil")
                && open.hasSuffix(": > dist/download/volume.attached\n"), "open the image")
         expect(named("Copy the app out").run == "ditto dist/download/volume/MacMosh.app dist/download/from-image/MacMosh.app\n", "copy the app out")
         let record = named("Record whether the quarantine flag came along from the disk image").run ?? ""
@@ -388,7 +391,7 @@ enum ReleaseWorkflows {
                && (version.run ?? "").contains("if [ \"$printed\" != \"$RELEASE_VERSION\" ]; then\n"), "image version")
         let close = named("Close the disk image")
         expect(close.condition == "always()" && (close.run ?? "").contains("if [ -e dist/download/volume.attached ]; then\n"
-                                                                            + "  hdiutil detach \"$GITHUB_WORKSPACE/dist/download/volume\"\n"
+                                                                            + "  diskutil eject \"$GITHUB_WORKSPACE/dist/download/volume\"\n"
                                                                             + "  echo closed > dist/download/image-close.txt\nelse\n"
                                                                             + "  echo \"check-download: the disk image was not opened; nothing to close\"\n"
                                                                             + "  echo \"not opened\" > dist/download/image-close.txt || true\nfi\n"), "close the image")
@@ -811,18 +814,20 @@ extension HostScriptTests {
                 for line in (step.run ?? "").split(separator: "\n") where line.contains("version=$(") {
                     #expect(line == #"version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$RUNNER_TEMP/release-context.json")"#, "\(line)") } } }
 
-        /// Design section 4.4: every step that runs `hdiutil` stops after ten minutes, and none is missing from the list.
-        @Test func everyHdiutilStepHasATenMinuteLimit() throws {
+        /// Design section 4.4: every step that runs a disk image tool stops after ten minutes, and none is missing from the
+        /// list (issue #276: `diskutil` as well as `hdiutil`).
+        @Test func everyDiskImageToolStepHasATenMinuteLimit() throws {
             let producer = try ReleaseWorkflows.producer(), protected = try ReleaseWorkflows.protected()
-            #expect(ReleaseWorkflows.hdiutilProblems(producer: producer, protected: protected) == [])
+            #expect(ReleaseWorkflows.imageToolProblems(producer: producer, protected: protected) == [])
             // The rule fails when it should: a listed step without the limit, a listed step that is not there, and a step
-            // outside the list that runs hdiutil.
+            // outside the list that runs either tool.
             let unlimited = try WorkflowFile(text: producer.text.replacingOccurrences(of: "        timeout-minutes: 10\n", with: ""))
-            #expect(ReleaseWorkflows.hdiutilProblems(producer: unlimited, protected: protected).count == 1)
-            #expect(ReleaseWorkflows.hdiutilProblems(producer: producer, protected: protected,
-                                                     listed: ReleaseWorkflows.hdiutilSteps + ["sign/Not a step"]).count == 1)
-            let extra = try WorkflowFile(text: producer.text + "      - name: Sneak\n        run: hdiutil attach x.dmg\n")
-            #expect(ReleaseWorkflows.hdiutilProblems(producer: extra, protected: protected).count == 1) }
+            #expect(ReleaseWorkflows.imageToolProblems(producer: unlimited, protected: protected).count == 1)
+            #expect(ReleaseWorkflows.imageToolProblems(producer: producer, protected: protected,
+                                                       listed: ReleaseWorkflows.imageToolSteps + ["sign/Not a step"]).count == 1)
+            for sneak in ["hdiutil attach x.dmg", "diskutil image attach x.dmg"] {
+                let extra = try WorkflowFile(text: producer.text + "      - name: Sneak\n        run: \(sneak)\n")
+                #expect(ReleaseWorkflows.imageToolProblems(producer: extra, protected: protected).count == 1, "\(sneak)") } }
 
         /// Every step of several commands stops at its first failure; the three that go on are named, and held to their line.
         @Test func everyRunOfSeveralLinesStopsAtTheFirstFailure() throws {

@@ -918,7 +918,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/download/volume
-          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$GITHUB_WORKSPACE/dist/download/volume" "dist/download/MacMosh-$RELEASE_VERSION.dmg"
+          # diskutil image (issue #276): read-only, hidden from Finder, at the folder above.
+          diskutil image attach --readOnly --nobrowse --mountPoint "$GITHUB_WORKSPACE/dist/download/volume" "dist/download/MacMosh-$RELEASE_VERSION.dmg"
           : > dist/download/volume.attached
       - name: Copy the app out
         id: image-copy
@@ -981,7 +982,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -e dist/download/volume.attached ]; then
-            hdiutil detach "$GITHUB_WORKSPACE/dist/download/volume"
+            diskutil eject "$GITHUB_WORKSPACE/dist/download/volume"
             echo closed > dist/download/image-close.txt
           else
             echo "check-download: the disk image was not opened; nothing to close"
