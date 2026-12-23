@@ -54,6 +54,16 @@ extension HostScriptTests {
             program == "tmux" ? ["-V"] : ["--version"]
         }
 
+        /// The program's version run: its first line, and the exit code and standard error on the same log line.
+        private static func version(_ url: URL, _ program: String,
+                                    environment: [String: String]) async -> (line: String, said: String) {
+            let v = await ProcessRunner().run(url.path, versionArguments(program), environment: environment,
+                                              stdin: nil, timeout: .seconds(30))
+            let line = v.stdout.trimmingCharacters(in: .newlines).replacingOccurrences(of: "\n", with: "; ")
+            let stderr = v.stderr.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: "; ")
+            return (line, "'\(line)' (exit \(v.exitCode), stderr '\(stderr)')")
+        }
+
         @Test(.enabled(if: environment["MACMOSH_LIVE_TOOLS"] == "1",
                        "downloads the real tools; the tools probe sets MACMOSH_LIVE_TOOLS=1"),
               arguments: ToolPins.all)
@@ -75,7 +85,8 @@ extension HostScriptTests {
             // As ToolCopyCommandTests runs them: startup files and the home point at the temporary home only.
             let shell = ["HOME": home.path, "ZDOTDIR": home.path, "BASH_ENV": "", "ENV": "",
                          "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
-            for member in pin.members {
+            // Only the programs the fix copies to a remote Mac (`WorkhorseChecks.toolsFix`).
+            for member in pin.members where ["tmux", "mosh-server"].contains(member.path) {
                 let program = member.path
                 let bytes = try #require(fetched.programs[program], "\(pin.name): no \(program) in what was fetched")
                 Self.say("\(program): stored path '\(program)', \(bytes.count) bytes, SHA-256 \(Self.sha256(bytes))")
@@ -83,6 +94,10 @@ extension HostScriptTests {
                 let written = bin.appendingPathComponent(program)
                 try Self.write(bytes, to: written, mode: 0o755)
                 Self.say("\(program): written to \(written.path); xattr -l: \(await Self.attributes(written))")
+                // Run before the copy, whose version test prints nothing and removes a copy that fails it, so the
+                // log keeps what this program prints, or why it will not run.
+                Self.say("\(program): as written, \(Self.versionArguments(program).joined(separator: " ")) prints "
+                         + (await Self.version(written, program, environment: shell)).said)
 
                 // The fix's two commands in its order, licences first, each with its bytes on standard input.
                 let licenceCopy = Checklist.licenceCopyCommand(name: pin.name, token: HostInstaller.newToken(),
@@ -99,10 +114,8 @@ extension HostScriptTests {
                 #expect(try Data(contentsOf: copied) == bytes)
                 Self.say("\(program): copied to \(copied.path); xattr -l: \(await Self.attributes(copied))")
 
-                let v = await ProcessRunner().run(copied.path, Self.versionArguments(program), environment: shell,
-                                                  stdin: nil, timeout: .seconds(30))
-                let line = v.stdout.trimmingCharacters(in: .newlines)
-                Self.say("\(program): version line '\(line)' (exit \(v.exitCode), stderr '\(v.stderr)')")
+                let (line, said) = await Self.version(copied, program, environment: shell)
+                Self.say("\(program): version line \(said)")
                 if program == pin.name {
                     #expect(line == pin.versionLine)
                     try Data((pin.versionLine + "\n").utf8).write(to: facts.appendingPathComponent("\(program).version-line"))

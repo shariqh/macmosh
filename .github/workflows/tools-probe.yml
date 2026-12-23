@@ -53,6 +53,12 @@ jobs:
           echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
           printf 'macOS\t%s (%s), image %s %s\n' "$(sw_vers -productVersion)" "$(uname -m)" \
             "${ImageOS:-unknown}" "${ImageVersion:-unknown}" >> "$RUNNER_TEMP/probe-facts.tsv"
+          # Recorded only, here because it needs no tmux: the design leaves it unverified, and a missing entry fails
+          # nothing.
+          echo "## /usr/share/terminfo/74/tmux-256color"
+          if [ -e /usr/share/terminfo/74/tmux-256color ]; then terminfo=yes; else terminfo=no; fi
+          echo "present: $terminfo"
+          printf '/usr/share/terminfo/74/tmux-256color\t%s\n' "$terminfo" >> "$RUNNER_TEMP/probe-facts.tsv"
 
       # The probe must run tmux-builds' tmux and no other. The runner images' software lists name no tmux or mosh, so
       # this is expected to find none; it records what it finds and removes Homebrew's.
@@ -100,10 +106,32 @@ jobs:
           export MACMOSH_LIVE_TOOLS_BIN="$RUNNER_TEMP/tools-bin" MACMOSH_LIVE_TOOLS_HOME="$RUNNER_TEMP/tools-home"
           log="$RUNNER_TEMP/live-tools.log"
           facts="$RUNNER_TEMP/probe-facts.tsv"
-          swift test --filter 'LiveToolDownloadTests' 2>&1 | tee "$log"
+          status=0
+          swift test --filter 'LiveToolDownloadTests' 2>&1 | tee "$log" || status=$?
 
           echo "## Downloaded, checked and copied (LiveToolDownloadTests)"
-          grep -F 'live-tools: ' "$log" | sed 's/^.*live-tools: //'
+          { grep -F 'live-tools: ' "$log" || true; } | sed 's/^.*live-tools: //'
+
+          # Recorded before the test's own result counts, so a tmux that will not run, or prints another line, is
+          # still in the summary. The line after a prefix, from the test's own output.
+          after() {
+            local line
+            line=$({ grep -F "live-tools: $1" "$log" || true; } | head -n 1 | sed "s/^.*live-tools: $1//")
+            printf '%s' "${line:-not recorded}"
+          }
+          {
+            printf 'tmux in the archive\t%s\n' "$(after 'tmux: stored path ')"
+            printf 'tmux as written, before the copy\t%s\n' "$(after 'tmux: as written, ')"
+            printf 'xattr -l, tmux as written\t%s\n' "$(after 'tmux: written to ' | sed 's/^.*; xattr -l: //')"
+            printf 'xattr -l, tmux as copied\t%s\n' "$(after 'tmux: copied to ' | sed 's/^.*; xattr -l: //')"
+          } >> "$facts"
+          if [ -f "$MACMOSH_LIVE_TOOLS_BIN/tmux" ]; then
+            echo "## The written tmux's build version and signature"
+            otool -l "$MACMOSH_LIVE_TOOLS_BIN/tmux" | grep -A4 LC_BUILD_VERSION || true
+            codesign -dv "$MACMOSH_LIVE_TOOLS_BIN/tmux" 2>&1 || true
+          fi
+          [ "$status" -eq 0 ] || exit "$status"
+
           problems=""
           grep -Fq 'live-tools: tmux: done' "$log" || problems="$problems the test did not print its last line;"
           [ -x "$MACMOSH_LIVE_TOOLS_BIN/tmux" ] || problems="$problems $MACMOSH_LIVE_TOOLS_BIN/tmux is missing;"
@@ -113,14 +141,6 @@ jobs:
             echo "LiveToolDownloadTests did not really run:$problems" >&2
             exit 1
           fi
-
-          # The line after a prefix, from the test's own output.
-          after() { grep -F "live-tools: $1" "$log" | head -n 1 | sed "s/^.*live-tools: $1//"; }
-          {
-            printf 'tmux in the archive\t%s\n' "$(after 'tmux: stored path ')"
-            printf 'xattr -l, tmux as written\t%s\n' "$(after 'tmux: written to ' | sed 's/^.*; xattr -l: //')"
-            printf 'xattr -l, tmux as copied\t%s\n' "$(after 'tmux: copied to ' | sed 's/^.*; xattr -l: //')"
-          } >> "$facts"
 
       # The copied tmux, in the temporary home the test copied it into, the way a remote Mac's script runs it.
       - name: Run the copied tmux
@@ -165,12 +185,7 @@ jobs:
           fi
           printf 'Detached session\tstarted, listed and ended\n' >> "$facts"
 
-          # Recorded only: the design leaves it unverified, and a missing entry fails nothing here.
-          echo "## /usr/share/terminfo/74/tmux-256color"
-          if [ -e /usr/share/terminfo/74/tmux-256color ]; then terminfo=yes; else terminfo=no; fi
-          echo "present: $terminfo"
-          printf '/usr/share/terminfo/74/tmux-256color\t%s\n' "$terminfo" >> "$facts"
-
+          # Recorded only, and a warning when it differs: MacMosh's own calls do not depend on it (design #261).
           # The PATH host/macmosh-host sets, on top of the system's four folders, given to a login zsh with nothing
           # else from this job; the temporary home has no startup files, so only the system's run.
           echo "## command -v tmux in a login zsh with the remote Mac's PATH"
@@ -181,8 +196,7 @@ jobs:
           echo "found: ${found:-nothing}"
           printf 'Login zsh, command -v tmux\t%s\n' "${found:-nothing}" >> "$facts"
           if [ "$found" != "$tmux" ]; then
-            echo "a login zsh found '${found:-nothing}', not $tmux" >&2
-            exit 1
+            echo "::warning::a login zsh found '${found:-nothing}', not $tmux"
           fi
 
       # $GITHUB_PATH reaches only the later steps, so the check and the host tests are a step of their own.
