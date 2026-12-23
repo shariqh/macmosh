@@ -30,11 +30,14 @@ import Testing
         guard result.exitCode == 0, !result.timedOut else { throw Failure(description: "codesign exited \(result.exitCode)") }
     }
 
-    /// What Security says of `app` with `flags` and no requirement.
-    func validity(_ app: URL, _ flags: UInt32) throws -> OSStatus {
-        var code: SecStaticCode?
-        try #require(SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess)
-        return SecStaticCodeCheckValidityWithErrors(try #require(code), SecCSFlags(rawValue: flags), nil, nil)
+    /// What Security says of `app` with `flags` and no requirement, asked on a thread of its own (issue #441).
+    func validity(_ app: URL, _ flags: UInt32) async throws -> OSStatus {
+        let status = try await runOnOwnThread { () -> OSStatus? in
+            var code: SecStaticCode?
+            guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code else { return nil }
+            return SecStaticCodeCheckValidityWithErrors(code, SecCSFlags(rawValue: flags), nil, nil)
+        }
+        return try #require(status, "SecStaticCodeCreateWithPath failed")
     }
 
     func appendLine(to file: URL) throws {
@@ -53,14 +56,18 @@ import Testing
         try await TestApps.make(at: helper, id: "io.example.macmosh.helper", version: "1.1.0", sign: .adHoc)
         try await signAdHoc(app, in: folder)
         let checker = CodeSignatureChecker(requirement: .text(identifier))
-        #expect(checker.satisfiesRunningApp(app))
+        let satisfiedBefore = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
+        #expect(satisfiedBefore)
 
         // The helper's own seal no longer matches its contents. The outer signature alone still holds.
         try appendLine(to: helper.appendingPathComponent("Contents/Resources/version.txt"))
         let withoutNested = CodeSignatureChecker.flags.rawValue & ~kSecCSCheckNestedCode
-        #expect(try validity(app, withoutNested) == errSecSuccess)
-        #expect(try validity(app, CodeSignatureChecker.flags.rawValue) == OSStatus(errSecCSBadResource))
-        #expect(!checker.satisfiesRunningApp(app))
+        let statusWithout = try await validity(app, withoutNested)
+        #expect(statusWithout == errSecSuccess)
+        let statusWith = try await validity(app, CodeSignatureChecker.flags.rawValue)
+        #expect(statusWith == OSStatus(errSecCSBadResource))
+        let satisfiedAfter = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
+        #expect(!satisfiedAfter)
     }
 
     @Test func aFileAddedAtTheBundleRootIsRefusedByTheStrictFlag() async throws {
@@ -69,13 +76,17 @@ import Testing
         let app = folder.appendingPathComponent("MacMosh.app")
         try await TestApps.make(at: app, version: "1.1.0", sign: .adHoc)
         let checker = CodeSignatureChecker(requirement: .text(identifier))
-        #expect(checker.satisfiesRunningApp(app))
+        let satisfiedBefore = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
+        #expect(satisfiedBefore)
 
         // A file beside `Contents`, which no seal covers.
         try Data("x".utf8).write(to: app.appendingPathComponent("extra.txt"))
         let withoutStrict = CodeSignatureChecker.flags.rawValue & ~kSecCSStrictValidate
-        #expect(try validity(app, withoutStrict) == errSecSuccess)
-        #expect(try validity(app, CodeSignatureChecker.flags.rawValue) == OSStatus(errSecCSUnsealedAppRoot))
-        #expect(!checker.satisfiesRunningApp(app))
+        let statusWithout = try await validity(app, withoutStrict)
+        #expect(statusWithout == errSecSuccess)
+        let statusWith = try await validity(app, CodeSignatureChecker.flags.rawValue)
+        #expect(statusWith == OSStatus(errSecCSUnsealedAppRoot))
+        let satisfiedAfter = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
+        #expect(!satisfiedAfter)
     }
 }

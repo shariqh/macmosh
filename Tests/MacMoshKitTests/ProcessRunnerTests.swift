@@ -129,6 +129,53 @@ private let timeLimitWithRoom: Duration = .seconds(15)
         #expect(r.exitCode == 137 && !r.timedOut)
     }
 
+    @Test func aCommandThatIgnoresSIGTERMIsKilledAfterTheGrace() async {
+        // The shell's child inherits the ignored SIGTERM (execve(2), DESCRIPTION), so only SIGKILL stops either.
+        // The limit leaves a slow machine time to start the shell; "up" shows the trap was set before it ran out.
+        let clock = ContinuousClock(); let start = clock.now
+        let r = await runner.run("/bin/sh", ["-c", "trap '' TERM; echo up; /bin/sleep 30"],
+                                 environment: [:], stdin: nil, timeout: .seconds(2))
+        let elapsed = clock.now - start
+        #expect(r.stdout == "up\n", "the shell had not set its trap when the time limit ran out")
+        #expect(r.timedOut)
+        #expect(r.exitCode == -1)
+        // The 2 s limit, then the 2 s grace before SIGKILL. The bound is a second short of that, because the
+        // limit and the grace follow the wall clock, which a machine may correct while this runs.
+        #expect(elapsed >= .seconds(3))
+        #expect(elapsed < timeLimitWithRoom)
+    }
+
+    @Test func aGrandchildHoldingAPipeDoesNotHoldTheCallerUp() async {
+        // The background sleep keeps the shell's stdout open after the shell has exited.
+        let clock = ContinuousClock(); let start = clock.now
+        let r = await runner.run("/bin/sh", ["-c", "echo $$; /bin/sleep 30 & echo done"],
+                                 environment: [:], stdin: nil, timeout: .seconds(20))
+        let elapsed = clock.now - start
+        // The shell led its own process group, which the sleep is still in; stop it so it is not left behind.
+        if let first = r.stdout.split(separator: "\n").first, let pgid = pid_t(first), pgid > 1 {
+            kill(-pgid, SIGTERM)
+        }
+        #expect(r.exitCode == 0)
+        #expect(!r.timedOut)
+        #expect(r.stdout.contains("done"))
+        #expect(elapsed < timeLimitWithRoom)
+    }
+
+    #if compiler(>=6.2)
+    // Issue #446. These pin Swift's shared threads or Dispatch's global queue, so they run in a process of
+    // their own that Swift Testing starts. While that process runs, Swift Testing keeps one of this process's
+    // shared threads reading what it sends back, so the two run one at a time to hold no more than one.
+    @Suite(.serialized) struct BusyThreads {
+        @Test func aTimeoutStopsTheCommandWhileSwiftsSharedThreadsAreBusy() async {
+            await #expect(processExitsWith: .success) { await timeoutWhileSwiftsSharedThreadsAreBusy() }
+        }
+
+        @Test func aStopAndItsSIGKILLLandWhileDispatchsGlobalThreadsAreBusy() async {
+            await #expect(processExitsWith: .success) { await stopWhileDispatchsGlobalThreadsAreBusy() }
+        }
+    }
+    #endif
+
     // MARK: ToolFinder
 
     @Test func findsAToolInHomebrewsFolderWhenPathLacksIt() {
@@ -212,4 +259,119 @@ private let timeLimitWithRoom: Duration = .seconds(15)
             return unsafeBitCast(old.__sigaction_u.__sa_handler, to: Int.self)
         }
     }
+}
+
+// MARK: - Exit-test bodies (issue #446)
+//
+// Each runs only in the process an exit test starts, and ends it with one of these codes:
+// 0: the command was stopped in time (pass).
+// 1: the command was not stopped in time, or its output was not read.
+// 2: the shared threads were not really busy, so a pass would prove nothing.
+// 3: the command never started.
+
+/// Swift's shared threads are all parked when the time limit passes; the command must still be stopped.
+private func timeoutWhileSwiftsSharedThreadsAreBusy() async -> Never {
+    let dir = makeExitTestDirectory()
+    let pidFile = dir.appendingPathComponent("pid").path
+    Task(priority: .medium) {
+        _ = await ProcessRunner().run("/bin/sh", ["-c", "echo $$ > \(ShellQuote.posix(pidFile)); exec /bin/sleep 30"],
+                                      environment: [:], stdin: nil, timeout: .seconds(3))
+    }
+    guard let pid = await waitForPid(in: pidFile) else { endExitTest(3, dir: dir, leftover: nil) }
+
+    // Park every shared thread at the run task's priority and above, which is what the timer needs.
+    let gate = DispatchSemaphore(value: 0)
+    for _ in 0..<(2 * ProcessInfo.processInfo.activeProcessorCount) {
+        Task.detached(priority: .high) { park(gate) }
+        Task.detached(priority: .medium) { park(gate) }
+    }
+    let canary = Flag()
+    Task.detached(priority: .medium) { canary.set() }
+    usleep(300_000)
+    if canary.isSet { endExitTest(2, dir: dir, leftover: pid) }
+
+    // A zombie still answers kill(pid, 0); only the reap makes it fail with ESRCH. The wait is bounded by the
+    // clock, not a count of naps: in this process a 50 ms nap has been seen to take more than twice as long.
+    let deadline = ContinuousClock.now + .seconds(12)
+    while ContinuousClock.now < deadline {
+        if kill(pid, 0) == -1 && errno == ESRCH { endExitTest(0, dir: dir, leftover: nil) }
+        usleep(50_000)
+    }
+    endExitTest(1, dir: dir, leftover: pid)
+}
+
+/// Dispatch's global queue is full when the time limit passes, and the command ignores SIGTERM; the
+/// SIGKILL that follows, the reap and the pipe readers must still run, and `run` must return.
+private func stopWhileDispatchsGlobalThreadsAreBusy() async -> Never {
+    var limit: Int32 = 0
+    var size = MemoryLayout<Int32>.size
+    if sysctlbyname("kern.wq_max_constrained_threads", &limit, &size, nil, 0) != 0 || limit <= 0 { limit = 64 }
+    let gate = DispatchSemaphore(value: 0)
+    for _ in 0..<(Int(limit) + 8) { DispatchQueue.global().async { park(gate) } }
+    let canary = Flag()
+    DispatchQueue.global().async { canary.set() }
+    usleep(300_000)
+    let dir = makeExitTestDirectory()
+    if canary.isSet { endExitTest(2, dir: dir, leftover: nil) }
+
+    // Swift's shared threads are a separate pool and still free, so this side can await and sleep. The trap
+    // comes first, so a pid file shows SIGTERM is already ignored; "up" is read only if the pipe readers run.
+    let pidFile = dir.appendingPathComponent("pid").path
+    let box = ResultBox()
+    Task {
+        box.set(await ProcessRunner().run(
+            "/bin/sh", ["-c", "trap '' TERM; echo $$ > \(ShellQuote.posix(pidFile)); echo up; exec /bin/sleep 30"],
+            environment: [:], stdin: nil, timeout: .seconds(3)))
+    }
+    guard let pid = await waitForPid(in: pidFile) else { endExitTest(3, dir: dir, leftover: nil) }
+    let deadline = ContinuousClock.now + .seconds(12)
+    while ContinuousClock.now < deadline {
+        if let r = box.result {
+            endExitTest(r.exitCode == -1 && r.timedOut && r.stdout == "up\n" ? 0 : 1, dir: dir, leftover: nil)
+        }
+        try? await Task.sleep(for: .milliseconds(100))
+    }
+    endExitTest(1, dir: dir, leftover: pid)
+}
+
+/// Waits on a semaphore. A plain function, because async code may not wait on a semaphore directly.
+private func park(_ gate: DispatchSemaphore) { gate.wait() }
+
+private func makeExitTestDirectory() -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macmosh-test-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return dir
+}
+
+/// The process number a test command wrote, once it is there (up to 5 seconds).
+private func waitForPid(in path: String) async -> pid_t? {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline {
+        if let text = try? String(contentsOfFile: path, encoding: .utf8),
+           let n = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) { return n }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return nil
+}
+
+/// Tidies up and ends the exit test's process. `leftover` is a command this test started that may still
+/// be running; its group is killed so it is not left behind.
+private func endExitTest(_ code: Int32, dir: URL, leftover: pid_t?) -> Never {
+    if let leftover, leftover > 1 { kill(-leftover, SIGKILL) }
+    try? FileManager.default.removeItem(at: dir)
+    exit(code)
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
+}
+
+private final class ResultBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: CommandResult?
+    var result: CommandResult? { lock.withLock { value } }
+    func set(_ r: CommandResult) { lock.withLock { value = r } }
 }

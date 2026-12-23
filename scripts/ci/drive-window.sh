@@ -18,6 +18,7 @@
 #   ax/<os>-window-<sample>-<nn>-<step>.txt         the window's elements as the accessibility tree reads them
 #   driver.log    every step, menutool's and System Events' answers
 #   app-log.txt   the app's own log lines (MenuLog) for the whole run
+#   crashes/      the app's crash reports on the Mac; one newer than the run's start fails the job (issue #303)
 #   results.tsv   one line per check: PASS, FAIL, DIFFERS (a finding that does not fail the job) or
 #                 NOT-SHOWN (the step could not be done, so nothing is known)
 #
@@ -31,7 +32,9 @@
 # refused, when Command-V, Command-A and Command-C, Command-X, Command-Z or Shift-Command-Z does not do its job in a
 # form's text field, when Command-W closes anything with a form or the menu open, does not close the window
 # without them, ends the app or stops the menu from opening, or when one of these keys sets off the menu-open
-# signal (issue #147). How a picture looks never fails it.
+# signal (issue #147). In every sample a check that waits for a sheet or other element to go fails when the app ended
+# or no longer has its one window once it went, and the run fails when MacMosh writes a crash report during it
+# (issue #303). How a picture looks never fails it.
 # Naming a window (issue 144) fails when a desk's details lack their Name… buttons or Name its window…, the
 # sheet does not open, refuse a name or name its window, Name or Name it after the program running in it (Use its
 # program's name before look step 4) does not send its exact arguments, or the row does not show the name after the
@@ -1246,10 +1249,11 @@ windows_sample() {
 unreadable_list() {
     start_app unreadable-list || return
     if ! open_window; then stop_app; return; fi
-    if grep -q '^found' <<<"$(wax find "page.listProblem")" && ! grep -q '^found' <<<"$(wax find "page.addMac")"; then
+    if grep -q '^found' <<<"$(wax find "page.listProblem")" && absent_id "page.addMac"; then
         result PASS "an unreadable list shows the menu's sentence, not Add a Mac" "page.listProblem found"
     else
-        result DIFFERS "an unreadable list shows the menu's sentence, not Add a Mac" "page.listProblem not found, or page.addMac found"
+        result DIFFERS "an unreadable list shows the menu's sentence, not Add a Mac" \
+            "$(app_down "page.listProblem not found, or page.addMac found")"
     fi
     # Look step 2: a heading, the menu's sentence and the next step (ListProblemPage; the two fixed parts proposed).
     local h p x
@@ -1332,18 +1336,81 @@ wait_id() {
     return 1
 }
 
-# gone_id <identifier> <seconds>: until it has no such element.
+# app_down [<otherwise>]: why the app started last is not up with its one MacMosh window, or <otherwise> when it is:
+# its process ended (kill -0, man 2 kill: "A value of 0 ... can be used to check the validity of pid"), or it has no
+# window or another count of them (issue #303).
+app_down() {
+    local n
+    if [ -z "${app_pid:-}" ] || ! kill -0 "$app_pid" 2>/dev/null; then
+        echo "the app ended (pid ${app_pid:-none})"
+        return
+    fi
+    n=$(windows)
+    case "${n:-0}" in
+        1) printf '%s' "${1:-}" ;;
+        0) echo "the app has no window (windows=${n:-no answer})" ;;
+        *) echo "the app has $n windows, not 1" ;;
+    esac
+}
+
+# gone_id <identifier> <seconds>: until it has no such element. Only windowtool's exact notfound counts, which it gives
+# only when the app has its MacMosh window (windowtool.swift's guard that prints nowindow comes first). A closed window
+# answers nowindow, a crashed app most likely nowindow too (unverified, no run has shown it), and no app answers noapp.
+# None of them means the element closed. Nor does a notfound unless app_down then finds the app up with its one window,
+# and again 0.5 s later; otherwise it keeps asking until the time is up, so one failed windows read is no FAIL
+# (issue #303). A caller's FAIL row gives "$(app_down "<its own detail>")", which says which. With a third argument, an
+# element's id, it reads that element's value once into gone_read, at the first exact notfound and before app_down
+# and the 0.5 s wait, with nothing between, for a row that holds a state only briefly (the "Updating…" checks).
+gone_read=""
 gone_id() {
-    local deadline=$((SECONDS + $2))
+    local deadline=$((SECONDS + $2)) row=${3:-}
+    gone_read=""
     while [ "$SECONDS" -lt "$deadline" ]; do
-        grep -q '^found' <<<"$(wax find "$1")" || return 0
+        if [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ]; then
+            if [ -n "$row" ]; then gone_read=$(val "$row"); row=""; fi
+            # A window that closes a moment after the sheet is no pass either: the app must still be up 0.5 s on.
+            if [ -z "$(app_down)" ]; then
+                sleep 0.5
+                [ -z "$(app_down)" ] && return 0
+            fi
+        fi
         sleep 0.5
     done
     return 1
 }
 
+# absent_id <identifier>: the window has no such element now. One find and no wait, by gone_id's rule: only an exact
+# notfound counts, and only when app_down then finds the app up with its one window (issue #438). One failed windows
+# read is no FAIL: app_down is asked again 0.5 s on and that answer counts, as in gone_id; find is not asked again. A
+# caller's FAIL row gives "$(app_down "<its own detail>")".
+absent_id() {
+    [ "$(wax find "$1" | grep -E '^(found|notfound)' | tail -n 1)" = notfound ] || return 1
+    [ -z "$(app_down)" ] && return 0
+    sleep 0.5
+    [ -z "$(app_down)" ]
+}
+
 # val <identifier>: that element's text, or nothing.
 val() { wax value "$1" | grep '^value' | tail -n 1 | sed 's/^value //'; }
+
+# empty_id <identifier>: the window has that element and its text is empty. One value read, by absent_id's rule: only
+# windowtool's exact "value " counts (windowtool.swift prints "value " and the element's text, so an element found
+# with no text answers "value " and nothing after); val reads notfound, nowindow and noapp as empty text too, and a
+# closed window or an app that quit answers one of them (issue #445). It counts only when app_down then finds the app
+# up with its one window, asked again 0.5 s on, as in absent_id; value is not asked again. empty_read holds what it
+# read, the text, the answer that was no value line, or "no answer" when there was none, for a caller's FAIL row, which
+# gives "$(app_down "<its own detail>")".
+empty_read=""
+empty_id() {
+    local r
+    r=$(wax value "$1" | grep -E '^(value |notfound$|nowindow$|noapp$)' | head -n 1)
+    empty_read=${r:-no answer}
+    empty_read=${empty_read#value }
+    [ "$r" = "value " ] || return 1
+    [ -z "$(app_down)" ] && return 0
+    sleep 0.5
+    [ -z "$(app_down)" ]
+}
 
 # box <identifier>: that element's "x y w h", or nothing. right <identifier>: its right edge, or nothing.
 box() { wax box "$1" | grep '^box' | tail -n 1 | sed 's/^box //'; }
@@ -1487,11 +1554,19 @@ expect_log() {
 expect_value() {
     local deadline=$((SECONDS + $4)) v=""
     while [ "$SECONDS" -lt "$deadline" ]; do
-        v=$(val "$2")
-        [ "$v" = "$3" ] && { result PASS "$1" "$2 reads: $v"; return 0; }
+        if [ -z "$3" ]; then
+            # An empty want is met only by a found element with no text (issue #445).
+            empty_id "$2" && { result PASS "$1" "$2 reads: "; return 0; }
+            v=$empty_read
+        else
+            v=$(val "$2")
+            [ "$v" = "$3" ] && { result PASS "$1" "$2 reads: $v"; return 0; }
+        fi
         sleep 0.5
     done
-    result FAIL "$1" "$2 reads: ${v:-nothing} (expected: $3)"
+    v="$2 reads: ${v:-nothing} (expected: $3)"
+    [ -n "$3" ] || v=$(app_down "$v")
+    result FAIL "$1" "$v"
     return 1
 }
 
@@ -1597,16 +1672,16 @@ forms_sample() {
     if gone_id "form.make.reason" 3; then
         result PASS "with a folder chosen nothing stands beside Make desk" "no form.make.reason"
     else
-        result FAIL "with a folder chosen nothing stands beside Make desk" "form.make.reason reads: $(val form.make.reason)"
+        result FAIL "with a folder chosen nothing stands beside Make desk" "$(app_down "form.make.reason reads: $(val form.make.reason)")"
     fi
 
     # The first window's line (issue 163): at script 0.12.0 its box is there and ticked at first, with no field.
     v=$(checked "form.sameAsDesk")
     result "$([ "$v" = "checked 1" ] && echo PASS || echo FAIL)" "the first window's box is there and ticked at first" "${v:-no answer}"
-    if grep -q '^found' <<<"$(wax find "form.firstWindowName")"; then
-        result FAIL "ticked, the form has no field for the window's own name" "form.firstWindowName is there"
-    else
+    if absent_id "form.firstWindowName"; then
         result PASS "ticked, the form has no field for the window's own name" "no form.firstWindowName"
+    else
+        result FAIL "ticked, the form has no field for the window's own name" "$(app_down "form.firstWindowName is there")"
     fi
 
     # A taken name is refused as it is typed, and Make desk is off.
@@ -1620,9 +1695,11 @@ forms_sample() {
     else
         result FAIL "Make desk is off while the name is taken" "${v:-no answer}"
     fi
-    v=$(wax find "form.make.reason" | grep -E '^(found|notfound)' | tail -n 1)
-    result "$([ "$v" = notfound ] && echo PASS || echo FAIL)" "a taken name's reason is under its field only" \
-        "form.make.reason: ${v:-no answer}"
+    if absent_id "form.make.reason"; then
+        result PASS "a taken name's reason is under its field only" "no form.make.reason"
+    else
+        result FAIL "a taken name's reason is under its field only" "$(app_down "form.make.reason reads: $(val form.make.reason)")"
+    fi
     snap taken-name
 
     # A typed path that is neither full nor starts with ~ says why under the field, and Make desk stays off.
@@ -1635,7 +1712,7 @@ forms_sample() {
     if gone_id "form.path.help" 3; then
         result PASS "the path's line goes once the field is empty" "form.path.help gone"
     else
-        result FAIL "the path's line goes once the field is empty" "form.path.help is still there"
+        result FAIL "the path's line goes once the field is empty" "$(app_down "form.path.help is still there")"
     fi
 
     # The name and a command typed with posted keys.
@@ -1724,12 +1801,12 @@ forms_sample() {
     sleep 0.3
     tool chord x cmd > /dev/null
     sleep 0.6
-    v=$(val "form.command")
     clip=$(pbpaste)
-    if [ -z "$v" ] && [ "$clip" = "$paste" ]; then
+    if empty_id "form.command" && [ "$clip" = "$paste" ]; then
         result PASS "Command-X cuts the field's text" "the field is empty, pbpaste reads: $clip"
     else
-        result FAIL "Command-X cuts the field's text" "the field reads: ${v:-nothing}; pbpaste reads: ${clip:-nothing}"
+        result FAIL "Command-X cuts the field's text" \
+            "$(app_down "the field reads: ${empty_read:-nothing}; pbpaste reads: ${clip:-nothing}")"
     fi
     snap after-cut
 
@@ -1752,11 +1829,10 @@ forms_sample() {
     else
         tool chord z shiftcmd > /dev/null
         sleep 0.6
-        v=$(val "form.command")
-        if [ -z "$v" ]; then
+        if empty_id "form.command"; then
             result PASS "Shift-Command-Z redoes the cut" "the field is empty"
         else
-            result FAIL "Shift-Command-Z redoes the cut" "the field reads: $v"
+            result FAIL "Shift-Command-Z redoes the cut" "$(app_down "the field reads: ${empty_read:-nothing}")"
         fi
     fi
 
@@ -1864,12 +1940,12 @@ forms_sample() {
     # The box is ticked, so the first window gets the desk's name (issue 163).
     want="sample ssh: to=alex@192.168.1.20 batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host desk-new garden-planner '~/Development/garden-planner' --reopen --window-name garden-planner --command '$paste'"
     # The row is read before the log, which can take longer to read than the sample's 0.8-second check.
-    if gone_id "form.newDesk" 6; then
+    if gone_id "form.newDesk" 6 desk.garden-planner.status; then
         result PASS "the form closes once the desk is made" "form.newDesk gone"
     else
-        result FAIL "the form closes once the desk is made" "the sheet is still there"
+        result FAIL "the form closes once the desk is made" "$(app_down "the sheet is still there")"
     fi
-    v=$(val "desk.garden-planner.status")
+    v=$gone_read
     result "$([ "$v" = "Updating…" ] && echo PASS || echo DIFFERS)" "the new desk's row says Updating… until the check lands" "it reads: ${v:-nothing}"
     snap updating
     same_end "a new desk's state stands in the column while it has no Open" "garden-planner" "api"
@@ -1907,13 +1983,13 @@ forms_sample() {
         if gone_id "form.rename" 6; then
             result PASS "the Rename form closes once renamed" "form.rename gone"
         else
-            result FAIL "the Rename form closes once renamed" "the sheet is still there"
+            result FAIL "the Rename form closes once renamed" "$(app_down "the sheet is still there")"
         fi
         expect_value "the page says what Rename did" "page.result" "Renamed api to api-v2 on Attic." 10
         if gone_id "desk.api" 8 && wait_id "desk.api-v2" 2; then
             result PASS "after the check the row has the new name only" "desk.api gone, desk.api-v2 there"
         else
-            result FAIL "after the check the row has the new name only" "desk.api still there, or no desk.api-v2"
+            result FAIL "after the check the row has the new name only" "$(app_down "desk.api still there, or no desk.api-v2")"
         fi
         sleep 2
         snap after-rename
@@ -1946,7 +2022,7 @@ forms_sample() {
             if gone_id "desk.website" 8; then
                 result PASS "after the check the removed desk's row is gone" "desk.website gone"
             else
-                result FAIL "after the check the removed desk's row is gone" "desk.website still there"
+                result FAIL "after the check the removed desk's row is gone" "$(app_down "desk.website still there")"
             fi
             sleep 2
             snap after-remove
@@ -2029,7 +2105,7 @@ first_window_forms() {
     if gone_id "form.newDesk" 6; then
         result PASS "the form closes once recipes is made" "form.newDesk gone"
     else
-        result FAIL "the form closes once recipes is made" "the sheet is still there"
+        result FAIL "the form closes once recipes is made" "$(app_down "the sheet is still there")"
         snap form-stays
         tool keys 53 1 100 > /dev/null
         return
@@ -2085,11 +2161,11 @@ forms_older_script() {
     # shellcheck disable=SC2088 # the text typed into the field, a tilde and all
     tool type "~/Development/shop" > /dev/null
     expect_value "a typed path names the desk" "form.name" "shop" 3
-    v=$(checked "form.sameAsDesk")
-    if [ "$v" = "notfound" ] && ! grep -q '^found' <<<"$(wax find "form.firstWindowName")"; then
+    if absent_id "form.sameAsDesk" && absent_id "form.firstWindowName"; then
         result PASS "with an older script the form has no first-window line" "no form.sameAsDesk, no form.firstWindowName"
     else
-        result FAIL "with an older script the form has no first-window line" "form.sameAsDesk: ${v:-no answer}"
+        result FAIL "with an older script the form has no first-window line" \
+            "$(app_down "form.sameAsDesk: $(checked "form.sameAsDesk"), or form.firstWindowName is there")"
     fi
     snap older-script-form
     since=$(moment)
@@ -2110,7 +2186,7 @@ forms_older_script() {
             result "$([ "$v" -eq 0 ] && echo PASS || echo FAIL)" "Escape closes the New desk sheet and sends nothing" \
                 "the sheet closed; $v desk-new line(s) since Escape"
         else
-            result FAIL "Escape closes the New desk sheet and sends nothing" "form.newDesk is still there 3 s after Escape"
+            result FAIL "Escape closes the New desk sheet and sends nothing" "$(app_down "form.newDesk is still there 3 s after Escape")"
         fi
     else
         result FAIL "Escape closes the New desk sheet and sends nothing" "New desk… did not open the sheet again"
@@ -2118,12 +2194,22 @@ forms_older_script() {
     stop_app
 }
 
-# no_messages <check>: none of the form's four message lines is on the sheet (a message shows only while something is
-# wrong, under the field it is about).
+# no_messages <check> [<identifier>...]: none of those message lines, by default the form's four, is on the sheet (a
+# message shows only while something is wrong, under the field it is about). RepositoryDeskSheet draws no line while
+# there is no message, so each must be absent by absent_id or, should one be drawn empty, empty by empty_id (#445).
 no_messages() {
-    local v
-    v=$(val "form.repository.address.message")$(val "form.repository.mac.message")$(val "form.repository.folder.message")$(val "form.repository.name.message")
-    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "$1" "the message lines read: ${v:-nothing}"
+    local check=$1 id wrong=""
+    shift
+    [ "$#" -gt 0 ] || set -- form.repository.address.message form.repository.mac.message \
+        form.repository.folder.message form.repository.name.message
+    for id in "$@"; do
+        absent_id "$id" || empty_id "$id" || wrong="$wrong [$id: ${empty_read:-nothing}]"
+    done
+    if [ -z "$wrong" ]; then
+        result PASS "$check" "the message lines read: nothing"
+    else
+        result FAIL "$check" "$(app_down "the message lines read:$wrong")"
+    fi
 }
 
 # Clone Repository (issue #218), the "window-repository" sample: Attic (Ready, script 0.14.0, ~/Development), Den (Ready,
@@ -2175,8 +2261,7 @@ repository_sample() {
         "Remove the password from the address." 3
     v=$(wax enabled "form.make" | grep '^enabled' | tail -n 1)
     result "$([ "$v" = "enabled false" ] && echo PASS || echo FAIL)" "Clone is off while the address is refused" "form.make: ${v:-no answer}"
-    v=$(val "form.repository.folder.message")$(val "form.repository.name.message")
-    result "$([ -z "$v" ] && echo PASS || echo FAIL)" "a refused address leaves the folder and the name without a message" "they read: ${v:-nothing}"
+    no_messages "a refused address leaves the folder and the name without a message" form.repository.folder.message form.repository.name.message
     snap repository-refused
 
     clear_field "form.repository.address"
@@ -2213,12 +2298,12 @@ repository_sample() {
     snap repository-making
     expect_line "Clone sends the exact arguments" "$since" \
         "sample ssh: to=alex@192.168.1.20 batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host desk-new garden '~/Development/garden' --reopen --window-name garden --clone git@example.com:alex/garden.git"
-    if gone_id "form.repository" 8; then
+    if gone_id "form.repository" 8 desk.garden.status; then
         result PASS "the form closes once the desk is made" "form.repository gone"
     else
-        result FAIL "the form closes once the desk is made" "the sheet is still there"
+        result FAIL "the form closes once the desk is made" "$(app_down "the sheet is still there")"
     fi
-    v=$(val "desk.garden.status")
+    v=$gone_read
     result "$([ "$v" = "Updating…" ] && echo PASS || echo DIFFERS)" "the new desk's row says Updating… until the check lands" "it reads: ${v:-nothing}"
     expect_value "the page says the desk was made and the clone runs in it" "page.result" \
         "Created the desk garden on Attic. The clone is running in it." 10
@@ -2505,12 +2590,12 @@ window_names_sample() {
     since=$(moment)
     tool keys 36 1 100 > /dev/null
     # The row is read before the log, which takes a second or two to read: the sample's check takes 0.8 s.
-    if gone_id "form.nameWindow" 6; then
+    if gone_id "form.nameWindow" 6 desk.website.status; then
         result PASS "the sheet closes once the window is named" "form.nameWindow gone"
     else
-        result FAIL "the sheet closes once the window is named" "the sheet is still there"
+        result FAIL "the sheet closes once the window is named" "$(app_down "the sheet is still there")"
     fi
-    v=$(val "desk.website.status")
+    v=$gone_read
     result "$([ "$v" = "Updating…" ] && echo PASS || echo DIFFERS)" "the desk's row says Updating… until the check lands" "it reads: ${v:-nothing}"
     snap updating
     want="sample ssh: to=alex@192.168.1.20 batch=yes stdin=closed limit=15s run=~/.macmosh/macmosh-host window-name website @6 'front end'"
@@ -2559,10 +2644,10 @@ window_names_sample() {
     # blog has one window, so no list: its strip has Name its window….
     click_id "desk.blog" > /dev/null
     sleep 1
-    if grep -q '^found' <<<"$(wax find "desk.blog.name.@3")"; then
-        result FAIL "a desk with one window lists no window" "desk.blog.name.@3 is there"
-    else
+    if absent_id "desk.blog.name.@3"; then
         result PASS "a desk with one window lists no window" "no desk.blog.name.@3"
+    else
+        result FAIL "a desk with one window lists no window" "$(app_down "desk.blog.name.@3 is there")"
     fi
     v=$(val "button.nameWindow")
     result "$([ "$v" = "Name its window…" ] && echo PASS || echo FAIL)" "a desk with one window has Name its window…" "button.nameWindow reads: ${v:-nothing}"
@@ -2577,7 +2662,7 @@ window_names_sample() {
         if gone_id "form.nameWindow" 4 && ! grep -qF "window-name" <<<"$(applog "$since")"; then
             result PASS "Cancel closes the sheet and sends nothing" "form.nameWindow gone; no window-name in the log"
         else
-            result FAIL "Cancel closes the sheet and sends nothing" "the sheet is there, or a window-name call was sent"
+            result FAIL "Cancel closes the sheet and sends nothing" "$(app_down "the sheet is there, or a window-name call was sent")"
         fi
         # A form's Cancel leaves MacMosh showing with its window (issue #241). MacMosh hides when its window closes
         # (regular-app design rule 5), and it tells its window from a form by tests not yet seen to work for a SwiftUI
@@ -2617,10 +2702,10 @@ ended_sample() {
     sleep 2
 
     # MacMosh started with nothing listed: every desk is open, and there is no Ended group.
-    if grep -q '^found' <<<"$(wax find "ended.heading")"; then
-        result FAIL "nothing is listed as ended at first" "the Ended group is there before any desk ended"
-    else
+    if absent_id "ended.heading"; then
         result PASS "nothing is listed as ended at first" "no ended.heading"
+    else
+        result FAIL "nothing is listed as ended at first" "$(app_down "the Ended group is there before any desk ended")"
     fi
     snap at-start
 
@@ -2630,10 +2715,11 @@ ended_sample() {
     since=$(moment)
     click_id "button.checkNow" > /dev/null
     if wait_id "ended.garden" 10; then
-        if grep -q '^found' <<<"$(wax find "ended.recipes")"; then
-            result DIFFERS "a desk with reopen waits one more check" "ended.recipes already there (a background check may have landed)"
-        else
+        if absent_id "ended.recipes"; then
             result PASS "a desk with reopen waits one more check" "ended.garden there, no ended.recipes yet"
+        else
+            result DIFFERS "a desk with reopen waits one more check" \
+                "$(app_down "ended.recipes already there (a background check may have landed)")"
         fi
     else
         result FAIL "a desk without reopen shows under Ended at the next check" "no ended.garden within 10 s of Check now"
@@ -2661,10 +2747,11 @@ ended_sample() {
     fi
     # website is permanent: it stays among the desks as closed, and is not under Ended.
     v=$(val "desk.website")
-    if [[ "$v" == *"Closed"* ]] && ! grep -q '^found' <<<"$(wax find "ended.website")"; then
+    if [[ "$v" == *"Closed"* ]] && absent_id "ended.website"; then
         result PASS "a permanent desk that closed stays among the desks" "desk.website reads: $v; no ended.website"
     else
-        result FAIL "a permanent desk that closed stays among the desks" "desk.website reads: ${v:-nothing}"
+        result FAIL "a permanent desk that closed stays among the desks" \
+            "$(app_down "desk.website reads: ${v:-nothing}, or ended.website is there")"
     fi
     missing=""
     for b in "startAgain:Start again" "keep:Start again and keep it" "forget:Forget"; do
@@ -2727,7 +2814,7 @@ ended_sample() {
     if gone_id "ended.recipes" 8 && wait_id "desk.recipes" 8; then
         result PASS "after Start again the desk is among the desks and gone from Ended" "desk.recipes there, ended.recipes gone"
     else
-        result FAIL "after Start again the desk is among the desks and gone from Ended" "ended.recipes still there, or no desk.recipes"
+        result FAIL "after Start again the desk is among the desks and gone from Ended" "$(app_down "ended.recipes still there, or no desk.recipes")"
     fi
     deadline=$((SECONDS + 8))
     v=$(val "desk.recipes.status")
@@ -2746,7 +2833,7 @@ ended_sample() {
     if gone_id "ended.garden" 8 && wait_id "desk.garden" 8; then
         result PASS "after Start again and keep it the desk is back" "desk.garden there, ended.garden gone"
     else
-        result FAIL "after Start again and keep it the desk is back" "ended.garden still there, or no desk.garden"
+        result FAIL "after Start again and keep it the desk is back" "$(app_down "ended.garden still there, or no desk.garden")"
     fi
     sleep 2
     snap after-keep
@@ -2758,7 +2845,7 @@ ended_sample() {
     if gone_id "ended.blog" 5; then
         result PASS "Forget removes the line" "ended.blog gone"
     else
-        result FAIL "Forget removes the line" "ended.blog still there"
+        result FAIL "Forget removes the line" "$(app_down "ended.blog still there")"
     fi
     expect_log "Forget writes its log line" "$since" "window action: forget ok"
     sleep 2
@@ -2963,16 +3050,18 @@ settings_sample() {
     if gone_id "settings.spare.connection.inTerminal" 3; then
         result PASS "with tabs in iTerm2 Spare's Tabs has no Mosh line" "no settings.spare.connection.inTerminal"
     else
-        result FAIL "with tabs in iTerm2 Spare's Tabs has no Mosh line" "it reads: $(val settings.spare.connection.inTerminal)"
+        result FAIL "with tabs in iTerm2 Spare's Tabs has no Mosh line" "$(app_down "it reads: $(val settings.spare.connection.inTerminal)")"
     fi
     settings_step "Terminal: Terminal is saved" settings.json "terminal=appleTerminal" ok click_radio settings.thisMac.terminal "Terminal"
     deadline=$((SECONDS + 3))
     while v=$(val "settings.spare.connection.inTerminal"); [ "$v" != "This Mac opens tabs in Terminal, so Mosh is used instead." ] \
             && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.5; done
-    want=$(wax find "settings.attic.connection.inTerminal" | grep -E '^(found|notfound)' | tail -n 1)
-    result "$([ "$v" = "This Mac opens tabs in Terminal, so Mosh is used instead." ] && [ "$want" = notfound ] && echo PASS || echo FAIL)" \
-        "with tabs in Terminal Spare's Tabs says Mosh is used instead, and Mosh's Attic says nothing" \
-        "settings.spare.connection.inTerminal reads: ${v:-nothing}; settings.attic.connection.inTerminal: ${want:-no answer}"
+    want="with tabs in Terminal Spare's Tabs says Mosh is used instead, and Mosh's Attic says nothing"
+    if [ "$v" = "This Mac opens tabs in Terminal, so Mosh is used instead." ] && absent_id "settings.attic.connection.inTerminal"; then
+        result PASS "$want" "settings.spare.connection.inTerminal reads: $v; no settings.attic.connection.inTerminal"
+    else
+        result FAIL "$want" "$(app_down "settings.spare.connection.inTerminal reads: ${v:-nothing}, or settings.attic.connection.inTerminal is there")"
+    fi
     into_view settings.spare.remove.about
     rest_on_title
     snap spare-panel
@@ -3061,17 +3150,20 @@ settings_sample() {
         "Saved. New desk has no folders to list until it is set." 3
 
     # Advanced, closed at first, holds the ssh key file.
-    if grep -q '^found' <<<"$(wax find "settings.attic.keyFile")"; then
-        result FAIL "Advanced is closed at first" "settings.attic.keyFile is there"
-    else
+    if absent_id "settings.attic.keyFile"; then
         result PASS "Advanced is closed at first" "no settings.attic.keyFile"
+    else
+        result FAIL "Advanced is closed at first" "$(app_down "settings.attic.keyFile is there")"
     fi
     into_view settings.attic.advanced
     if click_id "settings.attic.advanced" && wait_id "settings.attic.keyFile" 4; then
         result PASS "Advanced opens with a click" "settings.attic.keyFile found"
         into_view settings.attic.keyFile
-        v=$(val settings.attic.keyFile)
-        result "$([ -z "$v" ] && echo PASS || echo FAIL)" "the key file is empty for MacMosh's own key" "it reads: ${v:-nothing}"
+        if empty_id settings.attic.keyFile; then
+            result PASS "the key file is empty for MacMosh's own key" "it reads: nothing"
+        else
+            result FAIL "the key file is empty for MacMosh's own key" "$(app_down "it reads: ${empty_read:-nothing}")"
+        fi
         snap advanced-open
         # shellcheck disable=SC2088 # the text typed, a tilde and all
         settings_step "a key file with no file there is refused" workhorses.json "" failed \
@@ -3124,7 +3216,7 @@ settings_sample() {
     result "$([ -z "$v" ] && echo PASS || echo FAIL)" "the page's log lines have fixed words only" "${v:-only 'setting ok' and 'setting failed'}"
 
     # Text typed and not left, then another sidebar line chosen: what the page shows afterwards is what is saved.
-    local typed_since cx cy rest_since signals
+    local typed_since cx cy rest_since signals typed_log
     typed_since=$(moment)
     rest_since=$typed_since
     into_view settings.spare.name
@@ -3184,8 +3276,15 @@ settings_sample() {
     sleep 1.5
     want=$(python3 -I -c 'import json,sys; print(next(w.get("projectsFolder", "") for w in json.load(open(sys.argv[1]))["workhorses"] if w["id"] == "spare"))' "$file" 2>/dev/null)
     v=$(val settings.spare.projectsFolder)
-    result "$([ "$v" = "$want" ] && echo PASS || echo FAIL)" "text not left before the window closed shows as saved or not at all" \
-        "the field reads: ${v:-nothing}; saved: ${want:-nothing}; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
+    typed_log=$(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')
+    # A saved empty folder is met only by a found field with no text, and its FAIL says why (issue #445).
+    if [ -n "$want" ] || empty_id settings.spare.projectsFolder; then
+        result "$([ "$v" = "$want" ] && echo PASS || echo FAIL)" "text not left before the window closed shows as saved or not at all" \
+            "the field reads: ${v:-nothing}; saved: ${want:-nothing}; log: $typed_log"
+    else
+        result FAIL "text not left before the window closed shows as saved or not at all" \
+            "$(app_down "the field reads: ${empty_read:-nothing}; saved: nothing; log: $typed_log")"
+    fi
     v="$(val settings.attic.name)|$(chosen settings.attic.connection)|$(chosen settings.attic.prediction)|$(val settings.attic.projectsFolder)|$(chosen settings.thisMac.terminal)"
     result "$([ "$v" = "Attic|Mosh|Adaptive||Pick for me" ] && echo PASS || echo FAIL)" "the window opened again shows the saved values" "$v"
     snap reopened
@@ -3225,9 +3324,13 @@ PY
         if wait_id "settings.attic.keyFile.line" 5; then
             expect_value "a key file refused as the page was left is still explained there" "settings.attic.keyFile.line" \
                 "There is no file at ~/.ssh/still_no_key on this Mac, so it was not saved." 3
-            v=$(val settings.attic.keyFile)
-            result "$([ -z "$v" ] && echo PASS || echo FAIL)" "the refused key file's field shows what is stored" \
-                "it reads: ${v:-nothing}; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
+            if empty_id settings.attic.keyFile; then
+                result PASS "the refused key file's field shows what is stored" \
+                    "it reads: nothing; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
+            else
+                result FAIL "the refused key file's field shows what is stored" \
+                    "$(app_down "it reads: ${empty_read:-nothing}; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')")"
+            fi
             snap refusal-kept
         else
             result FAIL "a key file refused as the page was left is still explained there" \
@@ -3404,7 +3507,7 @@ updates_sample() {
     if gone_id "settings.about.update.automatic" 2; then
         result PASS "a ready update has no box" "no settings.about.update.automatic"
     else
-        result FAIL "a ready update has no box" "settings.about.update.automatic is there"
+        result FAIL "a ready update has no box" "$(app_down "settings.about.update.automatic is there")"
     fi
     rest_on_title
     snap updates-ready
@@ -3461,7 +3564,7 @@ updates_current_sample() {
     if gone_id "settings.about.update.line.0" 2; then
         result PASS "being up to date drops the not-installed line" "no settings.about.update.line.0"
     else
-        result FAIL "being up to date drops the not-installed line" "line.0 reads: $(val settings.about.update.line.0)"
+        result FAIL "being up to date drops the not-installed line" "$(app_down "line.0 reads: $(val settings.about.update.line.0)")"
     fi
     rest_on_title
     snap updates-up-to-date
@@ -3472,7 +3575,7 @@ updates_current_sample() {
     if wait_id "settings.about.update.button" 3 && gone_id "settings.about.update.beside" 2; then
         result PASS "MacMosh is up to date goes when the page is left" "no settings.about.update.beside"
     else
-        result FAIL "MacMosh is up to date goes when the page is left" "beside reads: $(val settings.about.update.beside)"
+        result FAIL "MacMosh is up to date goes when the page is left" "$(app_down "beside reads: $(val settings.about.update.beside)")"
     fi
 
     into_view settings.about.update.automatic
@@ -3495,7 +3598,7 @@ updates_current_sample() {
 # It fails when Check Now does not show the offer with the grey line that says why, or Download does not open the
 # release's page (the stand-in's log line) or shows a progress bar.
 updates_elsewhere_sample() {
-    local n since
+    local n since v
     if ! n=$(offered_version); then
         sample=window-updates-elsewhere
         result FAIL "the offered version is worked out" "no version in Sources/MacMoshKit/MacMoshKit.swift"
@@ -3518,10 +3621,11 @@ updates_elsewhere_sample() {
     since=$(moment)
     click_id "settings.about.update.button" > /dev/null
     expect_log "Download where the app can't update itself opens the release's page" "$since" "sample update opened: v$n"
-    if grep -q '^found' <<<"$(wax find "settings.about.update.progress")"; then
-        result FAIL "Download where the app can't update itself downloads nothing" "settings.about.update.progress is there"
-    else
+    if absent_id "settings.about.update.progress"; then
         result PASS "Download where the app can't update itself downloads nothing" "no settings.about.update.progress"
+    else
+        result FAIL "Download where the app can't update itself downloads nothing" \
+            "$(app_down "settings.about.update.progress is there")"
     fi
     stop_app
 }
@@ -4414,7 +4518,7 @@ script_update_sample() {
     if gone_id settings.about.script.attic.mark 2; then
         result PASS "Attic's About line has no triangle" "no settings.about.script.attic.mark"
     else
-        result FAIL "Attic's About line has no triangle" "settings.about.script.attic.mark is there"
+        result FAIL "Attic's About line has no triangle" "$(app_down "settings.about.script.attic.mark is there")"
     fi
     snap script-update-about
 
@@ -5052,6 +5156,22 @@ window_behind_sample() {
     stop_app
 }
 
+# crash_reports <folder>: copies every MacMosh report there to crashes/, the menu's step's included. Each crash report
+# newer than this run's start (find -newermt: "a direct date specification") is a crash during these checks: one FAIL
+# row naming it (issue #303). Apple, "Interpreting the JSON format of a crash report": "Starting with iOS 15 and macOS
+# 12, apps that generate crash reports store the data as JSON in files with an .ips extension", and bug_type is "Type
+# 309 for the crash reports this article describes. You might encounter other types." So only a MacMosh*.ips file
+# whose bug_type is 309 counts; the name's MacMosh start is this script's own filter, which no Apple page states.
+crash_reports() {
+    local report
+    mkdir -p "$OUT/crashes"
+    find "$1" -name 'MacMosh*' -exec cp {} "$OUT/crashes/" \; 2>/dev/null
+    while IFS= read -r report; do
+        grep -qE '"bug_type" *: *"?309"?[ ,}]' "$report" || continue
+        result FAIL "MacMosh does not crash during the run" "crash report ${report##*/}"
+    done < <(find "$1" -name 'MacMosh*.ips' -newermt "$run_since" 2>/dev/null)
+}
+
 ############################################################ the run
 say "driving the window of $APP on $os ($(sw_vers -productVersion))"
 # The bottom of the main screen's visible part, above the Dock, from menutool's "display main bounds=(0.0, 0.0, 1024.0,
@@ -5093,11 +5213,8 @@ else
 fi
 
 applog "$run_since" > "$OUT/app-log.txt"
-# Any crash report of the app from this job, the menu's step included.
-mkdir -p "$OUT/crashes"
-find "$HOME/Library/Logs/DiagnosticReports" -name 'MacMosh*' -newermt "$run_since" -exec cp {} "$OUT/crashes/" \; 2>/dev/null
-find "$HOME/Library/Logs/DiagnosticReports" -name 'MacMosh*' -exec cp {} "$OUT/crashes/" \; 2>/dev/null
 sample=""
+crash_reports "$HOME/Library/Logs/DiagnosticReports"
 say "done: $failures failed check(s)"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     {

@@ -14,7 +14,7 @@ This page has two readers. Sections 1 to 3 and 6 to 9 are for you, the owner. Se
 - `gh` is GitHub's command-line tool. `op` is 1Password's. `base64` turns a file into text, so it can be stored as a secret.
 - A **prerelease** is a GitHub release marked as not ready for everyone. GitHub never makes one the latest release, so the app's updater never sees it. mosh builds are published this way (section 11).
 - The **SDK version** is the version of Apple's macOS tools an app was built with, and the app records it. macOS draws the app's window frame by it, so a release checks it (issue #203).
-- A **disk image** (`.dmg`) is a file that opens as a disk; `hdiutil` makes it. `codesign` signs the app and the disk image. `notarytool` sends each to Apple's notary service, Apple's automatic check for malware. `stapler` attaches Apple's ticket, the record that the check passed, to the app and to the disk image. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app or disk image first opens.
+- A **disk image** (`.dmg`) is a file that opens as a disk; `diskutil image` makes it. `codesign` signs the app and the disk image. `notarytool` sends each to Apple's notary service, Apple's automatic check for malware. `stapler` attaches Apple's ticket, the record that the check passed, to the app and to the disk image. Gatekeeper (`spctl`) is the check a Mac makes when a downloaded app or disk image first opens.
 - Our own scripts, all in `scripts/` and all tested:
   - `scripts/release-tag-gate.sh` checks the tag and the commit, and that the zip holds exactly the app's files.
   - `scripts/release-checks.sh` checks the app at each stage: built, signed, notarized, and as a downloaded copy; and the disk image when it is made, signed and notarized.
