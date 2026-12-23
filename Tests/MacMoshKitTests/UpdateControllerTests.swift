@@ -509,6 +509,25 @@ import Testing
         #expect(r.stager.discarded == [r.staged])
     }
 
+    /// The install, whose first step checks the staged copy's signature again, runs on a thread of its own, not one of
+    /// Swift's shared threads (#451).
+    @Test func installRunsOnAThreadOfItsOwn() async throws {
+        let r = try rig()
+        await ready(r)
+        await r.controller.install()
+        #expect(r.installer.installs.count == 1)
+        #expect(r.installer.installedOn == ["MacMoshKit.awaitOnOwnThread"])
+    }
+
+    /// Removing a staged copy, the size of the app, runs on a thread of its own too (#451).
+    @Test func aDiscardRunsOnAThreadOfItsOwn() async throws {
+        let r = try rig(installer: FakeInstaller(result: .failed))
+        await ready(r)
+        await r.controller.install()
+        #expect(r.stager.discarded == [r.staged])
+        #expect(r.stager.discardedOn == ["MacMoshKit.awaitOnOwnThread"])
+    }
+
     /// After a good install the staged folder holds the old app, the way back (design 4.4 step 5 and 4.5), so it stays.
     @Test func aGoodInstallKeepsTheStagedFolder() async throws {
         let r = try rig()

@@ -106,7 +106,12 @@ public struct UpdateStager: UpdateStaging {
         }
         guard unpacked.exitCode == 0, !unpacked.timedOut else { throw UpdateFailure.mismatch }
 
-        try StagedCopy.check(folder: staged.folder, bundleID: bundleID, version: offer.version, signature: signature)
+        // On a thread of its own: the signature check waits for work it hands to Dispatch, and must not hold one of
+        // Swift's shared threads while it does (#451). This step still ends before the next starts.
+        try await awaitOnOwnThread { () throws(UpdateFailure) in
+            try StagedCopy.check(folder: staged.folder, bundleID: bundleID, version: offer.version,
+                                 signature: signature)
+        }
 
         let app = staged.app
         let answer = await gatekeeper.assess(app)

@@ -172,6 +172,20 @@ import Testing
         #expect(log.value == [UpdateLog.staged(nil)])
     }
 
+    /// The signature check of the staged copy runs on a thread of its own, not one of Swift's shared threads (#451):
+    /// Security's check hands work to Dispatch and waits for it, and three such checks at once held every shared thread
+    /// on a CI runner (#450).
+    @Test func theSignatureCheckRunsOnAThreadOfItsOwn() async throws {
+        let l = try await layout()
+        try await zipApp(l)
+        let signature = StubSignature(), gatekeeper = StubGatekeeper(), log = Box<[String]>([])
+
+        let staged = try await stager(l, signature, gatekeeper, log: log).stage(zip: l.zip, offer: offer)
+
+        #expect(signature.asked == [staged.app])
+        #expect(signature.askedOn == ["MacMoshKit.awaitOnOwnThread"])
+    }
+
     @Test func zeroOrTwoItemsAreRefused() async throws {
         for refusal in [Refusal.emptyZip, .nothingUnpacked, .twoItems] {
             let refused = try await refuse(refusal)
