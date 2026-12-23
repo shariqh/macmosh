@@ -218,11 +218,12 @@ extension HostScriptTests {
     /// line is left in the desk list, as when the session can't be made.
     @Test func aWindowThatCantBeNamedLeavesNoDesk() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
-        _ = h.run(["start"])
+        // The stub is in place before `start`: every later call uses the tmux that started the server.
         try h.stub("tmux", script: """
             if [ "$4" = "rename-window" ]; then exit 1; fi
             exec /usr/bin/env PATH="${PATH#*:}" tmux "$@"
             """)
+        _ = h.run(["start"])
         let r = h.run(["desk-new", "website", h.home.path, "--window-name", "build logs", "--command", "echo ran >> ran.txt"])
         #expect(r.exitCode == 1)
         #expect(r.stderr == "macmosh-host: could not create the desk\n")

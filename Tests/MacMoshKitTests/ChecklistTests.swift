@@ -47,6 +47,7 @@ private func refusingChecklist(paths: Paths, store: WorkhorseStore) -> Checklist
     return Checklist(runner: runner, paths: paths, store: store,
                      checker: StatusChecker(runner: runner, paths: paths, hints: hints),
                      keys: KeyManager(paths: paths, runner: ProcessRunner()), hints: hints,
+                     network: FakeNetwork([:]),
                      local: fakeLocalMac(programs: ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"]))
 }
 
@@ -119,6 +120,7 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         let checklist = Checklist(runner: runner, paths: paths, store: store,
                                   checker: StatusChecker(runner: runner, paths: paths, hints: hints),
                                   keys: KeyManager(paths: paths, runner: runner), hints: hints,
+                                  network: FakeNetwork([:]),
                                   local: fakeLocalMac(programs: ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"]))
         let outcomes = await checklist.applyAutomaticFixes(for: .sample(), progress: { _ in })
         let ssh = runner.calls.filter { $0.argv.first == "ssh" }

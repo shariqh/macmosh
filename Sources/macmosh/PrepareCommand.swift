@@ -45,7 +45,8 @@ struct PrepareCommand: AsyncParsableCommand {
         let hints = SystemHints(runner: runner)
         let checklist = Checklist(runner: runner, paths: paths, store: WorkhorseStore(paths: paths),
                                   checker: StatusChecker(runner: runner, paths: paths, hints: hints),
-                                  keys: KeyManager(paths: paths, runner: runner), hints: hints)
+                                  keys: KeyManager(paths: paths, runner: runner), hints: hints,
+                                  network: URLSessionUpdateNetwork())
 
         if restartDeskServer {
             let done = await checklist.restartDeskServer(for: found, ui: ui)

@@ -33,7 +33,8 @@ private func installMosh(on w: Workhorse, paths: Paths, store: WorkhorseStore, u
     let hints = SystemHints(runner: runner)
     let checklist = Checklist(runner: runner, paths: paths, store: store,
                               checker: StatusChecker(runner: runner, paths: paths, hints: hints),
-                              keys: KeyManager(paths: paths, runner: runner), hints: hints)
+                              keys: KeyManager(paths: paths, runner: runner), hints: hints,
+                              network: URLSessionUpdateNetwork())
     let outcomes = await checklist.applyAutomaticFixes(for: w, progress: { ui.say($0) })
     return [CheckID.moshInstalled, .toolsInstalled].allSatisfy { id in
         outcomes.contains { $0.id == id && $0.passed == true }

@@ -104,11 +104,12 @@ extension HostScriptTests {
 
     @Test func aDeskThatCantBeCreatedLeavesNoDefinition() throws {
         let h = try HostHarness(); defer { h.cleanUp() }
-        _ = h.run(["start"])
+        // The stub is in place before `start`: every later call uses the tmux that started the server.
         try h.stub("tmux", script: """
             if [ "$4" = "new-session" ]; then exit 1; fi
             exec /usr/bin/env PATH="${PATH#*:}" tmux "$@"
             """)
+        _ = h.run(["start"])
         #expect(h.run(["desk-new", "kept", h.home.path, "--keep", "--command", "exit 1"]).exitCode == 1)
         let saved = (try? String(contentsOf: h.home.appendingPathComponent(".macmosh/desks.tsv"), encoding: .utf8)) ?? ""
         #expect(saved.isEmpty, "a definition was left behind: \(saved)")
