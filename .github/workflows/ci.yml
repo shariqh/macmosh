@@ -145,3 +145,20 @@ jobs:
           fi
           cat "$support/click.txt"
           grep -F 'MacMosh' "$support/app-log.txt" | tail -n 6
+
+  # Issue #279: the kit tests once more, with Swift's shared thread pool held to one thread for each priority
+  # (LIBDISPATCH_COOPERATIVE_POOL_STRICT, which libdispatch reads in src/queue.c:
+  # https://github.com/apple-oss-distributions/libdispatch/blob/main/src/queue.c). A test or an app call that blocks a
+  # shared thread while it waits for other work of that pool then stops every time, and not once in a while on a busy
+  # runner (issues #426 and #441). It is a job of its own because check already takes 65 to 70 of its 90 minutes. The
+  # tests are built first, without the variable, so only the test run is held to one thread.
+  strict-pool:
+    name: kit tests, one shared thread
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the tests
+        run: swift build --build-tests
+      - name: Run the kit tests with one shared thread for each priority
+        run: LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 scripts/test-target.sh MacMoshKitTests
