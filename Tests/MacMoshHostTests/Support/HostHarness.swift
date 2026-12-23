@@ -32,6 +32,9 @@ final class HostHarness {
         home = base
         try FileManager.default.createDirectory(at: base.appendingPathComponent("stubs"),
                                                 withIntermediateDirectories: true)
+        // The test process that owns this server, so a later run can tell a leftover from a live test (issue #429).
+        try String(getpid()).write(to: base.appendingPathComponent(Self.ownerFile), atomically: true, encoding: .utf8)
+        _ = Self.staleServersEnded
 
         var env = ProcessInfo.processInfo.environment
         for name in ["TMUX", "TMUX_PANE", "XDG_CONFIG_HOME", "MACMOSH_HOME", "TMUX_TMPDIR"] {
@@ -141,6 +144,45 @@ final class HostHarness {
             try? FileManager.default.removeItem(atPath: path)
         }
         try? FileManager.default.removeItem(at: home)
+    }
+
+    /// The file in the harness folder that holds the owning test process's ID.
+    static let ownerFile = ".macmosh-test-owner"
+
+    /// The leftovers of earlier runs, ended once per test process, before its first harness starts a server.
+    private static let staleServersEnded: [String] = endStaleServers()
+
+    /// Ends the tmux servers that earlier test runs left behind, and removes their sockets and folders (issue #429).
+    /// The script turns `exit-empty` off, so a test server whose test process was stopped before `cleanUp` stays up
+    /// for ever. A server counts as left behind only when its socket is named `macmosh-test-<8 hex>`, its harness
+    /// folder holds an owner file, and that process no longer exists; any other server is left alone. Returns the
+    /// socket names it ended.
+    static func endStaleServers(socketFolder: String = "/private/tmp/tmux-\(getuid())",
+                                tempFolder: URL = FileManager.default.temporaryDirectory) -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: socketFolder)) ?? []
+        var ended: [String] = []
+        for name in names.sorted() where name.range(of: #"^macmosh-test-[0-9a-f]{8}$"#, options: .regularExpression) != nil {
+            let folder = tempFolder.appendingPathComponent("macmosh-host-test-" + name.dropFirst("macmosh-test-".count))
+            guard let text = try? String(contentsOf: folder.appendingPathComponent(ownerFile), encoding: .utf8),
+                  let owner = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), owner > 1,
+                  kill(owner, 0) == -1, errno == ESRCH else { continue }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["tmux", "-L", name, "kill-server"]
+            var env = ProcessInfo.processInfo.environment
+            for variable in ["TMUX", "TMUX_PANE", "TMUX_TMPDIR"] { env.removeValue(forKey: variable) }
+            process.environment = env
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            guard (try? process.run()) != nil else { continue }
+            let deadline = Date().addingTimeInterval(5)
+            while process.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+            if process.isRunning { process.terminate(); continue }
+            try? FileManager.default.removeItem(atPath: socketFolder + "/" + name)
+            try? FileManager.default.removeItem(at: folder)
+            ended.append(name)
+        }
+        return ended
     }
 
     /// Ends the processes a test's tmux server left running. Its panes' shells go by themselves when the

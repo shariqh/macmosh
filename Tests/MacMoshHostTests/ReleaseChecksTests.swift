@@ -103,7 +103,7 @@ private func imageHarness(link: Bool = false, appVersion: String? = nil) throws 
     return h
 }
 
-/// An image the test makes itself, through the stand-in's `create`, from a folder shaped like a good image's: the
+/// An image the test makes itself, through the stand-in `diskutil` (`makeStandInImage`), from a folder shaped like a good image's: the
 /// stand-in app, the committed layout and picture, and `Applications` a link to `applications` (a folder when nil);
 /// `background: false` leaves `.background` out, `otherPicture` gives `.background/background.tiff` other bytes, `extra`
 /// adds one more entry at the top level, `appLinkTo` makes `MacMosh.app` a link, and `appIsAFile` a regular file.
@@ -158,8 +158,7 @@ private func makeCustomImage(_ h: ReleaseHarness, applications: String? = "/Appl
     if let extra { try files.createDirectory(at: folder.appendingPathComponent(extra), withIntermediateDirectories: true) }
     // Named for the version the stage is given, as the stage requires.
     try files.createDirectory(at: h.repo.appendingPathComponent("dist/custom"), withIntermediateDirectories: true)
-    let made = h.standIn("hdiutil", ["create", "-srcfolder", "dist/custom-src", "dist/custom/\(imageName)"])
-    #expect(made.exitCode == 0, "\(made.stderr)")
+    try h.makeStandInImage(from: "dist/custom-src", to: "dist/custom/\(imageName)")
     return "dist/custom/\(imageName)"
 }
 
@@ -170,10 +169,13 @@ private func runImageBuilt(_ h: ReleaseHarness, image: String = imageFile, versi
           environment: environment)
 }
 
-/// The `hdiutil` calls from call number `since` on.
-private func hdiutilCalls(_ h: ReleaseHarness, since: Int) -> [String] {
-    h.calls.dropFirst(since).filter { $0.hasPrefix("hdiutil ") }
+/// The calls of the two disk image tools, `hdiutil` (its `verify`) and `diskutil`, from call number `since` on.
+private func imageToolCalls(_ h: ReleaseHarness, since: Int) -> [String] {
+    h.calls.dropFirst(since).filter { $0.hasPrefix("hdiutil ") || $0.hasPrefix("diskutil ") }
 }
+
+/// The attach image-built, image-signed and image-notarized make: read-only, hidden, at `mount` (a prefix).
+private func attachLine(_ mount: String) -> String { "diskutil image attach --readOnly --nobrowse --mountPoint \(mount)" }
 
 /// The names in the runner's temporary folder that are mount folders.
 private func mountFolders(_ h: ReleaseHarness) throws -> [String] {
@@ -517,14 +519,16 @@ extension HostScriptTests {
             #expect(out.exitCode == 0, "\(out.stderr)")
             #expect(out.stdout == "release-checks.sh: image-built: \(imageName) passed\n", "\(out.stdout)")
             #expect(out.stderr.isEmpty, "\(out.stderr)")
-            let calls = hdiutilCalls(h, since: before)
+            let calls = imageToolCalls(h, since: before)
             let mount = "\(h.runnerTemp.path)/\(imageMountPrefix)"
-            try #require(calls.count == 3, "\(calls)")
+            try #require(calls.count == 4, "\(calls)")
             #expect(calls[0] == "hdiutil verify \(imageFile)", "\(calls)")
-            #expect(calls[1].hasPrefix("hdiutil attach \(imageFile) -readonly -nobrowse -noautoopen -mountpoint \(mount)"), "\(calls)")
-            #expect(calls[2].hasPrefix("hdiutil detach \(mount)"), "\(calls)")
-            #expect(calls[1].replacingOccurrences(of: "hdiutil attach \(imageFile) -readonly -nobrowse -noautoopen -mountpoint ", with: "")
-                    == calls[2].replacingOccurrences(of: "hdiutil detach ", with: ""), "\(calls)")
+            #expect(calls[1].hasPrefix(attachLine(mount)) && calls[1].hasSuffix(" \(imageFile)"), "\(calls)")
+            #expect(calls[3].hasPrefix("diskutil eject \(mount)"), "\(calls)")
+            let mounted = calls[1].replacingOccurrences(of: attachLine(""), with: "").replacingOccurrences(of: " \(imageFile)", with: "")
+            // The volume is checked where the image is attached: APFS, named MacMosh (issue #276).
+            #expect(calls[2] == "diskutil info \(mounted)", "\(calls)")
+            #expect(mounted == calls[3].replacingOccurrences(of: "diskutil eject ", with: ""), "\(calls)")
             #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("codesign ") }, "the stage calls no codesign")
             let checked = h.repo.appendingPathComponent("dist/checks")
             #expect(try FileManager.default.contentsOfDirectory(atPath: checked.path).sorted()
@@ -544,6 +548,9 @@ extension HostScriptTests {
         @Test(arguments: [
             ("hdiutil-verify-fails", "the disk image \(imageName) did not verify (hdiutil verify)."),
             ("attach-fails", "could not attach \(imageName) read-only."),
+            ("info-fails", "could not read diskutil info for the volume of \(imageName)."),
+            ("volume-not-apfs", "the volume of \(imageName) is not APFS (File System Personality: ExFAT)."),
+            ("volume-other-name", "the volume of \(imageName) is not named MacMosh (Volume Name: untitled)."),
             ("image-extra-entry", "\(imageName) holds stand-in-extra at its top level, which is not allowed."),
             ("image-other-layout", ".DS_Store in \(imageName) is not scripts/disk-image/layout.DS_Store."),
             ("image-other-app", "the app in \(imageName) is not \(imageApp) file for file.")])
@@ -554,11 +561,13 @@ extension HostScriptTests {
             #expect(out.exitCode == 1)
             #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: " + sentence, "\(out.stderr)")
             #expect(!out.stdout.contains("passed"), "\(out.stdout)")
-            let calls = hdiutilCalls(h, since: before)
+            let calls = imageToolCalls(h, since: before)
             #expect(calls.contains("hdiutil verify \(imageFile)") == true)
             // A failed verify attaches nothing; a failed attach has nothing to detach; every other stop detaches.
-            #expect(calls.contains { $0.hasPrefix("hdiutil attach ") } == (fault != "hdiutil-verify-fails"), "\(calls)")
-            #expect(calls.contains { $0.hasPrefix("hdiutil detach ") } == !["hdiutil-verify-fails", "attach-fails"].contains(fault), "\(calls)")
+            #expect(calls.contains { $0.hasPrefix("diskutil image attach ") } == (fault != "hdiutil-verify-fails"), "\(calls)")
+            #expect(calls.contains { $0.hasPrefix("diskutil eject ") } == !["hdiutil-verify-fails", "attach-fails"].contains(fault), "\(calls)")
+            // Of diskutil info only the file system and the volume name are ever printed.
+            #expect(!out.stdout.contains("STAND-IN-VOLUME-UUID") && !out.stderr.contains("STAND-IN-VOLUME-UUID"))
             #expect(try mountFolders(h).isEmpty) }
 
         /// Images the test makes itself: a link to somewhere else, a folder for the link, and no `.background`.
@@ -582,7 +591,7 @@ extension HostScriptTests {
             let out = runImageBuilt(h, version: "0.2.0")
             #expect(out.exitCode == 1)
             #expect(out.stderr == "release-checks.sh: FAILED: the disk image \(imageName) is not named MacMosh-0.2.0.dmg.\n", "\(out.stderr)")
-            #expect(hdiutilCalls(h, since: before).isEmpty)
+            #expect(imageToolCalls(h, since: before).isEmpty)
             #expect(!out.stdout.contains("passed"), "\(out.stdout)")
             #expect(try mountFolders(h).isEmpty) }
 
@@ -657,7 +666,7 @@ extension HostScriptTests {
             #expect(!out.stdout.contains("passed"), "\(out.stdout)")
             #expect(try mountFolders(h).isEmpty) }
 
-        /// Every `-mountpoint` is an absolute path (a Global Constraint), even where `RUNNER_TEMP` is not.
+        /// Every `--mountPoint` is an absolute path (a Global Constraint), even where `RUNNER_TEMP` is not.
         @Test func imageBuiltMakesAnAbsoluteMountFolderFromARelativeRunnerTemp() throws {
             let h = try imageHarness(); defer { h.cleanUp() }
             try FileManager.default.createDirectory(at: h.repo.appendingPathComponent("dist/relative-temp"), withIntermediateDirectories: true)
@@ -667,8 +676,8 @@ extension HostScriptTests {
             let out = runImageBuilt(h, environment: ["RUNNER_TEMP": "dist/relative-temp", "PWD": h.repo.path])
             #expect(out.exitCode == 0, "\(out.stderr)")
             #expect(out.stdout == "release-checks.sh: image-built: \(imageName) passed\n", "\(out.stdout)")
-            let attach = try #require(hdiutilCalls(h, since: before).first { $0.hasPrefix("hdiutil attach ") })
-            let value = try #require(attach.components(separatedBy: " -mountpoint ").last, "\(attach)")
+            let attach = try #require(imageToolCalls(h, since: before).first { $0.hasPrefix("diskutil image attach ") })
+            let value = try #require(attach.components(separatedBy: " --mountPoint ").last?.split(separator: " ").first.map(String.init), "\(attach)")
             #expect(value.hasPrefix("/"), "\(attach)")
             #expect(value.contains("/dist/relative-temp/\(imageMountPrefix)"), "\(attach)") }
 
@@ -679,7 +688,7 @@ extension HostScriptTests {
             let out = runImageBuilt(h, environment: ["RUNNER_TEMP": "dist/no-such-folder"])
             #expect(out.exitCode == 1)
             #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: could not make a folder to attach \(imageName) at.", "\(out.stderr)")
-            #expect(!hdiutilCalls(h, since: before).contains { $0.hasPrefix("hdiutil attach ") })
+            #expect(!imageToolCalls(h, since: before).contains { $0.hasPrefix("diskutil image attach ") })
             #expect(!out.stdout.contains("passed"), "\(out.stdout)") }
 
         /// An app that is a link in the image is not the signed app, even when the link leads to a real app with the same
@@ -727,8 +736,8 @@ extension HostScriptTests {
             #expect(out.exitCode == 1, "\(out.stderr)")
             #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: the app in \(imageName) does not have the executable files of \(imageApp).", "\(out.stderr)")
             #expect(!out.stdout.contains("passed"), "\(out.stdout)")
-            let calls = hdiutilCalls(h, since: before)
-            #expect(calls.contains { $0.hasPrefix("hdiutil attach ") } && calls.contains { $0.hasPrefix("hdiutil detach ") }, "\(calls)")
+            let calls = imageToolCalls(h, since: before)
+            #expect(calls.contains { $0.hasPrefix("diskutil image attach ") } && calls.contains { $0.hasPrefix("diskutil eject ") }, "\(calls)")
             let checked = h.repo.appendingPathComponent("dist/checks")
             let inImage = try String(contentsOf: checked.appendingPathComponent("image-app-executables.txt"), encoding: .utf8)
             let inApp = try String(contentsOf: checked.appendingPathComponent("app-executables.txt"), encoding: .utf8)
@@ -747,8 +756,8 @@ extension HostScriptTests {
             #expect(out.exitCode == 1, "\(out.stderr)")
             #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: \(imageApp) holds no executable file.", "\(out.stderr)")
             #expect(!out.stdout.contains("passed"), "\(out.stdout)")
-            let calls = hdiutilCalls(h, since: before)
-            #expect(calls.contains { $0.hasPrefix("hdiutil attach ") } && calls.contains { $0.hasPrefix("hdiutil detach ") }, "\(calls)")
+            let calls = imageToolCalls(h, since: before)
+            #expect(calls.contains { $0.hasPrefix("diskutil image attach ") } && calls.contains { $0.hasPrefix("diskutil eject ") }, "\(calls)")
             let checked = h.repo.appendingPathComponent("dist/checks")
             #expect(try String(contentsOf: checked.appendingPathComponent("image-app-executables.txt"), encoding: .utf8).isEmpty)
             #expect(try String(contentsOf: checked.appendingPathComponent("app-executables.txt"), encoding: .utf8).isEmpty)
@@ -775,9 +784,9 @@ extension HostScriptTests {
             let before = h.calls.count
             let out = runImageBuilt(h, fault: "image-other-layout")
             #expect(out.exitCode == 1)
-            let calls = hdiutilCalls(h, since: before)
-            let attach = try #require(calls.firstIndex { $0.hasPrefix("hdiutil attach ") }, "\(calls)")
-            #expect(calls.dropFirst(attach + 1).filter { $0.hasPrefix("hdiutil detach ") }.count == 1, "\(calls)")
+            let calls = imageToolCalls(h, since: before)
+            let attach = try #require(calls.firstIndex { $0.hasPrefix("diskutil image attach ") }, "\(calls)")
+            #expect(calls.dropFirst(attach + 1).filter { $0.hasPrefix("diskutil eject ") }.count == 1, "\(calls)")
             #expect(try mountFolders(h).isEmpty)
             #expect(trashed(h).contains { $0.hasPrefix(imageMountPrefix) }) }
 
@@ -786,7 +795,7 @@ extension HostScriptTests {
         @Test func imageBuiltLeavesAFolderItCouldNotDetach() throws {
             let h = try imageHarness(); defer { h.cleanUp() }
             let before = h.calls.count
-            let out = runImageBuilt(h, fault: "detach-fails")
+            let out = runImageBuilt(h, fault: "eject-fails")
             #expect(out.exitCode == 1)
             let folders = try mountFolders(h)
             #expect(folders.count == 1, "\(folders)")
@@ -794,7 +803,7 @@ extension HostScriptTests {
             #expect(out.stderr.hasSuffix("release-checks.sh: FAILED: could not detach \(imageName); it is still attached at \(mount).\n"), "\(out.stderr)")
             #expect(out.stderr.components(separatedBy: "could not detach").count == 2, "\(out.stderr)")
             #expect(!out.stdout.contains("passed"), "\(out.stdout)")
-            #expect(hdiutilCalls(h, since: before).filter { $0.hasPrefix("hdiutil detach ") }.count == 1)
+            #expect(imageToolCalls(h, since: before).filter { $0.hasPrefix("diskutil eject ") }.count == 1)
             #expect(try !FileManager.default.contentsOfDirectory(atPath: mount).isEmpty)
             #expect(!trashed(h).contains { $0.hasPrefix(imageMountPrefix) }) }
 
@@ -803,7 +812,7 @@ extension HostScriptTests {
         @Test func imageBuiltSaysSoWhenTheDetachFailsAfterAFailedCheck() throws {
             let h = try imageHarness(); defer { h.cleanUp() }
             let before = h.calls.count
-            let out = runImageBuilt(h, fault: "image-other-layout detach-fails")
+            let out = runImageBuilt(h, fault: "image-other-layout eject-fails")
             #expect(out.exitCode == 1)
             let folders = try mountFolders(h)
             #expect(folders.count == 1, "\(folders)")
@@ -811,9 +820,9 @@ extension HostScriptTests {
             // The stand-in's own complaint, which the stage lets through, stands between the two sentences.
             let lines = out.stderr.split(separator: "\n").map(String.init)
             #expect(Array(lines.suffix(3)) == ["release-checks.sh: FAILED: .DS_Store in \(imageName) is not scripts/disk-image/layout.DS_Store.",
-                                              "hdiutil: couldn't unmount \"\(mount)\" - Resource busy",
+                                              "Error: stand-in: \(mount) is busy",
                                               "release-checks.sh: FAILED: could not detach \(imageName); it is still attached at \(mount)."], "\(out.stderr)")
-            #expect(hdiutilCalls(h, since: before).filter { $0.hasPrefix("hdiutil detach ") }.count == 1)
+            #expect(imageToolCalls(h, since: before).filter { $0.hasPrefix("diskutil eject ") }.count == 1)
             #expect(try !FileManager.default.contentsOfDirectory(atPath: mount).isEmpty)
             #expect(!trashed(h).contains { $0.hasPrefix(imageMountPrefix) })
             #expect(!out.stdout.contains("passed"), "\(out.stdout)") }
@@ -827,14 +836,15 @@ extension HostScriptTests {
             let out = runImageSigned(h)
             #expect(out.exitCode == 0, "\(out.stderr)")
             #expect(out.stdout == "release-checks.sh: image-signed: \(imageName) passed\n", "\(out.stdout)")
-            let calls = h.calls.dropFirst(before).filter { $0.hasPrefix("hdiutil ") || $0.hasPrefix("codesign ") || $0.hasPrefix("openssl ") }
+            let calls = h.calls.dropFirst(before).filter { $0.hasPrefix("hdiutil ") || $0.hasPrefix("diskutil ") || $0.hasPrefix("codesign ") || $0.hasPrefix("openssl ") }
             let mount = "\(h.runnerTemp.path)/\(imageMountPrefix)"
-            try #require(calls.count == 7, "\(calls)")
+            try #require(calls.count == 8, "\(calls)")
             // Everything image-built checks, then the signature, in the brief's order.
             #expect(calls[0] == "hdiutil verify \(imageFile)", "\(calls)")
-            #expect(calls[1].hasPrefix("hdiutil attach \(imageFile) -readonly -nobrowse -noautoopen -mountpoint \(mount)"), "\(calls)")
-            #expect(calls[2].hasPrefix("hdiutil detach \(mount)"), "\(calls)")
-            #expect(Array(calls[3...]) == ["codesign --verify --strict --verbose=2 \(imageFile)",
+            #expect(calls[1].hasPrefix(attachLine(mount)) && calls[1].hasSuffix(" \(imageFile)"), "\(calls)")
+            #expect(calls[2].hasPrefix("diskutil info \(mount)"), "\(calls)")
+            #expect(calls[3].hasPrefix("diskutil eject \(mount)"), "\(calls)")
+            #expect(Array(calls[4...]) == ["codesign --verify --strict --verbose=2 \(imageFile)",
                                             "codesign --display --verbose=4 \(imageFile)",
                                             "codesign --display --extract-certificates=dist/checks/certificate-disk-image- \(imageFile)",
                                             "openssl x509 -inform DER -in dist/checks/certificate-disk-image-0 -noout -fingerprint -sha1"], "\(calls)")
@@ -969,7 +979,7 @@ extension HostScriptTests {
             let out = runImageSigned(h, version: "0.2.0")
             #expect(out.exitCode == 1)
             #expect(out.stderr == "release-checks.sh: FAILED: the disk image \(imageName) is not named MacMosh-0.2.0.dmg.\n", "\(out.stderr)")
-            #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("hdiutil ") || $0.hasPrefix("codesign ") }) }
+            #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("hdiutil ") || $0.hasPrefix("diskutil ") || $0.hasPrefix("codesign ") }) }
 
         // MARK: image-notarized
 
@@ -984,18 +994,18 @@ extension HostScriptTests {
             // The calls, in design 4.2's order, the mounted app's three before the notarized app's one.
             let mount = "\(h.runnerTemp.path)/\(imageMountPrefix)"
             let calls = h.calls.dropFirst(before).filter {
-                $0.hasPrefix("spctl ") || $0.hasPrefix("xcrun ") || $0.hasPrefix("hdiutil ") || $0.hasPrefix("codesign ") }
+                $0.hasPrefix("spctl ") || $0.hasPrefix("xcrun ") || $0.hasPrefix("hdiutil ") || $0.hasPrefix("diskutil ") || $0.hasPrefix("codesign ") }
             try #require(calls.count == 9, "\(calls)")
             #expect(calls[0] == "spctl --status", "\(calls)")
             #expect(calls[1] == "xcrun stapler validate \(imageFile)", "\(calls)")
             #expect(calls[2] == "spctl -a -t open -vvv --context context:primary-signature \(imageFile)", "\(calls)")
-            #expect(calls[3].hasPrefix("hdiutil attach \(imageFile) -readonly -nobrowse -noautoopen -mountpoint \(mount)"), "\(calls)")
-            let mounted = calls[3].replacingOccurrences(of: "hdiutil attach \(imageFile) -readonly -nobrowse -noautoopen -mountpoint ", with: "")
+            #expect(calls[3].hasPrefix(attachLine(mount)) && calls[3].hasSuffix(" \(imageFile)"), "\(calls)")
+            let mounted = calls[3].replacingOccurrences(of: attachLine(""), with: "").replacingOccurrences(of: " \(imageFile)", with: "")
             #expect(calls[4] == "codesign --verify --deep --strict --verbose=2 \(mounted)/MacMosh.app", "\(calls)")
             #expect(calls[5] == "codesign --display -vvv \(mounted)/MacMosh.app", "\(calls)")
             #expect(calls[6] == "codesign --display -vvv \(imageApp)", "\(calls)")
             #expect(calls[7] == "spctl --assess --type execute -vv \(mounted)/MacMosh.app", "\(calls)")
-            #expect(calls[8] == "hdiutil detach \(mounted)", "\(calls)")
+            #expect(calls[8] == "diskutil eject \(mounted)", "\(calls)")
             // Nothing ran the app: no call names a program inside it.
             #expect(!h.calls.dropFirst(before).contains { $0.contains("/Contents/MacOS/") || $0.contains("/Contents/Helpers/") })
             // Two lines, `app` and `disk-image-app`, with the same hex: the stand-in's, the SHA-256 of the app's program.
@@ -1051,10 +1061,10 @@ extension HostScriptTests {
             #expect(out.exitCode == 1, "\(out.stderr)")
             #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: " + sentence, "\(out.stderr)")
             #expect(!out.stdout.contains("passed"), "\(out.stdout)")
-            let calls = hdiutilCalls(h, since: before)
+            let calls = imageToolCalls(h, since: before)
             if attached {
-                try #require(calls.count == 2 && calls[0].hasPrefix("hdiutil attach \(imageFile) -readonly "), "\(calls)")
-                #expect(calls[1].hasPrefix("hdiutil detach \(h.runnerTemp.path)/\(imageMountPrefix)"), "\(calls)")
+                try #require(calls.count == 2 && calls[0].hasPrefix(attachLine("")) && calls[0].hasSuffix(" \(imageFile)"), "\(calls)")
+                #expect(calls[1].hasPrefix("diskutil eject \(h.runnerTemp.path)/\(imageMountPrefix)"), "\(calls)")
             } else {
                 #expect(calls.isEmpty, "no attach, so no detach: \(calls)")
                 #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("codesign ") }, "nothing reached codesign")
@@ -1130,7 +1140,7 @@ extension HostScriptTests {
             (nil, [true, true, true]), ("gatekeeper-off", [false, false, false]), ("validate-fails", [false, false, false]),
             ("image-gatekeeper-rejects", [true, false, false]), ("verify-fails", [true, false, false]),
             ("image-other-cdhash", [true, false, true]), ("copy-gatekeeper-rejects", [true, true, true]),
-            ("detach-fails", [true, true, true]), ("image-other-cdhash detach-fails", [true, false, true])] as [(String?, [Bool])])
+            ("eject-fails", [true, true, true]), ("image-other-cdhash eject-fails", [true, false, true])] as [(String?, [Bool])])
         func imageNotarizedKeepsTheOwnerOffTheTerminal(_ fault: String?, _ answers: [Bool]) throws {
             let h = try notarizedHarness(); defer { h.cleanUp() }
             let out = runImageNotarized(h, fault: fault)
@@ -1157,7 +1167,7 @@ extension HostScriptTests {
         @Test func imageNotarizedLeavesAFolderItCouldNotDetach() throws {
             let h = try notarizedHarness(); defer { h.cleanUp() }
             let before = h.calls.count
-            let out = runImageNotarized(h, fault: "detach-fails")
+            let out = runImageNotarized(h, fault: "eject-fails")
             #expect(out.exitCode == 1)
             let folders = try mountFolders(h)
             #expect(folders.count == 1, "\(folders)")
@@ -1165,7 +1175,7 @@ extension HostScriptTests {
             #expect(lastLine(out.stderr) == "release-checks.sh: FAILED: could not detach \(imageName); it is still attached at \(mount).", "\(out.stderr)")
             #expect(out.stderr.components(separatedBy: "could not detach").count == 2, "\(out.stderr)")
             #expect(!out.stdout.contains("passed"), "\(out.stdout)")
-            #expect(hdiutilCalls(h, since: before).filter { $0.hasPrefix("hdiutil detach ") }.count == 1)
+            #expect(imageToolCalls(h, since: before).filter { $0.hasPrefix("diskutil eject ") }.count == 1)
             #expect(try !FileManager.default.contentsOfDirectory(atPath: mount).isEmpty)
             #expect(!trashed(h).contains { $0.hasPrefix(imageMountPrefix) })
             let names = try FileManager.default.contentsOfDirectory(atPath: h.repo.appendingPathComponent(notarizedChecks).path)
@@ -1176,14 +1186,14 @@ extension HostScriptTests {
         /// The same after a failed check: both sentences, once each and in that order.
         @Test func imageNotarizedSaysSoWhenTheDetachFailsAfterAFailedCheck() throws {
             let h = try notarizedHarness(); defer { h.cleanUp() }
-            let out = runImageNotarized(h, fault: "image-other-cdhash detach-fails")
+            let out = runImageNotarized(h, fault: "image-other-cdhash eject-fails")
             #expect(out.exitCode == 1)
             let folders = try mountFolders(h)
             #expect(folders.count == 1, "\(folders)")
             let mount = "\(h.runnerTemp.path)/\(folders.first ?? "")"
             let lines = out.stderr.split(separator: "\n").map(String.init)
             #expect(Array(lines.suffix(3)) == ["release-checks.sh: FAILED: the app in \(imageName) is not the notarized app (its CandidateCDHashFull sha256 differs).",
-                                              "hdiutil: couldn't unmount \"\(mount)\" - Resource busy",
+                                              "Error: stand-in: \(mount) is busy",
                                               "release-checks.sh: FAILED: could not detach \(imageName); it is still attached at \(mount)."], "\(out.stderr)") }
 
         /// An app whose Info.plist plutil cannot read says no version, even where plutil writes its error on stdout (as on the
@@ -1203,7 +1213,7 @@ extension HostScriptTests {
             let out = runImageNotarized(h, version: "0.2.0")
             #expect(out.exitCode == 1)
             #expect(out.stderr == "release-checks.sh: FAILED: the disk image \(imageName) is not named MacMosh-0.2.0.dmg.\n", "\(out.stderr)")
-            #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("hdiutil ") || $0.hasPrefix("codesign ") || $0.hasPrefix("spctl ") }) }
+            #expect(!h.calls.dropFirst(before).contains { $0.hasPrefix("hdiutil ") || $0.hasPrefix("diskutil ") || $0.hasPrefix("codesign ") || $0.hasPrefix("spctl ") }) }
 
         /// An Info.plist plutil cannot read gives no version, even where plutil writes its error on stdout (the
         /// macos-15 runner, seen in CI on pull request #206): the error text is never taken for the version.

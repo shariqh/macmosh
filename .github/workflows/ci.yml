@@ -21,8 +21,26 @@ jobs:
         os: [macos-15, macos-26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install tmux and shellcheck
-        run: brew install tmux shellcheck
+      - name: Install tmux, and shellcheck at a fixed version
+        # shellcheck is pinned (issue #238): scripts/check.sh fails on any finding, so a new release with a new check
+        # would turn every pull request red with no file changed. The archive and its SHA-256 are the ones listed on
+        # https://github.com/koalaman/shellcheck/releases/tag/v0.12.0. Move both together to update it.
+        run: |
+          set -euo pipefail
+          brew install tmux
+          version=0.12.0
+          sha256=c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307
+          archive="$RUNNER_TEMP/shellcheck.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/koalaman/shellcheck/releases/download/v$version/shellcheck-v$version.darwin.aarch64.tar.gz"
+          echo "$sha256  $archive" | shasum -a 256 -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          found=$("$RUNNER_TEMP/shellcheck-v$version/shellcheck" --version)
+          case "$found" in
+              *"version: $version"*) ;;
+              *) echo "the downloaded shellcheck is not $version: $found" >&2; exit 1 ;;
+          esac
+          echo "$RUNNER_TEMP/shellcheck-v$version" >> "$GITHUB_PATH"
       - name: Build, test and lint
         run: scripts/check.sh
       - name: Build the app and check that it starts

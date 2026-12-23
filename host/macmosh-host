@@ -458,7 +458,7 @@ mm_create_session() {
     if [ "${4:-0}" = 1 ] && [ -n "$typed" ]; then
         typed="$(mm_shell_quote "$(mm_self_path)") keep $1"
     fi
-    sid=$(mm_tmux new-session -d -P -F '#{session_id}' -s "$1" -t "$group" -c "$(mm_tmux_word "$folder")" 2>/dev/null) ||
+    sid=$(mm_tmux new-session -d -P -F '#{session_id}' -s "$1" -t "$group" -c "$(mm_tmux_folder "$folder")" 2>/dev/null) ||
         return 1
     MM_NEW_SID="$sid"
     [ -n "$sid" ] || return 1
@@ -474,10 +474,10 @@ mm_create_session() {
         pane=$(mm_tmux list-panes -t "$sid:" -F '#{pane_id}' 2>/dev/null | head -n 1)
         [ -n "$pane" ] || return 1
         if [ -n "$clone" ]; then
-            mm_tmux respawn-pane -k -t "$pane" -c "$(mm_tmux_word "$folder")" -- "$(mm_self_path)" first-window clone \
+            mm_tmux respawn-pane -k -t "$pane" -c "$(mm_tmux_folder "$folder")" -- "$(mm_self_path)" first-window clone \
                 "$(mm_tmux_word "$into")" "$(mm_tmux_word "$clone")" >/dev/null 2>&1 || return 1
         else
-            mm_tmux respawn-pane -k -t "$pane" -c "$(mm_tmux_word "$folder")" -- "$(mm_self_path)" first-window missing \
+            mm_tmux respawn-pane -k -t "$pane" -c "$(mm_tmux_folder "$folder")" -- "$(mm_self_path)" first-window missing \
                 "$(mm_tmux_word "$missing")" >/dev/null 2>&1 || return 1
         fi
     fi
@@ -499,6 +499,16 @@ mm_tmux_word() {
         *\;) printf '%s\\;' "${1%;}" ;;
         *) printf '%s' "$1" ;;
     esac
+}
+
+# A start folder for tmux's -c, as one argument (mm_tmux_word). tmux reads -c as a format: with tmux 3.8, new-session
+# and respawn-pane turned a folder named a#Sb into ab and x##y into x#y, and the desk's shells started in the home
+# folder instead (DeskFolderTextTests). man tmux (3.8), FORMATS: "'##' is replaced by a single '#'", so every '#' is
+# doubled and the folder arrives as named. The same section says '#()' runs a shell command; in that run a folder
+# named #(touch <file>) made no file, but with every '#' doubled no name is read as a format at all. Every -c goes
+# through here.
+mm_tmux_folder() {
+    mm_tmux_word "${1//[#]/##}"
 }
 
 # The folder a window added to the desk $1 starts in (issue #291, 0.14.4): the desk's saved folder, when it is a
@@ -1223,7 +1233,7 @@ cmd_window_new() {
     fi
     folder=$(mm_desk_start_folder "$name")
     if [ -n "$folder" ]; then
-        mm_tmux new-window -t "$sid:" -c "$(mm_tmux_word "$folder")" >/dev/null 2>&1 && added=1
+        mm_tmux new-window -t "$sid:" -c "$(mm_tmux_folder "$folder")" >/dev/null 2>&1 && added=1
     else
         mm_tmux new-window -t "$sid:" >/dev/null 2>&1 && added=1
     fi
@@ -1511,7 +1521,7 @@ mm_open_view() {
         # The desk's own session is the target, and the window starts in the desk's folder as window-new's do.
         start=$(mm_desk_start_folder "$name")
         if [ -n "$start" ]; then
-            wid=$(mm_tmux new-window -d -P -F '#{window_id}' -t "$sid:" -c "$(mm_tmux_word "$start")" 2>/dev/null)
+            wid=$(mm_tmux new-window -d -P -F '#{window_id}' -t "$sid:" -c "$(mm_tmux_folder "$start")" 2>/dev/null)
         else
             wid=$(mm_tmux new-window -d -P -F '#{window_id}' -t "$sid:" 2>/dev/null)
         fi

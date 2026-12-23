@@ -17,30 +17,17 @@ private func pixelSize(_ relativePath: String) throws -> [Int] {
 }
 
 /// Runs scripts/build-app.sh with every MACMOSH_* variable removed, for its refusals only: past 10 seconds it is
-/// stopped and the test fails, so a refusal that slipped through and started a build cannot run on.
-private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, stdout: String, stderr: String) {
+/// stopped and the test fails, so a refusal that slipped through and started a build cannot run on. The wait
+/// suspends and holds no thread of Swift's shared pool (issue #441).
+private func runBuildScript(_ arguments: [String]) async throws -> (exitCode: Int32, stdout: String, stderr: String) {
     let process = Process()
     process.executableURL = repoRoot().appendingPathComponent("scripts/build-app.sh")
     process.arguments = arguments
     process.currentDirectoryURL = repoRoot()
     process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("MACMOSH_") }
-    let out = Pipe(), err = Pipe()
-    process.standardOutput = out
-    process.standardError = err
-    try process.run()
-    let deadline = Date().addingTimeInterval(10)
-    while process.isRunning {
-        if Date() > deadline {
-            process.terminate()
-            Issue.record("build-app.sh ran past 10 seconds")
-            break
-        }
-        Thread.sleep(forTimeInterval: 0.02)
-    }
-    process.waitUntilExit()
-    let stdout = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    let stderr = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    return (process.terminationStatus, stdout, stderr)
+    let run = try await runCapturing(process, limit: .seconds(10))
+    if run.stopped { Issue.record("build-app.sh ran past 10 seconds") }
+    return (run.status, run.stdout, run.stderr)
 }
 
 @Suite struct AppBundleTests {
@@ -55,7 +42,7 @@ private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, s
         #expect(parse.lowerBound < version.lowerBound) }
 
     /// Each refusal comes before the version read, so it builds nothing and writes nothing.
-    @Test func theBuildScriptRefusesABadInto() throws {
+    @Test func theBuildScriptRefusesABadInto() async throws {
         let script = try String(contentsOf: repoRoot().appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
         try #require(script.contains("while [ \"$#\" -gt 0 ]"), "no new parser yet; running the script now would build")
         for (arguments, line) in [(["--into", "/tmp/elsewhere"], "build-app.sh: FAILED: --into takes a folder under dist/, such as dist/release/0.1.0"),
@@ -68,7 +55,7 @@ private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, s
                                   (["--into", ""], "usage: scripts/build-app.sh [--adhoc | --debug] [--into <folder under dist/>]"),
                                   (["--into"],"usage: scripts/build-app.sh [--adhoc | --debug] [--into <folder under dist/>]"),
                                   (["--debug", "--into", "dist/x"], "usage: scripts/build-app.sh [--adhoc | --debug] [--into <folder under dist/>]")] {
-            let out = try runBuildScript(arguments)
+            let out = try await runBuildScript(arguments)
             #expect(out.exitCode == 2 && out.stderr == line + "\n" && out.stdout.isEmpty, "\(arguments)") } }
 
     @Test func theInfoPlistSaysWhatTheDesignSays() throws {
@@ -114,20 +101,16 @@ private func runBuildScript(_ arguments: [String]) throws -> (exitCode: Int32, s
         #expect(!script.contains("Contents/MacOS/macmosh"))
     }
 
-    @Test func theSigningIdentityIsNeverInTheRepo() throws {
+    @Test func theSigningIdentityIsNeverInTheRepo() async throws {
         let root = repoRoot()
         let git = Process()
         git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         git.arguments = ["ls-files", "-z"]
         git.currentDirectoryURL = root
-        let pipe = Pipe()
-        git.standardOutput = pipe
-        try git.run()
-        let listing = pipe.fileHandleForReading.readDataToEndOfFile()
-        git.waitUntilExit()
-        #expect(git.terminationStatus == 0)
+        let listing = try await runCapturing(git, limit: .seconds(60))
+        #expect(listing.status == 0)
 
-        let names = String(decoding: listing, as: UTF8.self).split(separator: "\0").map(String.init)
+        let names = listing.stdout.split(separator: "\0").map(String.init)
         #expect(names.contains("Package.swift"))   // the listing worked
         // A real certificate name has the phrase, a colon, then a space and the owner's name. The plan
         // names the bare prefix, with a backtick after the colon, which is not a certificate name.
