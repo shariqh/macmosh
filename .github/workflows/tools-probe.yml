@@ -216,8 +216,8 @@ jobs:
           fi
 
       # The mosh script's first line is `#!/usr/bin/env perl`, and the app gives mosh a PATH of the system's folders, so
-      # it runs on /usr/bin/perl. Fails without it, or without a module the script loads when it starts; the rest is
-      # recorded only.
+      # it runs on /usr/bin/perl. Fails without it, without a module the script loads when it starts, or when
+      # /usr/bin/perl -e fails; the rest is recorded only.
       - name: Perl for the mosh script
         id: perl
         timeout-minutes: 2
@@ -236,10 +236,11 @@ jobs:
           echo "version: $version"
           printf '/usr/bin/perl\t%s\n' "$version" >> "$facts"
 
-          # Its name as Perl gives it and its version, to compare with the one above: $^X alone printed the bare word
-          # "perl" on a developer's Mac (macOS 27.3, 24 December 2026).
+          # Perl's own name for itself and its version: $^X can be the bare name it was started by (perlvar, $^X), so
+          # the version is what compares with the line above. Recorded only, a failure included.
           echo "## The perl the mosh script's first line starts, with the app's PATH"
-          started=$(env -i PATH="$system_path" /usr/bin/env perl -e 'print "$^X $^V"')
+          started=$(env -i PATH="$system_path" /usr/bin/env perl -e 'print "$^X $^V"' 2>&1) \
+            || started="failed (exit $?): $started"
           echo "$started"
           printf 'perl that /usr/bin/env starts with the system PATH\t%s\n' "$started" >> "$facts"
 
