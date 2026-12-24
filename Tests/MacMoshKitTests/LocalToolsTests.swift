@@ -1,3 +1,4 @@
+import CoreServices
 import Foundation
 import Testing
 @testable import MacMoshKit
@@ -197,6 +198,49 @@ struct LocalToolsTests {
         #expect(LocalTools.carriesQuarantine(file) == false)
     }
 
+    @Test func theRealQuarantineCheckSeesAMark() throws {
+        var file = try temporaryFolder().appendingPathComponent("downloaded")
+        try Data("plain".utf8).write(to: file)
+        var values = URLResourceValues()
+        values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+        try file.setResourceValues(values)
+        #expect(LocalTools.carriesQuarantine(file) == true)
+    }
+
+    @Test func aLeftoverWithThisCallsOwnTokenIsLeftAlone() async throws {
+        let paths = try temporaryPaths(withSpaceInPath: true)
+        let bin = paths.toolsBinDir
+        let leftover = bin.appendingPathComponent("mosh-client.new-0123456789abcdef")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try Data("half".utf8).write(to: leftover)
+
+        let runner = FakeRunner { _ in FakeRunner.ok("256\n") }
+        let problem = await Self.install(Self.tools(paths, runner: runner))
+        guard case .couldNotWrite = problem else {
+            Issue.record("expected couldNotWrite, got \(String(describing: problem))")
+            return
+        }
+        #expect(Self.bytes(leftover) == Data("half".utf8))
+        #expect(Self.listing(bin) == ["mosh-client.new-0123456789abcdef"])
+        #expect(runner.calls.isEmpty)
+    }
+
+    @Test func aLinkInPlaceOfTheBinFolderIsRefused() async throws {
+        let paths = try temporaryPaths(withSpaceInPath: true)
+        let elsewhere = try temporaryFolder()
+        try FileManager.default.createDirectory(at: paths.toolsDir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: paths.toolsBinDir, withDestinationURL: elsewhere)
+
+        let runner = FakeRunner { _ in FakeRunner.ok("256\n") }
+        let problem = await Self.install(Self.tools(paths, runner: runner))
+        guard case .couldNotWrite = problem else {
+            Issue.record("expected couldNotWrite, got \(String(describing: problem))")
+            return
+        }
+        #expect(Self.listing(elsewhere) == [])
+        #expect(runner.calls.isEmpty)
+    }
+
     @Test func removeAllTakesItsNamedFilesAndTheEmptyFolders() throws {
         let paths = try temporaryPaths(withSpaceInPath: true)
         try putLocalMosh(paths)
@@ -213,6 +257,35 @@ struct LocalToolsTests {
         #expect(Self.listing(paths.toolsBinDir) == ["notes.txt"])
         #expect(!FileManager.default.fileExists(atPath: paths.toolsLicensesDir.path))
         #expect(FileManager.default.fileExists(atPath: paths.toolsDir.path))
+    }
+
+    /// `mosh` and `mosh-client` that are not MacMosh's, in a new folder.
+    static func putOtherMosh(in folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["mosh", "mosh-client"] {
+            try Data("not MacMosh's".utf8).write(to: folder.appendingPathComponent(name))
+        }
+    }
+
+    @Test func removeAllLeavesWhatALinkedBinFolderPointsTo() throws {
+        let paths = try temporaryPaths(withSpaceInPath: true)
+        let elsewhere = try temporaryFolder()
+        try Self.putOtherMosh(in: elsewhere)
+        try FileManager.default.createDirectory(at: paths.toolsDir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: paths.toolsBinDir, withDestinationURL: elsewhere)
+        LocalTools.removeAll(paths)
+        #expect(Self.listing(elsewhere) == ["mosh", "mosh-client"])
+    }
+
+    @Test func removeAllLeavesWhatALinkedToolsFolderPointsTo() throws {
+        let paths = try temporaryPaths(withSpaceInPath: true)
+        let elsewhere = try temporaryFolder()
+        let otherBin = elsewhere.appendingPathComponent("bin", isDirectory: true)
+        try Self.putOtherMosh(in: otherBin)
+        try FileManager.default.createDirectory(at: paths.supportDir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: paths.toolsDir, withDestinationURL: elsewhere)
+        LocalTools.removeAll(paths)
+        #expect(Self.listing(otherBin) == ["mosh", "mosh-client"])
     }
 
     @Test func removeAllWithNothingThereChangesNothing() throws {
