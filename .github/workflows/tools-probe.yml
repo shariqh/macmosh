@@ -1,0 +1,257 @@
+# The tools probe (#261, task 1). On GitHub's macOS 15 and macOS 26 Macs it downloads tmux-builds' tmux through
+# MacMosh's own fetcher (LiveToolDownloadTests, which checks every pinned size and SHA-256), copies it into a temporary
+# home with the exact commands MacMosh sends to a remote Mac, runs it, and records what design #261 leaves unverified.
+# Last, it runs the host tests against that tmux.
+#
+# Started by hand, or by a pull request that changes the pins or this file; never by other pull requests, so ordinary
+# CI time does not change. No schedule and no secret. Every recorded fact is printed under a "##" heading in the log
+# and written as a table to the job's summary.
+#
+# mosh comes once MacMosh's build of mosh is published and ToolPins holds its pins (design #261, task 9): its download
+# (through the same test), `mosh-server --version`, /usr/bin/perl, `mosh` run from a folder whose name holds a space,
+# `xattr -l` on each copied program, replacing mosh-server while one runs, and mosh to localhost.
+name: Tools probe
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - Sources/MacMoshKit/Setup/ToolPins.swift
+      - .github/workflows/tools-probe.yml
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels the older probe.
+concurrency:
+  group: tools-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # The host tests alone take about 60 minutes; ci.yml's check job, which runs them too, has the same limit.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-15
+          - macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+
+      - name: About the runner
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          sw_vers
+          echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          printf 'macOS\t%s (%s), image %s %s\n' "$(sw_vers -productVersion)" "$(uname -m)" \
+            "${ImageOS:-unknown}" "${ImageVersion:-unknown}" >> "$RUNNER_TEMP/probe-facts.tsv"
+          # Recorded only, here because it needs no tmux: the design leaves it unverified, and a missing entry fails
+          # nothing.
+          echo "## /usr/share/terminfo/74/tmux-256color"
+          if [ -e /usr/share/terminfo/74/tmux-256color ]; then terminfo=yes; else terminfo=no; fi
+          echo "present: $terminfo"
+          printf '/usr/share/terminfo/74/tmux-256color\t%s\n' "$terminfo" >> "$RUNNER_TEMP/probe-facts.tsv"
+
+      # The probe must run tmux-builds' tmux and no other. The runner images' software lists name no tmux or mosh, so
+      # this is expected to find none; it records what it finds and removes Homebrew's.
+      - name: Remove Homebrew's tmux and mosh
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          facts="$RUNNER_TEMP/probe-facts.tsv"
+          echo "## Homebrew's tmux and mosh on the image, before this job"
+          for tool in tmux mosh; do
+            found=$(command -v "$tool" || true)
+            versions=$(brew list --versions "$tool" 2> /dev/null || true)
+            echo "$tool: on PATH: ${found:-none}; brew list --versions: ${versions:-none}"
+            if [ -n "$versions" ]; then
+              brew uninstall "$tool"
+              printf "Homebrew's %s before the job\t%s at %s, removed\n" "$tool" "$versions" "${found:-no path}" >> "$facts"
+            else
+              printf "Homebrew's %s before the job\tnot installed (on PATH: %s)\n" "$tool" "${found:-none}" >> "$facts"
+            fi
+          done
+          hash -r
+          # The remote Mac's PATH ends with Homebrew's two folders, so neither may hold a tmux either.
+          for other in "$(command -v tmux || true)" /opt/homebrew/bin/tmux /usr/local/bin/tmux; do
+            if [ -n "$other" ] && [ -e "$other" ]; then
+              echo "a tmux is still here after the removal: $other" >&2
+              ls -l "$other" >&2
+              exit 1
+            fi
+          done
+          echo "no tmux on PATH now"
+
+      - name: Build the tests
+        timeout-minutes: 30
+        run: swift build --build-tests
+
+      # The test skips itself without MACMOSH_LIVE_TOOLS=1, and a skipped test also exits 0, so the files it writes and
+      # its own log lines are checked afterwards. The temporary home it copies into is used by the next step.
+      - name: Download, check and copy the real tmux
+        id: live
+        timeout-minutes: 15
+        env:
+          MACMOSH_LIVE_TOOLS: "1"
+        run: |
+          set -euo pipefail
+          export MACMOSH_LIVE_TOOLS_BIN="$RUNNER_TEMP/tools-bin" MACMOSH_LIVE_TOOLS_HOME="$RUNNER_TEMP/tools-home"
+          log="$RUNNER_TEMP/live-tools.log"
+          facts="$RUNNER_TEMP/probe-facts.tsv"
+          status=0
+          swift test --filter 'LiveToolDownloadTests' 2>&1 | tee "$log" || status=$?
+
+          echo "## Downloaded, checked and copied (LiveToolDownloadTests)"
+          { grep -F 'live-tools: ' "$log" || true; } | sed 's/^.*live-tools: //'
+
+          # Recorded before the test's own result counts, so a tmux that will not run, or prints another line, is
+          # still in the summary. The line after a prefix, from the test's own output.
+          after() {
+            local line
+            line=$({ grep -F "live-tools: $1" "$log" || true; } | head -n 1 | sed "s/^.*live-tools: $1//")
+            printf '%s' "${line:-not recorded}"
+          }
+          {
+            # Only when ToolFetcher refuses the download: the test then prints which stage refused it.
+            if grep -Fq 'live-tools: tmux: fetch threw ' "$log"; then
+              printf 'ToolFetcher.fetch of tmux threw\t%s\n' "$(after 'tmux: fetch threw ')"
+              printf 'tmux archive as received\t%s\n' "$(after 'tmux: archive as received: ')"
+              printf 'gunzip of that archive\t%s\n' "$(after 'tmux: gunzip: ')"
+              printf 'unpack of that archive\t%s\n' "$(after 'tmux: unpack: ')"
+              printf 'tmux licence file as received\t%s\n' "$(after 'tmux: licence file as received: ')"
+            fi
+            printf 'tmux in the archive\t%s\n' "$(after 'tmux: stored path ')"
+            printf 'tmux as written, before the copy\t%s\n' "$(after 'tmux: as written, ')"
+            printf 'xattr -l, tmux as written\t%s\n' "$(after 'tmux: written to ' | sed 's/^.*; xattr -l: //')"
+            printf 'xattr -l, tmux as copied\t%s\n' "$(after 'tmux: copied to ' | sed 's/^.*; xattr -l: //')"
+          } >> "$facts"
+          if [ -f "$MACMOSH_LIVE_TOOLS_BIN/tmux" ]; then
+            echo "## The written tmux's build version and signature"
+            otool -l "$MACMOSH_LIVE_TOOLS_BIN/tmux" | grep -A4 LC_BUILD_VERSION || true
+            codesign -dv "$MACMOSH_LIVE_TOOLS_BIN/tmux" 2>&1 || true
+          fi
+          [ "$status" -eq 0 ] || exit "$status"
+
+          problems=""
+          grep -Fq 'live-tools: tmux: done' "$log" || problems="$problems the test did not print its last line;"
+          [ -x "$MACMOSH_LIVE_TOOLS_BIN/tmux" ] || problems="$problems $MACMOSH_LIVE_TOOLS_BIN/tmux is missing;"
+          [ -x "$MACMOSH_LIVE_TOOLS_HOME/.macmosh/tools/bin/tmux" ] || problems="$problems the copied tmux is missing;"
+          [ -s "$RUNNER_TEMP/tools-facts/tmux.version-line" ] || problems="$problems tmux.version-line is missing;"
+          if [ -n "$problems" ]; then
+            echo "LiveToolDownloadTests did not really run:$problems" >&2
+            exit 1
+          fi
+
+      # The copied tmux, in the temporary home the test copied it into, the way a remote Mac's script runs it.
+      - name: Run the copied tmux
+        id: run
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          facts="$RUNNER_TEMP/probe-facts.tsv"
+          home="$RUNNER_TEMP/tools-home"
+          tmux="$home/.macmosh/tools/bin/tmux"
+          expected=$(cat "$RUNNER_TEMP/tools-facts/tmux.version-line")
+          unset TMUX TMUX_PANE
+
+          echo "## tmux -V"
+          if actual=$(HOME="$home" "$tmux" -V); then
+            printf 'tmux runs\tyes\n' >> "$facts"
+          else
+            status=$?
+            printf 'tmux runs\tno (exit %s)\n' "$status" >> "$facts"
+            echo "the copied tmux did not run (exit $status)" >&2
+            exit 1
+          fi
+          echo "$actual"
+          printf 'tmux -V prints\t%s (the pin expects %s)\n' "$actual" "$expected" >> "$facts"
+          if [ "$actual" != "$expected" ]; then
+            echo "tmux -V printed '$actual'; the pin expects '$expected'" >&2
+            exit 1
+          fi
+
+          echo "## A detached tmux session on a socket of its own"
+          socket="macmosh-probe-$$"
+          trap 'HOME="$home" "$tmux" -L "$socket" kill-server 2> /dev/null || true' EXIT
+          HOME="$home" "$tmux" -L "$socket" -f /dev/null new-session -d -s probe
+          sessions=$(HOME="$home" "$tmux" -L "$socket" list-sessions -F '#{session_name}')
+          echo "sessions: $sessions"
+          HOME="$home" "$tmux" -L "$socket" kill-server
+          trap - EXIT
+          if [ "$sessions" != probe ]; then
+            printf 'Detached session\tno: list-sessions printed %s\n' "$sessions" >> "$facts"
+            echo "list-sessions printed '$sessions', not 'probe'" >&2
+            exit 1
+          fi
+          printf 'Detached session\tstarted, listed and ended\n' >> "$facts"
+
+          # Recorded only, and a warning when it differs: MacMosh's own calls do not depend on it (design #261).
+          # The PATH host/macmosh-host sets, on top of the system's four folders, given to a login zsh with nothing
+          # else from this job; the temporary home has no startup files, so only the system's run.
+          echo "## command -v tmux in a login zsh with the remote Mac's PATH"
+          remote_path="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:$home/.macmosh/tools/bin"
+          account=$(id -un)
+          found=$(env -i HOME="$home" USER="$account" LOGNAME="$account" SHELL=/bin/zsh PATH="$remote_path" \
+            /bin/zsh -l -c 'command -v tmux' || true)
+          echo "found: ${found:-nothing}"
+          printf 'Login zsh, command -v tmux\t%s\n' "${found:-nothing}" >> "$facts"
+          if [ "$found" != "$tmux" ]; then
+            echo "::warning::a login zsh found '${found:-nothing}', not $tmux"
+          fi
+
+      # $GITHUB_PATH reaches only the later steps, so the check and the host tests are a step of their own.
+      - name: Put tmux-builds' tmux first on PATH
+        run: |
+          set -euo pipefail
+          echo "$RUNNER_TEMP/tools-bin" >> "$GITHUB_PATH"
+
+      - name: Host tests against tmux-builds' tmux
+        id: host-tests
+        timeout-minutes: 75
+        run: |
+          set -euo pipefail
+          echo "## The tmux the host tests use"
+          found=$(command -v tmux)
+          echo "$found"
+          tmux -V
+          if [ "$found" != "$RUNNER_TEMP/tools-bin/tmux" ]; then
+            echo "the tmux on PATH is $found, not $RUNNER_TEMP/tools-bin/tmux" >&2
+            exit 1
+          fi
+          scripts/test-target.sh MacMoshHostTests
+
+      - name: Summary
+        if: always()
+        timeout-minutes: 2
+        env:
+          OS: ${{ matrix.os }}
+          LIVE: ${{ steps.live.outcome }}
+          RUN: ${{ steps.run.outcome }}
+          HOST_TESTS: ${{ steps.host-tests.outcome }}
+        run: |
+          set -euo pipefail
+          facts="$RUNNER_TEMP/probe-facts.tsv"
+          {
+            printf 'Download, check and copy\t%s\n' "${LIVE:-not run}"
+            printf 'Run the copied tmux\t%s\n' "${RUN:-not run}"
+            printf 'Host tests against it\t%s\n' "${HOST_TESTS:-not run}"
+          } >> "$facts"
+          {
+            echo "### Tools probe ($OS)"
+            echo
+            echo "| Fact | Found |"
+            echo "| --- | --- |"
+            while IFS=$'\t' read -r label value; do
+              printf '| %s | %s |\n' "$label" "$(printf '%s' "$value" | sed 's/|/\\|/g')"
+            done < "$facts"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "## Recorded facts"
+          cat "$facts"
