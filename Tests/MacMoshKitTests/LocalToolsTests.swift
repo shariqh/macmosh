@@ -241,6 +241,22 @@ struct LocalToolsTests {
         #expect(runner.calls.isEmpty)
     }
 
+    @Test func aLinkInPlaceOfTheToolsFolderIsRefusedBeforeAnyFolderIsMade() async throws {
+        let paths = try temporaryPaths(withSpaceInPath: true)
+        let elsewhere = try temporaryFolder()
+        try FileManager.default.createDirectory(at: paths.supportDir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: paths.toolsDir, withDestinationURL: elsewhere)
+
+        let runner = FakeRunner { _ in FakeRunner.ok("256\n") }
+        let problem = await Self.install(Self.tools(paths, runner: runner))
+        guard case .couldNotWrite = problem else {
+            Issue.record("expected couldNotWrite, got \(String(describing: problem))")
+            return
+        }
+        #expect(Self.listing(elsewhere) == [])
+        #expect(runner.calls.isEmpty)
+    }
+
     @Test func removeAllTakesItsNamedFilesAndTheEmptyFolders() throws {
         let paths = try temporaryPaths(withSpaceInPath: true)
         try putLocalMosh(paths)

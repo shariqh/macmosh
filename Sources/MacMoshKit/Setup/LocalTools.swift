@@ -56,9 +56,10 @@ extension LocalTools {
         let suffix = ".new-" + token()
         var written: [URL] = []
         do throws(LocalToolsProblem) {
-            for folder in [paths.toolsBinDir, paths.toolsLicensesDir] { try Self.makeFolder(folder) }
-            for folder in [paths.toolsDir, paths.toolsBinDir, paths.toolsLicensesDir] where !Self.isRealFolder(folder) {
-                throw .couldNotWrite(String(cString: strerror(ENOTDIR)))
+            // From the top down, each checked before the next is made, so nothing is made through a link.
+            for folder in [paths.toolsDir, paths.toolsBinDir, paths.toolsLicensesDir] {
+                if !Self.exists(folder) { try Self.makeFolder(folder) }
+                guard Self.isRealFolder(folder) else { throw .couldNotWrite(String(cString: strerror(ENOTDIR))) }
             }
 
             let licence = paths.toolsLicensesDir.appendingPathComponent(Self.licenceName)
@@ -135,6 +136,12 @@ extension LocalTools {
     static func isRealFolder(_ url: URL) -> Bool {
         var info = stat()
         return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    /// Anything at that path, a link that points nowhere included.
+    private static func exists(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0
     }
 
     private static func lastLine(_ text: String) -> String {
