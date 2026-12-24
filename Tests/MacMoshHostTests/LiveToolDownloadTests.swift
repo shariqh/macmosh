@@ -218,13 +218,30 @@ extension HostScriptTests {
         static let serverCommand =
             "MOSH_SERVER_NETWORK_TMOUT=20 PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.macmosh/tools/bin\" mosh-server"
         /// mosh's own failures before the network, by mosh.pl's lines at mosh-1.4.0: "requires Perl 5.14" (50), "Can't
-        /// count colors" (314), Perl's own "Died at" from `close COLORCOUNT or die` (320), "Cannot exec" (400, 411),
-        /// "Bad MOSH" (419-433), "Did not find" (450, 458), and Perl's "Can't exec" warning when `exec {$client}` fails
-        /// (465, which has no `or die`); and either program's refusal of the locale. These are this Mac's files and
-        /// settings, not UDP.
+        /// count colors" (314), Perl's own "Died at" from `close COLORCOUNT or die` (320; perlfunc's `die`: an empty
+        /// LIST gives "Died", and " at" the script and line follow), "Cannot exec" (400, 411), "Bad MOSH" (419-433),
+        /// "Did not find" (450, 458), and Perl's "Can't exec" warning when `exec {$client}` fails (465, which has no
+        /// `or die`; perldiag's `Can't exec "%s": %s`); and either program's refusal of the locale. These are this
+        /// Mac's files and settings, not UDP.
         static let scriptFailures = ["requires Perl 5.14", "Can't count colors", "Died at", "Cannot exec", "Can't exec",
                                      "Did not find remote IP", "Did not find mosh server startup message", "Bad MOSH",
                                      "needs a UTF-8 native locale"]
+        /// What the shell under script prints once stty has set the size, just before it becomes mosh. Without it,
+        /// mosh never started.
+        static let starting = "mosh-probe-starting"
+
+        /// The localhost try's verdict, which keeps "mosh never started" and "mosh stopped before the network" apart
+        /// from "no UDP connection".
+        static func verdict(timedOut: Bool, exitCode: Int32, text: String) -> String {
+            let marker = text.contains(Self.marker)
+            if timedOut { return "timed out after 45 seconds" }
+            if !text.contains(starting) { return "mosh did not start: script or stty failed first (exit \(exitCode))" }
+            if !marker && scriptFailures.contains(where: { text.contains($0) }) {
+                return "mosh failed before the network (exit \(exitCode))"
+            }
+            if marker && exitCode == 0 { return "connected: the marker came back over UDP and mosh ended cleanly" }
+            return marker ? "connected, then exit \(exitCode)" : "no connection (exit \(exitCode))"
+        }
 
         private static func say(_ line: String) { LiveToolDownloadTests.say(line) }
 
@@ -290,6 +307,21 @@ extension HostScriptTests {
             #expect(Self.shown(String(repeating: "x", count: 500)).count == 400)
             #expect(Self.detachedPid("mosh-server (mosh 1.4.0)\n\n[mosh-server detached, pid = 20443]\n") == 20443)
             #expect(Self.detachedPid("No connection within 60 seconds.\n") == nil)
+        }
+
+        /// Runs everywhere: the localhost try's verdict tells "mosh never started" and "mosh stopped before the network"
+        /// apart from "no UDP connection".
+        @Test func theLocalhostVerdictSaysWhetherMoshRan() {
+            let started = "\(Self.starting)\r\n"
+            #expect(Self.verdict(timedOut: false, exitCode: 1, text: "stty: stdin isn't a terminal\n")
+                    == "mosh did not start: script or stty failed first (exit 1)")
+            #expect(Self.verdict(timedOut: false, exitCode: 255,
+                                 text: started + "mosh: Did not find mosh server startup message.\n")
+                    == "mosh failed before the network (exit 255)")
+            #expect(Self.verdict(timedOut: false, exitCode: 0, text: started + "\(Self.marker)\r\n")
+                    == "connected: the marker came back over UDP and mosh ended cleanly")
+            #expect(Self.verdict(timedOut: false, exitCode: 1, text: started) == "no connection (exit 1)")
+            #expect(Self.verdict(timedOut: true, exitCode: -1, text: started) == "timed out after 45 seconds")
         }
 
         @Test(.enabled(if: environment["MACMOSH_LIVE_TOOLS"] == "1",
@@ -411,7 +443,12 @@ extension HostScriptTests {
                     Issue.record("\(reason) (the check ran \(elapsed) seconds after mosh-server new)")
                 }
             } catch {
-                _ = await Self.stop(serverPid, startedAs: server)
+                // In a task of its own: when the error is the test's time limit, this task is cancelled, and
+                // ProcessRunner stops a cancelled task's `ps` at once (ProcessRunner.run's onCancel), so `stop` would
+                // read nothing and send nothing.
+                let sent = await Task.detached { await Self.stop(serverPid, startedAs: server) }.value
+                Self.say("mosh-server-replaced: SIGTERM to pid \(serverPid): "
+                         + (sent ? "sent" : "not sent, ps no longer names it") + " (after a failure)")
                 throw error
             }
             if await Self.stop(serverPid, startedAs: server) {
@@ -435,17 +472,14 @@ extension HostScriptTests {
             for folder in ToolFinder.extraFolders {
                 #expect(!FileManager.default.fileExists(atPath: folder + "/mosh-server"), "\(folder) has a mosh-server")
             }
-            let argv = ["-q", "/dev/null", "/bin/sh", "-c", "stty rows 24 cols 80 && exec \"$@\"", "sh",
-                        mosh, "--local", "--server=\(Self.serverCommand)", "127.0.0.1", "--",
+            let argv = ["-q", "/dev/null", "/bin/sh", "-c", "stty rows 24 cols 80 && echo \(Self.starting) && exec \"$@\"",
+                        "sh", mosh, "--local", "--server=\(Self.serverCommand)", "127.0.0.1", "--",
                         "/bin/sh", "-c", "echo \(Self.marker); sleep 5"]
             let tried = await ProcessRunner().run("/usr/bin/script", argv, environment: run, stdin: nil, timeout: .seconds(45))
             let text = tried.stdout + tried.stderr
             let marker = text.contains(Self.marker)
             let exiting = text.contains("[mosh is exiting.]")
-            let verdict = tried.timedOut ? "timed out after 45 seconds"
-                : marker && tried.exitCode == 0 ? "connected: the marker came back over UDP and mosh ended cleanly"
-                : marker ? "connected, then exit \(tried.exitCode)"
-                : "no connection (exit \(tried.exitCode))"
+            let verdict = Self.verdict(timedOut: tried.timedOut, exitCode: tried.exitCode, text: text)
             Self.say("mosh-localhost: verdict: \(verdict); marker seen: \(marker ? "yes" : "no"); "
                      + "[mosh is exiting.] seen: \(exiting ? "yes" : "no")")
             Self.say("mosh-localhost: output, last 400 characters: \(Self.shown(text))")
