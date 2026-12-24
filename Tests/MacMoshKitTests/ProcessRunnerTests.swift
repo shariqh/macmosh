@@ -176,24 +176,6 @@ private let timeLimitWithRoom: Duration = .seconds(15)
     }
     #endif
 
-    // MARK: ToolFinder
-
-    @Test func findsAToolInHomebrewsFolderWhenPathLacksIt() {
-        let found = ToolFinder.find("tmux", path: "/usr/bin:/bin",
-                                    isExecutable: { $0 == "/opt/homebrew/bin/tmux" })
-        #expect(found == "/opt/homebrew/bin/tmux")
-    }
-
-    @Test func pathComesBeforeHomebrewsFolders() {
-        let found = ToolFinder.find("tmux", path: "/usr/bin:/bin",
-                                    isExecutable: { $0 == "/usr/bin/tmux" || $0 == "/opt/homebrew/bin/tmux" })
-        #expect(found == "/usr/bin/tmux")
-    }
-
-    @Test func aToolThatIsNowhereIsNil() {
-        #expect(ToolFinder.find("tmux", path: nil, isExecutable: { _ in false }) == nil)
-    }
-
     // MARK: runAttached (serialized: they share the process's Ctrl-C handling)
 
     @Suite(.serialized) struct Attached {

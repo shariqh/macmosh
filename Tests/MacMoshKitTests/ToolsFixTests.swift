@@ -39,24 +39,22 @@ struct ToolsFixTests {
         return pin
     }
 
-    static let moshArchiveAddress =
-        "https://github.com/shariqh/macmosh/releases/download/mosh-1.4.0-macmosh.1/mosh-1.4.0-macmosh.1-macos-arm64.tar.gz"
-    static let moshLicencesAddress =
-        "https://github.com/shariqh/macmosh/releases/download/mosh-1.4.0-macmosh.1/mosh-1.4.0-macmosh.1-LICENSES.tar.gz"
-
-    /// A stand-in for mosh's pin, which comes with task 10, on the MacMosh repository's releases (design #261, step 1).
+    /// mosh's real pin, at its real addresses on the MacMosh repository's releases, with the sizes and digests of this
+    /// test's stand-in files.
     var moshPin: ToolPin {
-        ToolPin(name: "mosh", version: "1.4.0",
-                archive: PinnedFile(address: URL(string: Self.moshArchiveAddress)!, size: moshArchive.count,
-                                    sha256: ToolArchives.sha256(moshArchive)),
-                members: ["mosh-server", "mosh-client", "mosh"].map { ToolArchives.member(moshPrograms[$0]!, path: $0) },
-                versionLine: "mosh-server (mosh 1.4.0) [build mosh-1.4.0]",
-                licences: PinnedFile(address: URL(string: Self.moshLicencesAddress)!, size: moshLicences.count,
-                                     sha256: ToolArchives.sha256(moshLicences)))
+        var pin = ToolPins.mosh
+        pin.archive.size = moshArchive.count
+        pin.archive.sha256 = ToolArchives.sha256(moshArchive)
+        pin.members = ["mosh-server", "mosh-client", "mosh"].map { ToolArchives.member(moshPrograms[$0]!, path: $0) }
+        pin.licences.size = moshLicences.count
+        pin.licences.sha256 = ToolArchives.sha256(moshLicences)
+        return pin
     }
 
     static var tmuxArchiveAddress: String { ToolPins.tmux.archive.address.absoluteString }
     static var tmuxLicencesAddress: String { ToolPins.tmux.licences.address.absoluteString }
+    static var moshArchiveAddress: String { ToolPins.mosh.archive.address.absoluteString }
+    static var moshLicencesAddress: String { ToolPins.mosh.licences.address.absoluteString }
 
     func network(tmux: FakeNetwork.Reply? = nil, tmuxLicences: FakeNetwork.Reply? = nil,
                  mosh: FakeNetwork.Reply? = nil, moshLicences: FakeNetwork.Reply? = nil) -> FakeNetwork {
@@ -145,15 +143,18 @@ struct ToolsFixTests {
         #expect(remotes[3].contains("mosh-server.new-0000000000000004"))
     }
 
-    /// The real pins are the ones `prepare` uses: a file that is not tmux-builds' own is refused, and mosh, which has
-    /// no pin until task 10, is not fetched at all.
+    /// The real pins are the ones `prepare` uses: both archives are asked for, tmux's then mosh's, and each stand-in
+    /// is refused because it is not the pinned file, so nothing is copied.
     @Test func theRealPinsAreUsedByDefault() async {
         let net = network()
         let f = ChecklistFixture(report: .everythingRight, workhorse: Self.attic, network: net, token: { Self.token })
         let said = await fetch(["tmux", "mosh-server"], f)
-        #expect(net.requests.map(\.url) == [Self.tmuxArchiveAddress])
+        #expect(net.requests.map(\.url) == [Self.tmuxArchiveAddress, Self.moshArchiveAddress])
         #expect(said == ["Getting tmux 3.8a from github.com/tmux/tmux-builds.",
                          "The tmux file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed.",
+                         Self.offer,
+                         "Getting mosh 1.4.0 from MacMosh's releases on GitHub.",
+                         "The mosh file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed.",
                          Self.offer])
         #expect(copies(f).isEmpty)
     }
@@ -317,6 +318,18 @@ struct ToolsFixTests {
         #expect(toolsFix([Self.ours("mosh-server", nil), Self.ours("tmux", nil)]) == .fetch(["tmux", "mosh-server"]))
         #expect(toolsFix([Self.ours("mosh-server", "1.4.0"), Self.ours("tmux", "3.8a")]) == nil)
         #expect(toolsFix([Self.brews("mosh-server", nil), Self.brews("tmux", nil)]) == nil)
+    }
+
+    /// MacMosh's own mosh-server counts only when it reports the real pin's version; one that is not MacMosh's counts
+    /// when it has a path, as today.
+    @Test func aMacMoshMoshServerIsCheckedAgainstTheRealPin() {
+        func works(_ path: String, _ version: String?) -> Bool {
+            WorkhorseChecks.works(.init(name: "mosh-server", path: path, version: version), pins: ToolPins.all)
+        }
+        #expect(works("/Users/alex/.macmosh/tools/bin/mosh-server", "1.4.0"))
+        #expect(!works("/Users/alex/.macmosh/tools/bin/mosh-server", "1.3.2"))
+        #expect(!works("/Users/alex/.macmosh/tools/bin/mosh-server", nil))
+        #expect(works("/opt/homebrew/bin/mosh-server", nil))
     }
 
     // MARK: A newer pin (design #261, "Later: new pins")

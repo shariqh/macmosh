@@ -397,4 +397,55 @@ private let uninstallRemote = "~/.macmosh/macmosh-host uninstall --key \(sampleK
         try await f.removal.remove(.sample(id: "mbp"), forgetOnly: false, ui: f.ui)
         #expect(try f.store.load().map(\.id) == ["air"])
     }
+
+    @Test func removingTheLastRemoteMacTakesTheLocalMoshAway() async throws {
+        let f = try RemovalFixture(answers: ["remove"])
+        try putLocalMosh(f.paths)
+        try await f.removal.remove(.sample(id: "mbp"), forgetOnly: false, ui: f.ui)
+        #expect(!FileManager.default.fileExists(atPath: f.paths.toolsDir.path))
+        #expect(!f.ui.said.contains { $0.contains("Tools") || $0.contains("mosh-client") })
+    }
+
+    @Test func forgetOnlyOfTheLastRemoteMacTakesItAwayToo() async throws {
+        let f = try RemovalFixture(answers: ["remove"])
+        try putLocalMosh(f.paths)
+        try await f.removal.remove(.sample(id: "mbp"), forgetOnly: true, ui: f.ui)
+        #expect(!FileManager.default.fileExists(atPath: f.paths.toolsDir.path))
+        #expect(!f.ui.said.contains { $0.contains("Tools") || $0.contains("mosh-client") })
+    }
+
+    @Test func whileAnotherRemoteMacRemainsTheLocalMoshStays() async throws {
+        let f = try RemovalFixture(answers: ["remove"])
+        try f.store.upsert(.sample(id: "den", name: "Den"))
+        try putLocalMosh(f.paths)
+        try await f.removal.remove(.sample(id: "mbp"), forgetOnly: false, ui: f.ui)
+        for file in localMoshFiles(f.paths) { #expect(FileManager.default.fileExists(atPath: file.path)) }
+    }
+
+    @Test func aStopBeforeTheListChangesLeavesTheLocalMosh() async throws {
+        let f = try RemovalFixture(answers: ["no"])
+        try putLocalMosh(f.paths)
+        await #expect(throws: RemovalError.self) {
+            try await f.removal.remove(.sample(id: "mbp"), forgetOnly: false, ui: f.ui)
+        }
+        for file in localMoshFiles(f.paths) { #expect(FileManager.default.fileExists(atPath: file.path)) }
+    }
+
+    @Test func withNoLocalMoshTheWordsAreTodays() async throws {
+        let f = try RemovalFixture(answers: ["remove"])
+        try await f.removal.remove(.sample(id: "mbp"), forgetOnly: false, ui: f.ui)
+        #expect(f.ui.said == [
+            "Removing MacMosh from MacBook Pro takes off:",
+            "  - The MacMosh script: ~/.macmosh/macmosh-host",
+            "  - Its tmux settings: ~/.macmosh/tmux.conf",
+            "  - Your desk definitions: ~/.macmosh/desks.tsv",
+            "  - Its log: ~/.macmosh/host.log",
+            "  - The login agent that starts the desk server: ~/Library/LaunchAgents/io.github.shariqh.macmosh.host.plist",
+            "  - The one line in ~/.ssh/authorized_keys that holds this Mac's MacMosh key. The rest of that file stays as it is.",
+            "Desks that are open keep running until you close them.",
+            "MacMosh is off MacBook Pro.",
+            "MacBook Pro is no longer in your list.",
+        ])
+        #expect(!FileManager.default.fileExists(atPath: f.paths.toolsDir.path))
+    }
 }
