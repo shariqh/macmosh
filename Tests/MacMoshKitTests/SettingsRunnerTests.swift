@@ -140,6 +140,23 @@ import Testing
         #expect(try r.store.find("attic").identityFile == nil)
     }
 
+    /// A field's save waits on the store's lock while `macmosh set` or a check holds it, so it runs on a thread of its
+    /// own, not on one of Swift's shared threads (issue #279). The key file's check runs inside the save.
+    @Test func aFieldSaveRunsOffSwiftsSharedThreads() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([attic, spare])
+        let checkedOn = Box<[String?]>([])
+        let runner = SettingsRunner(store: store, home: "/Users/alex",
+                                    keyFileExists: { _ in checkedOn.value.append(Thread.current.name); return true },
+                                    pickForMe: { .iterm2 }, log: { _ in }, loginItem: FakeLoginItem(status: .notRegistered))
+        await runner.reload()
+        let outcome = await runner.save(.keyFile, of: "attic", typed: "~/.ssh/id_work")
+        #expect(outcome == .saved(SettingLine(field: .keyFile, words: "Saved. Used for Attic from the next check on.", isProblem: false)))
+        #expect(!checkedOn.value.isEmpty)
+        #expect(checkedOn.value.allSatisfy { $0 == "MacMoshKit.awaitOnOwnThread" }, "\(checkedOn.value)")
+    }
+
     @Test func theTerminalIsSavedInEachOfItsValues() async throws {
         let r = try await rig()
         for (value, stored) in [("iterm2", TerminalApp.iterm2), ("terminal", .appleTerminal)] {
