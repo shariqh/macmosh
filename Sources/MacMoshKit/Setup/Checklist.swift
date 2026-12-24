@@ -287,11 +287,12 @@ public struct Checklist: Sendable {
     /// One press is enough (design #261, task 7). A remote Mac with no report, or with an older script, can only
     /// show some of what it needs once the new script is there: with no report the tools and the desk server can't
     /// be checked, so they get no automatic fix, and once step 4's table is on (task 11), the copies for a remote
-    /// Mac without Homebrew wait for the new script (row 6). So after the script went in on such a remote Mac, the checklist looks once more and runs the automatic
-    /// fixes that look finds and that weren't run yet. Never more than one extra look. The one fix that may run twice
-    /// is starting the desk server: it fails without tmux, so when the extra pass installs the tools and the extra
-    /// look found it down, it is asked again. That is safe: `kickstartCommand` has no `-k`, so a running agent is left
-    /// alone. `toolsInstalled` comes before `deskServerAndSignIns` in `CheckID`'s order, so the tools go in first.
+    /// Mac without Homebrew wait for the new script (row 6). So after the script went in on such a remote Mac, the
+    /// checklist looks once more and runs the automatic fixes that look finds and that weren't run yet. Never more
+    /// than one extra look. The one fix that may run twice is starting the desk server: it fails without tmux, so
+    /// when the extra pass ran the tools fix (even one that failed) and the extra look found the server down, it is
+    /// asked again. That is safe: `kickstartCommand` has no `-k`, so a running agent is left alone. `toolsInstalled`
+    /// comes before `deskServerAndSignIns` in `CheckID`'s order, so the tools go in first.
     public func applyAutomaticFixes(for w: Workhorse, progress: @Sendable (String) -> Void) async -> [CheckOutcome] {
         let before = await look(w)
         var ran: Set<CheckID> = []
