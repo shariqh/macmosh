@@ -11,6 +11,14 @@ import Foundation
 // - The program inside the archive: two `python3 -I` parses of that archive, which agree. tmux-builds does not
 //   publish these, so task 1's probe (`LiveToolDownloadTests`) confirms them on GitHub's Macs, as it does the
 //   version line: that `tmux -V` prints exactly `tmux 3.8a` is unverified.
+//
+// The values for mosh 1.4.0 come from MacMosh's own build, release `mosh-1.4.0-macmosh.1`, read on 23 December 2026:
+// - Every size and SHA-256: the release's `SHA256SUMS` file. The archive's and the licence file's digests also
+//   matched the digest GitHub records for each asset (design #261, Source 41). The programs inside the archive come
+//   from `SHA256SUMS` alone.
+// - The version line: the log of the workflow run that made the release,
+//   https://github.com/shariqh/macmosh/actions/runs/51497020572, which prints `mosh-server --version`'s line. The
+//   probe's later mosh half confirms it on a fresh download.
 
 /// One file at an exact address.
 public struct PinnedFile: Sendable, Equatable {
@@ -48,10 +56,10 @@ public struct ToolPin: Sendable, Equatable {
     public var version: String
     /// The `.tar.gz` that holds the programs.
     public var archive: PinnedFile
-    /// Every program taken out of the archive, each by its exact stored path: `tmux` alone for tmux; for mosh,
-    /// once its build is published (design #261, step 1), `mosh-server`, `mosh-client` and `mosh`.
+    /// Every program taken out of the archive, each by its exact stored path: `tmux` alone for tmux; `mosh-server`,
+    /// `mosh-client` and `mosh` for mosh (design #261, step 1).
     public var members: [PinnedMember]
-    /// What `<name> -V` should print.
+    /// The first line the program's version run prints: `tmux -V`, or `mosh-server --version` for mosh.
     public var versionLine: String
     /// The licence notices that go beside the programs.
     public var licences: PinnedFile
@@ -87,6 +95,30 @@ public enum ToolPins {
         licences: PinnedFile(address: tmuxAsset("LICENSES.tar.gz"), size: 5_923,
                              sha256: "8ca7257508bc598d9688cc1fe86fe50bf22666ebf700eff09bf9ddb293155753"))
 
-    /// tmux's pins only: mosh's come from MacMosh's own build once it is published (design #261, tasks 9 and 10).
-    public static let all: [ToolPin] = [tmux]
+    private static let moshVersion = "1.4.0"
+    private static let moshTag = "mosh-\(moshVersion)-macmosh.1"
+
+    /// On MacMosh's own releases, under a tag that does not start with `v`, so the app's update feed ignores it.
+    private static func moshAsset(_ suffix: String) -> URL {
+        URL(string: "\(ReleaseFeed.downloadBase)\(moshTag)/\(moshTag)-\(suffix)")!
+    }
+
+    /// MacMosh's build of mosh for Apple silicon (design #261, step 1).
+    public static let mosh = ToolPin(
+        name: "mosh",
+        version: moshVersion,
+        archive: PinnedFile(address: moshAsset("macos-arm64.tar.gz"), size: 1_196_923,
+                            sha256: "7eb9262bd45eb2aa0be506386ee050129c9c443957086d4c6087b297ea49ed05"),
+        members: [PinnedMember(path: "mosh-server", size: 1_688_216,
+                               sha256: "5b0ef7f6af14bafa5a8527275a97789de00330e924bfeaa09248e143308d28d2"),
+                  PinnedMember(path: "mosh-client", size: 1_709_512,
+                               sha256: "09698d8025237f25c16d78b14e7c40fda46ab6dabec816642d470c1eaa661afc"),
+                  PinnedMember(path: "mosh", size: 16_440,
+                               sha256: "9ced23210277b24c8de3975b77b8e2ab1c790563bd9d2ccd6d511670f3b0e6b4")],
+        versionLine: "mosh-server (mosh \(moshVersion)) [build mosh \(moshVersion)]",
+        licences: PinnedFile(address: moshAsset("LICENSES.tar.gz"), size: 16_469,
+                             sha256: "c3859da2f0dd2e49b2def0f4f36fa9c371d040bde260270d506c370f071a38a1"))
+
+    /// tmux first: the fix fetches in this order.
+    public static let all: [ToolPin] = [tmux, mosh]
 }
