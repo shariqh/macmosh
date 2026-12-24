@@ -242,7 +242,8 @@ jobs:
           started=$(env -i PATH="$system_path" /usr/bin/env perl -e 'print "$^X $^V"' 2>&1) \
             || started="failed (exit $?): $started"
           echo "$started"
-          printf 'perl that /usr/bin/env starts with the system PATH\t%s\n' "$started" >> "$facts"
+          # One line in the facts file, as the summary reads it line by line; the log above keeps the rest.
+          printf 'perl that /usr/bin/env starts with the system PATH\t%s\n' "$(printf '%s' "$started" | head -n 1)" >> "$facts"
 
           # mosh.pl at mosh-1.4.0, lines 33-50: what it loads before it reads its arguments.
           echo "## The modules the mosh script loads"
