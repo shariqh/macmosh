@@ -24,6 +24,15 @@ public struct Removal: Sendable {
         "The one line in ~/.ssh/authorized_keys that holds this Mac's MacMosh key. The rest of that file stays as it is.",
     ]
 
+    /// The six things, and a seventh, MacMosh's own programs, when the remote Mac's report has a tool in
+    /// `~/.macmosh/tools/bin` (#261, design step 8).
+    public static func whatIsRemoved(from w: Workhorse, report: HostStatus?) -> [String] {
+        let fetched = report?.tools.contains { tool in
+            tool.path.map { ($0 as NSString).deletingLastPathComponent.hasSuffix("/.macmosh/tools/bin") } ?? false
+        } ?? false
+        return fetched ? whatIsRemoved + ["Programs MacMosh got for \(w.name): ~/.macmosh/tools"] : whatIsRemoved
+    }
+
     static let question = "Type remove to go ahead: "
     static let word = "remove"
     static let openDesksKeepRunning = "Desks that are open keep running until you close them."
@@ -61,7 +70,9 @@ public struct Removal: Sendable {
     /// along the way leaves it in the list, says why, and throws `RemovalError.stopped`. A removal
     /// that asked ends by waiting for a key, as a stop does.
     /// `ui` is asked nothing when `skipQuestion` is true (a program started the command).
-    public func remove(_ w: Workhorse, forgetOnly: Bool, skipQuestion: Bool = false, ui: Interaction) async throws {
+    /// `report` is the remote Mac's report when the caller has one; the list's line for MacMosh's own programs
+    /// comes only from it, because the status check runs after the question.
+    public func remove(_ w: Workhorse, forgetOnly: Bool, skipQuestion: Bool = false, report: HostStatus? = nil, ui: Interaction) async throws {
         // nil: the key step is skipped, because the key isn't MacMosh's own.
         var blob: String?
         let ownKey = keys.isMacMoshsOwnKey(for: w)
@@ -86,7 +97,8 @@ public struct Removal: Sendable {
             ui.say("This removes \(w.name) from this Mac's list. Nothing on \(w.name) changes: what MacMosh put there stays.")
         } else {
             ui.say("Removing MacMosh from \(w.name) takes off:")
-            let items = ownKey ? Self.whatIsRemoved : Array(Self.whatIsRemoved.dropLast())
+            var items = Self.whatIsRemoved(from: w, report: report)
+            if !ownKey { items.remove(at: Self.whatIsRemoved.count - 1) }
             for item in items { ui.say("  - " + item) }
             if !ownKey { ui.say(Self.keyLineStays(name: w.name)) }
             ui.say(Self.openDesksKeepRunning)
