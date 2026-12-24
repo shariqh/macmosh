@@ -17,17 +17,17 @@ extension HostScriptTests {
     /// commands into the temporary home `MACMOSH_LIVE_TOOLS_HOME`, which the workflow's later steps use. Each fact is
     /// printed on a line that starts with `live-tools:`, so the job log holds it.
     ///
-    /// Only tmux's pin exists today. mosh's programs come once MacMosh's build of mosh is published (design #261,
-    /// task 9); they print their version with `--version`, and the probe's mosh steps come with them.
+    /// For mosh it writes and copies `mosh-server` alone, the one program the fix sends to a remote Mac, and compares the
+    /// first line of `mosh-server --version` with the pin. `LiveMoshTests`, below, runs the rest of mosh on this Mac.
     @Suite struct LiveToolDownloadTests {
         /// The folder beside the programs' that holds what the workflow reads back: `<program>.version-line`, the line
         /// the pin expects from `<program> -V`.
         static let factsFolder = "tools-facts"
         static let licencesFolder = "tools-licenses"
 
-        private static func say(_ line: String) { print("live-tools: \(line)") }
+        fileprivate static func say(_ line: String) { print("live-tools: \(line)") }
 
-        private static func folder(_ name: String) throws -> URL {
+        fileprivate static func folder(_ name: String) throws -> URL {
             let path = try #require(environment[name], "\(name) must name a folder for the tools probe")
             try #require(path.hasPrefix("/"), "\(name) must be an absolute path, not \(path)")
             let url = URL(fileURLWithPath: path, isDirectory: true)
@@ -46,7 +46,7 @@ extension HostScriptTests {
         }
 
         /// `xattr -l` of a file on one line, or `none`: a quarantine mark shows as `com.apple.quarantine`.
-        private static func attributes(_ url: URL) async -> String {
+        fileprivate static func attributes(_ url: URL) async -> String {
             let r = await ProcessRunner().run("/usr/bin/xattr", ["-l", url.path], environment: [:], stdin: nil,
                                               timeout: .seconds(30))
             let text = (r.stdout + r.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -58,15 +58,20 @@ extension HostScriptTests {
             program == "tmux" ? ["-V"] : ["--version"]
         }
 
-        /// The program's version run: its first line, and the exit code and standard error on the same log line.
-        private static func version(_ url: URL, _ program: String,
-                                    environment: [String: String]) async -> (line: String, said: String) {
+        /// The program's version run: every line joined with "; ", its first line alone (a pin's `versionLine` is a first
+        /// line, and `mosh-server --version` prints five), and the exit code and standard error on the same log line.
+        fileprivate static func version(_ url: URL, _ program: String,
+                                        environment: [String: String]) async -> (line: String, first: String, said: String) {
             let v = await ProcessRunner().run(url.path, versionArguments(program), environment: environment,
                                               stdin: nil, timeout: .seconds(30))
             let line = v.stdout.trimmingCharacters(in: .newlines).replacingOccurrences(of: "\n", with: "; ")
+            let first = v.stdout.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
             let stderr = v.stderr.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: "; ")
-            return (line, "'\(line)' (exit \(v.exitCode), stderr '\(stderr)')")
+            return (line, first, "'\(line)' (exit \(v.exitCode), stderr '\(stderr)')")
         }
+
+        /// The program whose first version line is the pin's `versionLine`: tmux itself, or mosh's `mosh-server`.
+        static func versionProgram(_ pin: ToolPin) -> String { pin.name == "mosh" ? "mosh-server" : pin.name }
 
         /// The diagnosis's cap on a download and on gunzip's output, well above any pinned size.
         private static let diagnosisCap = 64 * 1024 * 1024
@@ -115,7 +120,7 @@ extension HostScriptTests {
 
         /// An error as the log may hold it. MacMosh's own problems print as their case names. Any other error prints
         /// as its domain and code only: a URL error's description holds the signed address the download was sent on to.
-        private static func named(_ error: Error) -> String {
+        fileprivate static func named(_ error: Error) -> String {
             switch error {
             case is ToolFetchProblem, is FetchProblem, is CollectProblem, is DiagnosisTimedOut, is CancellationError:
                 return "\(error)"
@@ -182,10 +187,11 @@ extension HostScriptTests {
                 #expect(try Data(contentsOf: copied) == bytes)
                 Self.say("\(program): copied to \(copied.path); xattr -l: \(await Self.attributes(copied))")
 
-                let (line, said) = await Self.version(copied, program, environment: shell)
+                let (_, first, said) = await Self.version(copied, program, environment: shell)
                 Self.say("\(program): version line \(said)")
-                if program == pin.name {
-                    #expect(line == pin.versionLine)
+                if program == Self.versionProgram(pin) {
+                    Self.say("\(program): first line '\(first)' (the pin expects '\(pin.versionLine)')")
+                    #expect(first == pin.versionLine)
                     try Data((pin.versionLine + "\n").utf8).write(to: facts.appendingPathComponent("\(program).version-line"))
                 }
             }
