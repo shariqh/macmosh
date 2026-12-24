@@ -125,3 +125,21 @@ extension LocalTools {
         text.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
     }
 }
+
+extension LocalTools {
+    /// Design #261, step 11: removes by name `Tools/bin/mosh-client`, `Tools/bin/mosh`, every `mosh-client.new-*` and
+    /// `mosh.new-*` there, `Tools/licenses/mosh-LICENSES.tar.gz` and its `.new-*`; then `Tools/licenses`, `Tools/bin`
+    /// and `Tools`, each only when empty. Never a whole folder. Errors are ignored and nothing is said.
+    public static func removeAll(_ paths: Paths) {
+        for (folder, names) in [(paths.toolsBinDir, programs), (paths.toolsLicensesDir, [licenceName])] {
+            let entries = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            for entry in entries where names.contains(where: { entry == $0 || entry.hasPrefix($0 + ".new-") }) {
+                // A folder by one of these names stays: unlink(2) fails with EPERM when "The named file is a
+                // directory" (this Mac's manual, read 23 December 2026).
+                unlink(folder.appendingPathComponent(entry).path)
+            }
+        }
+        // rmdir(2): "The directory must not have any entries other than '.' and '..'" (this Mac's manual).
+        for folder in [paths.toolsLicensesDir, paths.toolsBinDir, paths.toolsDir] { rmdir(folder.path) }
+    }
+}

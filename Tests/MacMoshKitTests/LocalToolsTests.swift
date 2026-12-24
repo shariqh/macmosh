@@ -2,6 +2,24 @@ import Foundation
 import Testing
 @testable import MacMoshKit
 
+/// The six files `LocalTools.removeAll` takes by name: both programs, the licence, and a `.new-` file of each.
+func localMoshFiles(_ paths: Paths) -> [URL] {
+    let bin = paths.toolsBinDir
+    let licenses = paths.toolsLicensesDir
+    return [bin.appendingPathComponent("mosh-client"), bin.appendingPathComponent("mosh"),
+            bin.appendingPathComponent("mosh-client.new-aaaaaaaaaaaaaaaa"),
+            bin.appendingPathComponent("mosh.new-bbbbbbbbbbbbbbbb"),
+            licenses.appendingPathComponent("mosh-LICENSES.tar.gz"),
+            licenses.appendingPathComponent("mosh-LICENSES.tar.gz.new-cccccccccccccccc")]
+}
+
+func putLocalMosh(_ paths: Paths) throws {
+    for folder in [paths.toolsBinDir, paths.toolsLicensesDir] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    for file in localMoshFiles(paths) { try Data("stand-in".utf8).write(to: file) }
+}
+
 struct LocalToolsTests {
     @Test func searchFoldersAreHomebrewsThenTheSupportFolder() {
         let paths = Paths(supportDir: URL(fileURLWithPath: "/Users/alex/Library/Application Support/MacMosh"),
@@ -177,5 +195,29 @@ struct LocalToolsTests {
         let file = try temporaryFolder().appendingPathComponent("written-here")
         try Data("plain".utf8).write(to: file)
         #expect(LocalTools.carriesQuarantine(file) == false)
+    }
+
+    @Test func removeAllTakesItsNamedFilesAndTheEmptyFolders() throws {
+        let paths = try temporaryPaths(withSpaceInPath: true)
+        try putLocalMosh(paths)
+        LocalTools.removeAll(paths)
+        #expect(!FileManager.default.fileExists(atPath: paths.toolsDir.path))
+        #expect(FileManager.default.fileExists(atPath: paths.supportDir.path))
+    }
+
+    @Test func aFileMacMoshDidNotPutThereStays() throws {
+        let paths = try temporaryPaths(withSpaceInPath: true)
+        try putLocalMosh(paths)
+        try Data("kept".utf8).write(to: paths.toolsBinDir.appendingPathComponent("notes.txt"))
+        LocalTools.removeAll(paths)
+        #expect(Self.listing(paths.toolsBinDir) == ["notes.txt"])
+        #expect(!FileManager.default.fileExists(atPath: paths.toolsLicensesDir.path))
+        #expect(FileManager.default.fileExists(atPath: paths.toolsDir.path))
+    }
+
+    @Test func removeAllWithNothingThereChangesNothing() throws {
+        let paths = try temporaryPaths()
+        LocalTools.removeAll(paths)
+        #expect(!FileManager.default.fileExists(atPath: paths.toolsDir.path))
     }
 }
