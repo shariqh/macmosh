@@ -49,6 +49,132 @@ private let uninstallRemote = "~/.macmosh/macmosh-host uninstall --key \(sampleK
         }
     }
 
+    // MARK: Programs MacMosh got (#261, design step 8)
+
+    private static let seventh = "Programs MacMosh got for Attic: ~/.macmosh/tools"
+
+    private static let homebrews = [HostStatus.Tool(name: "brew", path: "/opt/homebrew/bin/brew", version: nil),
+                                    HostStatus.Tool(name: "mosh-server", path: "/opt/homebrew/bin/mosh-server", version: "1.4.0"),
+                                    HostStatus.Tool(name: "tmux", path: "/opt/homebrew/bin/tmux", version: "3.8a")]
+
+    /// A Ready report whose tool lines are Homebrew's, with `name` replaced by MacMosh's own copy.
+    private static func reportWithOwn(_ name: String, path: String) -> HostStatus {
+        var s = HostStatus.recoveryReady()
+        s.tools = homebrews.filter { $0.name != name } + [HostStatus.Tool(name: name, path: path, version: "3.8a")]
+        return s
+    }
+
+    /// The lines said between the list's heading and the question.
+    private static func listed(_ ui: RecoveryInteraction) throws -> [String] {
+        let heading = try #require(ui.indexOfSaid("takes off:"))
+        let question = try #require(ui.indexOfFirstQuestion)
+        return ui.events[(heading + 1)..<question].compactMap { if case .said(let s) = $0 { return s } else { return nil } }
+    }
+
+    @Test func sixLinesWithNoMacMoshToolReported() {
+        let attic = Workhorse.sample(id: "attic", name: "Attic")
+        #expect(Removal.whatIsRemoved(from: attic, report: nil) == Removal.whatIsRemoved)
+        var s = HostStatus.recoveryReady()
+        s.tools = Self.homebrews + [HostStatus.Tool(name: "tmux", path: nil, version: nil),
+                                    HostStatus.Tool(name: "tmux", path: "/Users/alex/.macmosh/tools/binx/tmux", version: "3.8a"),
+                                    HostStatus.Tool(name: "tmux", path: "/Users/alex/.macmosh/tmux", version: "3.8a"),
+                                    HostStatus.Tool(name: "tmux", path: "/Users/alex/tools/bin/tmux", version: "3.8a")]
+        #expect(Removal.whatIsRemoved(from: attic, report: s) == Removal.whatIsRemoved)
+    }
+
+    @Test(arguments: [("tmux", "tmux"), ("mosh-server", "mosh-server"), ("tmux-next", "tmux.next")])
+    func sevenLinesWithOneMacMoshToolReported(_ name: String, _ file: String) {
+        let s = Self.reportWithOwn(name, path: "/Users/alex/.macmosh/tools/bin/\(file)")
+        let lines = Removal.whatIsRemoved(from: .sample(id: "attic", name: "Attic"), report: s)
+        #expect(lines == Removal.whatIsRemoved + [Self.seventh])
+    }
+
+    /// A Ready check whose report has MacMosh's own copy of `name` at `~/.macmosh/tools/bin/<file>`.
+    private static func checkWithOwn(_ name: String, file: String) -> ScriptedCheck {
+        ScriptedCheck(.ready(signIns: true), status: reportWithOwn(name, path: "/Users/alex/.macmosh/tools/bin/\(file)"),
+                      answeredAt: "workhorse")
+    }
+
+    // These call `remove` with the arguments `macmosh remove` passes, so the report can only come from the check.
+
+    @Test func aReportWithNoMacMoshToolListsTheSixThings() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        var homebrew = HostStatus.recoveryReady()
+        homebrew.tools = Self.homebrews
+        let f = try RemovalFixture(answers: ["remove"], check: ScriptedCheck(.ready(signIns: true), status: homebrew,
+                                                                             answeredAt: "workhorse"), workhorse: attic)
+        try await f.removal.remove(attic, forgetOnly: false, skipQuestion: false, ui: f.ui)
+        #expect(try Self.listed(f.ui) == Removal.whatIsRemoved.map { "  - " + $0 } + [Removal.openDesksKeepRunning])
+        #expect(f.checker.checks == 1)
+        #expect(!f.stillListed)
+    }
+
+    @Test func aReportedToolListsTheSeventhLineBeforeTheQuestion() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        let f = try RemovalFixture(answers: ["remove"], check: Self.checkWithOwn("tmux", file: "tmux"), workhorse: attic)
+        try await f.removal.remove(attic, forgetOnly: false, skipQuestion: false, ui: f.ui)
+        #expect(try Self.listed(f.ui) == (Removal.whatIsRemoved + [Self.seventh]).map { "  - " + $0 }
+            + [Removal.openDesksKeepRunning])
+        #expect(f.checker.checks == 1)
+        #expect(f.runner.calls.count == 1)
+        #expect(f.runner.calls.last?.argv.last == uninstallRemote)
+        #expect(!f.stillListed)
+    }
+
+    @Test func theOneCheckComesBeforeTheQuestion() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        let f = try RemovalFixture(answers: ["no"], check: Self.checkWithOwn("mosh-server", file: "mosh-server"),
+                                   workhorse: attic)
+        await #expect(throws: RemovalError.self) {
+            try await f.removal.remove(attic, forgetOnly: false, skipQuestion: false, ui: f.ui)
+        }
+        #expect(f.ui.indexOfSaid(Self.seventh) != nil)
+        #expect(f.checker.checks == 1)
+        #expect(f.runner.calls.isEmpty)
+        #expect(f.stillListed)
+    }
+
+    @Test func yesListsTheSeventhLineToo() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        let f = try RemovalFixture(check: Self.checkWithOwn("tmux-next", file: "tmux.next"), workhorse: attic)
+        try await f.removal.remove(attic, forgetOnly: false, skipQuestion: true, ui: f.ui)
+        #expect(f.ui.indexOfSaid(Self.seventh) != nil)
+        #expect(f.checker.checks == 1)
+        #expect(!f.stillListed)
+    }
+
+    @Test func aMacThatDoesNotAnswerListsTheSixThingsAndStopsAsBefore() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        let f = try RemovalFixture(answers: ["remove"], check: .usual(.cantReach(.tailscaleOff)), workhorse: attic)
+        await #expect(throws: RemovalError.self) {
+            try await f.removal.remove(attic, forgetOnly: false, skipQuestion: false, ui: f.ui)
+        }
+        #expect(try Self.listed(f.ui) == Removal.whatIsRemoved.map { "  - " + $0 } + [Removal.openDesksKeepRunning])
+        #expect(f.checker.checks == 1)
+        #expect(f.runner.calls.isEmpty)
+        #expect(f.stillListed)
+    }
+
+    @Test func aKeyThatIsNotMacMoshsOwnLeavesOutItsLineButNotTheSeventh() async throws {
+        let paths = try temporaryPaths()
+        let path = try writeOwnKey(in: paths, blob: "AAAAC3NzaC1lZDI1NTE5AAAAIGFsZXhzZXZlcnlkYXlrZXlleGFtcGxla2V5YmxvYmFsZXg=")
+        let attic = Workhorse.sample(id: "mbp", name: "Attic", identityFile: path)
+        let f = try RemovalFixture(answers: ["remove"], check: Self.checkWithOwn("tmux", file: "tmux"), workhorse: attic,
+                                   paths: paths)
+        try await f.removal.remove(attic, forgetOnly: false, skipQuestion: false, ui: f.ui)
+        #expect(try Self.listed(f.ui) == (Removal.whatIsRemoved.dropLast() + [Self.seventh]).map { "  - " + $0 }
+            + [Removal.keyLineStays(name: "Attic"), Removal.openDesksKeepRunning])
+    }
+
+    @Test func forgetOnlyMakesNoCheckAndListsNoProgramsLine() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        let f = try RemovalFixture(answers: ["remove"], check: Self.checkWithOwn("tmux", file: "tmux"), workhorse: attic)
+        try await f.removal.remove(attic, forgetOnly: true, skipQuestion: false, ui: f.ui)
+        #expect(f.ui.indexOfSaid("Programs MacMosh got") == nil)
+        #expect(f.checker.checks == 0)
+        #expect(!f.stillListed)
+    }
+
     @Test func removeNeedsTheWord() async throws {
         for answer in ["", "yes", "Remove", "remove it", "no"] {
             let f = try RemovalFixture(answers: [answer])
