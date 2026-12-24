@@ -83,6 +83,13 @@ import Testing
         #expect(empty.environment["PATH"]?.hasPrefix("/usr/local/bin") == true)
     }
 
+    @Test func theMoshFolderGoesFirstOnPathEvenWithASpace() {
+        let mosh = "/Users/alex/Library/Application Support/MacMosh/Tools/bin/mosh"
+        let expected = "/Users/alex/Library/Application Support/MacMosh/Tools/bin:/usr/bin:/bin"
+        #expect(ConnectPlanner.pathWithFolderOf(mosh, in: "/usr/bin:/bin") == expected)
+        #expect(plan(mode: .mosh, moshPath: mosh, path: "/usr/bin:/bin").environment["PATH"] == expected)
+    }
+
     @Test func tabsAndPlainSSHNoticeADeadNetwork() {
         for mode in [ConnectionMode.tabs, .ssh] {
             let p = plan(mode: mode)

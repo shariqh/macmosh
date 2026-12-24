@@ -296,6 +296,21 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(steps.joined().contains("https://brew.sh"))
     }
 
+    @Test func theDailyMacFindsMacMoshsOwnMosh() async {
+        let f = ChecklistFixture(report: .everythingRight, programs: [], supportPrograms: ["Tools/bin/mosh"])
+        let o = check(.moshInstalled, await f.checklist.run(for: .sample(homeAddress: "192.168.1.20")))
+        #expect(o.passed == true)
+        #expect(o.detail == f.paths.toolsBinDir.path + "/mosh")
+    }
+
+    @Test func homebrewsMoshStillWinsOnTheDailyMac() async {
+        let f = ChecklistFixture(report: .everythingRight, programs: ["/opt/homebrew/bin/mosh"],
+                                 supportPrograms: ["Tools/bin/mosh"])
+        let o = check(.moshInstalled, await f.checklist.run(for: .sample(homeAddress: "192.168.1.20")))
+        #expect(o.passed == true)
+        #expect(o.detail == "/opt/homebrew/bin/mosh")
+    }
+
     @Test func terminalChosenIsInformation() {
         let o = check(.terminalChosen, daily(terminal: .iterm2))
         #expect(o.passed == nil)
