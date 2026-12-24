@@ -37,4 +37,8 @@ public struct Paths: Sendable {
     /// One record per terminal tab opened with a window option (menu design 8.1).
     public var tabsDir: URL { supportDir.appendingPathComponent("tabs", isDirectory: true) }
     public var defaultIdentity: URL { sshDir.appendingPathComponent("macmosh_ed25519") }
+    /// MacMosh's own mosh, for a Mac without Homebrew (design #261, step 11).
+    public var toolsDir: URL { supportDir.appendingPathComponent("Tools", isDirectory: true) }
+    public var toolsBinDir: URL { toolsDir.appendingPathComponent("bin", isDirectory: true) }
+    public var toolsLicensesDir: URL { toolsDir.appendingPathComponent("licenses", isDirectory: true) }
 }

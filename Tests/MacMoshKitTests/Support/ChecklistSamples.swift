@@ -102,7 +102,8 @@ func fakeLocalMac(programs: Set<String>, iTerm: Bool = true) -> LocalMac {
 /// exit 127), the script's `version` call with the report's version, every other ssh call with `remote`'s answer
 /// to its remote command when it gives one, and every other call with success. `statusText` and `versionText`, when
 /// given, are what the status and version calls print instead. Tools for a remote Mac without Homebrew come from
-/// `network` (nothing by default), checked against `pins`, and `token` names the copies' files.
+/// `network` (nothing by default), checked against `pins`, and `token` names the copies' files. `supportPrograms`
+/// are more programs that exist, as paths inside the fixture's own support folder.
 struct ChecklistFixture {
     let paths: Paths
     let store: WorkhorseStore
@@ -112,6 +113,7 @@ struct ChecklistFixture {
 
     init(report: HostStatus?, hints: Hints = .allFine,
          programs: Set<String> = ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"],
+         supportPrograms: [String] = [],
          workhorse: Workhorse = .sample(), network: UpdateNetwork = FakeNetwork([:]),
          statusText: String? = nil, versionText: String? = nil,
          pins: [ToolPin] = ToolPins.all,
@@ -141,7 +143,11 @@ struct ChecklistFixture {
         checklist = Checklist(runner: runner, paths: paths, store: store,
                               checker: StatusChecker(runner: runner, paths: paths, hints: fixedHints),
                               keys: KeyManager(paths: paths, runner: runner), hints: fixedHints,
-                              network: network, local: fakeLocalMac(programs: programs), pins: pins, token: token)
+                              network: network,
+                              local: fakeLocalMac(programs: programs.union(supportPrograms.map {
+                                  paths.supportDir.appendingPathComponent($0).path
+                              })),
+                              pins: pins, token: token)
     }
 
     /// Every call's argv, one per line, for looking for words.

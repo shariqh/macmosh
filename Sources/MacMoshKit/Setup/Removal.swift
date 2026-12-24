@@ -137,6 +137,10 @@ public struct Removal: Sendable {
         } catch {
             throw stop(ui, "MacMosh is off the remote Mac, but couldn't change its list: \(StatusFormat.storeMessage(error))")
         }
+        // MacMosh's own mosh on this Mac serves every remote Mac, so it goes with the last one (design #261, step 11).
+        // A list that can't be read removes nothing. No test covers that branch: the list would have to become
+        // unreadable between `store.remove` and this read.
+        if (try? store.load())?.isEmpty == true { LocalTools.removeAll(paths) }
         ui.say("\(w.name) is no longer in your list.")
         // The app runs this in a tab, and the list of power changes printed above is gone from this
         // Mac once the record is deleted: the tab waits for a key so it can be read (issue 292).

@@ -5,16 +5,17 @@ import Foundation
 public enum ToolFinder {
     public static let extraFolders = ["/opt/homebrew/bin", "/usr/local/bin"]
 
-    /// The full path of `name`: each folder of `path` in order, then `extraFolders`.
+    /// The full path of `name`: each folder of `path` in order, then each of `folders` that `path` lacks.
     /// A name that already contains a `/` is checked as it stands.
     public static func find(_ name: String,
                             path: String? = ProcessInfo.processInfo.environment["PATH"],
+                            folders: [String] = extraFolders,
                             isExecutable: (String) -> Bool = FileManager.default.isExecutableFile(atPath:)) -> String? {
         if name.isEmpty { return nil }
         if name.contains("/") { return isExecutable(name) ? name : nil }
-        var folders = (path ?? "").split(separator: ":").map(String.init)
-        for extra in extraFolders where !folders.contains(extra) { folders.append(extra) }
-        for folder in folders {
+        var searched = (path ?? "").split(separator: ":").map(String.init)
+        for extra in folders where !searched.contains(extra) { searched.append(extra) }
+        for folder in searched {
             let candidate = folder.hasSuffix("/") ? folder + name : folder + "/" + name
             if isExecutable(candidate) { return candidate }
         }

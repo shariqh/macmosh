@@ -238,7 +238,8 @@ public struct Checklist: Sendable {
         // The saved copy, when there is one: a fix may just have saved something new about it.
         let w = (try? store.find(given.id)).flatMap { $0.id == given.id ? $0 : nil } ?? given
         let setting = (try? store.loadSettings())?.terminal
-        let mosh = ToolFinder.find("mosh", path: local.searchPath, isExecutable: local.isExecutable)
+        let mosh = ToolFinder.find("mosh", path: local.searchPath, folders: LocalTools.searchFolders(paths),
+                                   isExecutable: local.isExecutable)
         let brew = ToolFinder.find("brew", path: local.searchPath, isExecutable: local.isExecutable)
         async let found = hints.hints(for: w)
         async let checked = checker.check(w)

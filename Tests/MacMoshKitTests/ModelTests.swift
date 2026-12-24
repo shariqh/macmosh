@@ -106,6 +106,9 @@ import Testing
         #expect(p.settingsFile.path == "/x/Support/settings.json")
         #expect(p.knownHostsFile.path == "/x/Support/known_hosts")
         #expect(p.defaultIdentity.path == "/x/ssh/macmosh_ed25519")
+        #expect(p.toolsDir.path == "/x/Support/Tools")
+        #expect(p.toolsBinDir.path == "/x/Support/Tools/bin")
+        #expect(p.toolsLicensesDir.path == "/x/Support/Tools/licenses")
     }
 
     @Test func theSupportFolderCanBeNamedByTheEnvironment() {

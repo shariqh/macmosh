@@ -21,7 +21,8 @@ func connectToDesk(_ workhorseName: String, desk: DeskName, mode: ConnectionMode
                                checkNow: { await checker.check(found) })
     return await runner.connect(result, desk: desk, requestedMode: mode, paths: paths,
                                 environment: ProcessInfo.processInfo.environment,
-                                findMosh: { ToolFinder.find("mosh") }, ui: ui, tab: tab,
+                                findMosh: { ToolFinder.find("mosh", folders: LocalTools.searchFolders(paths)) },
+                                ui: ui, tab: tab,
                                 standardInputIsTerminal: isatty(STDIN_FILENO) == 1,
                                 installMosh: { await installMosh(on: found, paths: paths, store: store, ui: ui) })
 }
