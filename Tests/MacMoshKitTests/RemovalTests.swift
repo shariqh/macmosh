@@ -89,11 +89,21 @@ private let uninstallRemote = "~/.macmosh/macmosh-host uninstall --key \(sampleK
         #expect(lines == Removal.whatIsRemoved + [Self.seventh])
     }
 
-    @Test func removeWithoutAReportListsTheSixThingsAsBefore() async throws {
-        let f = try RemovalFixture(answers: ["remove"], check: ScriptedCheck(
-            .ready(signIns: true), status: Self.reportWithOwn("tmux", path: "/Users/alex/.macmosh/tools/bin/tmux"),
-            answeredAt: "workhorse"))
-        try await f.removal.remove(.sample(id: "mbp"), forgetOnly: false, ui: f.ui)
+    /// A Ready check whose report has MacMosh's own copy of `name` at `~/.macmosh/tools/bin/<file>`.
+    private static func checkWithOwn(_ name: String, file: String) -> ScriptedCheck {
+        ScriptedCheck(.ready(signIns: true), status: reportWithOwn(name, path: "/Users/alex/.macmosh/tools/bin/\(file)"),
+                      answeredAt: "workhorse")
+    }
+
+    // These call `remove` with the arguments `macmosh remove` passes, so the report can only come from the check.
+
+    @Test func aReportWithNoMacMoshToolListsTheSixThings() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        var homebrew = HostStatus.recoveryReady()
+        homebrew.tools = Self.homebrews
+        let f = try RemovalFixture(answers: ["remove"], check: ScriptedCheck(.ready(signIns: true), status: homebrew,
+                                                                             answeredAt: "workhorse"), workhorse: attic)
+        try await f.removal.remove(attic, forgetOnly: false, skipQuestion: false, ui: f.ui)
         #expect(try Self.listed(f.ui) == Removal.whatIsRemoved.map { "  - " + $0 } + [Removal.openDesksKeepRunning])
         #expect(f.checker.checks == 1)
         #expect(!f.stillListed)
@@ -101,26 +111,46 @@ private let uninstallRemote = "~/.macmosh/macmosh-host uninstall --key \(sampleK
 
     @Test func aReportedToolListsTheSeventhLineBeforeTheQuestion() async throws {
         let attic = Workhorse.sample(id: "mbp", name: "Attic")
-        let f = try RemovalFixture(answers: ["remove"], workhorse: attic)
-        try await f.removal.remove(attic, forgetOnly: false,
-                                   report: Self.reportWithOwn("tmux", path: "/Users/alex/.macmosh/tools/bin/tmux"), ui: f.ui)
+        let f = try RemovalFixture(answers: ["remove"], check: Self.checkWithOwn("tmux", file: "tmux"), workhorse: attic)
+        try await f.removal.remove(attic, forgetOnly: false, skipQuestion: false, ui: f.ui)
         #expect(try Self.listed(f.ui) == (Removal.whatIsRemoved + [Self.seventh]).map { "  - " + $0 }
             + [Removal.openDesksKeepRunning])
         #expect(f.checker.checks == 1)
+        #expect(f.runner.calls.count == 1)
         #expect(f.runner.calls.last?.argv.last == uninstallRemote)
         #expect(!f.stillListed)
     }
 
-    @Test func theReportMakesNoCheckBeforeTheQuestion() async throws {
+    @Test func theOneCheckComesBeforeTheQuestion() async throws {
         let attic = Workhorse.sample(id: "mbp", name: "Attic")
-        let f = try RemovalFixture(answers: ["no"], workhorse: attic)
+        let f = try RemovalFixture(answers: ["no"], check: Self.checkWithOwn("mosh-server", file: "mosh-server"),
+                                   workhorse: attic)
         await #expect(throws: RemovalError.self) {
-            try await f.removal.remove(attic, forgetOnly: false,
-                                       report: Self.reportWithOwn("mosh-server", path: "/Users/alex/.macmosh/tools/bin/mosh-server"),
-                                       ui: f.ui)
+            try await f.removal.remove(attic, forgetOnly: false, skipQuestion: false, ui: f.ui)
         }
         #expect(f.ui.indexOfSaid(Self.seventh) != nil)
-        #expect(f.checker.checks == 0)
+        #expect(f.checker.checks == 1)
+        #expect(f.runner.calls.isEmpty)
+        #expect(f.stillListed)
+    }
+
+    @Test func yesListsTheSeventhLineToo() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        let f = try RemovalFixture(check: Self.checkWithOwn("tmux-next", file: "tmux.next"), workhorse: attic)
+        try await f.removal.remove(attic, forgetOnly: false, skipQuestion: true, ui: f.ui)
+        #expect(f.ui.indexOfSaid(Self.seventh) != nil)
+        #expect(f.checker.checks == 1)
+        #expect(!f.stillListed)
+    }
+
+    @Test func aMacThatDoesNotAnswerListsTheSixThingsAndStopsAsBefore() async throws {
+        let attic = Workhorse.sample(id: "mbp", name: "Attic")
+        let f = try RemovalFixture(answers: ["remove"], check: .usual(.cantReach(.tailscaleOff)), workhorse: attic)
+        await #expect(throws: RemovalError.self) {
+            try await f.removal.remove(attic, forgetOnly: false, skipQuestion: false, ui: f.ui)
+        }
+        #expect(try Self.listed(f.ui) == Removal.whatIsRemoved.map { "  - " + $0 } + [Removal.openDesksKeepRunning])
+        #expect(f.checker.checks == 1)
         #expect(f.runner.calls.isEmpty)
         #expect(f.stillListed)
     }
@@ -129,18 +159,17 @@ private let uninstallRemote = "~/.macmosh/macmosh-host uninstall --key \(sampleK
         let paths = try temporaryPaths()
         let path = try writeOwnKey(in: paths, blob: "AAAAC3NzaC1lZDI1NTE5AAAAIGFsZXhzZXZlcnlkYXlrZXlleGFtcGxla2V5YmxvYmFsZXg=")
         let attic = Workhorse.sample(id: "mbp", name: "Attic", identityFile: path)
-        let f = try RemovalFixture(answers: ["remove"], workhorse: attic, paths: paths)
-        try await f.removal.remove(attic, forgetOnly: false,
-                                   report: Self.reportWithOwn("tmux", path: "/Users/alex/.macmosh/tools/bin/tmux"), ui: f.ui)
+        let f = try RemovalFixture(answers: ["remove"], check: Self.checkWithOwn("tmux", file: "tmux"), workhorse: attic,
+                                   paths: paths)
+        try await f.removal.remove(attic, forgetOnly: false, skipQuestion: false, ui: f.ui)
         #expect(try Self.listed(f.ui) == (Removal.whatIsRemoved.dropLast() + [Self.seventh]).map { "  - " + $0 }
             + [Removal.keyLineStays(name: "Attic"), Removal.openDesksKeepRunning])
     }
 
-    @Test func forgetOnlyListsNoProgramsLine() async throws {
+    @Test func forgetOnlyMakesNoCheckAndListsNoProgramsLine() async throws {
         let attic = Workhorse.sample(id: "mbp", name: "Attic")
-        let f = try RemovalFixture(answers: ["remove"], workhorse: attic)
-        try await f.removal.remove(attic, forgetOnly: true,
-                                   report: Self.reportWithOwn("tmux", path: "/Users/alex/.macmosh/tools/bin/tmux"), ui: f.ui)
+        let f = try RemovalFixture(answers: ["remove"], check: Self.checkWithOwn("tmux", file: "tmux"), workhorse: attic)
+        try await f.removal.remove(attic, forgetOnly: true, skipQuestion: false, ui: f.ui)
         #expect(f.ui.indexOfSaid("Programs MacMosh got") == nil)
         #expect(f.checker.checks == 0)
         #expect(!f.stillListed)
