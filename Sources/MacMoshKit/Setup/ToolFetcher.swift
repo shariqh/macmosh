@@ -121,8 +121,12 @@ public struct ToolFetcher: Sendable {
         return inflated
     }
 
-    /// Raw DEFLATE, inflated in one pass into room for `limit + 1` bytes, so a body that inflates past `limit` is
-    /// caught without inflating the rest of it.
+    /// Raw DEFLATE, inflated into room for `limit + 1` bytes, so a body that inflates past `limit` is caught without
+    /// inflating the rest of it. One `compression_stream_process` call may take all the input and still hold output
+    /// back: `compression.h` in the macOS SDK has the caller "repeat steps 2 and 3 as necessary to process the entire
+    /// stream", and only `COMPRESSION_STATUS_END` means "there will be no further output from the stream". So the call
+    /// is repeated while it returns `COMPRESSION_STATUS_OK`, and the body is refused on an error, when the room is
+    /// full (past `limit`), or when a call neither took input nor produced output, which would repeat forever.
     private static func inflate(_ input: ArraySlice<UInt8>, limit: Int) throws -> [UInt8] {
         let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
         defer { stream.deallocate() }
@@ -137,11 +141,17 @@ public struct ToolFetcher: Sendable {
                 stream.pointee.src_size = source.count
                 stream.pointee.dst_ptr = to
                 stream.pointee.dst_size = room.count
-                // FINALIZE says no more input is coming, so a cut-short body ends in an error rather than a wait
-                // for more (`compression.h`, `compression_stream_process`).
-                let status = compression_stream_process(stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
-                guard status == COMPRESSION_STATUS_END else { throw ToolFetchProblem.mismatch }
-                return room.count - stream.pointee.dst_size
+                while true {
+                    let (inputLeft, roomLeft) = (stream.pointee.src_size, stream.pointee.dst_size)
+                    // FINALIZE says no more input is coming, so a cut-short body ends in an error rather than a wait
+                    // for more (`compression.h`, `compression_stream_process`).
+                    let status = compression_stream_process(stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                    if status == COMPRESSION_STATUS_END { return room.count - stream.pointee.dst_size }
+                    let moved = stream.pointee.src_size < inputLeft || stream.pointee.dst_size < roomLeft
+                    guard status == COMPRESSION_STATUS_OK, stream.pointee.dst_size > 0, moved else {
+                        throw ToolFetchProblem.mismatch
+                    }
+                }
             }
         }
         guard produced <= limit else { throw ToolFetchProblem.mismatch }
