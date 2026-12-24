@@ -3,7 +3,8 @@ import Foundation
 // Blocking work that must not hold one of Swift's shared threads (issue #451). Security's code-signature checks hand
 // part of their work to Dispatch and wait for it; in the tests, three such checks at once held every shared thread on a
 // CI runner and the run stalled (pull request #450). The staged copy's signature checks (in staging and again in the
-// install), and the work around them, run here instead; `runningIsDeveloperID` runs on the main thread.
+// install), and the work around them, run here instead; `runningIsDeveloperID` runs on the main thread. A workhorse
+// field's save from the Settings page runs here too, as it can wait on the store's file lock (issue #279).
 
 /// Runs `work` on a new thread of its own, never one of Swift's shared threads, and suspends the caller until it is
 /// done. Returns what `work` returns and throws what it throws, with its type. Unlike `Spawn.onOwnThread`, it waits.
