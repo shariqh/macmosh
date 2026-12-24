@@ -15,8 +15,9 @@ private final class InstallState: @unchecked Sendable {
 
 /// A `Checklist` whose remote Mac answers the status call with `before` until MacMosh has copied its script
 /// there, and with `after` from then on (nil: the shell can't find the script, exit 127). Every other call
-/// succeeds, except the script's copy when `copyWorks` is false, and the login agent's call when `agentWorks` is
-/// false: then the script is there but the install failed.
+/// succeeds, except the script's copy when `copyWorks` is false, the login agent's call when `agentWorks` is
+/// false (then the script is there but the install failed), and the Homebrew install of mosh and tmux when
+/// `brewWorks` is false. `beforeText`, when given, is the status answer before the copy instead of `before`'s.
 ///
 /// Like `ChecklistFixture`, whose status answer can't change partway through a press.
 private struct OnePressFixture {
@@ -24,8 +25,8 @@ private struct OnePressFixture {
     let runner: FakeRunner
     let checklist: Checklist
 
-    init(before: HostStatus?, after: HostStatus?, copyWorks: Bool = true, agentWorks: Bool = true,
-         workhorse: Workhorse = .sample()) {
+    init(before: HostStatus?, after: HostStatus?, beforeText: String? = nil, copyWorks: Bool = true,
+         agentWorks: Bool = true, brewWorks: Bool = true, workhorse: Workhorse = .sample()) {
         let paths: Paths
         do { paths = try temporaryPaths() } catch { fatalError("could not make temporary paths: \(error)") }
         store = WorkhorseStore(paths: paths)
@@ -44,6 +45,12 @@ private struct OnePressFixture {
             if remote == [HostInstaller.agentCommand] {
                 guard agentWorks else { return FakeRunner.failed(1, stderr: "Load failed: 5: Input/output error\n") }
                 return FakeRunner.ok()
+            }
+            if remote == [brewCommand] && !brewWorks {
+                return FakeRunner.failed(1, stderr: "Error: Download failed\n")
+            }
+            if remote == statusCall && !state.installed, let beforeText {
+                return FakeRunner.ok(beforeText)
             }
             if remote == statusCall || remote == versionCall {
                 guard let report = state.installed ? after : before else {
@@ -160,8 +167,50 @@ private let kickstart = Checklist.kickstartCommand
         #expect(f.count(of: scriptCopy) == 1)
         #expect(said.all.filter { $0.hasPrefix("Saving ") }.count == 1)
         #expect(said.all.filter { $0.hasPrefix("Installing mosh on this Mac") }.isEmpty)
-        // The one exception: the desk server is still down at the extra look, so it is asked to start again.
-        #expect(f.count(of: kickstart) == 2)
+        // The tools went in on the first pass, so the extra pass has no reason to start the desk server again.
+        #expect(f.count(of: kickstart) == 1)
+    }
+
+    @Test func aDeskServerTheExtraPassDidNotHelpIsStartedOnce() async {
+        // An older script and no Homebrew on the remote Mac: the tools row is not automatic before or after the
+        // new script, so nothing in the extra pass could get the desk server going.
+        var older = HostStatus.everythingRight
+        older.scriptVersion = "0.0.1"
+        older.serverUp = false
+        older.tools = []
+        var current = HostStatus.everythingRight
+        current.serverUp = false
+        current.tools = []
+        let attic = Workhorse.sample(id: "attic", name: "Attic", homeAddress: "192.168.1.20")
+        let f = OnePressFixture(before: older, after: current, workhorse: attic)
+        let said = ProgressLines()
+        _ = await f.checklist.applyAutomaticFixes(for: attic, progress: { said.add($0) })
+        #expect(said.all.filter { $0 == "Starting the desk server on Attic through its login agent." }.count == 1)
+        #expect(f.count(of: kickstart) == 1)
+    }
+
+    @Test func aFixThatFailsInTheExtraPassIsSaidOnceAndTheRestGoOn() async throws {
+        let f = OnePressFixture(before: nil, after: currentScriptNeedingTools, brewWorks: false)
+        let said = ProgressLines()
+        _ = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { said.add($0) })
+        #expect(said.all.filter { $0 == "That didn't work (exit code 1): Error: Download failed" }.count == 1)
+        let brew = try #require(f.position(of: brewCommand))
+        let start = try #require(f.position(of: kickstart))
+        #expect(brew < start)
+        #expect(f.looks == 3)
+    }
+
+    @Test func aCurrentScriptWhoseReportCouldNotBeReadIsLookedAtAgain() async throws {
+        // Only the report's header came back, naming the current version: the script row installs again
+        // because the report couldn't be read, and the tools wait for the extra look.
+        let f = OnePressFixture(before: nil, after: currentScriptNeedingTools,
+                                beforeText: "macmosh-host\t1\t\(HostScript.version)\n")
+        _ = await f.checklist.applyAutomaticFixes(for: .sample(), progress: { _ in })
+        let agent = try #require(f.position(of: HostInstaller.agentCommand))
+        let brew = try #require(f.position(of: brewCommand))
+        #expect(agent < brew)
+        #expect(f.count(of: brewCommand) == 1)
+        #expect(f.looks == 3)
     }
 
     @Test func aDeskServerStillDownAfterTheToolsGoInIsStartedAgain() async throws {

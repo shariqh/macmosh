@@ -289,8 +289,9 @@ public struct Checklist: Sendable {
     /// be checked, so they get no automatic fix, and once step 4's table is on (task 11), the copies for a remote
     /// Mac without Homebrew wait for the new script (row 6). So after the script went in on such a remote Mac, the checklist looks once more and runs the automatic
     /// fixes that look finds and that weren't run yet. Never more than one extra look. The one fix that may run twice
-    /// is starting the desk server: it fails without tmux, so when the extra look still finds it down (after the
-    /// tools went in) it is asked again. That is safe: `kickstartCommand` has no `-k`, so a running agent is left alone.
+    /// is starting the desk server: it fails without tmux, so when the extra pass installs the tools and the extra
+    /// look found it down, it is asked again. That is safe: `kickstartCommand` has no `-k`, so a running agent is left
+    /// alone. `toolsInstalled` comes before `deskServerAndSignIns` in `CheckID`'s order, so the tools go in first.
     public func applyAutomaticFixes(for w: Workhorse, progress: @Sendable (String) -> Void) async -> [CheckOutcome] {
         let before = await look(w)
         var ran: Set<CheckID> = []
@@ -311,10 +312,13 @@ public struct Checklist: Sendable {
         if scriptInstalled && (report == nil || olderScript) {
             let again = await look(before.workhorse)
             var ranAgain = false
+            var toolsRanAgain = false
             for outcome in again.outcomes
             where outcome.passed == false && outcome.action == .automatic
-                && (!ran.contains(outcome.id) || outcome.id == .deskServerAndSignIns) {
-                if await fix(outcome.id, again, progress: progress) != .notAutomatic { ranAgain = true }
+                && (!ran.contains(outcome.id) || (outcome.id == .deskServerAndSignIns && toolsRanAgain)) {
+                guard await fix(outcome.id, again, progress: progress) != .notAutomatic else { continue }
+                ranAgain = true
+                if outcome.id == .toolsInstalled { toolsRanAgain = true }
             }
             // Nothing changed since the extra look, so it is the answer.
             if !ranAgain { return again.outcomes }
