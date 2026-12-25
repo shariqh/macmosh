@@ -1611,7 +1611,7 @@ present() { grep -q '^found' <<< "$(wax find "$1")"; }
 # "window-forms" is Attic, Ready, with no projects folder saved, whose desks a stand-in ssh changes. It writes
 # each call's exact remote command to the log (`sample ssh: ... run=<command>`) and answers as the script would.
 forms_sample() {
-    local since start v x y paste want typed deadline clip keys_since n
+    local since start v x y paste want typed deadline clip keys_since n state
     start=$(moment)
     start_app window-forms || return
     if ! open_window; then stop_app; return; fi
@@ -1758,22 +1758,9 @@ forms_sample() {
             result FAIL "Command-V pastes into the command field" "the clipboard held the text (pbpaste), and after Command-V the field reads: ${v:-nothing}"
         fi
     fi
-    # The whole screen with the window in front shows MacMosh's Dock icon and its menu bar (regular-app design 7.2):
-    # app_state says policy=regular and active=true, and, read only with MacMosh in front, bars_now lists two menu bars,
-    # one of them the M's, as in regular_app's first check. Reads only, no click: menu-ax.applescript's bars counts each
-    # bar's items and is expected to open no menu and so to write nothing to the log this stretch reads from keys_since.
-    # Apple's pages read for the design do not say whether an accessibility read of a menu bar does that; the first run
-    # settles it (a menu tracking line here would fail "the editing keys set off no menu-open signal").
-    local ks="the full-screen picture shows MacMosh's Dock icon and menu bar" state bars
-    state=$(wait_state active=true 3)
-    snap_screen keys-screen
-    bars="menu bars not read: MacMosh was not in front"
-    has "$state" active=true && bars=$(bars_now)
-    if has "$state" policy=regular && has "$state" active=true && two_bars "$bars"; then
-        result PASS "$ks" "$state; $bars"
-    else
-        result FAIL "$ks" "wanted policy=regular, active=true and two bars, one with one item: $state; $bars"
-    fi
+    # The whole screen with the window in front shows MacMosh's Dock icon and its menu bar: full_screen_bars says how
+    # it is read, and that it reads only, so nothing it does is expected to land in the stretch read from keys_since.
+    full_screen_bars
     if [ "$(val "form.command")" != "$paste" ]; then
         clear_field "form.command"
         tool type "$paste" > /dev/null
@@ -3705,6 +3692,50 @@ one_item_bar() {
     case "$1" in "bars"*) ;; *) return 1 ;; esac
     case " ${1#bars} " in *" 1 "*) return 0 ;; esac
     return 1
+}
+
+# bars_read <reads>: bars_now until it gives a bars line with a count in it, at most that many reads 0.5 s apart.
+# bars_got is the last line it gave, and bars_reads how many reads were made; true when a line with a count came. Once,
+# in window-dark (macos-26) on pull request #464, System Events answered "Can't get menu bar 1 of process "MacMosh".
+# Invalid index. (-1719)" to the one read, with MacMosh a regular app in front, while the same read gave bars 5 1 earlier
+# and later in that job (issue #469). So an answer with no count, an error or a bars line with none (as wait_m_bar takes
+# it), is read again. A line with a count is System Events' answer and is never read again, so what counts as two bars
+# is the same as for one read. Reads only, no click. Called as it is, not in $( ), so that both values reach the caller.
+bars_got=""
+bars_reads=0
+bars_read() {
+    bars_reads=0
+    while :; do
+        bars_got=$(bars_now)
+        bars_reads=$((bars_reads + 1))
+        case "$bars_got" in "bars "[0-9]*) return 0 ;; esac
+        [ "$bars_reads" -ge "$1" ] && return 1
+        sleep 0.5
+    done
+}
+
+# full_screen_bars: window-forms' check "the full-screen picture shows MacMosh's Dock icon and menu bar" (regular-app
+# design 7.2), at the keys-screen picture of the whole screen with the window in front. app_state says policy=regular
+# and active=true, and, read only with MacMosh in front, bars_now lists two menu bars, one of them the M's, as in
+# regular_app's first check. Reads only, no click: menu-ax.applescript's bars counts each bar's items and is expected
+# to open no menu and so to write nothing to the log forms_sample reads from keys_since. Apple's pages read for the
+# design do not say whether an accessibility read of a menu bar does that; the first run settles it (a menu tracking
+# line here would fail "the editing keys set off no menu-open signal"). The bars are read through bars_read, so one
+# answer with no bars line in it is read again before the check is judged (issue #469); the detail says how many reads.
+full_screen_bars() {
+    local ks="the full-screen picture shows MacMosh's Dock icon and menu bar" state bars
+    state=$(wait_state active=true 3)
+    snap_screen keys-screen
+    bars="menu bars not read: MacMosh was not in front"
+    if has "$state" active=true; then
+        bars_read 3
+        bars="$bars_got; max bars asked $bars_reads time(s), at most 3"
+    fi
+    if has "$state" policy=regular && has "$state" active=true && two_bars "$bars_got"; then
+        result PASS "$ks" "$state; $bars"
+    else
+        result FAIL "$ks" "wanted policy=regular, active=true and two bars, one with one item: $state; $bars"
+    fi
 }
 
 # from_text <text>: of the lines on stdin, the last that holds the text, from the text on; nothing when none does.
