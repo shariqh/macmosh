@@ -16,8 +16,9 @@ public struct ConnectPlan: Sendable, Equatable {
     }
 }
 
-/// The three ways to open a desk (design 5.4). The mosh line and the retry loop are the ones run on
-/// real Macs in sitting 1 (items 3 and 4); change them only with the same test.
+/// The three ways to open a desk (design 5.4). The retry loop is the one run on real Macs in sitting 1 (item 4).
+/// The mosh line is sitting 1's (item 3) with MacMosh's tools folder last on mosh-server's PATH (#261), which
+/// `ServerPathTests` runs in sh, zsh and bash; change either only with a test on real Macs.
 ///
 /// No mode ever asks for a password: every ssh carries `SSHInvocation.noPasswordOptions`, so a refused
 /// key ends the tab with the reason.
@@ -26,6 +27,15 @@ public enum ConnectPlanner {
     static let moshServerTimeout = "604800"
     /// Without these ssh can sit for minutes on a dead network, and the retry loop never gets its turn.
     static let keepAliveOptions = ["-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
+
+    /// mosh-server's PATH on the remote Mac: its own, Homebrew's folders, then MacMosh's (design #261, step 11).
+    /// `$PATH` and `$HOME` stay for the remote shell, inside double quotes, so a home whose name holds a space stays
+    /// one word.
+    static let serverPath = "$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.macmosh/tools/bin"
+    /// mosh's `--server` command; `timeout` is MOSH_SERVER_NETWORK_TMOUT in seconds.
+    static func serverCommand(timeout: String = moshServerTimeout) -> String {
+        "MOSH_SERVER_NETWORK_TMOUT=\(timeout) PATH=\"\(serverPath)\" mosh-server"
+    }
 
     /// `path` is this Mac's `PATH`, for putting mosh's folder on it when it is missing: mosh is a script that
     /// starts `mosh-client` by name. It defaults to the running program's own.
@@ -52,10 +62,10 @@ public enum ConnectPlanner {
 
     // MARK: - The three lines
 
-    /// The line from sitting 1: mosh with the pinned-key ssh, the one-week timeout and the script's
-    /// `attach`. The desk name is passed as `$1`, never pasted into the remote shell's text. With `tab`, or for a
-    /// name that starts with `--` (`DeskArguments.script`), the label, the option, `--` and the desk name are passed
-    /// as `"$@"`, each its own argument.
+    /// The line from sitting 1, its `--server` now `serverCommand`: mosh with the pinned-key ssh, the one-week timeout
+    /// and the script's `attach`. The desk name is passed as `$1`, never pasted into the remote shell's text. With
+    /// `tab`, or for a name that starts with `--` (`DeskArguments.script`), the label, the option, `--` and the desk
+    /// name are passed as `"$@"`, each its own argument.
     private static func mosh(_ w: Workhorse, desk: DeskName, address: String, paths: Paths, moshPath: String,
                              localeEnvironment: [String: String], path: String?, tab: TabRequest?) -> ConnectPlan {
         let remote: [String]
@@ -70,7 +80,7 @@ public enum ConnectPlanner {
             moshPath,
             "--predict=\(w.prediction.rawValue)",
             "--ssh=\(SSHInvocation.sshStringForMosh(for: w, paths: paths))",
-            "--server=MOSH_SERVER_NETWORK_TMOUT=\(moshServerTimeout) PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" mosh-server",
+            "--server=" + serverCommand(),
             "\(w.user)@\(address)",
             "--",
         ] + remote

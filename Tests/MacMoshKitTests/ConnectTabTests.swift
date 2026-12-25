@@ -32,7 +32,7 @@ import Testing
         ["/opt/homebrew/bin/mosh",
          "--predict=adaptive",
          "--ssh=" + ShellQuote.join(["ssh"] + sshOptions(paths)),
-         "--server=MOSH_SERVER_NETWORK_TMOUT=604800 PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" mosh-server",
+         "--server=MOSH_SERVER_NETWORK_TMOUT=604800 PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.macmosh/tools/bin\" mosh-server",
          "alex@workhorse", "--"] + remote
     }
 
