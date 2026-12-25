@@ -642,15 +642,23 @@ extension MenuModelTests {
 /// each stretched a gather timed the old way past 80 seconds, while a gather timed here during a hold took 1.0 seconds.
 /// A gather that ignores its budget still fails the bounds below: one that waited 20 times its budget took 21 seconds
 /// here, and one that waited for every check took 32.
+///
+/// It also prints the time it measured, so a passing run's log shows how far under its bound each test stayed. Swift
+/// Testing's own "passed after" time for the test does not show that: it still counts the test's wait for the medium
+/// thread after the gather has ended: in a local run with the job's setting (25 December 2026), it printed 7.1 seconds
+/// for the first test below, against 1.0 seconds measured here.
 private func timedAtHighPriority<T: Sendable>(
+    caller: String = #function,
     _ work: @escaping @Sendable () async -> T
 ) async -> (elapsed: Duration, value: T) {
-    await Task(priority: .high) {
+    let (elapsed, value) = await Task(priority: .high) {
         let clock = ContinuousClock()
         let start = clock.now
         let value = await work()
         return (clock.now - start, value)
     }.value
+    print("MenuDataTests.\(caller): measured \(elapsed) at high priority (issue #463)")
+    return (elapsed, value)
 }
 
 @Suite struct MenuDataTests {
