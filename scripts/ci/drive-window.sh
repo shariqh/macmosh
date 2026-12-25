@@ -1759,7 +1759,7 @@ forms_sample() {
         fi
     fi
     # The whole screen with the window in front shows MacMosh's Dock icon and its menu bar: full_screen_bars says how
-    # it is read, and that it reads only, so nothing it does lands in the stretch read from keys_since.
+    # it is read, and that it reads only, so nothing it does is expected to land in the stretch read from keys_since.
     full_screen_bars
     if [ "$(val "form.command")" != "$paste" ]; then
         clear_field "form.command"
