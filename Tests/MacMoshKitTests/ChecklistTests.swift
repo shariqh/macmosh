@@ -289,11 +289,12 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(o.action == .automatic)
     }
 
-    @Test func moshMissingWithoutHomebrewPointsToBrewSh() {
+    @Test func moshMissingWithoutHomebrewIsFetched() {
         let o = check(.moshInstalled, daily(mosh: nil, brew: nil))
         #expect(o.passed == false)
-        guard case .steps(let steps)? = o.action else { Issue.record("no steps"); return }
-        #expect(steps.joined().contains("https://brew.sh"))
+        #expect(o.fix == .auto)
+        #expect(o.action == .automatic)
+        #expect(o.detail == DailyMacChecks.moshFromGitHub)
     }
 
     @Test func theDailyMacFindsMacMoshsOwnMosh() async {

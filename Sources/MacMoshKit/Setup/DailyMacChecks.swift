@@ -19,6 +19,8 @@ struct DailyMacFacts: Sendable, Equatable {
 /// The six checks on the daily Mac (design 7.5). A pure function of the facts.
 enum DailyMacChecks {
     static let tailscaleLink = "https://tailscale.com/download"
+    // Words awaiting the maintainer's approval (#261).
+    static let moshFromGitHub = "mosh isn't installed on this Mac. MacMosh gets it from GitHub."
 
     static func outcomes(_ f: DailyMacFacts) -> [CheckOutcome] {
         [mosh(f), terminal(f), identity(f), tabs(), homeNetwork(), tailscale(f)]
@@ -36,10 +38,8 @@ enum DailyMacChecks {
             return outcome(.moshInstalled, false, .auto, title,
                            "mosh isn't installed on this Mac. MacMosh installs it with Homebrew.", .automatic)
         }
-        return outcome(.moshInstalled, false, .auto, title,
-                       "mosh isn't installed on this Mac, and neither is Homebrew, which installs it.",
-                       .steps(["Install Homebrew: follow the steps at https://brew.sh",
-                               "Run this checklist again with --fix: it then installs mosh."]))
+        // Without Homebrew, the fix puts MacMosh's own build of mosh in `<support>/Tools` (design #261, step 11).
+        return outcome(.moshInstalled, false, .auto, title, moshFromGitHub, .automatic)
     }
 
     private static func terminal(_ f: DailyMacFacts) -> CheckOutcome {

@@ -274,4 +274,24 @@ struct ToolsRowTests {
         #expect(WorkhorseChecks.toolsScriptFloor == "0.17.0")
         #expect(HostInstaller.isAtLeast(HostScript.version, WorkhorseChecks.toolsScriptFloor))
     }
+
+    // MARK: This Mac's mosh row
+
+    @Test func theDailyMacsMoshRow() throws {
+        func row(mosh: String?, brew: String?) throws -> CheckOutcome {
+            let facts = DailyMacFacts(moshPath: mosh, brewPath: brew, terminal: .iterm2, terminalFromSetting: false,
+                                      identity: .usable, ownKey: true, identityPath: "~/.ssh/macmosh_ed25519",
+                                      tailscaleRunning: true)
+            return try #require(outcome(.moshInstalled, in: DailyMacChecks.outcomes(facts)))
+        }
+        func expected(_ passed: Bool, _ detail: String, _ action: FixAction?) -> CheckOutcome {
+            CheckOutcome(id: .moshInstalled, side: .dailyMac, passed: passed, fix: .auto, title: "mosh is installed",
+                         detail: detail, action: action)
+        }
+        #expect(try row(mosh: "/opt/homebrew/bin/mosh", brew: nil) == expected(true, "/opt/homebrew/bin/mosh", nil))
+        #expect(try row(mosh: nil, brew: "/opt/homebrew/bin/brew")
+            == expected(false, "mosh isn't installed on this Mac. MacMosh installs it with Homebrew.", .automatic))
+        #expect(try row(mosh: nil, brew: nil) == expected(false, DailyMacChecks.moshFromGitHub, .automatic))
+        #expect(DailyMacChecks.moshFromGitHub == "mosh isn't installed on this Mac. MacMosh gets it from GitHub.")
+    }
 }
