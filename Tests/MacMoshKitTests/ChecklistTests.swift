@@ -492,10 +492,17 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
     }
 
     @Test func missingHomebrewOpensThePasswordTab() {
-        let o = check(.toolsInstalled, answered(with { $0.tools = [] }))
+        let o = check(.toolsInstalled, answered(with { $0.tools = []; $0.osVersion = "14.7" }))
         #expect(o.passed == false)
         #expect(o.fix == .passwordTab)
         #expect(o.action == .tab(["prepare", "mbp", "--install-homebrew"]))
+    }
+
+    @Test func missingToolsWithoutHomebrewAreFetched() {
+        let o = check(.toolsInstalled, answered(with { $0.tools = [] }))
+        #expect(o.passed == false)
+        #expect(o.fix == .auto)
+        #expect(o.action == .automatic)
     }
 
     @Test func hostScriptCurrentPasses() {

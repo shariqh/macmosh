@@ -362,7 +362,9 @@ public struct Checklist: Sendable {
                 if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
             case .fetch(let programs):
                 await fetchTools(programs, for: look.workhorse, address: address,
-                                 ownTmuxInPlace: WorkhorseChecks.ownTmuxInPlace(report), progress: progress)
+                                 ownTmuxInPlace: WorkhorseChecks.ownTmuxInPlace(report),
+                                 offerHomebrew: !report.tools.contains { $0.name == "brew" && $0.path != nil },
+                                 progress: progress)
             }
         case .hostScriptCurrent:
             guard let address = WorkhorseChecks.signedInAddress(look.result) else { return .tried }
@@ -409,17 +411,21 @@ public struct Checklist: Sendable {
     /// Design #261, steps 3 and 5: each pin that holds one of `programs` (`tmux`, `mosh-server`) is fetched and
     /// checked on this Mac, tmux's first, then each program is copied after its licences, so a program in place always
     /// has them beside it. A failed licence copy stops its program; a failure with one tool does not stop the other.
-    /// Each failure says one line, then offers Homebrew's tab instead: the fetch is only for a remote Mac without
-    /// Homebrew (`WorkhorseChecks.toolsFix`). A program no pin holds is left alone.
+    /// Each failure says one line, then, with `offerHomebrew`, offers Homebrew's tab instead. The caller sets it only
+    /// for a remote Mac without Homebrew: where Homebrew is installed, the fetch only replaces MacMosh's own programs
+    /// that don't work (`WorkhorseChecks.toolsFix`), and no offer follows, as after a failed `brew install`. A program
+    /// no pin holds is left alone.
     ///
     /// Where MacMosh's own tmux is in place (`ownTmuxInPlace`), it may be running the desk server, so the newer one
     /// waits at `tmux.next` for the server's next start (design #261, "Later: new pins"). mosh-server is replaced in
     /// place: a running one keeps the file it started from.
-    func fetchTools(_ programs: [String], for w: Workhorse, address: String, ownTmuxInPlace: Bool,
+    func fetchTools(_ programs: [String], for w: Workhorse, address: String, ownTmuxInPlace: Bool, offerHomebrew: Bool,
                     progress: @Sendable (String) -> Void) async {
         func fail(_ line: String) {
             progress(line)
-            progress("Or install Homebrew instead: run macmosh " + ShellQuote.join(["prepare", w.id, "--install-homebrew"]))
+            if offerHomebrew {
+                progress("Or install Homebrew instead: run macmosh " + ShellQuote.join(["prepare", w.id, "--install-homebrew"]))
+            }
         }
         for pin in pins {
             let wanted = programs.filter { program in pin.members.contains { $0.path == program } }

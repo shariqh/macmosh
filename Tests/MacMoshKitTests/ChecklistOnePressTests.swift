@@ -138,7 +138,7 @@ private let kickstart = Checklist.kickstartCommand
     }
 
     @Test func anOlderScriptIsLookedAtAgainOnceAndTheRestIsFixed() async throws {
-        // An older script that reports no tools: its tools row offers the Homebrew tab, not an automatic fix.
+        // An older script that reports no tools: its tools row waits for the new script (row 6).
         var older = HostStatus.everythingRight
         older.scriptVersion = "0.0.1"
         older.tools = []
@@ -172,13 +172,16 @@ private let kickstart = Checklist.kickstartCommand
     }
 
     @Test func aDeskServerTheExtraPassDidNotHelpIsStartedOnce() async {
-        // An older script and no Homebrew on the remote Mac: the tools row is not automatic before or after the
-        // new script, so nothing in the extra pass could get the desk server going.
+        // An older script and no Homebrew on a Mac that can't run MacMosh's tmux and mosh (macOS 14): the tools row
+        // opens Homebrew's tab before and after the new script and is never automatic, so nothing in the extra pass
+        // could get the desk server going.
         var older = HostStatus.everythingRight
         older.scriptVersion = "0.0.1"
+        older.osVersion = "14.7"
         older.serverUp = false
         older.tools = []
         var current = HostStatus.everythingRight
+        current.osVersion = "14.7"
         current.serverUp = false
         current.tools = []
         let attic = Workhorse.sample(id: "attic", name: "Attic", homeAddress: "192.168.1.20")
