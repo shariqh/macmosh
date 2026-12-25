@@ -126,6 +126,6 @@ private func text(_ path: String) throws -> String {
 
     @Test func theV1DesignSaysReleasesComeFromATag() throws {
         let lines = try text("docs/superpowers/specs/2026-11-18-macmosh-v1-design.md").components(separatedBy: "\n")
-        #expect(lines.count > 575)
-        #expect(lines[574] == "- **Releases** are built, signed, notarized and published by GitHub Actions from a pushed version tag; the certificate and the notary key are secrets in a protected environment (`docs/superpowers/specs/2026-11-27-release-from-github-design.md`). CI only builds and runs tests.") }
+        // Looked for as a whole line, not by its number, so a row added higher up does not fail it.
+        #expect(lines.contains("- **Releases** are built, signed, notarized and published by GitHub Actions from a pushed version tag; the certificate and the notary key are secrets in a protected environment (`docs/superpowers/specs/2026-11-27-release-from-github-design.md`). CI only builds and runs tests.")) }
 }
