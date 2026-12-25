@@ -41,8 +41,12 @@ import Testing
     /// `read` in the result is `$gone_read` after gone_id, and `vals` the ids `val` was asked for, one a line. With
     /// `call`, the script runs that line in place of gone_id, with `absent_id` defined too. The script's end is awaited,
     /// so its seconds of waiting hold no thread of Swift's shared pool (issue #441).
+    /// The script's clock counts looks, not time (issue #466, as #270 did for the gate's wait): `SECONDS`, unset and set
+    /// again, is a plain variable (man bash, SECONDS: "If SECONDS is unset, it loses its special properties"), and the
+    /// stand-in `sleep` moves it on by its half second, so `<seconds>` lets gone_id look twice a second however slowly
+    /// the Mac runs. `slow` is the real seconds each find answer takes to come.
     func run(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running, seconds: Int = 2,
-             read: String? = nil, call: String? = nil) async throws -> Run {
+             read: String? = nil, call: String? = nil, slow: String? = nil) async throws -> Run {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("macmosh-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -69,13 +73,23 @@ import Testing
                 if [ -n "$a" ]; then printf '%s\\n' "$a"; fi
             }
             wax() {
-                if [ "$1" = windows ]; then echo asked >> \(asked.path); pop \(counts.path); else pop \(list.path); fi
+                if [ "$1" = windows ]; then echo asked >> \(asked.path); pop \(counts.path); return; fi
+                \(slow.map { "/bin/sleep " + $0 } ?? ":")
+                pop \(list.path)
             }
             val() {
                 echo "$1" >> \(vals.path)
                 if [ "$(wc -l < \(asked.path))" -lt 1 ]; then echo "Updating…"; else echo "No tab"; fi
             }
             \(start)
+            unset SECONDS
+            SECONDS=0
+            halves=0
+            sleep() {
+                if [ "$1" != 0.5 ]; then echo "sleep $1" >&2; exit 98; fi
+                halves=$((halves + 1))
+                SECONDS=$((halves / 2))
+            }
             \(try function("windows"))
             \(try function("app_down"))
             \(try function("gone_id"))
@@ -126,6 +140,24 @@ import Testing
         let run = try await run(["nowindow", "noapp", "notfound"], seconds: 4)
         #expect(run.status == 0)
         #expect(run.left == "notfound\n")
+    }
+
+    /// A slow Mac (issue #466): each find answer takes 1.1 seconds of real time to come, so three of them take longer than
+    /// the two seconds gone_id is given, and it still gets to the notfound. By the clock it would stop after the first.
+    @Test func aSlowMacStillGetsEveryAnswer() async throws {
+        let run = try await run(["nowindow", "noapp", "notfound"], slow: "1.1")
+        #expect(run.status == 0)
+        #expect(run.left == "notfound\n")
+    }
+
+    /// Here its deadline counts looks, two a second (issue #466): two seconds give four finds and no fifth, three give
+    /// six. It also gives up when its time is up.
+    @Test func twoSecondsAreFourLooks() async throws {
+        let answers = ["nowindow", "nowindow", "nowindow", "nowindow", "notfound"]
+        let two = try await run(answers)
+        #expect(two.status == 1)
+        #expect(two.left == "notfound\n")
+        #expect(try await run(answers, seconds: 3).status == 0)
     }
 
     /// The sheet's element went, and then so did the app (Escape that crashes MacMosh, issue #303).
