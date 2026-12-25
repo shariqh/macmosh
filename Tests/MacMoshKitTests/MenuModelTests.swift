@@ -629,18 +629,50 @@ extension MenuModelTests {
     }
 }
 
+/// Runs `work` in a task of high priority and returns how long it took, timed inside that task (issue #463).
+///
+/// Why: the CI job "kit tests, one shared thread" gives Swift's shared pool one thread for each priority (see the job
+/// in `.github/workflows/ci.yml`), and the tests of this target run at medium priority. There, every step of a gather
+/// timed on the test's own task waited its turn behind the other tests' work on that one thread, and an exit test's
+/// parent holds it while its child process runs (`ProcessRunnerTests.BusyThreads`): in a local run with the job's
+/// setting (25 December 2026), the first exit test held it for 3 seconds after about 5 seconds of other tests' work,
+/// and both timed tests below took 8.3 seconds. Nothing else in MacMoshKit or its tests asks for high priority (only an
+/// exit test's child process, which has a pool of its own), so the gather, its checks and its timer run on a thread the
+/// other tests do not hold. In another local run with the same setting, four holds of the medium thread of 20 seconds
+/// each stretched a gather timed the old way past 80 seconds, while a gather timed here during a hold took 1.0 seconds.
+/// A gather that ignores its budget still fails the bounds below: one that waited 20 times its budget took 21 seconds
+/// here, and one that waited for every check took 32.
+///
+/// It also prints the time it measured, so a passing run's log shows how far under its bound each test stayed. Swift
+/// Testing's own "passed after" time for the test does not show that: it still counts the test's wait for the medium
+/// thread after the gather has ended: in a local run with the job's setting (25 December 2026), it printed 7.1 seconds
+/// for the first test below, against 1.0 seconds measured here.
+private func timedAtHighPriority<T: Sendable>(
+    caller: String = #function,
+    _ work: @escaping @Sendable () async -> T
+) async -> (elapsed: Duration, value: T) {
+    let (elapsed, value) = await Task(priority: .high) {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let value = await work()
+        return (clock.now - start, value)
+    }.value
+    print("MenuDataTests.\(caller): measured \(elapsed) at high priority (issue #463)")
+    return (elapsed, value)
+}
+
 @Suite struct MenuDataTests {
     @Test func rendersWithinTheBudgetWhenNothingAnswers() async {
         let slow = FakeRunner.sleeping(.seconds(30))
-        let clock = ContinuousClock()
-        let start = clock.now
-        let gathered = await MenuData.gather([.sample(id: "a"), .sample(id: "b")],
-                                             checker: StatusChecker(runner: slow, paths: .test, hints: FixedHints(.allFine)),
-                                             budget: .seconds(1))
+        let (elapsed, gathered) = await timedAtHighPriority {
+            await MenuData.gather([.sample(id: "a"), .sample(id: "b")],
+                                  checker: StatusChecker(runner: slow, paths: .test, hints: FixedHints(.allFine)),
+                                  budget: .seconds(1))
+        }
         // The runner would take 30 seconds; the budget is 1. The bound sits well between the two, because
         // a busy CI machine has started this test seconds late (3.4 s seen with a 3 s bound, issue #137).
         // It still fails if the budget is ignored and the gather waits for the runner.
-        #expect(clock.now - start < .seconds(15))
+        #expect(elapsed < .seconds(15))
         #expect(MenuModel.build(gathered).items.contains { $0.title.hasSuffix("Still checking…") })
         #expect(gathered == [.stillChecking(.sample(id: "a")), .stillChecking(.sample(id: "b"))])
     }
@@ -672,13 +704,13 @@ extension MenuModelTests {
 
     @Test func everythingAnsweringEndsTheCallBeforeTheBudget() async {
         let quick = FakeRunner { _ in sshTimedOut }
-        let clock = ContinuousClock()
-        let start = clock.now
-        let gathered = await MenuData.gather([.sample(id: "a"), .sample(id: "b")],
-                                             checker: StatusChecker(runner: quick, paths: .test, hints: FixedHints(.allFine)),
-                                             budget: .seconds(30))
+        let (elapsed, gathered) = await timedAtHighPriority {
+            await MenuData.gather([.sample(id: "a"), .sample(id: "b")],
+                                  checker: StatusChecker(runner: quick, paths: .test, hints: FixedHints(.allFine)),
+                                  budget: .seconds(30))
+        }
         // Well under the 30-second budget, with room for a busy machine (issue #137).
-        #expect(clock.now - start < .seconds(15))
+        #expect(elapsed < .seconds(15))
         #expect(gathered.count == 2)
         for entry in gathered { if case .stillChecking = entry { Issue.record("expected a checked result") } }
     }
