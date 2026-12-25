@@ -26,7 +26,8 @@ import Testing
     }
 
     /// How the app's process stands while `gone_id` runs: still running (a `sleep` the test starts, which ends by
-    /// itself), or ended (a `true` the test starts and does not wait for, as the driver does not wait for the app).
+    /// itself), or ended (a `true` the test starts and then waits for, so it has surely ended however slowly the Mac
+    /// runs, issue #466; half a second's sleep was no promise of that).
     enum App { case running, ended }
 
     struct Run { let status: Int32; let left: String; let why: String; let read: String; let vals: String }
@@ -61,7 +62,7 @@ import Testing
         let readOut = folder.appendingPathComponent("read")
         try Data().write(to: asked)
         try Data().write(to: vals)
-        let start = app == .running ? "sleep 8 &\napp_pid=$!" : "/usr/bin/true &\napp_pid=$!\nsleep 0.5"
+        let start = app == .running ? "sleep 8 &\napp_pid=$!" : "/usr/bin/true &\napp_pid=$!\nwait \"$app_pid\""
         let script = """
             set -uo pipefail
             pop() {
