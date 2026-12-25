@@ -545,7 +545,6 @@ public struct Checklist: Sendable {
 
     // MARK: - mosh on this Mac without Homebrew
 
-    // Words awaiting the maintainer's approval (#261).
     static let localHomebrewOffer = "Or install Homebrew on this Mac instead: follow the steps at https://brew.sh"
 
     /// Design #261, step 11. Runs only when no mosh was found, so no connection on this Mac is using one. The pin that
@@ -570,7 +569,6 @@ public struct Checklist: Sendable {
         }
     }
 
-    // Words awaiting the maintainer's approval (#261).
     /// One line for a `LocalTools.install` that stopped. A file is named by its program, never by its temporary name,
     /// in the quarantine line and in a failed write's reason.
     static func localInstallFailed(_ problem: LocalToolsProblem) -> String {

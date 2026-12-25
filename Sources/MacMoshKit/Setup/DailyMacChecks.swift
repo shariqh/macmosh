@@ -19,7 +19,6 @@ struct DailyMacFacts: Sendable, Equatable {
 /// The six checks on the daily Mac (design 7.5). A pure function of the facts.
 enum DailyMacChecks {
     static let tailscaleLink = "https://tailscale.com/download"
-    // Words awaiting the maintainer's approval (#261).
     static let moshFromGitHub = "mosh isn't installed on this Mac. MacMosh gets it from GitHub."
 
     static func outcomes(_ f: DailyMacFacts) -> [CheckOutcome] {
