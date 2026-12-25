@@ -45,9 +45,12 @@ import Testing
     /// The script's clock counts looks, not time (issue #466, as #270 did for the gate's wait): `SECONDS`, unset and set
     /// again, is a plain variable (man bash, SECONDS: "If SECONDS is unset, it loses its special properties"), and the
     /// stand-in `sleep` moves it on by its half second, so `<seconds>` lets gone_id look twice a second however slowly
-    /// the Mac runs. `slow` is the real seconds each find answer takes to come.
+    /// the Mac runs. `slow` is the real seconds each find answer takes to come. Nothing else moves that clock, so the
+    /// script is stopped after `limit` of real time, and that is a failure: a gone_id that stops calling sleep fails
+    /// here instead of hanging the run.
     func run(_ answers: [String], windows: [String] = ["windows 1"], app: App = .running, seconds: Int = 2,
-             read: String? = nil, call: String? = nil, slow: String? = nil) async throws -> Run {
+             read: String? = nil, call: String? = nil, slow: String? = nil,
+             limit: Duration = .seconds(30)) async throws -> Run {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("macmosh-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -106,8 +109,9 @@ import Testing
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = [file.path]
-        let status = try await runToExit(process)
-        return Run(status: status, left: try String(contentsOf: list, encoding: .utf8),
+        let end = try await runToExit(process, limit: limit)
+        #expect(!end.stopped, "the script ran past its limit of \(limit): did gone_id stop calling sleep?")
+        return Run(status: end.status, left: try String(contentsOf: list, encoding: .utf8),
             why: (try? String(contentsOf: why, encoding: .utf8)) ?? "",
             read: (try? String(contentsOf: readOut, encoding: .utf8)) ?? "",
             vals: (try? String(contentsOf: vals, encoding: .utf8)) ?? "")
@@ -149,6 +153,17 @@ import Testing
         let run = try await run(["nowindow", "noapp", "notfound"], slow: "1.1")
         #expect(run.status == 0)
         #expect(run.left == "notfound\n")
+    }
+
+    /// A gone_id that no longer calls `sleep` would never move the script's clock and would loop forever (issue #466):
+    /// the script is stopped at its time limit and that is a failure, not a hang of the whole run. Here the loop waits
+    /// real time with `/bin/sleep`, which moves nothing.
+    @Test func aScriptWhoseClockNeverMovesFailsAtItsLimit() async throws {
+        await withKnownIssue {
+            _ = try? await run([], call: "while [ \"$SECONDS\" -lt 2 ]; do /bin/sleep 0.1; done", limit: .seconds(2))
+        } matching: { issue in
+            issue.comments.contains { $0.rawValue.contains("ran past its limit") }
+        }
     }
 
     /// Here its deadline counts looks, two a second (issue #466): two seconds give four finds and no fifth, three give
