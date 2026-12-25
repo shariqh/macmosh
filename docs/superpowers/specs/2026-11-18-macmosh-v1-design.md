@@ -419,7 +419,7 @@ Everything is in the user's home folder. Nothing needs root, and nothing listens
 | `~/.macmosh/host.log` | What the script did, with times |
 | `~/Library/LaunchAgents/io.github.shariqh.macmosh.host.plist` | The login agent |
 | One line in `~/.ssh/authorized_keys` | MacMosh's key, added by `ssh-copy-id` during pairing |
-| ~/.macmosh/tools | Programs MacMosh got for the remote Mac |
+| `~/.macmosh/tools` | Programs MacMosh got for the remote Mac |
 
 "Remove MacMosh from this workhorse" deletes the first five, removes MacMosh's line from `authorized_keys`, and lists any power setting it changed so you can put it back. Desks that are open keep running until you close them.
 

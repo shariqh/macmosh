@@ -105,8 +105,9 @@ struct LocalMac: Sendable {
 /// What `--fix` may do by itself is fixed here: install mosh on this Mac with Homebrew, or put mosh on this Mac
 /// from MacMosh's own build when it has no Homebrew, create MacMosh's own key when none is there, install mosh and
 /// tmux on the workhorse with its Homebrew, fetch tmux and mosh-server into MacMosh's folder on the remote Mac when it
-/// has no Homebrew, put the script and its login agent there, ask the login agent to start a stopped desk server,
-/// and save the home address. It never runs `sudo`, never changes a power, sharing or security setting, and never
+/// has no Homebrew and, where Homebrew is installed, fetch again MacMosh's own tmux or mosh-server when it doesn't run,
+/// put the script and its login agent there, ask the login agent to start a stopped desk server, and save the home
+/// address. It never runs `sudo`, never changes a power, sharing or security setting, and never
 /// restarts the desk server (that closes desks, so it waits for the person to type `restart`).
 public struct Checklist: Sendable {
     /// Homebrew's own install command, copied from https://brew.sh on 2026-11-20 ("Install Homebrew").
@@ -293,10 +294,11 @@ public struct Checklist: Sendable {
     /// show some of what it needs once the new script is there: with no report the tools and the desk server can't
     /// be checked, so they get no automatic fix, and the copies for a remote Mac without Homebrew wait for the new
     /// script (row 6). So after the script went in on such a remote Mac, the checklist looks once more and runs the
-    /// automatic fixes that look finds and that weren't run yet. Never more than one extra look. The one fix that may run twice is starting the desk server: it fails without tmux, so
-    /// when the extra pass ran the tools fix (even one that failed) and the extra look found the server down, it is
-    /// asked again. That is safe: `kickstartCommand` has no `-k`, so a running agent is left alone. `toolsInstalled`
-    /// comes before `deskServerAndSignIns` in `CheckID`'s order, so the tools go in first.
+    /// automatic fixes that look finds and that weren't run yet. Never more than one extra look. The one fix that may
+    /// run twice is starting the desk server: it fails without tmux, so when the extra pass ran the tools fix (even one
+    /// that failed) and the extra look found the server down, it is asked again. That is safe: `kickstartCommand` has
+    /// no `-k`, so a running agent is left alone. `toolsInstalled` comes before `deskServerAndSignIns` in `CheckID`'s
+    /// order, so the tools go in first.
     public func applyAutomaticFixes(for w: Workhorse, progress: @Sendable (String) -> Void) async -> [CheckOutcome] {
         let before = await look(w)
         let fetched = FetchedThisPress()
@@ -569,8 +571,8 @@ public struct Checklist: Sendable {
     }
 
     // Words awaiting the maintainer's approval (#261).
-    /// One line for a `LocalTools.install` that stopped. A quarantined file is named by its program, never by its
-    /// temporary name.
+    /// One line for a `LocalTools.install` that stopped. A file is named by its program, never by its temporary name,
+    /// in the quarantine line and in a failed write's reason.
     static func localInstallFailed(_ problem: LocalToolsProblem) -> String {
         let opening = "mosh didn't go into place on this Mac, so MacMosh removed it"
         func because(_ reason: String) -> String { opening + (reason.isEmpty ? "." : ": \(reason)") }
@@ -578,7 +580,7 @@ public struct Checklist: Sendable {
         case .didNotRun(_, let lastLine):
             return because(lastLine.trimmingCharacters(in: .whitespaces))
         case .couldNotWrite(let reason):
-            return because(reason)
+            return because(reason.replacingOccurrences(of: #"\.new-[0-9a-f]+"#, with: "", options: .regularExpression))
         case .quarantined(let file):
             let program = file.range(of: ".new-").map { String(file[..<$0.lowerBound]) } ?? file
             return because("macOS marked \(program) as downloaded.")

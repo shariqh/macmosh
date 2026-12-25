@@ -108,6 +108,9 @@ extension ToolsFixTests {
             (.didNotRun(exitCode: 134, lastLine: ""), opening + "."),
             (.couldNotWrite("No space left on device"), opening + ": No space left on device"),
             (.couldNotWrite(""), opening + "."),
+            // A made-up reason that names the temporary file, as a failed write's may (unverified).
+            (.couldNotWrite("The file \"mosh-client.new-0123456789abcdef\" couldn't be saved."),
+             opening + ": The file \"mosh-client\" couldn't be saved."),
             (.quarantined("mosh-client.new-0123456789abcdef"), opening + ": macOS marked mosh-client as downloaded."),
             (.quarantined("mosh.new-0123456789abcdef"), opening + ": macOS marked mosh as downloaded."),
             (.timedOut, "Putting mosh on this Mac didn't finish in 30 seconds."),
