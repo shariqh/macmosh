@@ -146,6 +146,22 @@ private let contact = "admin@bundleapps.io"
         #expect(!text.contains("!"))
     }
 
+    /// Homebrew is optional on both Macs: MacMosh gets mosh and tmux itself where it is not installed (#261).
+    @Test func homebrewIsOptional() throws {
+        let html = try page()
+        let text = readableText(html)
+        let readme = try String(contentsOf: repoRoot().appendingPathComponent("README.md"), encoding: .utf8)
+        let sentences = ["Where it is installed, MacMosh uses it to install mosh and tmux. Without it, MacMosh gets them itself.",
+                         "Its tab installs mosh and tmux, with Homebrew where the Mac has it, and puts MacMosh's small script "
+                            + "and its login agent on the remote Mac."]
+        #expect(html.contains("<dt>Homebrew<small>Optional</small></dt>"))
+        for sentence in sentences {
+            #expect(text.contains(sentence), "\(sentence)")
+            #expect(readme.contains(sentence), "\(sentence)") }
+        #expect(!text.contains("The package manager mosh and tmux come from"))
+        #expect(!readme.lowercased().contains("the package manager mosh and tmux come from"))
+    }
+
     /// The page sends people to the disk image, and no longer to the zip.
     @Test func theLandingPageOffersTheDiskImage() throws {
         let text = readableText(try page())
