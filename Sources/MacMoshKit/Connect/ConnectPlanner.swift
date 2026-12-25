@@ -18,7 +18,8 @@ public struct ConnectPlan: Sendable, Equatable {
 
 /// The three ways to open a desk (design 5.4). The retry loop is the one run on real Macs in sitting 1 (item 4).
 /// The mosh line is sitting 1's (item 3) with MacMosh's tools folder last on mosh-server's PATH (#261), which
-/// `ServerPathTests` runs in sh, zsh and bash; change either only with a test on real Macs.
+/// `ServerPathTests` runs in sh, zsh and bash and the tools probe uses for mosh to localhost; change either only with
+/// a test on real Macs.
 ///
 /// No mode ever asks for a password: every ssh carries `SSHInvocation.noPasswordOptions`, so a refused
 /// key ends the tab with the reason.
