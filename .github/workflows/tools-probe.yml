@@ -1,15 +1,14 @@
-# The tools probe (#261, task 1). On GitHub's macOS 15 and macOS 26 Macs it downloads tmux-builds' tmux through
-# MacMosh's own fetcher (LiveToolDownloadTests, which checks every pinned size and SHA-256), copies it into a temporary
-# home with the exact commands MacMosh sends to a remote Mac, runs it, and records what design #261 leaves unverified.
+# The tools probe (#261, task 1). On GitHub's macOS 15 and macOS 26 Macs it downloads tmux-builds' tmux and MacMosh's
+# build of mosh through MacMosh's own fetcher (LiveToolDownloadTests, which checks every pinned size and SHA-256),
+# copies tmux and mosh-server into a temporary home with the exact commands MacMosh sends to a remote Mac, runs them,
+# and records what design #261 leaves unverified. For mosh it also checks /usr/bin/perl, installs mosh-client and mosh
+# with LocalTools.install into a folder whose name holds a space and runs mosh from there, records `xattr -l` on each
+# copied or installed program, replaces mosh-server while one runs, and tries mosh to 127.0.0.1 (LiveMoshTests).
 # Last, it runs the host tests against that tmux.
 #
 # Started by hand, or by a pull request that changes the pins or this file; never by other pull requests, so ordinary
 # CI time does not change. No schedule and no secret. Every recorded fact is printed under a "##" heading in the log
 # and written as a table to the job's summary.
-#
-# mosh comes once MacMosh's build of mosh is published and ToolPins holds its pins (design #261, task 9): its download
-# (through the same test), `mosh-server --version`, /usr/bin/perl, `mosh` run from a folder whose name holds a space,
-# `xattr -l` on each copied program, replacing mosh-server while one runs, and mosh to localhost.
 name: Tools probe
 
 on:
@@ -95,8 +94,8 @@ jobs:
         run: swift build --build-tests
 
       # The test skips itself without MACMOSH_LIVE_TOOLS=1, and a skipped test also exits 0, so the files it writes and
-      # its own log lines are checked afterwards. The temporary home it copies into is used by the next step.
-      - name: Download, check and copy the real tmux
+      # its own log lines are checked afterwards. The temporary home it copies into is used by the later steps.
+      - name: Download, check and copy the real tmux and mosh-server
         id: live
         timeout-minutes: 15
         env:
@@ -120,18 +119,24 @@ jobs:
             printf '%s' "${line:-not recorded}"
           }
           {
-            # Only when ToolFetcher refuses the download: the test then prints which stage refused it.
-            if grep -Fq 'live-tools: tmux: fetch threw ' "$log"; then
-              printf 'ToolFetcher.fetch of tmux threw\t%s\n' "$(after 'tmux: fetch threw ')"
-              printf 'tmux archive as received\t%s\n' "$(after 'tmux: archive as received: ')"
-              printf 'gunzip of that archive\t%s\n' "$(after 'tmux: gunzip: ')"
-              printf 'unpack of that archive\t%s\n' "$(after 'tmux: unpack: ')"
-              printf 'tmux licence file as received\t%s\n' "$(after 'tmux: licence file as received: ')"
-            fi
+            for tool in tmux mosh; do
+              # Only when ToolFetcher refuses the download: the test then prints which stage refused it.
+              if grep -Fq "live-tools: $tool: fetch threw " "$log"; then
+                printf 'ToolFetcher.fetch of %s threw\t%s\n' "$tool" "$(after "$tool: fetch threw ")"
+                printf '%s archive as received\t%s\n' "$tool" "$(after "$tool: archive as received: ")"
+                printf 'gunzip of the %s archive\t%s\n' "$tool" "$(after "$tool: gunzip: ")"
+                printf 'unpack of the %s archive\t%s\n' "$tool" "$(after "$tool: unpack: ")"
+                printf '%s licence file as received\t%s\n' "$tool" "$(after "$tool: licence file as received: ")"
+              fi
+            done
             printf 'tmux in the archive\t%s\n' "$(after 'tmux: stored path ')"
             printf 'tmux as written, before the copy\t%s\n' "$(after 'tmux: as written, ')"
             printf 'xattr -l, tmux as written\t%s\n' "$(after 'tmux: written to ' | sed 's/^.*; xattr -l: //')"
             printf 'xattr -l, tmux as copied\t%s\n' "$(after 'tmux: copied to ' | sed 's/^.*; xattr -l: //')"
+            printf 'mosh-server in the archive\t%s\n' "$(after 'mosh-server: stored path ')"
+            printf 'mosh-server --version, first line\t%s\n' "$(after 'mosh-server: first line ')"
+            printf 'xattr -l, mosh-server as written\t%s\n' "$(after 'mosh-server: written to ' | sed 's/^.*; xattr -l: //')"
+            printf 'xattr -l, mosh-server as copied\t%s\n' "$(after 'mosh-server: copied to ' | sed 's/^.*; xattr -l: //')"
           } >> "$facts"
           if [ -f "$MACMOSH_LIVE_TOOLS_BIN/tmux" ]; then
             echo "## The written tmux's build version and signature"
@@ -145,6 +150,9 @@ jobs:
           [ -x "$MACMOSH_LIVE_TOOLS_BIN/tmux" ] || problems="$problems $MACMOSH_LIVE_TOOLS_BIN/tmux is missing;"
           [ -x "$MACMOSH_LIVE_TOOLS_HOME/.macmosh/tools/bin/tmux" ] || problems="$problems the copied tmux is missing;"
           [ -s "$RUNNER_TEMP/tools-facts/tmux.version-line" ] || problems="$problems tmux.version-line is missing;"
+          grep -Fq 'live-tools: mosh: done' "$log" || problems="$problems the test did not print mosh's last line;"
+          [ -x "$MACMOSH_LIVE_TOOLS_HOME/.macmosh/tools/bin/mosh-server" ] || problems="$problems the copied mosh-server is missing;"
+          [ -s "$RUNNER_TEMP/tools-facts/mosh-server.version-line" ] || problems="$problems mosh-server.version-line is missing;"
           if [ -n "$problems" ]; then
             echo "LiveToolDownloadTests did not really run:$problems" >&2
             exit 1
@@ -207,6 +215,121 @@ jobs:
             echo "::warning::a login zsh found '${found:-nothing}', not $tmux"
           fi
 
+      # The mosh script's first line is `#!/usr/bin/env perl`, and the app gives mosh a PATH of the system's folders, so
+      # it runs on /usr/bin/perl. Fails without it, without a module the script loads when it starts, or when
+      # /usr/bin/perl -e fails; the rest is recorded only.
+      - name: Perl for the mosh script
+        id: perl
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          facts="$RUNNER_TEMP/probe-facts.tsv"
+          system_path=/usr/bin:/bin:/usr/sbin:/sbin
+
+          echo "## /usr/bin/perl"
+          if [ ! -x /usr/bin/perl ]; then
+            printf '/usr/bin/perl\tmissing\n' >> "$facts"
+            echo "/usr/bin/perl is missing, so the mosh script cannot run on this macOS" >&2
+            exit 1
+          fi
+          version=$(/usr/bin/perl -e 'print "$^V"')
+          echo "version: $version"
+          printf '/usr/bin/perl\t%s\n' "$version" >> "$facts"
+
+          # Perl's own name for itself and its version: $^X can be the bare name it was started by (perlvar, $^X), so
+          # the version is what compares with the line above. Recorded only, a failure included.
+          echo "## The perl the mosh script's first line starts, with the app's PATH"
+          started=$(env -i PATH="$system_path" /usr/bin/env perl -e 'print "$^X $^V"' 2>&1) \
+            || started="failed (exit $?): $started"
+          echo "$started"
+          # One line in the facts file, as the summary reads it line by line; the log above keeps the rest.
+          printf 'perl that /usr/bin/env starts with the system PATH\t%s\n' "$(printf '%s' "$started" | head -n 1)" >> "$facts"
+
+          # mosh.pl at mosh-1.4.0, lines 33-50: what it loads before it reads its arguments.
+          echo "## The modules the mosh script loads"
+          if loaded=$(/usr/bin/perl -e 'use warnings; use strict; use Getopt::Long; use IO::Socket; use Text::ParseWords;
+              use Socket qw(IPPROTO_TCP getaddrinfo getnameinfo AI_CANONNAME AI_NUMERICHOST NI_NUMERICHOST);
+              use Errno qw(EINTR); use POSIX qw(_exit); print "all load"' 2>&1); then
+            echo "$loaded"
+            printf 'Modules the mosh script loads, in /usr/bin/perl\tall load\n' >> "$facts"
+          else
+            echo "$loaded" >&2
+            printf 'Modules the mosh script loads, in /usr/bin/perl\tno: %s\n' "$(printf '%s' "$loaded" | head -n 1)" >> "$facts"
+            echo "/usr/bin/perl cannot load what the mosh script needs" >&2
+            exit 1
+          fi
+
+          # Recorded only: without it mosh uses IPv4 alone (mosh.pl, lines 53-60 and 201-208).
+          echo "## IO::Socket::IP"
+          if /usr/bin/perl -MIO::Socket::IP -e 1 2> /dev/null; then ipv6=yes; else ipv6=no; fi
+          echo "$ipv6"
+          printf 'IO::Socket::IP in /usr/bin/perl (IPv6 for mosh)\t%s\n' "$ipv6" >> "$facts"
+
+          # Recorded only, for later probes: the app never sees this job's PATH.
+          echo "## perl on this job's PATH"
+          job_perl=$(command -v perl || true)
+          echo "${job_perl:-none}"
+          printf "perl on the job's PATH\t%s\n" "${job_perl:-none}" >> "$facts"
+          echo "## timeout on this job's PATH"
+          job_timeout=$(command -v timeout || true)
+          echo "${job_timeout:-none}"
+          printf "timeout on the job's PATH\t%s\n" "${job_timeout:-none}" >> "$facts"
+
+      # LiveMoshTests uses the mosh-server the download step copied into the temporary home, and skips itself without
+      # MACMOSH_LIVE_TOOLS=1, so its last log line is checked too. Each program it starts has a time limit of its own
+      # (ProcessRunner); the test has four minutes and this step six.
+      - name: mosh on this Mac, a replaced mosh-server, and mosh to localhost
+        id: mosh
+        timeout-minutes: 6
+        env:
+          MACMOSH_LIVE_TOOLS: "1"
+        run: |
+          set -euo pipefail
+          export MACMOSH_LIVE_TOOLS_BIN="$RUNNER_TEMP/tools-bin" MACMOSH_LIVE_TOOLS_HOME="$RUNNER_TEMP/tools-home"
+          log="$RUNNER_TEMP/live-mosh.log"
+          facts="$RUNNER_TEMP/probe-facts.tsv"
+          status=0
+          swift test --filter 'LiveMoshTests' 2>&1 | tee "$log" || status=$?
+
+          echo "## mosh on this Mac (LiveMoshTests)"
+          { grep -F 'live-tools: ' "$log" || true; } | sed 's/^.*live-tools: //'
+
+          # Recorded before the test's own result counts, as in the download step. The patterns hold no "/", so the
+          # sed inside after() keeps working.
+          after() {
+            local line
+            line=$({ grep -F "live-tools: $1" "$log" || true; } | head -n 1 | sed "s/^.*live-tools: $1//")
+            printf '%s' "${line:-not recorded}"
+          }
+          {
+            if grep -Fq 'live-tools: mosh-local: fetch threw ' "$log"; then
+              printf 'LiveMoshTests: ToolFetcher.fetch of mosh threw\t%s\n' "$(after 'mosh-local: fetch threw ')"
+            fi
+            if grep -Fq 'live-tools: mosh-local: LocalTools.install threw ' "$log"; then
+              printf 'LocalTools.install threw\t%s\n' "$(after 'mosh-local: LocalTools.install threw ')"
+            fi
+            printf 'mosh-client and mosh installed into\t%s\n' "$(after 'mosh-local: installed by LocalTools.install into ')"
+            printf 'xattr -l, mosh-client as installed\t%s\n' "$(after 'mosh-local: mosh-client xattr -l: ')"
+            printf 'xattr -l, mosh as installed\t%s\n' "$(after 'mosh-local: mosh xattr -l: ')"
+            printf 'First line of mosh\t%s\n' "$(after 'mosh-local: first line of mosh: ')"
+            printf 'mosh-client -c\t%s\n' "$(after 'mosh-local: mosh-client -c prints ')"
+            printf 'ToolFinder finds mosh at\t%s\n' "$(after 'mosh-local: ToolFinder finds mosh at ')"
+            printf 'mosh-client by name, with the PATH the app gives mosh\t%s\n' "$(after 'mosh-local: mosh-client by name: ')"
+            printf 'mosh --version, from the folder with a space\t%s\n' "$(after 'mosh-local: mosh --version prints ')"
+            printf 'mosh-server new\t%s\n' "$(after 'mosh-server-replaced: mosh-server new: ')"
+            printf 'mosh-server copied again\t%s\n' "$(after 'mosh-server-replaced: copied again with toolCopyCommand: ')"
+            printf 'The running mosh-server, after the copy\t%s\n' "$(after 'mosh-server-replaced: after the copy, ')"
+            printf 'The running mosh-server, stopped\t%s\n' "$(after 'mosh-server-replaced: SIGTERM to ')"
+            printf 'mosh to 127.0.0.1 (--local)\t%s\n' "$(after 'mosh-localhost: verdict: ')"
+            printf "mosh's own failures before the network\t%s\n" "$(after "mosh-localhost: mosh's own failures before the network: ")"
+          } >> "$facts"
+          [ "$status" -eq 0 ] || exit "$status"
+
+          if ! grep -Fq 'live-tools: mosh-live: done' "$log"; then
+            echo "LiveMoshTests did not really run: the test did not print its last line" >&2
+            exit 1
+          fi
+
       # $GITHUB_PATH reaches only the later steps, so the check and the host tests are a step of their own.
       - name: Put tmux-builds' tmux first on PATH
         run: |
@@ -235,6 +358,8 @@ jobs:
           OS: ${{ matrix.os }}
           LIVE: ${{ steps.live.outcome }}
           RUN: ${{ steps.run.outcome }}
+          PERL: ${{ steps.perl.outcome }}
+          MOSH: ${{ steps.mosh.outcome }}
           HOST_TESTS: ${{ steps.host-tests.outcome }}
         run: |
           set -euo pipefail
@@ -242,6 +367,8 @@ jobs:
           {
             printf 'Download, check and copy\t%s\n' "${LIVE:-not run}"
             printf 'Run the copied tmux\t%s\n' "${RUN:-not run}"
+            printf 'Perl for the mosh script\t%s\n' "${PERL:-not run}"
+            printf 'mosh here, replaced mosh-server, localhost\t%s\n' "${MOSH:-not run}"
             printf 'Host tests against it\t%s\n' "${HOST_TESTS:-not run}"
           } >> "$facts"
           {
