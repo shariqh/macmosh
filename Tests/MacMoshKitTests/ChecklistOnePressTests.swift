@@ -18,6 +18,8 @@ private final class InstallState: @unchecked Sendable {
 /// succeeds, except the script's copy when `copyWorks` is false, the login agent's call when `agentWorks` is
 /// false (then the script is there but the install failed), and the Homebrew install of mosh and tmux when
 /// `brewWorks` is false. `beforeText`, when given, is the status answer before the copy instead of `before`'s.
+/// Tools for a remote Mac or this Mac without Homebrew come from `network`, checked against `pins`. This Mac has
+/// `programs`, and every real executable file in the fixture's support folder.
 ///
 /// Like `ChecklistFixture`, whose status answer can't change partway through a press.
 private struct OnePressFixture {
@@ -26,7 +28,10 @@ private struct OnePressFixture {
     let checklist: Checklist
 
     init(before: HostStatus?, after: HostStatus?, beforeText: String? = nil, copyWorks: Bool = true,
-         agentWorks: Bool = true, brewWorks: Bool = true, workhorse: Workhorse = .sample()) {
+         agentWorks: Bool = true, brewWorks: Bool = true, workhorse: Workhorse = .sample(),
+         network: UpdateNetwork = FakeNetwork([:]), pins: [ToolPin] = ToolPins.all,
+         programs: Set<String> = ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"],
+         token: @escaping @Sendable () -> String = HostInstaller.newToken) {
         let paths: Paths
         do { paths = try temporaryPaths() } catch { fatalError("could not make temporary paths: \(error)") }
         store = WorkhorseStore(paths: paths)
@@ -64,8 +69,9 @@ private struct OnePressFixture {
         checklist = Checklist(runner: runner, paths: paths, store: store,
                               checker: StatusChecker(runner: runner, paths: paths, hints: hints),
                               keys: KeyManager(paths: paths, runner: runner), hints: hints,
-                              network: FakeNetwork([:]),
-                              local: fakeLocalMac(programs: ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"]))
+                              network: network,
+                              local: fakeLocalMac(programs: programs, realFilesUnder: paths.supportDir),
+                              pins: pins, token: token, quarantined: { _ in false })
     }
 
     /// How many times the status was asked for: one per look at the remote Mac.
@@ -299,5 +305,98 @@ private let kickstart = Checklist.kickstartCommand
         #expect(f.count(of: HostInstaller.agentCommand) == 0)
         #expect(f.count(of: brewCommand) == 1)
         #expect(f.looks == 2)
+    }
+
+    // MARK: Without Homebrew (design #261, task 11)
+
+    static let attic = Workhorse.sample(id: "attic", name: "Attic", homeAddress: "192.168.1.20")
+
+    /// The new script on a remote Mac that fits, with no Homebrew, mosh-server or tmux, and the desk server down.
+    static var afterWithoutHomebrew: HostStatus {
+        var s = HostStatus.everythingRight
+        s.serverUp = false
+        s.tools = [ToolsFixTests.noBrew, ToolsFixTests.noMosh, ToolsFixTests.noTmux]
+        return s
+    }
+
+    /// An older script on the same remote Mac: its tools row waits for the new script (row 6).
+    static var olderScript: HostStatus {
+        var s = HostStatus.everythingRight
+        s.scriptVersion = "0.16.9"
+        s.arch = "arm64"
+        s.osVersion = "27.3"
+        s.tools = [ToolsFixTests.noBrew, ToolsFixTests.noMosh, ToolsFixTests.noTmux]
+        return s
+    }
+
+    /// The design's `--fix` example (design #261, "What the person gets").
+    static let designsLines = [
+        "Installing macmosh-host \(HostScript.version) and its login agent on Attic.",
+        "Getting tmux 3.8a from github.com/tmux/tmux-builds.",
+        "Copying tmux to Attic.",
+        "Getting mosh 1.4.0 from MacMosh's releases on GitHub.",
+        "Copying mosh-server to Attic.",
+        "Starting the desk server on Attic through its login agent.",
+    ]
+
+    /// A fixture with stand-in tmux and mosh files and the pins that match them.
+    private static func withoutHomebrew(before: HostStatus?, copyWorks: Bool = true,
+                                programs: Set<String> = ["/opt/homebrew/bin/brew", "/opt/homebrew/bin/mosh"])
+        -> (fixture: OnePressFixture, network: FakeNetwork) {
+        let files = ToolsFixTests()
+        let net = files.network()
+        let f = OnePressFixture(before: before, after: afterWithoutHomebrew, copyWorks: copyWorks, workhorse: attic,
+                                network: net, pins: [files.tmuxPin, files.moshPin], programs: programs,
+                                token: { ToolsFixTests.token })
+        return (f, net)
+    }
+
+    /// The calls that write into `~/.macmosh/tools` on the remote Mac, by their place in call order.
+    private static func toolCalls(_ f: OnePressFixture) -> [Int] {
+        f.runner.calls.indices.filter { sshRemote(f.runner.calls[$0].argv).contains { $0.contains(".macmosh/tools") } }
+    }
+
+    @Test func theDesignsFixExampleWithoutHomebrew() async {
+        let (f, _) = Self.withoutHomebrew(before: nil)
+        let said = ProgressLines()
+        _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { said.add($0) })
+        #expect(said.all == Self.designsLines)
+        #expect(f.looks == 3)
+    }
+
+    @Test func bothMacsWithoutHomebrewInOnePress() async {
+        let (f, net) = Self.withoutHomebrew(before: nil, programs: [])
+        let said = ProgressLines()
+        _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { said.add($0) })
+        #expect(said.all == [
+            "Getting mosh 1.4.0 from MacMosh's releases on GitHub.",
+            "Putting mosh on this Mac.",
+            "Installing macmosh-host \(HostScript.version) and its login agent on Attic.",
+            "Getting tmux 3.8a from github.com/tmux/tmux-builds.",
+            "Copying tmux to Attic.",
+            "Copying mosh-server to Attic.",
+            "Starting the desk server on Attic through its login agent.",
+        ])
+        #expect(net.requests.map(\.url).sorted()
+            == [ToolsFixTests.tmuxArchiveAddress, ToolsFixTests.tmuxLicencesAddress,
+                ToolsFixTests.moshArchiveAddress, ToolsFixTests.moshLicencesAddress].sorted())
+    }
+
+    @Test func anOlderScriptWithoutHomebrewGetsItsToolsInTheSamePress() async throws {
+        let (f, _) = Self.withoutHomebrew(before: Self.olderScript)
+        let said = ProgressLines()
+        _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { said.add($0) })
+        let agent = try #require(f.position(of: HostInstaller.agentCommand))
+        let tools = Self.toolCalls(f)
+        #expect(!tools.isEmpty)
+        #expect(tools.allSatisfy { $0 > agent })
+        #expect(said.all == Self.designsLines)
+    }
+
+    @Test func aFailedScriptFixCopiesNoPrograms() async {
+        let (f, net) = Self.withoutHomebrew(before: Self.olderScript, copyWorks: false)
+        _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { _ in })
+        #expect(Self.toolCalls(f).isEmpty)
+        #expect(net.requests.isEmpty)
     }
 }
