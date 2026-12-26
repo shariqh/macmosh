@@ -2,7 +2,7 @@ import Foundation
 
 // Blocking work that must not run on a thread of Swift's shared pool (issue #441). The pool has about as many threads
 // as the Mac has CPUs, three on a CI runner. Security's code-signature checks (`SecStaticCodeCheckValidityWithErrors`
-// and the checker calls built on it) hand part of their work to Dispatch and wait for it. On CI, three tests waiting
+// and the checker calls built on it) can hand part of their work to Dispatch and wait for it. On CI, three tests waiting
 // so held all three shared threads, the handed-off work never started, and no other test could run either.
 // `SharedThreadRulesTests` keeps every such call in the tests inside `runOnOwnThread`.
 

@@ -6,7 +6,8 @@ import Testing
 /// Rule 3's validation flags each change what is refused (#232). Each test builds a bundle, ad hoc signed only, that
 /// Security accepts without one flag and refuses with it, then shows that `satisfiesRunningApp` refuses it. The
 /// refusal codes are those of CSCommon.h in the macOS SDK; the bundles were shown to behave so by a run of these
-/// tests on macOS 27.3 (15 December 2026).
+/// tests on macOS 27.3 (15 December 2026). The last test judges no flag: it prints how long the check takes with and
+/// without `kSecCSSingleThreaded` (#458).
 @Suite struct UpdateSignatureFlagTests {
     let identifier = "identifier \"io.github.shariqh.macmosh\""
 
@@ -91,7 +92,10 @@ import Testing
     }
 
     /// How long rule 3's check takes with and without `kSecCSSingleThreaded` (issue #458), printed for GitHub's runners'
-    /// logs and never judged: a busy Mac makes any limit flaky. The one assertion is that both give the same verdict.
+    /// logs and never judged: a busy Mac makes any limit flaky. What is asserted is the verdict: both accept the bundle.
+    /// In Security's published source the check without the flag spreads its work over threads only when the bundle's
+    /// disk reports itself as solid state; on any other disk both variants run the same way, and the printed lines do
+    /// not say which way ran.
     /// The bundle holds 64 sealed resource files of 128 KiB each. The released app seals three files beside its
     /// executable (`Contents/Resources/Assets.car`, `Contents/Resources/AppIcon.icns` and `Contents/Helpers/macmosh`,
     /// per `scripts/build-app.sh`), so 64 is well above its count and gives the parallel path many files to spread over
@@ -132,6 +136,7 @@ import Testing
         }
         print("UpdateSignatureFlagTests.theTimeOfCheckingOnOneThreadIsPrinted: with kSecCSSingleThreaded \(summary(with)) (issue #458)")
         print("UpdateSignatureFlagTests.theTimeOfCheckingOnOneThreadIsPrinted: without kSecCSSingleThreaded \(summary(without)) (issue #458)")
-        #expect(verdicts[with] == verdicts[without])
+        #expect(verdicts[with] == [errSecSuccess])
+        #expect(verdicts[without] == [errSecSuccess])
     }
 }

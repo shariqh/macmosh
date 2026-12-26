@@ -33,9 +33,11 @@ public struct CodeSignatureChecker: SignatureChecker {
     /// serially on a single thread instead of dispatching work in parallel" [S6]. Without it, Security's published
     /// source may hand resources to Dispatch's default global queue and wait for them; with it, every resource is
     /// validated on the calling thread, and the same resources are validated either way [S20]. So resource validation
-    /// no longer waits on a queue that might never start that work (issue #458). Whether another step of the check
-    /// hands work to a queue is not known, and the published source may be older than the Security framework a
-    /// user's macOS runs.
+    /// no longer waits on a queue that might never start that work (issue #458). The flag gives the check no time
+    /// limit: by the same source, other steps still wait for an answer with none, among them the certificates' trust
+    /// evaluation (`SecTrustEvaluate`) and, for an app with a stapled ticket, a synchronous message that registers
+    /// the ticket with the system's policy service [S20]. The published source may be older than the Security
+    /// framework a user's macOS runs.
     public static let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate
                                          | kSecCSSingleThreaded)
 
