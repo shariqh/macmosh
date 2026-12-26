@@ -170,8 +170,9 @@ public final class MenuRefresher: ObservableObject {
             if case .checked(let result) = $0 { return result }
             return nil
         }
-        // The saved list is written under a file lock, so it is done off the main thread.
-        await Task.detached { for result in checked { save(result) } }.value
+        // The saved list is written under a file lock, so it is done off the main thread, and on a thread of its own
+        // rather than Swift's shared pool: the save waits on the lock while another writer holds it (issue #459).
+        await awaitOnOwnThread { for result in checked { save(result) } }
         let now = self.now()
         let tabs = await tabsOnThisMac(after: gathered, now: now)
         // From here to the menu there is no wait, so the window's board takes the new results and the tabs
