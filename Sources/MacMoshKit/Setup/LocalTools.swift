@@ -1,8 +1,7 @@
 import Foundation
 
 /// mosh-client and mosh in MacMosh's support folder, for a Mac without Homebrew (design #261, step 11).
-/// `install` has no caller until task 11; `searchFolders` and `removeAll` run today, from `prepare`, `connect` and
-/// `macmosh remove`.
+/// `install` runs from `prepare --fix`; `searchFolders` and `removeAll` from `prepare`, `connect` and `macmosh remove`.
 public struct LocalTools: Sendable {
     /// Homebrew's folders, then `<support>/Tools/bin`, so Homebrew's mosh comes first.
     public static func searchFolders(_ paths: Paths) -> [String] {

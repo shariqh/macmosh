@@ -102,12 +102,13 @@ struct LocalMac: Sendable {
 /// `macmosh prepare` (design 7.5): every check on the daily Mac and the workhorse, the automatic
 /// fixes, and the two terminal-tab flows the checklist points to.
 ///
-/// What `--fix` may do by itself is fixed here: install mosh on this Mac with Homebrew, create MacMosh's
-/// own key when none is there, install mosh and tmux on the workhorse with its Homebrew, fetch tmux and
-/// mosh-server into MacMosh's folder on the remote Mac when it has no Homebrew, put the script and its login agent there,
-/// ask the login agent to start a stopped desk server, and save the home address. It never runs `sudo`,
-/// never changes a power, sharing or security setting, and never restarts the desk server (that closes
-/// desks, so it waits for the person to type `restart`).
+/// What `--fix` may do by itself is fixed here: install mosh on this Mac with Homebrew, or put mosh on this Mac
+/// from MacMosh's own build when it has no Homebrew, create MacMosh's own key when none is there, install mosh and
+/// tmux on the workhorse with its Homebrew, fetch tmux and mosh-server into MacMosh's folder on the remote Mac when it
+/// has no Homebrew and, where Homebrew is installed, fetch again MacMosh's own tmux or mosh-server when it doesn't run,
+/// put the script and its login agent there, ask the login agent to start a stopped desk server, and save the home
+/// address. It never runs `sudo`, never changes a power, sharing or security setting, and never
+/// restarts the desk server (that closes desks, so it waits for the person to type `restart`).
 public struct Checklist: Sendable {
     /// Homebrew's own install command, copied from https://brew.sh on 2026-11-20 ("Install Homebrew").
     public static let homebrewInstallCommand =
@@ -190,8 +191,10 @@ public struct Checklist: Sendable {
     private let local: LocalMac
     /// What it fetches, tmux first: `ToolPins.all`, or stand-ins in tests.
     private let pins: [ToolPin]
-    /// Names each copy's one temporary file on the remote Mac.
+    /// Names each copy's one temporary file on the remote Mac, and the install's temporary files on this Mac.
     private let token: @Sendable () -> String
+    /// Whether a file written on this Mac carries a quarantine mark (`LocalTools`).
+    private let quarantined: @Sendable (URL) -> Bool
 
     public init(runner: CommandRunner, paths: Paths, store: WorkhorseStore, checker: StatusChecker,
                 keys: KeyManager, hints: HintsProvider, network: UpdateNetwork) {
@@ -201,7 +204,8 @@ public struct Checklist: Sendable {
 
     init(runner: CommandRunner, paths: Paths, store: WorkhorseStore, checker: StatusChecker,
          keys: KeyManager, hints: HintsProvider, network: UpdateNetwork, local: LocalMac,
-         pins: [ToolPin] = ToolPins.all, token: @escaping @Sendable () -> String = HostInstaller.newToken) {
+         pins: [ToolPin] = ToolPins.all, token: @escaping @Sendable () -> String = HostInstaller.newToken,
+         quarantined: @escaping @Sendable (URL) -> Bool = LocalTools.carriesQuarantine) {
         self.runner = runner
         self.paths = paths
         self.store = store
@@ -212,6 +216,7 @@ public struct Checklist: Sendable {
         self.local = local
         self.pins = pins
         self.token = token
+        self.quarantined = quarantined
     }
 
     // MARK: - Looking
@@ -287,19 +292,20 @@ public struct Checklist: Sendable {
     ///
     /// One press is enough (design #261, task 7). A remote Mac with no report, or with an older script, can only
     /// show some of what it needs once the new script is there: with no report the tools and the desk server can't
-    /// be checked, so they get no automatic fix, and once step 4's table is on (task 11), the copies for a remote
-    /// Mac without Homebrew wait for the new script (row 6). So after the script went in on such a remote Mac, the
-    /// checklist looks once more and runs the automatic fixes that look finds and that weren't run yet. Never more
-    /// than one extra look. The one fix that may run twice is starting the desk server: it fails without tmux, so
-    /// when the extra pass ran the tools fix (even one that failed) and the extra look found the server down, it is
-    /// asked again. That is safe: `kickstartCommand` has no `-k`, so a running agent is left alone. `toolsInstalled`
-    /// comes before `deskServerAndSignIns` in `CheckID`'s order, so the tools go in first.
+    /// be checked, so they get no automatic fix, and the copies for a remote Mac without Homebrew wait for the new
+    /// script (row 6). So after the script went in on such a remote Mac, the checklist looks once more and runs the
+    /// automatic fixes that look finds and that weren't run yet. Never more than one extra look. The one fix that may
+    /// run twice is starting the desk server: it fails without tmux, so when the extra pass ran the tools fix (even one
+    /// that failed) and the extra look found the server down, it is asked again. That is safe: `kickstartCommand` has
+    /// no `-k`, so a running agent is left alone. `toolsInstalled` comes before `deskServerAndSignIns` in `CheckID`'s
+    /// order, so the tools go in first.
     public func applyAutomaticFixes(for w: Workhorse, progress: @Sendable (String) -> Void) async -> [CheckOutcome] {
         let before = await look(w)
+        let fetched = FetchedThisPress()
         var ran: Set<CheckID> = []
         var scriptInstalled = false
         for outcome in before.outcomes where outcome.passed == false && outcome.action == .automatic {
-            switch await fix(outcome.id, before, progress: progress) {
+            switch await fix(outcome.id, before, fetched: fetched, progress: progress) {
             case .notAutomatic: continue
             case .tried: break
             case .scriptInstalled: scriptInstalled = true
@@ -318,7 +324,7 @@ public struct Checklist: Sendable {
             for outcome in again.outcomes
             where outcome.passed == false && outcome.action == .automatic
                 && (!ran.contains(outcome.id) || (outcome.id == .deskServerAndSignIns && toolsRanAgain)) {
-                guard await fix(outcome.id, again, progress: progress) != .notAutomatic else { continue }
+                guard await fix(outcome.id, again, fetched: fetched, progress: progress) != .notAutomatic else { continue }
                 ranAgain = true
                 if outcome.id == .toolsInstalled { toolsRanAgain = true }
             }
@@ -339,12 +345,17 @@ public struct Checklist: Sendable {
         case scriptInstalled
     }
 
-    /// Says the automatic fix for `id` through `progress`, then does it, from what `look` found.
-    private func fix(_ id: CheckID, _ look: Look, progress: @Sendable (String) -> Void) async -> FixRun {
+    /// Says the automatic fix for `id` through `progress`, then does it, from what `look` found. `fetched` holds the
+    /// press's downloads, so this Mac and the remote Mac share one.
+    private func fix(_ id: CheckID, _ look: Look, fetched: FetchedThisPress,
+                     progress: @Sendable (String) -> Void) async -> FixRun {
         let name = look.workhorse.name
         switch id {
         case .moshInstalled:
-            guard let brew = look.brewPath else { return .tried }
+            guard let brew = look.brewPath else {
+                await putMoshOnThisMac(fetched: fetched, progress: progress)
+                return .tried
+            }
             progress("Installing mosh on this Mac with Homebrew: brew install mosh")
             let r = await runner.run(brew, ["install", "mosh"], environment: [:], stdin: nil, timeout: Self.brewTimeLimit)
             if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
@@ -362,7 +373,9 @@ public struct Checklist: Sendable {
                 if r.exitCode != 0 || r.timedOut { progress(Self.failed(r)) }
             case .fetch(let programs):
                 await fetchTools(programs, for: look.workhorse, address: address,
-                                 ownTmuxInPlace: WorkhorseChecks.ownTmuxInPlace(report), progress: progress)
+                                 ownTmuxInPlace: WorkhorseChecks.ownTmuxInPlace(report),
+                                 offerHomebrew: !report.tools.contains { $0.name == "brew" && $0.path != nil },
+                                 fetched: fetched, progress: progress)
             }
         case .hostScriptCurrent:
             guard let address = WorkhorseChecks.signedInAddress(look.result) else { return .tried }
@@ -409,30 +422,33 @@ public struct Checklist: Sendable {
     /// Design #261, steps 3 and 5: each pin that holds one of `programs` (`tmux`, `mosh-server`) is fetched and
     /// checked on this Mac, tmux's first, then each program is copied after its licences, so a program in place always
     /// has them beside it. A failed licence copy stops its program; a failure with one tool does not stop the other.
-    /// Each failure says one line, then offers Homebrew's tab instead: the fetch is only for a remote Mac without
-    /// Homebrew (`WorkhorseChecks.toolsFix`). A program no pin holds is left alone.
+    /// Each failure says one line, then, with `offerHomebrew`, offers Homebrew's tab instead. The caller sets it only
+    /// for a remote Mac without Homebrew: where Homebrew is installed, the fetch only replaces MacMosh's own programs
+    /// that don't work (`WorkhorseChecks.toolsFix`), and no offer follows, as after a failed `brew install`. A program
+    /// no pin holds is left alone.
     ///
     /// Where MacMosh's own tmux is in place (`ownTmuxInPlace`), it may be running the desk server, so the newer one
     /// waits at `tmux.next` for the server's next start (design #261, "Later: new pins"). mosh-server is replaced in
     /// place: a running one keeps the file it started from.
-    func fetchTools(_ programs: [String], for w: Workhorse, address: String, ownTmuxInPlace: Bool,
+    ///
+    /// A pin this press already downloaded for this Mac comes from `press`, and its `Getting` line is not said again.
+    func fetchTools(_ programs: [String], for w: Workhorse, address: String, ownTmuxInPlace: Bool, offerHomebrew: Bool,
+                    fetched press: FetchedThisPress = FetchedThisPress(),
                     progress: @Sendable (String) -> Void) async {
         func fail(_ line: String) {
             progress(line)
-            progress("Or install Homebrew instead: run macmosh " + ShellQuote.join(["prepare", w.id, "--install-homebrew"]))
+            if offerHomebrew {
+                progress("Or install Homebrew instead: run macmosh " + ShellQuote.join(["prepare", w.id, "--install-homebrew"]))
+            }
         }
         for pin in pins {
             let wanted = programs.filter { program in pin.members.contains { $0.path == program } }
             if wanted.isEmpty { continue }
-            progress("Getting \(pin.name) \(pin.version) from \(Self.source(of: pin)).")
             let fetched: FetchedTool
-            do {
-                fetched = try await ToolFetcher(network: network).fetch(pin)
-            } catch let problem as ToolFetchProblem {
-                fail(Self.fetchFailed(problem, pin: pin))
-                continue
-            } catch {
-                fail("That didn't work: \(error)")
+            switch await download(pin, press, progress: progress) {
+            case .fetched(let tool): fetched = tool
+            case .failed(let line):
+                fail(line)
                 continue
             }
             for program in wanted {
@@ -491,6 +507,86 @@ public struct Checklist: Sendable {
         let last = r.stderr.split(whereSeparator: \.isNewline).last.map(String.init)?
             .trimmingCharacters(in: .whitespaces) ?? ""
         return "\(tool) didn't go into place on \(name), so MacMosh removed it" + (last.isEmpty ? "." : ": \(last)")
+    }
+
+    /// One press's downloads by pin name, so one mosh download serves both Macs (design #261, step 11). Only a
+    /// download that worked is kept: after a failed one, the next Mac that needs the pin tries again and says its own
+    /// lines.
+    final class FetchedThisPress: @unchecked Sendable {
+        private let lock = NSLock()
+        private var tools: [String: FetchedTool] = [:]
+
+        func tool(_ name: String) -> FetchedTool? { lock.withLock { tools[name] } }
+
+        func keep(_ tool: FetchedTool, as name: String) { lock.withLock { tools[name] = tool } }
+    }
+
+    private enum Download {
+        case fetched(FetchedTool)
+        /// The one line that says what went wrong.
+        case failed(String)
+    }
+
+    /// The pin's files from `press` when this press already has them; otherwise said, fetched and kept there.
+    private func download(_ pin: ToolPin, _ press: FetchedThisPress,
+                          progress: @Sendable (String) -> Void) async -> Download {
+        if let kept = press.tool(pin.name) { return .fetched(kept) }
+        progress("Getting \(pin.name) \(pin.version) from \(Self.source(of: pin)).")
+        do {
+            let fetched = try await ToolFetcher(network: network).fetch(pin)
+            press.keep(fetched, as: pin.name)
+            return .fetched(fetched)
+        } catch let problem as ToolFetchProblem {
+            return .failed(Self.fetchFailed(problem, pin: pin))
+        } catch {
+            return .failed("That didn't work: \(error)")
+        }
+    }
+
+    // MARK: - mosh on this Mac without Homebrew
+
+    static let localHomebrewOffer = "Or install Homebrew on this Mac instead: follow the steps at https://brew.sh"
+
+    /// Design #261, step 11. Runs only when no mosh was found, so no connection on this Mac is using one. The pin that
+    /// holds `mosh-client` is fetched, or taken from this press, and `LocalTools` puts it in `<support>/Tools`. Without
+    /// such a pin nothing is said.
+    func putMoshOnThisMac(fetched press: FetchedThisPress, progress: @Sendable (String) -> Void) async {
+        guard let pin = pins.first(where: { $0.members.contains { $0.path == "mosh-client" } }) else { return }
+        let fetched: FetchedTool
+        switch await download(pin, press, progress: progress) {
+        case .fetched(let tool): fetched = tool
+        case .failed(let line):
+            progress(line)
+            progress(Self.localHomebrewOffer)
+            return
+        }
+        progress("Putting mosh on this Mac.")
+        do {
+            try await LocalTools(paths: paths, runner: runner, token: token, quarantined: quarantined).install(fetched)
+        } catch {
+            progress(Self.localInstallFailed(error))
+            progress(Self.localHomebrewOffer)
+        }
+    }
+
+    /// One line for a `LocalTools.install` that stopped. A file is named by its program, never by its temporary name,
+    /// in the quarantine line and in a failed write's reason.
+    static func localInstallFailed(_ problem: LocalToolsProblem) -> String {
+        let opening = "mosh didn't go into place on this Mac, so MacMosh removed it"
+        func because(_ reason: String) -> String { opening + (reason.isEmpty ? "." : ": \(reason)") }
+        switch problem {
+        case .didNotRun(_, let lastLine):
+            return because(lastLine.trimmingCharacters(in: .whitespaces))
+        case .couldNotWrite(let reason):
+            return because(reason.replacingOccurrences(of: #"\.new-[0-9a-f]+"#, with: "", options: .regularExpression))
+        case .quarantined(let file):
+            let program = file.range(of: ".new-").map { String(file[..<$0.lowerBound]) } ?? file
+            return because("macOS marked \(program) as downloaded.")
+        case .timedOut:
+            return "Putting mosh on this Mac didn't finish in \(LocalTools.runTimeLimit.components.seconds) seconds."
+        case .missingProgram:
+            return "The mosh file on GitHub isn't the one this MacMosh expects, so it wasn't used. Nothing changed."
+        }
     }
 
     // MARK: - Restarting the desk server

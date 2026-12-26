@@ -89,9 +89,15 @@ extension HostStatus {
     }
 }
 
-/// The daily Mac a checklist test sees: which programs exist, and nothing else.
-func fakeLocalMac(programs: Set<String>, iTerm: Bool = true) -> LocalMac {
-    LocalMac(isExecutable: { programs.contains($0) }, searchPath: "/usr/bin:/bin",
+/// The daily Mac a checklist test sees: which programs exist, and nothing else. With `realFilesUnder`, a real
+/// executable file inside that folder exists too, so a program the fix put there is found.
+func fakeLocalMac(programs: Set<String>, iTerm: Bool = true, realFilesUnder folder: URL? = nil) -> LocalMac {
+    LocalMac(isExecutable: { path in
+                 if programs.contains(path) { return true }
+                 guard let folder, path.hasPrefix(folder.path + "/") else { return false }
+                 return FileManager.default.isExecutableFile(atPath: path)
+             },
+             searchPath: "/usr/bin:/bin",
              iTermInstalled: { iTerm })
 }
 
@@ -103,7 +109,9 @@ func fakeLocalMac(programs: Set<String>, iTerm: Bool = true) -> LocalMac {
 /// to its remote command when it gives one, and every other call with success. `statusText` and `versionText`, when
 /// given, are what the status and version calls print instead. Tools for a remote Mac without Homebrew come from
 /// `network` (nothing by default), checked against `pins`, and `token` names the copies' files. `supportPrograms`
-/// are more programs that exist, as paths inside the fixture's own support folder.
+/// are more programs that exist, as paths inside the fixture's own support folder, and so is every real executable
+/// file there. `onThisMac` answers a call that is not ssh when it gives an answer, and `quarantined` says which files
+/// carry a quarantine mark (none by default).
 struct ChecklistFixture {
     let paths: Paths
     let store: WorkhorseStore
@@ -118,6 +126,8 @@ struct ChecklistFixture {
          statusText: String? = nil, versionText: String? = nil,
          pins: [ToolPin] = ToolPins.all,
          token: @escaping @Sendable () -> String = HostInstaller.newToken,
+         quarantined: @escaping @Sendable (URL) -> Bool = { _ in false },
+         onThisMac: (@Sendable ([String]) -> CommandResult?)? = nil,
          remote answer: (@Sendable ([String]) -> CommandResult?)? = nil) {
         let paths: Paths
         do { paths = try temporaryPaths() } catch { fatalError("could not make temporary paths: \(error)") }
@@ -128,7 +138,7 @@ struct ChecklistFixture {
         let statusCall = SSHInvocation.hostCommand(["status"])
         let versionCall = SSHInvocation.hostCommand(["version"])
         runner = FakeRunner { argv in
-            guard argv.first == "ssh" else { return FakeRunner.ok() }
+            guard argv.first == "ssh" else { return onThisMac?(argv) ?? FakeRunner.ok() }
             let remote = sshRemote(argv)
             if remote == statusCall || remote == versionCall {
                 guard let report else {
@@ -146,8 +156,8 @@ struct ChecklistFixture {
                               network: network,
                               local: fakeLocalMac(programs: programs.union(supportPrograms.map {
                                   paths.supportDir.appendingPathComponent($0).path
-                              })),
-                              pins: pins, token: token)
+                              }), realFilesUnder: paths.supportDir),
+                              pins: pins, token: token, quarantined: quarantined)
     }
 
     /// Every call's argv, one per line, for looking for words.

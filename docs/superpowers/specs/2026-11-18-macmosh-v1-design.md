@@ -419,6 +419,7 @@ Everything is in the user's home folder. Nothing needs root, and nothing listens
 | `~/.macmosh/host.log` | What the script did, with times |
 | `~/Library/LaunchAgents/io.github.shariqh.macmosh.host.plist` | The login agent |
 | One line in `~/.ssh/authorized_keys` | MacMosh's key, added by `ssh-copy-id` during pairing |
+| `~/.macmosh/tools` | Programs MacMosh got for the remote Mac |
 
 "Remove MacMosh from this workhorse" deletes the first five, removes MacMosh's line from `authorized_keys`, and lists any power setting it changed so you can put it back. Desks that are open keep running until you close them.
 
@@ -577,7 +578,7 @@ Results go in the build log. A failed test changes the design before code depend
 - **Phase 4 needs the repo public.** A release download and a Homebrew tap only work from public repositories. Shariq chose to make the repo public once this design is approved (section 13). Creating the tap and publishing a release are each asked of him first.
 - **Downloads:** a GitHub release.
 - **Homebrew:** a cask in Shariq's own tap (`brew install --cask shariqh/tap/macmosh`). A personal tap has no popularity threshold; the main cask repository asks for 90 forks, 90 watchers or 225 stars when the author submits their own app [23]. Since Homebrew 6.0, a third-party tap has to be trusted before Homebrew will load it (`brew trust`), so the README gives the exact commands, checked at release time [23]. The cask depends on the mosh formula [23].
-- **Other people's software:** MacMosh runs mosh (GPL-3) and tmux (ISC) as separate programs that Homebrew installs. It doesn't include them.
+- **Other people's software:** MacMosh runs mosh (GPL-3) and tmux (ISC) as separate programs. Homebrew installs them, or MacMosh gets them: tmux from tmux's own releases, and mosh from MacMosh's own build of mosh's source, published with that source. It doesn't include them.
 - **The name:** MacMosh. Apple allows "Mac" joined to another word for a Mac-compatible product, provided "Mac" is not more prominent than the rest "in size, color, or typeface" [25]. The name is never a pun on an Apple name: Apple bars any "variation, phonetic equivalent, foreign language equivalent, takeoff, or abbreviation," and gives "Jackintosh" as an example [25].
 - **Credit lines** in the README and the app's About box: "Mac and macOS are trademarks of Apple Inc., registered in the U.S. and other countries and regions." [25] Also: MacMosh is an independent project, not affiliated with Apple or with the mosh project.
 - **"Mosh" in the name** says what MacMosh is built on. mosh is someone else's open-source project; if its maintainers ever object, the name gets another look.
