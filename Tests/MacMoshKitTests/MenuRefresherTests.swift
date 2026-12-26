@@ -60,6 +60,25 @@ private final class Saved: @unchecked Sendable {
         #expect(headlines(r.menu).contains("B · Still checking…"))
     }
 
+    /// A check's result is saved on a thread of its own, not one of Swift's shared threads: in the app the save is
+    /// `absorb`, which waits on the store's lock while `macmosh set` or another writer holds it (issue #459).
+    @Test func aCheckIsSavedOffSwiftsSharedThreads() async throws {
+        let store = WorkhorseStore(paths: try temporaryPaths())
+        try store.save([.sample(id: "attic", name: "Attic")])
+        let learned = Workhorse.sample(id: "attic", name: "Attic", osVersion: "26.1")
+        let savedOn = Box<[String?]>([])
+        let r = MenuRefresher(load: { try store.load() },
+                              gather: { _ in [.checked(.sample(.ready(signIns: true), workhorse: learned,
+                                                                status: .sampleWithDesk))] },
+                              save: { result in
+                                  savedOn.value.append(Thread.current.name)
+                                  try? store.absorb(result)
+                              }, log: { _ in })
+        await r.refresh()
+        #expect(try store.load().first?.osVersion == "26.1")
+        #expect(savedOn.value == ["MacMoshKit.awaitOnOwnThread"])
+    }
+
     /// Counts gathers, how many run at once, and holds the first one open until released.
     private final class Gate: @unchecked Sendable {
         private let lock = NSLock()

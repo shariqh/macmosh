@@ -577,6 +577,22 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         await rig.runner.idle()
     }
 
+    /// The command is saved on a thread of its own, not one of Swift's shared threads: the save waits on the store's
+    /// lock while `macmosh set` or a check holds it (issue #459).
+    @Test func theCommandIsSavedOffSwiftsSharedThreads() async throws {
+        let rig = try await Rig(ssh: ok())
+        let savedOn = Box<[String?]>([]), store = rig.store
+        rig.runner.update = { id, change in
+            savedOn.value.append(Thread.current.name)
+            try store.update(id: id, change)
+        }
+        #expect(await rig.runner.newDesk(try await rig.form(command: "cyolo --continue"))
+            == .done("Created the desk garden-planner on Attic."))
+        #expect(try rig.store.load().first?.lastDeskCommand == "cyolo --continue")
+        #expect(savedOn.value == ["MacMoshKit.awaitOnOwnThread"])
+        await rig.runner.idle()
+    }
+
     @Test func renameAndRemoveMarkTheirRowUntilTheCheck() async throws {
         let rig = try await Rig(ssh: ok())
         let remove = try #require(rig.runner.removeConfirmation("attic", desk: "website"))
@@ -632,6 +648,20 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(await rig.runner.saveProjectsFolder("attic", "a\tb") == "The projects folder can't contain a tab or a new line.")
         #expect(await rig.runner.saveProjectsFolder("attic", "Development") == "Type a full path, starting with / or with ~.")
         #expect(try rig.store.load().first?.projectsFolder == "~/Code")
+    }
+
+    /// The projects folder is saved on a thread of its own, not one of Swift's shared threads: the save waits on the
+    /// store's lock while `macmosh set` or a check holds it (issue #459).
+    @Test func theProjectsFolderIsSavedOffSwiftsSharedThreads() async throws {
+        let rig = try await Rig(ssh: ok(), projects: nil)
+        let savedOn = Box<[String?]>([]), store = rig.store
+        rig.runner.update = { id, change in
+            savedOn.value.append(Thread.current.name)
+            try store.update(id: id, change)
+        }
+        #expect(await rig.runner.saveProjectsFolder("attic", "~/Code") == nil)
+        #expect(try rig.store.load().first?.projectsFolder == "~/Code")
+        #expect(savedOn.value == ["MacMoshKit.awaitOnOwnThread"])
     }
 }
 

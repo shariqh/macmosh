@@ -84,6 +84,9 @@ public final class WindowActionRunner: ObservableObject {
     private let store: WorkhorseStore
     private let menuActions: MenuActionRunner
     private let log: @Sendable (String) -> Void
+    /// `store.update(id:)`, which the projects folder's save and the New desk command's save go through. Internal
+    /// and changed only by tests, which wrap it to see the thread a save runs on (issue #459); the app never changes it.
+    var update: @Sendable (_ id: String, _ change: (inout Workhorse) -> Void) throws -> Void
     /// What follows each action (the tab, the result line, the check), so `idle` can wait for it.
     private var followUps: [UUID: Task<Void, Never>] = [:]
 
@@ -94,7 +97,9 @@ public final class WindowActionRunner: ObservableObject {
         self.refresher = refresher
         self.commands = HostCommands(runner: commands, paths: paths)
         flow = DeskFlow(commands: self.commands, wording: .window)
-        store = WorkhorseStore(paths: paths)
+        let store = WorkhorseStore(paths: paths)
+        self.store = store
+        update = { id, change in try store.update(id: id, change) }
         self.menuActions = menuActions
         self.log = log
     }
@@ -141,14 +146,17 @@ public final class WindowActionRunner: ObservableObject {
     }
 
     /// Saves the projects folder through `WorkhorseStore.update`, under the store's lock, with the checks of
-    /// `macmosh set`. nil when it was saved; otherwise why not. The form trims it (`projectsFolderToSave`).
+    /// `macmosh set`. nil when it was saved; otherwise why not. The form trims it (`projectsFolderToSave`). The save
+    /// runs on a thread of its own (`awaitOnOwnThread`), not on Swift's shared pool: it waits on the store's lock while
+    /// `macmosh set` or a check holds it, and a pool thread held that way can hold up every other task in the process
+    /// (issue #459).
     public func saveProjectsFolder(_ id: String, _ folder: String) async -> String? {
-        let store = self.store
+        let update = self.update
         let value = folder
-        return await Task.detached { () -> String? in
+        return await awaitOnOwnThread { () -> String? in
             do {
                 var problem: String?
-                try store.update(id: id) { w in
+                try update(id) { w in
                     do { try WorkhorseSetting.apply(key: "projects-folder", value: value, to: &w) } catch {
                         problem = "\(error)"
                     }
@@ -157,7 +165,7 @@ public final class WindowActionRunner: ObservableObject {
             } catch {
                 return StatusFormat.storeMessage(error)
             }
-        }.value
+        }
     }
 
     /// Makes the desk the form describes. On success the form's command becomes the next form's default, and,
@@ -177,8 +185,10 @@ public final class WindowActionRunner: ObservableObject {
         guard result.code == 0 else {
             return failed(.newDesk, id: id, desk: name.value, reason: result.reason, on: check.workhorse)
         }
-        let command = form.commandToSave, store = self.store
-        await Task.detached { try? store.update(id: id) { $0.lastDeskCommand = command } }.value
+        // On a thread of its own, not Swift's shared pool: the save waits on the store's lock while another writer
+        // holds it (issue #459).
+        let command = form.commandToSave, update = self.update
+        await awaitOnOwnThread { _ = try? update(id) { $0.lastDeskCommand = command } }
         let line = DeskFormat.windowDone(.newDesk, desk: name, to: nil, on: check.workhorse)
         let open = form.openInTab ? ButtonRules.connect(workhorse: id, desk: name.value) : nil
         follow(id, marking: name.value, isNew: true, line: line, open: open, title: "Open \(name.value)")
