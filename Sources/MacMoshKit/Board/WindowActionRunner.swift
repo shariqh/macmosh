@@ -85,7 +85,7 @@ public final class WindowActionRunner: ObservableObject {
     private let menuActions: MenuActionRunner
     private let log: @Sendable (String) -> Void
     /// `store.update(id:)`, which the projects folder's save and the New desk command's save go through. Internal
-    /// and set only by tests, which wrap it to see the thread a save runs on (issue #459); the app never changes it.
+    /// and changed only by tests, which wrap it to see the thread a save runs on (issue #459); the app never changes it.
     var update: @Sendable (_ id: String, _ change: (inout Workhorse) -> Void) throws -> Void
     /// What follows each action (the tab, the result line, the check), so `idle` can wait for it.
     private var followUps: [UUID: Task<Void, Never>] = [:]
