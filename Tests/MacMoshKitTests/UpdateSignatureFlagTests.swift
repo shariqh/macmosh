@@ -6,7 +6,8 @@ import Testing
 /// Rule 3's validation flags each change what is refused (#232). Each test builds a bundle, ad hoc signed only, that
 /// Security accepts without one flag and refuses with it, then shows that `satisfiesRunningApp` refuses it. The
 /// refusal codes are those of CSCommon.h in the macOS SDK; the bundles were shown to behave so by a run of these
-/// tests on macOS 27.3 (15 December 2026).
+/// tests on macOS 27.3 (15 December 2026). The last test judges no flag: it prints how long the check takes with and
+/// without `kSecCSSingleThreaded` (#458).
 @Suite struct UpdateSignatureFlagTests {
     let identifier = "identifier \"io.github.shariqh.macmosh\""
 
@@ -88,5 +89,54 @@ import Testing
         #expect(statusWith == OSStatus(errSecCSUnsealedAppRoot))
         let satisfiedAfter = try await runOnOwnThread { checker.satisfiesRunningApp(app) }
         #expect(!satisfiedAfter)
+    }
+
+    /// How long rule 3's check takes with and without `kSecCSSingleThreaded` (issue #458), printed for GitHub's runners'
+    /// logs and never judged: a busy Mac makes any limit flaky. What is asserted is the verdict: both accept the bundle.
+    /// In Security's published source the check without the flag spreads its work over threads only when the bundle's
+    /// disk reports itself as solid state; on any other disk both variants run the same way, and the printed lines do
+    /// not say which way ran.
+    /// The bundle holds 64 sealed resource files of 128 KiB each. The released app seals three files beside its
+    /// executable (`Contents/Resources/Assets.car`, `Contents/Resources/AppIcon.icns` and `Contents/Helpers/macmosh`,
+    /// per `scripts/build-app.sh`), so 64 is well above its count and gives the parallel path many files to spread over
+    /// threads; the size only makes each check long enough to time.
+    @Test func theTimeOfCheckingOnOneThreadIsPrinted() async throws {
+        let folder = try freshFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = folder.appendingPathComponent("MacMosh.app")
+        try await TestApps.make(at: app, version: "1.1.0")
+        let resources = app.appendingPathComponent("Contents/Resources")
+        let block = Data((0..<(128 * 1024)).map { UInt8(truncatingIfNeeded: $0) })
+        for index in 0..<64 {
+            try (Data("\(index)\n".utf8) + block).write(to: resources.appendingPathComponent("sealed-\(index).bin"))
+        }
+        try await signAdHoc(app, in: folder)
+
+        let with = CodeSignatureChecker.flags.rawValue | kSecCSSingleThreaded
+        let without = CodeSignatureChecker.flags.rawValue & ~kSecCSSingleThreaded
+        let repeats = 5
+        var times: [UInt32: [Duration]] = [with: [], without: []]
+        var verdicts: [UInt32: Set<OSStatus>] = [with: [], without: []]
+        let clock = ContinuousClock()
+        // Alternated, so a change in the Mac's load falls on both variants alike.
+        for _ in 0..<repeats {
+            for flags in [with, without] {
+                let start = clock.now
+                let status = try await validity(app, flags)
+                times[flags, default: []].append(clock.now - start)
+                verdicts[flags, default: []].insert(status)
+            }
+        }
+
+        func summary(_ flags: UInt32) -> String {
+            let sorted = (times[flags] ?? []).sorted()
+            let median = sorted[sorted.count / 2], fastest = sorted[0]
+            let statuses = (verdicts[flags] ?? []).sorted().map(String.init).joined(separator: ",")
+            return "median \(median), fastest \(fastest) of \(repeats), status \(statuses)"
+        }
+        print("UpdateSignatureFlagTests.theTimeOfCheckingOnOneThreadIsPrinted: with kSecCSSingleThreaded \(summary(with)) (issue #458)")
+        print("UpdateSignatureFlagTests.theTimeOfCheckingOnOneThreadIsPrinted: without kSecCSSingleThreaded \(summary(without)) (issue #458)")
+        #expect(verdicts[with] == [errSecSuccess])
+        #expect(verdicts[without] == [errSecSuccess])
     }
 }
