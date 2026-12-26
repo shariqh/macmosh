@@ -7,12 +7,16 @@ import Security
 //   an ad hoc or unsigned build from source never offers to update itself (section 6).
 // - Rule 3: the staged app must satisfy the running app's own designated requirement, read from the running app's
 //   signature (`SecCodeCopyDesignatedRequirement`), so no certificate name or team identifier is written here
-//   [S4][S5]; checked with all architectures, nested code and strict validation [S6].
+//   [S4][S5]; checked with all architectures, nested code and strict validation [S6], and with its resources
+//   validated on the calling thread (`kSecCSSingleThreaded`, issue #458) [S6][S20].
 // - Rule 4: Gatekeeper must accept the staged app, `spctl --assess --type execute` exiting 0 [S7]; its output is
 //   kept for the log and never parsed.
 // Every check fails closed: an error status, a nil result or a requirement that does not compile is a "no".
 // Sources: [S4] Security framework (SecCode.h, SecStaticCode.h, SecRequirement.h), [S5] TN3127, [S6] SecStaticCode.h
-// flags, [S7] `man spctl`; design section 12.
+// flags in the macOS SDK, [S7] `man spctl`, [S20] Apple's published Security source,
+// https://github.com/apple-oss-distributions/Security at commit db15acbe6a7f257a859ad9a3bb86097bfe0679d9,
+// `OSX/libsecurity_codesigning/lib/` (`SecStaticCode::validateResources` in StaticCode.cpp, `LimitedAsync` in
+// csutilities.cpp), read on 25 December 2026; design section 12.
 
 public protocol SignatureChecker: Sendable {
     /// Rule 2: SecCodeCopySelf, then SecCodeCheckValidity against `developerIDRequirement`.
@@ -25,8 +29,15 @@ public protocol SignatureChecker: Sendable {
 public struct CodeSignatureChecker: SignatureChecker {
     /// Issued by Apple through a Developer ID Application certificate; it names no team [S5].
     public static let developerIDRequirement = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
-    /// The validation flags of rule 3 [S6].
-    public static let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+    /// The validation flags of rule 3 [S6]. `kSecCSSingleThreaded` makes Security "Perform all resource validation
+    /// serially on a single thread instead of dispatching work in parallel" [S6]. Without it, Security's published
+    /// source may hand resources to Dispatch's default global queue and wait for them; with it, every resource is
+    /// validated on the calling thread, and the same resources are validated either way [S20]. So resource validation
+    /// no longer waits on a queue that might never start that work (issue #458). Whether another step of the check
+    /// hands work to a queue is not known, and the published source may be older than the Security framework a
+    /// user's macOS runs.
+    public static let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate
+                                         | kSecCSSingleThreaded)
 
     /// What a staged app must satisfy: the running app's designated requirement, or, in tests only, a written one.
     /// Internal, so no caller outside this module can relax rule 3 with a requirement of its own.
