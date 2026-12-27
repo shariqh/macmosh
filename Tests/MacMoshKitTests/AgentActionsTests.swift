@@ -375,6 +375,25 @@ private func rename(mac: String? = "Attic", desk: String? = "Loft", newName: Str
         #expect(warnings.all.isEmpty)
     }
 
+    /// A save that fails is one warning and changes nothing in the result: here the check leaves a remote-Mac list
+    /// from a newer MacMosh, which the save refuses to overwrite.
+    @Test func aSaveThatFailsIsOneWarning() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([attic])
+        let warnings = Warnings()
+        let host = FakeRunner { _ in FakeRunner.ok() }
+        let actions = AgentActions(checker: NewerListChecker(file: paths.workhorsesFile),
+                                   commands: HostCommands(runner: host, paths: paths), store: store,
+                                   warn: { warnings.add($0) })
+        let r = await actions.newDesk(newDesk(), face: .tool)
+        #expect(r.ok)
+        #expect(r.line == #"{"desk":"Loft","mac":"attic","message":"Created the desk Loft on Attic.","ok":true}"#)
+        #expect(host.calls.count == 1)
+        #expect(warnings.all == ["macmosh: could not save what was learned about Attic: "
+                                 + StatusFormat.storeMessage(StoreError.newerVersion(2))])
+    }
+
     @Test func noMessageNamesAMacmoshCommand() async throws {
         var results: [AgentResult] = []
         results.append(try await Fixture().tool(newDesk()))
@@ -396,6 +415,19 @@ private func rename(mac: String? = "Attic", desk: String? = "Loft", newName: Str
             #expect(!(r.message ?? "").contains("macmosh "), "\(r.line)")
             #expect(r.message?.isEmpty == false, "\(r.line)")
         }
+    }
+}
+
+/// A Ready check that, while it runs, leaves a remote-Mac list from a newer MacMosh in `file`, so the save after it
+/// refuses to overwrite it (`StoreError.newerVersion`).
+private struct NewerListChecker: WorkhorseChecking {
+    let file: URL
+
+    func check(_ w: Workhorse) async -> CheckResult {
+        try? Data(#"{"version": 2, "workhorses": []}"#.utf8).write(to: file)
+        var status = HostStatus.recoveryReady(desks: ["Loft"])
+        status.scriptVersion = "0.12.0"
+        return .sample(.ready(signIns: true), workhorse: w, status: status, answeredAt: "192.168.1.20")
     }
 }
 
