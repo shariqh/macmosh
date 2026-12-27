@@ -55,7 +55,8 @@ run_with_deadline() {
 # shellcheck disable=SC2088
 run_with_deadline /dev/null .build/debug/macmosh desk new Attic Loft --folder '~/x' --json
 [ "$status" -eq 12 ] || { echo "check.sh: FAILED: desk new --json exited $status, expected 12" >&2; exit 1; }
-grep -qx '{"cause":"unknown-mac",.*"ok":false}' "$smoke/out"
+grep -qx '{"cause":"unknown-mac",.*"ok":false}' "$smoke/out" \
+    || { echo "check.sh: FAILED: desk new --json did not print an unknown-mac line" >&2; exit 1; }
 run_with_deadline /dev/null .build/debug/macmosh desk remove Attic Loft --json --ask
 [ "$status" -eq 64 ] || { echo "check.sh: FAILED: desk remove --json --ask exited $status, expected 64" >&2; exit 1; }
 [ ! -s "$smoke/out" ] || { echo "check.sh: FAILED: desk remove --json --ask printed JSON" >&2; exit 1; }
