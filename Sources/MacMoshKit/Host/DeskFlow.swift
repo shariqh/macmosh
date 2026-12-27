@@ -108,9 +108,20 @@ public struct DeskResult: Error, Sendable, Equatable {
     public var desk: DeskName?
     /// What a new desk from a repository was refused for, when the Clone Repository form shows it under a field.
     public var refusal: CloneRefusal?
+    /// Why it failed, for programs (`--json`, issue #99); nil on success. Set where the failure is built.
+    public var cause: DeskFailure? = nil
 
     public static let success = DeskResult(code: 0, reason: nil, output: [])
-    public static func failure(_ reason: String) -> DeskResult { DeskResult(code: 1, reason: reason, output: []) }
+    public static func failure(_ reason: String, cause: DeskFailure = .failed) -> DeskResult {
+        DeskResult(code: 1, reason: reason, output: [], cause: cause)
+    }
+
+    /// Leaves `cause` out, so a check of a result's words still matches whatever cause it carries; tests of the
+    /// cause read it directly.
+    public static func == (lhs: DeskResult, rhs: DeskResult) -> Bool {
+        lhs.code == rhs.code && lhs.reason == rhs.reason && lhs.output == rhs.output && lhs.desk == rhs.desk
+            && lhs.refusal == rhs.refusal
+    }
 }
 
 /// The desk commands as a person meets them: the workhorse must be Ready, the address is the one that
@@ -142,7 +153,7 @@ public struct DeskFlow: Sendable {
         let name: DeskName
         if let given = request.name {
             guard let valid = DeskNameRule.newName(given) else {
-                return .failure(DeskNameRule.newNameProblem(given) ?? DeskFormat.nameRule)
+                return .failure(DeskNameRule.newNameProblem(given) ?? DeskFormat.nameRule, cause: .badName)
             }
             name = valid
         } else {
@@ -156,7 +167,8 @@ public struct DeskFlow: Sendable {
         var firstWindow = request.firstWindow
         if let given = firstWindow, given != .afterItsProgram {
             guard canNameFirstWindow else {
-                return .failure(DeskFormat.firstWindowNeedsNewerScript(w, version: version, for: wording))
+                return .failure(DeskFormat.firstWindowNeedsNewerScript(w, version: version, for: wording),
+                                cause: .needsNewerScript)
             }
             if case .named(let text) = given, let problem = FirstWindow.problem(text, desk: name.value) {
                 return .failure(problem)
@@ -189,7 +201,7 @@ public struct DeskFlow: Sendable {
                                        reopen: request.reopen, keep: request.keep, permanent: request.permanent,
                                        command: command, windowName: firstWindow?.name(for: name))
         } catch {
-            return .failure(DeskFormat.message(error, workhorse: w, for: wording))
+            return .failure(DeskFormat.message(error, workhorse: w, for: wording), cause: DeskFailure(error))
         }
         DeskFormat.created(name, on: w).forEach(ui.say)
         return DeskResult(code: 0, reason: nil, output: [], desk: name)
@@ -207,7 +219,7 @@ public struct DeskFlow: Sendable {
         let w = check.workhorse
         let version = check.status?.scriptVersion ?? ""
         guard HostInstaller.isAtLeast(version, Self.cloneNeeds) else {
-            return .failure(DeskFormat.cloneNeedsNewerScript(w, version: version, for: wording))
+            return .failure(DeskFormat.cloneNeedsNewerScript(w, version: version, for: wording), cause: .needsNewerScript)
         }
         guard request.command == nil, !request.keep else { return .failure(DeskUsageError.cloneWithCommand.description) }
         let repository = RepositoryAddress.trimmed(clone)
@@ -217,7 +229,7 @@ public struct DeskFlow: Sendable {
         let given = request.name ?? repositoryName
         if request.name == nil && given.isEmpty { return .failure(DeskFormat.noNameFromAddress(w)) }
         guard let name = DeskNameRule.newName(given) else {
-            return .failure(DeskNameRule.newNameProblem(given) ?? DeskFormat.nameRule)
+            return .failure(DeskNameRule.newNameProblem(given) ?? DeskFormat.nameRule, cause: .badName)
         }
 
         let folder: String
@@ -240,7 +252,8 @@ public struct DeskFlow: Sendable {
                                        keep: false, permanent: request.permanent, command: nil,
                                        windowName: firstWindow.name(for: name), clone: repository)
         } catch {
-            var failure = DeskResult.failure(DeskFormat.cloneMessage(error, workhorse: w, folder: folder, desk: name.value, for: wording))
+            var failure = DeskResult.failure(DeskFormat.cloneMessage(error, workhorse: w, folder: folder, desk: name.value, for: wording),
+                                             cause: DeskFailure(error))
             switch error as? HostCommandError {
             case .folderExists: failure.refusal = .folderExists
             case .gitMissing: failure.refusal = .gitMissing
@@ -288,7 +301,7 @@ public struct DeskFlow: Sendable {
             let target: DeskName
             if let new {
                 guard let valid = DeskNameRule.newName(new) else {
-                    throw DeskResult.failure(DeskNameRule.newNameProblem(new) ?? DeskFormat.nameRule)
+                    throw DeskResult.failure(DeskNameRule.newNameProblem(new) ?? DeskFormat.nameRule, cause: .badName)
                 }
                 target = valid
             } else {
@@ -322,7 +335,8 @@ public struct DeskFlow: Sendable {
         await onDesk(check, name: desk) { w, address, name in
             let version = check.status?.scriptVersion ?? ""
             guard HostInstaller.isAtLeast(version, Self.nameWindowNeeds) else {
-                throw DeskResult.failure(DeskFormat.nameWindowNeedsNewerScript(w, version: version, for: wording))
+                throw DeskResult.failure(DeskFormat.nameWindowNeedsNewerScript(w, version: version, for: wording),
+                                         cause: .needsNewerScript)
             }
             if let window, !HostStatus.isWindowId(window) { throw DeskResult.failure(DeskFormat.windowByID) }
             var naming: WindowNaming?
@@ -399,7 +413,7 @@ public struct DeskFlow: Sendable {
             let names = try await commands.folders(on: check.workhorse, address: address)
             return DeskResult(code: 0, reason: nil, output: names)
         } catch {
-            return .failure(DeskFormat.message(error, workhorse: check.workhorse, for: wording))
+            return .failure(DeskFormat.message(error, workhorse: check.workhorse, for: wording), cause: DeskFailure(error))
         }
     }
 
@@ -408,7 +422,9 @@ public struct DeskFlow: Sendable {
     /// A desk command needs a Ready workhorse. Either kind of Ready will do. Anything else stops here,
     /// before any ssh, with the state's headline and hint, in the flow's words (`DeskFormat.notReady`).
     static func gate(_ check: CheckResult, wording: DeskFormat.Wording) -> Result<String, DeskResult> {
-        guard case .ready = check.state else { return .failure(.failure(DeskFormat.notReady(check, for: wording))) }
+        guard case .ready = check.state else {
+            return .failure(.failure(DeskFormat.notReady(check, for: wording), cause: .notReady))
+        }
         return .success(check.answeredAt ?? check.workhorse.mainAddress)
     }
 
@@ -419,14 +435,14 @@ public struct DeskFlow: Sendable {
         case .failure(let result): return result
         case .success(let found): address = found
         }
-        guard let desk = DeskName(name) else { return .failure(DeskFormat.nameRule) }
+        guard let desk = DeskName(name) else { return .failure(DeskFormat.nameRule, cause: .badName) }
         do {
             try await body(check.workhorse, address, desk)
             return .success
         } catch let stopped as DeskResult {
             return stopped
         } catch {
-            return .failure(DeskFormat.message(error, workhorse: check.workhorse, for: wording))
+            return .failure(DeskFormat.message(error, workhorse: check.workhorse, for: wording), cause: DeskFailure(error))
         }
     }
 
