@@ -62,6 +62,31 @@ extension HostScriptTests {
     private static let helpers = ["mm_stat_mtime", "mm_stat_mode", "mm_ps_all", "mm_ps_tty", "mm_default_shell",
                                   "mm_git_placeholder_ok"]
 
+    // Made-up keys, 68 characters of base64 each, as a real ed25519 key would be.
+    private let keys = [
+        "AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    ]
+
+    private func writeAuthorizedKeys(_ h: HostHarness, _ text: String, mode: Int = 0o600) throws -> URL {
+        let dir = h.home.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("authorized_keys")
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+        return file
+    }
+
+    /// The `loginctl disable-linger` calls a stand-in noted; `start` asks `loginctl show-user` too.
+    private func disableLingerCalls(_ h: HostHarness) -> [String] {
+        h.standInCalls("loginctl").filter { $0.hasPrefix("disable-linger") }
+    }
+
+    /// Where a Mac's login agent file is; a server has none.
+    private func agentFile(_ h: HostHarness) -> URL {
+        h.home.appendingPathComponent("Library/LaunchAgents/io.github.shariqh.macmosh.host.plist")
+    }
+
     /// No macOS tool ran: none of `HostHarness.macOnlyTools`, and not the console's `stat -f %Su`.
     private func expectNoMacTool(_ h: HostHarness, sourceLocation: SourceLocation = #_sourceLocation) {
         for tool in HostHarness.macOnlyTools {
@@ -448,6 +473,127 @@ extension HostScriptTests {
         #expect(record(report, "os") == "os\t24 04\tx86_64")
         #expect(record(report, "system") == "system\tlinux\tubu ntu ")
         #expect(record(report, "console") == "console\tal ex second\tself")
+    }
+
+    // MARK: - Removal
+
+    @Test func uninstallOnLinuxRemovesTheKeyAndFilesWithoutLaunchctl() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        let file = try writeAuthorizedKeys(h, "ssh-ed25519 \(keys[0]) first\nssh-ed25519 \(keys[1]) second\n",
+                                           mode: 0o640)
+        // A file where a Mac keeps its login agent: the Linux branch leaves it, since it runs none of the Mac lines.
+        try FileManager.default.createDirectory(at: agentFile(h).deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try "".write(to: agentFile(h), atomically: true, encoding: .utf8)
+        #expect(h.run(["start"]).exitCode == 0)
+        try h.installScriptInHome()
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        #expect(r.stdout == "key-lines-removed\t1\n")
+        #expect(try String(contentsOf: file, encoding: .utf8) == "ssh-ed25519 \(keys[0]) first\n")
+        let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        #expect(mode == 0o640)
+        #expect(h.standInCalls("stat").contains("-c %a \(file.path)"))
+        #expect(!FileManager.default.fileExists(atPath: h.home.appendingPathComponent(".macmosh").path))
+        #expect(FileManager.default.fileExists(atPath: agentFile(h).path))
+        #expect(disableLingerCalls(h) == [])
+        expectNoMacTool(h)
+    }
+
+    @Test func disableLingerRunsAfterTheKeyAndTheFilesAreGone() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        // The stand-in loginctl keeps what it found when it was asked to turn lingering off.
+        try h.stub("loginctl", script: """
+            echo "$*" >> "$HOME/loginctl.log"
+            if [ "$1" = disable-linger ]; then
+                cp "$HOME/.ssh/authorized_keys" "$HOME/keys-at-loginctl"
+                if [ -e "$HOME/.macmosh/macmosh-host" ]; then echo present; else echo gone; fi > "$HOME/script-at-loginctl"
+            fi
+            exit 0
+            """)
+        _ = try writeAuthorizedKeys(h, "ssh-ed25519 \(keys[0]) first\nssh-ed25519 \(keys[1]) second\n")
+        #expect(h.run(["start"]).exitCode == 0)
+        try h.installScriptInHome()
+        let r = h.run(["uninstall", "--key", keys[1], "--disable-linger"])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        #expect(r.stdout == "key-lines-removed\t1\n")
+        #expect(disableLingerCalls(h) == ["disable-linger"])
+        let keysThen = try String(contentsOf: h.home.appendingPathComponent("keys-at-loginctl"), encoding: .utf8)
+        #expect(keysThen == "ssh-ed25519 \(keys[0]) first\n")
+        #expect(try String(contentsOf: h.home.appendingPathComponent("script-at-loginctl"), encoding: .utf8) == "gone\n")
+        #expect(!FileManager.default.fileExists(atPath: h.home.appendingPathComponent(".macmosh").path))
+        expectNoMacTool(h)
+    }
+
+    @Test func aFailingDisableLingerStillExitsZeroAndSaysLingerOn() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        _ = try writeAuthorizedKeys(h, "ssh-ed25519 \(keys[1]) second\n")
+        #expect(h.run(["start"]).exitCode == 0)
+        try h.setStandIn("loginctl-fails", "")
+        let r = h.run(["uninstall", "--disable-linger", "--key", keys[1]])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        #expect(lines(r.stdout) == ["key-lines-removed\t1", "linger on"])
+        #expect(disableLingerCalls(h) == ["disable-linger"])
+        #expect(!FileManager.default.fileExists(atPath: h.home.appendingPathComponent(".macmosh").path))
+    }
+
+    @Test func aRefusedUninstallLeavesLingerAlone() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        let file = try writeAuthorizedKeys(h, "ssh-ed25519 \(keys[1]) second\n")
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(h.run(["uninstall", "--key", "AAAA", "--disable-linger"]).exitCode == 2)
+        #expect(h.run(["uninstall", "--key", keys[1], "--keep-key", "--disable-linger"]).exitCode == 2)
+        // A key that can't be removed: the folder of authorized_keys takes no new file. This relies on the folder's
+        // mode, so it does not hold when the tests run as root.
+        let dir = file.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path) }
+        let r = h.run(["uninstall", "--key", keys[1], "--disable-linger"])
+        #expect(r.exitCode == 1, "\(r.stderr)")
+        #expect(r.stdout == "")
+        #expect(FileManager.default.fileExists(atPath: h.home.appendingPathComponent(".macmosh/tmux.conf").path))
+        #expect(disableLingerCalls(h) == [])
+    }
+
+    @Test func keepKeyAndDisableLingerGoTogether() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        let text = "ssh-ed25519 \(keys[0]) first\nssh-ed25519 \(keys[1]) second\n"
+        let file = try writeAuthorizedKeys(h, text)
+        let before = try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
+        #expect(h.run(["start"]).exitCode == 0)
+        let r = h.run(["uninstall", "--keep-key", "--disable-linger"])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        #expect(r.stdout == "")
+        #expect(try Data(contentsOf: file) == Data(text.utf8))
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date == before)
+        #expect(!FileManager.default.fileExists(atPath: h.home.appendingPathComponent(".macmosh").path))
+        #expect(disableLingerCalls(h) == ["disable-linger"])
+        expectNoMacTool(h)
+    }
+
+    @Test func aMacTakesDisableLingerAndRunsNoLoginctl() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try h.stub("loginctl", script: "echo \"$*\" >> \"$HOME/loginctl.log\"; exit 0")
+        let file = try writeAuthorizedKeys(h, "ssh-ed25519 \(keys[0]) first\nssh-ed25519 \(keys[1]) second\n")
+        #expect(h.run(["start"]).exitCode == 0)
+        let r = h.run(["uninstall", "--key", keys[1], "--disable-linger"])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        #expect(r.stdout == "key-lines-removed\t1\n")
+        #expect(try String(contentsOf: file, encoding: .utf8) == "ssh-ed25519 \(keys[0]) first\n")
+        #expect(!FileManager.default.fileExists(atPath: h.home.appendingPathComponent(".macmosh").path))
+        #expect(h.standInCalls("loginctl") == [])
+        #expect(h.standInCalls("launchctl").contains("bootout gui/\(getuid())/io.github.shariqh.macmosh.host"))
+    }
+
+    @Test func anUnknownOptionNamesAllThree() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        let r = h.run(["uninstall", "--keep-key", "--linger"])
+        #expect(r.exitCode == 2)
+        #expect(r.stderr.contains("usage: uninstall --key <base64 key> | --keep-key [--disable-linger]"), "\(r.stderr)")
+        // The script's usage list names the option too.
+        let usage = h.run([])
+        #expect(usage.exitCode == 2)
+        #expect(usage.stderr.contains("  uninstall --key <base64 key> | --keep-key [--disable-linger]\n"), "\(usage.stderr)")
     }
 }
 }

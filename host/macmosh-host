@@ -2435,8 +2435,9 @@ mm_remove_authorized_key() {
 # when it signs in with a key that isn't MacMosh's own: authorized_keys is not touched at all.
 # With --key it prints "key-lines-removed<TAB><n>" on stdout, so the app can say when no line held
 # the key; an older app reads only the exit code and stderr, so the line changes nothing for it.
+# --disable-linger (0.18.0, issue #225) is what the app asks when MacMosh turned lingering on for a Linux server.
 cmd_uninstall() {
-    local key="" have_key=0 keep_key=0 removed=""
+    local key="" have_key=0 keep_key=0 removed="" disable_linger=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --key)
@@ -2446,7 +2447,8 @@ cmd_uninstall() {
                 shift
                 ;;
             --keep-key) keep_key=1 ;;
-            *) mm_usage_error uninstall "usage: uninstall --key <base64 key> | --keep-key" ;;
+            --disable-linger) disable_linger=1 ;;
+            *) mm_usage_error uninstall "usage: uninstall --key <base64 key> | --keep-key [--disable-linger]" ;;
         esac
         shift
     done
@@ -2478,8 +2480,11 @@ cmd_uninstall() {
         echo "macmosh-host: could not update ~/.ssh/authorized_keys; nothing was removed" >&2
         return 1
     fi
-    launchctl bootout "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1
-    rm -f "$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+    # A Linux server has no login agent and no agent file.
+    if [ "${MM_OS:-}" != Linux ]; then
+        launchctl bootout "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1
+        rm -f "$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
+    fi
     # The desk server and open desks keep running. The log lives in the folder being emptied,
     # so this subcommand logs nothing: a log line would bring the folder back.
     # Remove only the names MacMosh makes there; a folder named by an environment variable
@@ -2502,6 +2507,18 @@ cmd_uninstall() {
         echo "macmosh-host: kept $MACMOSH_HOME because it holds files MacMosh didn't put there" >&2
     fi
     [ "$keep_key" = 1 ] || printf 'key-lines-removed\t%s\n' "$removed"
+    # Last, in this same call, after the key step and the files: lingering, when MacMosh turned it on. With --key the
+    # key is gone by now, so no later ssh call with it could sign in; with --keep-key the key stays as it was. It runs
+    # without sudo. The design's source 15 says only that "users can enable lingering for themselves"; whether a user
+    # may also disable it without sudo is unverified, and the host-linux runner job and the sitting check it. A
+    # failure still ends in exit 0, since MacMosh is off this server; the line "linger on" tells the app to say so. On
+    # a Mac the option changes nothing: only the Linux branch runs loginctl (on macOS 27.3, `which loginctl` printed
+    # "loginctl not found", 2026-12-15).
+    if [ "${MM_OS:-}" = Linux ] && [ "$disable_linger" = 1 ]; then
+        if ! loginctl disable-linger >/dev/null 2>&1; then
+            printf 'linger on\n'
+        fi
+    fi
     return 0
 }
 
@@ -3063,7 +3080,7 @@ usage: macmosh-host <subcommand>
   folders <folder>
   install-agent
   restart-server --yes
-  uninstall --key <base64 key> | --keep-key
+  uninstall --key <base64 key> | --keep-key [--disable-linger]
 EOF
 }
 
