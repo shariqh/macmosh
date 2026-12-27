@@ -213,12 +213,20 @@ final class HostHarness {
 
     // MARK: - Process plumbing
 
+    /// Runs one argument list as the app's runners do: `argv[0]` is the program, with no standard input.
+    /// `environment` goes over the harness's own, its values winning; the harness has removed `TMUX` and
+    /// `TMUX_PANE`, so a test that wants them gives them here.
+    func execute(_ argv: [String], environment: [String: String], limit: TimeInterval = 60) -> Output {
+        execute(argv[0], Array(argv.dropFirst()), stdin: nil, limit: limit, overriding: environment)
+    }
+
     /// Every call goes through here. `limit` is in seconds; a test of the limit itself passes a short one.
-    func execute(_ executable: String, _ arguments: [String], stdin: String?, limit: TimeInterval = 60) -> Output {
+    func execute(_ executable: String, _ arguments: [String], stdin: String?, limit: TimeInterval = 60,
+                 overriding: [String: String] = [:]) -> Output {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
-        process.environment = baseEnvironment
+        process.environment = baseEnvironment.merging(overriding) { $1 }
         process.currentDirectoryURL = home
 
         // Output goes to files, not pipes: a tmux server that outlives the script would keep a pipe open.
