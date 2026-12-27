@@ -409,6 +409,27 @@ private struct SweepFixture {
         }
     }
 
+    // MARK: the installer (Task 7a)
+
+    /// The first install, the agent, and an update over an older script: the key is there, so only the local line
+    /// keeps ssh from running.
+    @Test func installAndUpdateBuildNoRemoteLine() async throws {
+        let paths = try temporaryPaths()
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        let look = LocalLook(scriptExists: LocalLook.standard.scriptExists, tmuxPath: { _ in nil })
+        let installer = LocalInstaller(paths: paths, runner: runner, look: look, token: { "0123456789abcdef" })
+        try installer.firstInstall()
+        #expect(await installer.installAgent())
+        try Data("#!/bin/bash\nMACMOSH_HOST_VERSION=\"0.1.0\"\n".utf8)
+            .write(to: try #require(LocalInvocation.scriptFile(paths)))
+        #expect(await installer.update() == .ok)
+        #expect(runner.calls.count == 1)
+        for call in runner.calls {
+            #expect(!isRemoteLine(call.argv), "\(call.argv)")
+            #expect(call.argv.first == "/usr/bin/env" && call.stdin == nil, "\(call.argv)")
+        }
+    }
+
     @Test func theRemoteLineTestKnowsEachRemoteProgram() {
         for tool in ["ssh", "/usr/bin/ssh", "ssh-keyscan", "ssh-copy-id", "mosh", "/opt/homebrew/bin/mosh-client"] {
             #expect(isRemoteLine([tool, "x"]))
