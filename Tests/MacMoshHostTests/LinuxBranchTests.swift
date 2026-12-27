@@ -353,6 +353,41 @@ extension HostScriptTests {
         expectNoMacTool(h)
     }
 
+    /// The call cmd_desk_closed makes on Linux to tell a sign-out.
+    private static let stateQuery = "show-user alex --property=State --value"
+
+    /// While loginctl says the user's sessions are closing (a sign-out), a desk whose last shell ended keeps its
+    /// definition, as a Mac keeps it when nobody is at the screen.
+    @Test func aDeskThatEndsWhileSigningOutIsKeptOnLinux() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.setStandIn("user-state", "closing\n")
+        #expect(h.run(["start"]).exitCode == 0)
+        let made = h.run(["desk-new", "Den", h.home.path])
+        #expect(made.exitCode == 0, "\(made.stderr)")
+        _ = h.tmux(["send-keys", "-t", "=Den:", "-l", "--", "exit"])
+        _ = h.tmux(["send-keys", "-t", "=Den:", "Enter"])
+        try waitFor(seconds: 30) { hostLog(h).contains("desk-closed\tkept Den: signing out") }
+        #expect(defined(h, "Den"))
+        #expect(h.standInCalls("loginctl").contains(Self.stateQuery))
+        // The desk list's lock was let go: the next desk command takes it.
+        let next = h.run(["desk-new", "Loft", h.home.path])
+        #expect(next.exitCode == 0, "\(next.stderr)")
+        expectNoMacTool(h)
+    }
+
+    @Test func aDeskThatEndsWhileSignedInIsDroppedOnLinux() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.setStandIn("user-state", "active\n")
+        #expect(h.run(["start"]).exitCode == 0)
+        let made = h.run(["desk-new", "Den", h.home.path])
+        #expect(made.exitCode == 0, "\(made.stderr)")
+        _ = h.tmux(["send-keys", "-t", "=Den:", "-l", "--", "exit"])
+        _ = h.tmux(["send-keys", "-t", "=Den:", "Enter"])
+        try waitFor(seconds: 30) { !defined(h, "Den") }
+        #expect(hostLog(h).contains("desk-closed\tremoved Den: its last shell exited"))
+        #expect(h.standInCalls("loginctl").contains(Self.stateQuery))
+    }
+
     @Test func installAgentWritesNothingOnLinux() throws {
         let h = try linuxHarness(); defer { h.cleanUp() }
         #expect(h.run(["install-agent"]).exitCode == 0)
