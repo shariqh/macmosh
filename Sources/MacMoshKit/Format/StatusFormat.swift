@@ -382,6 +382,8 @@ public enum StatusFormat {
         case StoreError.newerVersion(let v): return "MacMosh's saved settings are from a newer version (\(v)). Update MacMosh."
         case StoreError.ambiguous(let x): return "More than one remote Mac is called \"\(x)\". Use its id: macmosh list"
         case StoreError.notFound(let x): return "No remote Mac called \"\(x)\". Run: macmosh list"
+        case ThisMacError.reservedName: return ThisMac.reservedNameRefusal
+        case ThisMacError.notOnThisMac: return ThisMac.refusal
         default: return "\(error)"
         }
     }

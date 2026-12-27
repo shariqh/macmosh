@@ -73,6 +73,8 @@ public struct Removal: Sendable {
     /// The one status check runs before the list, so the list can name MacMosh's own programs when the report
     /// has them, and its answer is reused after the question for the uninstall.
     public func remove(_ w: Workhorse, forgetOnly: Bool, skipQuestion: Bool = false, ui: Interaction) async throws {
+        // This Mac is never in the saved list and has no remote script to take off (#136).
+        guard !w.isThisMac else { throw ThisMacError.notOnThisMac }
         // nil: the key step is skipped, because the key isn't MacMosh's own.
         var blob: String?
         let ownKey = keys.isMacMoshsOwnKey(for: w)

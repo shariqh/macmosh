@@ -22,6 +22,10 @@ public enum ThisMac {
     /// The one sentence every path that never runs on This Mac gives.
     public static let refusal = "MacMosh doesn't do that on This Mac."
 
+    /// Said when a remote Mac would be given the name "This Mac", by `macmosh set`, the Settings page and
+    /// `macmosh add` (design 5 (b)). A proposal that waits for the maintainer's approval (plan, Open point 3).
+    public static let reservedNameRefusal = "\"This Mac\" is the name of the Mac you sit at. Choose another name."
+
     /// The name of the Mac you sit at, without regard to case or the spaces around it.
     public static func isReservedName(_ name: String) -> Bool {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
