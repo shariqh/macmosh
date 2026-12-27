@@ -320,9 +320,15 @@ mm_set_copy_override() {
     return 0
 }
 
+# The file is written whole or not at all, to a temporary name and then moved into place as mm_record_tmux does: on
+# Linux several desk commands may start the server at once, and a server that read a half-written file would run
+# without the lines below. A failed write or move leaves no temporary file. A folder named tmux.conf is refused, as the
+# plain write refused it: mv would put the file inside it.
 mm_write_tmux_conf() {
+    local conf="$MACMOSH_HOME/tmux.conf" tmp="$MACMOSH_HOME/tmux.conf.$$.tmp"
     mkdir -p "$MACMOSH_HOME" || return 1
-    {
+    [ ! -d "$conf" ] || return 1
+    if ! {
         echo '# MacMosh defaults. Your own tmux settings are loaded next, so your settings win,'
         echo '# except the two after them that desks need: the server stays up with no desk open,'
         echo '# and a desk stays open when its last terminal leaves.'
@@ -333,7 +339,10 @@ mm_write_tmux_conf() {
         echo "source-file -q \"$(mm_user_tmux_conf)\""
         echo 'set -s exit-empty off'
         echo 'set -g destroy-unattached off'
-    } > "$MACMOSH_HOME/tmux.conf"
+    } > "$tmp" || ! mv -f "$tmp" "$conf" 2>/dev/null; then
+        rm -f "$tmp"
+        return 1
+    fi
 }
 
 # The server is down, so the tmux on PATH starts it: record it as the tmux in use (see MM_TMUX), through a temporary
@@ -2512,7 +2521,7 @@ cmd_uninstall() {
     rm -f "$MACMOSH_HOME/macmosh-host" "$MACMOSH_HOME/macmosh-host.new" \
         "$MACMOSH_HOME/tmux.conf" "$MACMOSH_HOME/$DESKS_FILE_NAME" "$MACMOSH_HOME/host.log" \
         "$MACMOSH_HOME/macmosh-host.previous" "$MACMOSH_HOME"/macmosh-host.new-* \
-        "$MACMOSH_HOME/$DESKS_FILE_NAME".*.tmp "$MACMOSH_HOME/host.log".*.tmp \
+        "$MACMOSH_HOME/$DESKS_FILE_NAME".*.tmp "$MACMOSH_HOME/host.log".*.tmp "$MACMOSH_HOME/tmux.conf".*.tmp \
         "$MACMOSH_HOME/tools/bin/tmux" "$MACMOSH_HOME/tools/bin/tmux.next" "$MACMOSH_HOME"/tools/bin/tmux.new-* \
         "$MACMOSH_HOME/tools/bin/mosh-server" "$MACMOSH_HOME"/tools/bin/mosh-server.new-* \
         "$MACMOSH_HOME/tools/licenses/tmux-LICENSES.tar.gz" "$MACMOSH_HOME"/tools/licenses/tmux-LICENSES.tar.gz.new-* \

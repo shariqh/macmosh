@@ -231,6 +231,7 @@ extension HostScriptTests {
                                                 withIntermediateDirectories: true)
         try "x".write(to: folder.appendingPathComponent("desks.tsv.123.tmp"), atomically: true, encoding: .utf8)
         try "x".write(to: folder.appendingPathComponent("host.log.456.tmp"), atomically: true, encoding: .utf8)
+        try "x".write(to: folder.appendingPathComponent("tmux.conf.789.tmp"), atomically: true, encoding: .utf8)
         try "x".write(to: folder.appendingPathComponent("macmosh-host.new"), atomically: true, encoding: .utf8)
         try "x".write(to: folder.appendingPathComponent("macmosh-host.previous"), atomically: true, encoding: .utf8)
         try "x".write(to: folder.appendingPathComponent("macmosh-host.new-0123456789abcdef"), atomically: true, encoding: .utf8)

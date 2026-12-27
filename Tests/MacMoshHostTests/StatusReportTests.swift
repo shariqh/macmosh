@@ -292,6 +292,24 @@ extension HostScriptTests {
 
             """
         #expect(conf == expected)
+        // The file is written to a temporary name and moved into place (issue #225), and no temporary file stays.
+        let names = try FileManager.default.contentsOfDirectory(atPath: h.home.appendingPathComponent(".macmosh").path)
+        #expect(!names.contains { $0.hasPrefix("tmux.conf.") }, "\(names)")
+    }
+
+    /// A folder where tmux.conf goes can't be written over: start says so and stops, and leaves no temporary file
+    /// in either folder.
+    @Test func aFolderInPlaceOfTmuxConfIsCannotWrite() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        let folder = h.home.appendingPathComponent(".macmosh")
+        let conf = folder.appendingPathComponent("tmux.conf")
+        try FileManager.default.createDirectory(at: conf, withIntermediateDirectories: true)
+        let r = h.run(["start"])
+        #expect(r.exitCode == 5)
+        #expect(r.stderr.contains("macmosh-host: cannot write \(folder.path)/tmux.conf\n"), "\(r.stderr)")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: conf.path) == [])
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(!names.contains { $0.hasPrefix("tmux.conf.") }, "\(names)")
     }
 
     /// What `show-options -gv terminal-overrides` prints, one entry per line.
