@@ -271,7 +271,9 @@ public enum StatusFormat {
     public static func listText(_ list: [Workhorse]) -> String {
         if list.isEmpty { return noWorkhorses + "\n" }
         return list.map { w in
-            "\(w.name) (\(w.id)) · \(w.user)@\(w.mainAddress) · \(w.paired ? "paired" : "not paired")\n"
+            // This Mac has no address and is never paired, so its line is its name and id only.
+            if w.isThisMac { return "\(w.name) (\(w.id))\n" }
+            return "\(w.name) (\(w.id)) · \(w.user)@\(w.mainAddress) · \(w.paired ? "paired" : "not paired")\n"
         }.joined()
     }
 

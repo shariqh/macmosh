@@ -377,7 +377,7 @@ public final class MenuRefresher: ObservableObject {
         let checker = StatusChecker(runner: runner, paths: paths, hints: SystemHints(runner: runner))
         let installer = HostInstaller(runner: runner, paths: paths)
         return MenuRefresher(
-            load: { try store.load() },
+            load: { try WorkhorseList.load(store, includeThisMac: false) },
             gather: { list in await MenuData.gather(list, checker: checker, budget: .seconds(20)) },
             save: { try? store.absorb($0) },
             tabRecords: TabRecordStore(paths: paths),
