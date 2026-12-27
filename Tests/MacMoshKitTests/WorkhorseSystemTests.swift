@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import MacMoshKit
 
-/// `Workhorse.system` (issue #225, design section 1): the kind of machine, learned at pairing and from a report
-/// that has the `system` record. Optional, so a file saved before it existed still loads, and a Mac's file is
-/// written exactly as before.
+/// `Workhorse.system` (issue #225, design section 1): the kind of machine, taken from a report that has the
+/// `system` record. Optional, so a file saved before it existed still loads, and a machine with no kind is
+/// written exactly as before. (A Mac whose report has the record gets `darwin` saved; that is not tested here.)
 @Suite struct WorkhorseSystemTests {
     /// `workhorses.json` as the store wrote it before the field existed: one Mac with every other field, one
     /// with only what pairing fills.

@@ -36,8 +36,10 @@ public struct Workhorse: Codable, Sendable, Identifiable, Equatable {
     /// default; nil the first time, or after a desk with a plain shell (main window design, section 7.3).
     /// A setting, never written to a log.
     public var lastDeskCommand: String?
-    /// `MachineSystem`: learned at pairing and from each report that has the record. nil means a Mac, and nil is
-    /// not written, so a Mac's saved file reads as it did before the field existed.
+    /// `MachineSystem`: taken from each report that has the `system` record (pairing will set it too, once the
+    /// pairing probe reads the kind). nil means a Mac, and nil is not written, so a file saved before the field
+    /// existed loads and is written back as it was. A Mac whose script prints the record (0.18.0 and later) gets
+    /// `"system" : "darwin"` saved with it, which means a Mac as well.
     public var system: String?
 
     public init(id: String, name: String, user: String, mainAddress: String,
