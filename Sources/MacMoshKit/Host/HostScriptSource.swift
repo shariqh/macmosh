@@ -140,8 +140,10 @@ mm_git_placeholder_ok() {
 }
 
 # Starts the desk server's process: cmd_start is the only caller. On Linux, mm_linux_start_server tries first; when
-# it does not start the server, the plain start below runs, as on a Mac.
+# it does not start the server, the plain start below runs, as on a Mac. MM_START_HOW is what cmd_start adds to its
+# "started" line: empty unless systemd-run was tried, so a Mac's line stays as it was.
 mm_start_server_process() {
+    MM_START_HOW=""
     if [ "${MM_OS:-}" = Linux ] && mm_linux_start_server; then
         return 0
     fi
@@ -210,12 +212,19 @@ mm_os_release_value() {
 # plan for issue #225). Lingering is read again at every start.
 # Unverified: whether systemd-run --user --scope returns once the tmux client exits, and whether a user bus is there
 # over a plain ssh login; the host-linux runner job and the sitting check both.
-# Returns 0 only when it ran and the server is up; otherwise the caller makes a plain start.
+# Returns 0 only when it ran and the server is up; otherwise the caller makes a plain start. When systemd-run ran,
+# MM_START_HOW says how it went, so the host log tells whether lingering keeps this server.
 mm_linux_start_server() {
+    local status=0
     [ "$(mm_linger)" = yes ] || return 1
     command -v systemd-run >/dev/null 2>&1 || return 1
-    systemd-run --user --scope --quiet -- "$MM_TMUX" -u -L "$MACMOSH_SOCKET" -f "$MACMOSH_HOME/tmux.conf" start-server >/dev/null 2>&1 || return 1
-    mm_server_up
+    systemd-run --user --scope --quiet -- "$MM_TMUX" -u -L "$MACMOSH_SOCKET" -f "$MACMOSH_HOME/tmux.conf" start-server >/dev/null 2>&1 || status=$?
+    if [ "$status" = 0 ] && mm_server_up; then
+        MM_START_HOW=" through systemd-run"
+        return 0
+    fi
+    MM_START_HOW=", systemd-run exit $status"
+    return 1
 }
 
 # ---------------------------------------------------------------- log
@@ -384,7 +393,7 @@ cmd_start() {
         # and attach makes the desk again from it.
         mm_set_hook
         mm_reopen_desks
-        mm_log start "started"
+        mm_log start "started${MM_START_HOW:-}"
         return 0
     fi
     mm_log start "failed: server did not start"

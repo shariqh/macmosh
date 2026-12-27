@@ -210,9 +210,25 @@ extension HostScriptTests {
         expectNoMacTool(h)
     }
 
+    /// What `start` logged, one entry per line of the host log.
+    private func startLines(_ h: HostHarness) -> [String] {
+        lines(hostLog(h)).compactMap { line in
+            let f = line.split(separator: "\t", omittingEmptySubsequences: false)
+            return f.count == 3 && f[1] == "start" ? String(f[2]) : nil
+        }
+    }
+
+    /// Puts a tmux first on PATH that notes each call in `<home>/tmux.log` and runs the real one.
+    private func noteTmuxCalls(_ h: HostHarness) throws {
+        let real = h.shell("command -v tmux").stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        try #require(real.hasPrefix("/"))
+        try h.stub("tmux", script: "echo \"$*\" >> \"$HOME/tmux.log\"\nexec '\(real)' \"$@\"")
+    }
+
     @Test func withLingerOnTheServerStartsThroughSystemdRun() throws {
         let h = try linuxHarness(); defer { h.cleanUp() }
         try h.stubSystemdRun()
+        try noteTmuxCalls(h)
         try h.setStandIn("linger", "yes\n")
         #expect(h.run(["start"]).exitCode == 0)
         #expect(serverUp(h))
@@ -220,6 +236,9 @@ extension HostScriptTests {
         let tmux = h.shell("command -v tmux").stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         let conf = h.home.appendingPathComponent(".macmosh/tmux.conf").path
         #expect(h.standInCalls("systemd-run") == ["--user --scope --quiet -- \(tmux) -u -L \(h.socket) -f \(conf) start-server"])
+        // The one start of the server is the one systemd-run ran: no plain start came after it.
+        #expect(h.standInCalls("tmux").filter { $0.hasSuffix(" start-server") }.count == 1)
+        #expect(startLines(h) == ["started through systemd-run"])
     }
 
     @Test func aFailingSystemdRunFallsBackToAPlainStart() throws {
@@ -230,6 +249,7 @@ extension HostScriptTests {
         #expect(h.run(["start"]).exitCode == 0)
         #expect(serverUp(h))
         #expect(h.standInCalls("systemd-run").count == 1)
+        #expect(startLines(h) == ["started, systemd-run exit 1"])
     }
 
     @Test func aSystemdRunThatSucceedsWithNoServerFallsBackToAPlainStart() throws {
@@ -240,6 +260,7 @@ extension HostScriptTests {
         #expect(h.run(["start"]).exitCode == 0)
         #expect(serverUp(h))
         #expect(h.standInCalls("systemd-run").count == 1)
+        #expect(startLines(h) == ["started, systemd-run exit 0"])
     }
 
     @Test func withoutLingerOrSystemdRunTheStartIsPlain() throws {
@@ -251,6 +272,7 @@ extension HostScriptTests {
         #expect(serverUp(off))
         #expect(off.standInCalls("loginctl") == [Self.lingerQuery])
         #expect(off.standInCalls("systemd-run") == [])
+        #expect(startLines(off) == ["started"])
 
         // Lingering on, but no systemd-run on PATH (this Mac has none).
         let missing = try linuxHarness(); defer { missing.cleanUp() }
@@ -259,6 +281,13 @@ extension HostScriptTests {
         #expect(missing.run(["start"]).exitCode == 0)
         #expect(serverUp(missing))
         #expect(missing.standInCalls("loginctl") == [Self.lingerQuery])
+        #expect(startLines(missing) == ["started"])
+    }
+
+    @Test func aMacsStartLineIsUnchanged() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(startLines(h) == ["started"])
     }
 
     // MARK: - Desk commands
