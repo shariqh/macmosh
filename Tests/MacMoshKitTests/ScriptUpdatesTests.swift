@@ -278,4 +278,42 @@ private func r(_ id: String, _ v: String?, at: String? = "192.168.1.20",
         #expect(ScriptUpdateLog.done("0.14.1") == "script update: 0.14.1 read, done")
         #expect(ScriptUpdateLog.stillOld("0.13.1") == "script update: 0.13.1 read after the copy, failed")
     }
+
+    // MARK: This Mac (#136, Task 7b)
+
+    /// This Mac's check: it never answers at an address, and its report's first line gave `v`.
+    private func thisMac(_ v: String?) -> CheckResult {
+        .sample(.ready(signIns: true), workhorse: .thisMac(user: "alex"), answeredAt: nil, reportedScriptVersion: v)
+    }
+
+    @Test func thisMacsOlderScriptIsOrderedWithNoAddress() throws {
+        var u = ScriptUpdates()
+        let out = u.take([thisMac("0.1.0")], round: 1, onList: [Workhorse.thisMacID], appVersion: app, copies: true,
+                         now: t0)
+        #expect(out.orders.count == 1)
+        let order = try #require(out.orders.first)
+        #expect(order.address == "" && order.workhorse.isThisMac && order.from == "0.1.0")
+        #expect(out.lines == ["script update: copy 0.1.0 to 0.14.1"])
+    }
+
+    @Test func aRemoteMacWithNoAddressStillOrdersNothing() {
+        var u = ScriptUpdates()
+        for round in 1...3 {
+            let out = u.take([r("attic", "0.1.0", at: nil)], round: round, onList: ["attic"], appVersion: app,
+                             copies: true, now: t0.addingTimeInterval(Double(round) * 700))
+            #expect(out.orders.isEmpty && out.lines.isEmpty, "round \(round)")
+        }
+        #expect(u.seen.failed.isEmpty)
+    }
+
+    @Test func aFailedLocalCopyShows() throws {
+        var u = ScriptUpdates()
+        let order = try #require(u.take([thisMac("0.1.0")], round: 1, onList: [Workhorse.thisMacID], appVersion: app,
+                                        copies: true, now: t0).orders.first)
+        #expect(u.copyEnded(id: Workhorse.thisMacID, serial: order.serial, outcome: .failed(exitCode: 1), nextRound: 2,
+                            now: t0) == ["script update: copy failed (exit 1)"])
+        _ = u.take([thisMac("0.1.0")], round: 2, onList: [Workhorse.thisMacID], appVersion: app, copies: true,
+                   now: t0.addingTimeInterval(30))
+        #expect(u.seen.failed == [Workhorse.thisMacID])
+    }
 }

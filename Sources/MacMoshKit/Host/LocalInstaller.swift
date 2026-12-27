@@ -31,7 +31,8 @@ public struct LocalInstaller: Sendable {
     /// What the refresher looks at on this Mac to choose the step: the script file and tmux.
     public let look: LocalLook
 
-    private let paths: Paths
+    /// The paths `look` is given; the refresher reads them too.
+    let paths: Paths
     private let runner: CommandRunner
     private let token: @Sendable () -> String
     private let writeFile: @Sendable (Data, URL) throws -> Void

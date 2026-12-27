@@ -430,6 +430,61 @@ private struct SweepFixture {
         }
     }
 
+    // MARK: the refresher's rounds (Task 7b)
+
+    /// Three rounds with This Mac listed, through the copier `MenuRefresher.standard()` uses: the first install and
+    /// the agent (which fails), the agent again, then the tracker's update over an older script. The key is there,
+    /// so only This Mac's own branches keep ssh from running.
+    @MainActor @Test func aRoundWithThisMacBuildsNoRemoteLine() async throws {
+        let paths = try temporaryPaths()
+        let agentRuns = Box(0)
+        let runner = FakeRunner { argv in
+            guard argv.last == "install-agent" else { return FakeRunner.ok() }
+            agentRuns.value += 1
+            return agentRuns.value == 1 ? FakeRunner.failed(1) : FakeRunner.ok()
+        }
+        let look = LocalLook(scriptExists: LocalLook.standard.scriptExists, tmuxPath: { _ in "/opt/homebrew/bin/tmux" })
+        let local = LocalInstaller(paths: paths, runner: runner, look: look, token: { "0123456789abcdef" })
+        let remote = HostInstaller(runner: runner, paths: paths)
+        func found(agent: Bool, version: String) -> [Gathered] {
+            var s = HostStatus()
+            s.agentInstalled = agent
+            s.serverUp = true
+            s.consoleUser = "alex"
+            return [.checked(.sample(.ready(signIns: true), workhorse: .thisMac(user: "alex"), status: s,
+                                     reportedScriptVersion: version))]
+        }
+        let rounds = Box([found(agent: false, version: HostScript.version), found(agent: false, version: HostScript.version),
+                          found(agent: true, version: "0.1.0")])
+        let r = MenuRefresher(load: { [.thisMac(user: "alex")] },
+                              gather: { _ in
+                                  let all = rounds.value
+                                  rounds.value = Array(all.dropFirst())
+                                  return all.first ?? []
+                              },
+                              save: { _ in }, log: { _ in }, pause: { _ in },
+                              copyScript: MenuRefresher.scriptCopier(remote: remote, local: local),
+                              thisMacSetup: local)
+        let script = try #require(LocalInvocation.scriptFile(paths))
+        await r.refresh()   // the first install, then the agent, which fails
+        await r.thisMacSetupEnded()
+        #expect(FileManager.default.contents(atPath: script.path) == Data(HostScript.source.utf8))
+        await r.refresh()   // the agent again
+        await r.thisMacSetupEnded()
+        try Data("#!/bin/bash\nMACMOSH_HOST_VERSION=\"0.1.0\"\n".utf8).write(to: script)
+        await r.refresh()   // the report reads 0.1.0: the tracker orders This Mac's copy
+        await r.copiesEnded()
+        await r.thisMacSetupEnded()
+        #expect(FileManager.default.contents(atPath: script.path) == Data(HostScript.source.utf8))
+        #expect(agentRuns.value == 2)
+        #expect(runner.calls.count == 2)
+        for call in runner.calls {
+            #expect(!isRemoteLine(call.argv), "\(call.argv)")
+            #expect(call.argv.first == "/usr/bin/env" && call.stdin == nil, "\(call.argv)")
+        }
+        #expect(r.scripts.failed.isEmpty)
+    }
+
     @Test func theRemoteLineTestKnowsEachRemoteProgram() {
         for tool in ["ssh", "/usr/bin/ssh", "ssh-keyscan", "ssh-copy-id", "mosh", "/opt/homebrew/bin/mosh-client"] {
             #expect(isRemoteLine([tool, "x"]))
