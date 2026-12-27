@@ -207,7 +207,8 @@ mm_os_release_value() {
 # Starts the desk server through systemd-run when lingering is on, so it runs in a scope of the user's manager,
 # which lingering keeps after the last sign-out. Without lingering, "user@.service and all services underneath it
 # are terminated" at the last logout (https://manpages.ubuntu.com/manpages/noble/en/man1/systemd-run.1.html, read
-# 2026-12-14, the design's source 15), which would end desks a plain start keeps, so then this does nothing.
+# 2026-12-14, the design's source 15), which would end desks a plain start keeps where logind's KillUserProcesses is
+# "no" (the design, section on starting the server), so then this does nothing.
 # mm_tmux is a shell function, so systemd-run is given the tmux in use, which cmd_start has just recorded (R6 of the
 # plan for issue #225). Lingering is read again at every start.
 # Unverified: whether systemd-run --user --scope returns once the tmux client exits, and whether a user bus is there
@@ -258,8 +259,9 @@ mm_valid_desk_name() {
 
 mm_server_up() { mm_tmux list-sessions >/dev/null 2>&1; }
 
-# The user logged in at the screen, or nothing. On Linux, the user this runs as, for the report's console record
-# only: nothing on Linux waits for a screen.
+# The user logged in at the screen, or nothing. On Linux, the user this runs as. There it is read only for the status
+# report's console record (here and through mm_console_whose): the desk-closed hook, restart-server and
+# mm_require_server skip their screen checks on Linux, so nothing there waits for a screen.
 mm_console_user() {
     local who
     if [ "${MM_OS:-}" = Linux ]; then
@@ -2405,9 +2407,10 @@ cmd_restart_server() {
 
     # Check first: with nobody at the screen the server could not come back, so close nothing. With another
     # account there, a running server is a sign this one may be logged in behind it (unverified), and the app
-    # offers this restart then, so it goes ahead; with the server down there is nothing to close, and
-    # mm_require_server exits 3 if the server does not come back. On Linux mm_require_server starts the server
-    # itself, so nobody needs to be at a screen.
+    # offers this restart then, so it goes ahead; with the server down there is nothing to close. When the server
+    # does not come back, mm_require_server exits 3 on a Mac if nobody or another account is at the screen, and 5
+    # otherwise. On Linux mm_require_server starts the server itself, so nobody needs to be at a screen, and when the
+    # server does not come back it exits 5 with "The desk server didn't start.".
     if [ "${MM_OS:-}" != Linux ] && [ -z "$(mm_console_user)" ]; then
         echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
         mm_log restart-server "nobody logged in"
@@ -2527,8 +2530,9 @@ cmd_uninstall() {
         launchctl bootout "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1
         rm -f "$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
     fi
-    # The desk server and open desks keep running. The log lives in the folder being emptied,
-    # so this subcommand logs nothing: a log line would bring the folder back.
+    # The desk server and open desks keep running, except that with --disable-linger on Linux a server started
+    # through systemd-run ends at the last sign-out (see mm_linux_start_server). The log lives in the folder being
+    # emptied, so this subcommand logs nothing: a log line would bring the folder back.
     # Remove only the names MacMosh makes there; a folder named by an environment variable
     # may hold other things. macmosh-host.previous and macmosh-host.new-* are the script update's
     # kept copy and its temporary file (issue #253). Under tools are the tmux and mosh-server MacMosh
@@ -2966,7 +2970,9 @@ cmd_status() {
     # desk server, lingering, tmux and mosh-server, and the desks. A server has no keychain, FileVault, power
     # settings, battery, home address, firewall, screen sharing or login agent to report, and the glance and heat
     # records would run sysctl, vm_stat and notifyutil, so all of those are left out (R7 of the plan for issue #225).
-    # The app's reader skips a record it doesn't know and keeps a missing one unknown.
+    # The app's reader (HostStatus.parse) skips a record it doesn't know, and a missing one keeps the reader's default:
+    # unknown sign-ins, FileVault, authenticated restart, firewall and screen sharing; no login agent; no battery;
+    # power settings and a home address with no values; and no glance or heat.
     if [ "${MM_OS:-}" = Linux ]; then
         if mm_server_up; then
             server=up

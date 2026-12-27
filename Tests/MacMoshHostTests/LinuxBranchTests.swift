@@ -73,7 +73,7 @@ extension HostScriptTests {
     private static let helpers = ["mm_stat_mtime", "mm_stat_mode", "mm_ps_all", "mm_ps_tty", "mm_default_shell",
                                   "mm_git_placeholder_ok"]
 
-    // Made-up keys, 68 characters of base64 each, as a real ed25519 key would be.
+    // Made-up keys of base64: the first is 68 characters, as a real ed25519 key would be, and the second 69.
     private let keys = [
         "AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
         "AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",

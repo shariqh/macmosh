@@ -538,9 +538,10 @@ extension HostScriptTests {
         // The two lines that hand the terminal over are the only `exec` of tmux in the script.
         #expect(text.components(separatedBy: #"exec "${MM_TMUX:-tmux}" -L "$MACMOSH_SOCKET""#).count - 1 == 2)
         #expect(!text.contains("exec tmux"))
-        // Only `start` starts the desk server. tmux's start-server appears on two lines: the plain start, through
-        // mm_tmux, which names the socket, and a server's start through systemd-run (issue #225), which names it
-        // itself. Both are in the two functions that start the server's process; mm_start_server_process has one
+        // Only `cmd_start` starts the desk server: the `start` subcommand, and on Linux also any desk command that
+        // finds the server down, through mm_require_server. tmux's start-server appears on two lines: the plain start,
+        // through mm_tmux, which names the socket, and a server's start through systemd-run (issue #225), which names
+        // it itself. Both are in the two functions that start the server's process; mm_start_server_process has one
         // caller, inside `cmd_start`, and mm_linux_start_server one, inside mm_start_server_process.
         // (The subcommand `restart-server` ends in the same letters, so it is not counted.)
         let startServer = try Regex(#"(^|[^A-Za-z0-9_-])start-server"#)
