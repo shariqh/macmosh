@@ -124,6 +124,27 @@ private func given(_ name: String = "loft", folder: String? = "~/Development/lof
         #expect(added.cause == .noSuchDesk)
     }
 
+    /// A window name the caller gave, refused before anything is sent (the first window's name, clone's first window,
+    /// naming a window): the caller's own argument, so `bad-input`, in the same words, with the same plain exit 1.
+    @Test func aRefusedWindowNameIsBadInput() async {
+        let ok = FakeRunner { _ in FakeRunner.ok() }
+        let f = flow(ok)
+        let results: [(String, DeskResult)] = [
+            ("newDesk", await f.newDesk(ready(), request: given(firstWindow: .named("a#b")), ui: ScriptedInteraction())),
+            ("clone", await f.newDesk(ready(), request: given(folder: nil, firstWindow: .named("a#b"), clone: address),
+                                      ui: ScriptedInteraction())),
+            ("nameWindow", await f.nameWindow(ready(), desk: "website", window: "@2", to: .name("a#b"),
+                                              ui: ScriptedInteraction())),
+        ]
+        for (site, result) in results {
+            #expect(result.code == 1 && result.cause == .badInput, "\(site)")
+            #expect(result.reason == WindowName.problem("a#b")!, "\(site)")
+        }
+        let empty = await f.newDesk(ready(), request: given(firstWindow: .named("")), ui: ScriptedInteraction())
+        #expect(empty.code == 1 && empty.cause == .badInput && empty.reason == "Type a name.")
+        #expect(ok.calls.isEmpty)
+    }
+
     /// Every other site, each checked by its own words so the test is sure it reached that site.
     @Test func everythingElseIsFailed() async {
         let ok = FakeRunner { _ in FakeRunner.ok() }
@@ -134,8 +155,6 @@ private func given(_ name: String = "loft", folder: String? = "~/Development/lof
         let threeTimes = "That wasn't a window name three times, so MacMosh stopped. \(WindowName.rule)"
 
         let results: [(String, DeskResult, String)] = [
-            (":162", await f.newDesk(ready(), request: given(firstWindow: .named("a#b")), ui: ScriptedInteraction()),
-             WindowName.problem("a#b")!),
             (":178", await f.newDesk(ready(), request: given(folder: nil), ui: ScriptedInteraction(answers: [""])),
              "No folder was chosen, so MacMosh stopped."),
             (":212", await f.newDesk(ready(), request: given(folder: nil, command: "ls", clone: address), ui: ScriptedInteraction()),
@@ -147,15 +166,10 @@ private func given(_ name: String = "loft", folder: String? = "~/Development/lof
              DeskFormat.noNameFromAddress(attic)),
             (":230", await f.newDesk(ready(), request: given(folder: "~/Development/../plot", clone: address), ui: ScriptedInteraction()),
              "A folder can't have . or .. as one of its parts."),
-            (":235", await f.newDesk(ready(), request: given(folder: nil, firstWindow: .named("a#b"), clone: address),
-                                     ui: ScriptedInteraction()),
-             WindowName.problem("a#b")!),
             (":278", await f.removeDeskAsking(ready(), name: "website", ui: ScriptedInteraction(answers: ["no"])),
              "Nothing was removed."),
             (":327", await f.nameWindow(ready(), desk: "website", window: "x", to: .name("api"), ui: ScriptedInteraction()),
              DeskFormat.windowByID),
-            (":331", await f.nameWindow(ready(), desk: "website", window: "@2", to: .name("a#b"), ui: ScriptedInteraction()),
-             WindowName.problem("a#b")!),
             (":350", await flow(ends(4, "That window has closed.\n")).nameWindow(ready(), desk: "website", window: "@2",
                                                                                to: .name("api"), ui: ScriptedInteraction()),
              DeskFormat.windowClosed),

@@ -185,8 +185,9 @@ public struct DeskFlow: Sendable {
                 return .failure(DeskFormat.firstWindowNeedsNewerScript(w, version: version, for: wording),
                                 cause: .needsNewerScript)
             }
+            // A name the caller gave, refused before anything is sent: their own argument, so `bad-input`.
             if case .named(let text) = given, let problem = FirstWindow.problem(text, desk: name.value) {
-                return .failure(problem)
+                return .failure(problem, cause: .badInput)
             }
         }
         if firstWindow == nil && canNameFirstWindow {
@@ -259,7 +260,7 @@ public struct DeskFlow: Sendable {
         // The first window gets the desk's name unless --window-name says otherwise (the script is 0.14.0, so it can).
         let firstWindow = request.firstWindow ?? .deskName
         if case .named(let text) = firstWindow, let problem = FirstWindow.problem(text, desk: name.value) {
-            return .failure(problem)
+            return .failure(problem, cause: .badInput)
         }
 
         do {
@@ -361,7 +362,9 @@ public struct DeskFlow: Sendable {
             var naming: WindowNaming?
             switch wanted {
             case .name(let text)?:
-                guard let valid = WindowName(text) else { throw DeskResult.failure(WindowName.problem(text) ?? WindowName.rule) }
+                guard let valid = WindowName(text) else {
+                    throw DeskResult.failure(WindowName.problem(text) ?? WindowName.rule, cause: .badInput)
+                }
                 naming = .named(valid)
             case .afterItsProgram?: naming = .afterItsProgram
             case nil: break

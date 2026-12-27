@@ -227,6 +227,19 @@ private func rename(mac: String? = "Attic", desk: String? = "Loft", newName: Str
         #expect(f.host.calls.isEmpty)
     }
 
+    /// The first window's name the caller gave, refused before anything is sent: the caller's own argument, so
+    /// `bad-input`, in the words the window's form shows for it.
+    @Test(arguments: [("", "Type a name."), ("a/b", "A window name uses letters, digits, spaces, -, _ and full stops only.")])
+    func aRefusedWindowNameIsBadInput(name: String, words: String) async throws {
+        let f = try Fixture()
+        for r in [await f.cli(newDesk(windowName: name)), await f.tool(newDesk(windowName: name))] {
+            #expect(r.cause == .badInput)
+            #expect(r.exitCode == 6)
+            #expect(r.message == words)
+        }
+        #expect(f.host.calls.isEmpty)
+    }
+
     @Test(arguments: ["\u{0}", "\t", "\n", "\u{1F}", "\u{7F}"])
     func aControlCharacterIsBadInput(c: String) async throws {
         let f = try Fixture()
