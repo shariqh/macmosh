@@ -602,6 +602,16 @@ private func versionLine(in text: String) -> String {
         }
     }
 
+    /// A Mac's script from 0.18.0 (issue #225) adds `system<TAB>darwin` right after its `os` line; the report reads
+    /// exactly as it did without it.
+    @Test func aMacsSystemRecordChangesNoField() throws {
+        let text = try fullReport()
+        #expect(text.contains("\nos\t27.3\tarm64\n"))
+        let withSystem = text.replacingOccurrences(of: "\nos\t27.3\tarm64\n", with: "\nos\t27.3\tarm64\nsystem\tdarwin\n")
+        #expect(withSystem != text)
+        #expect(try HostStatus.parse(withSystem) == HostStatus.parse(text))
+    }
+
     /// The records the script prints from the built fixtures (`Tests/MacMoshHostTests/HeatRecordTests.swift`).
     @Test func theHeatRecordIsRead() throws {
         for (value, pressure) in [("0", 0), ("2", 2)] {

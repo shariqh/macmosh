@@ -12,6 +12,17 @@ extension HostScriptTests {
         return h
     }
 
+    /// A harness for a test of the macOS side, which runs the script with the system's own `uname`. On any system but
+    /// macOS the script would take its Linux branch there and could reach that system's own loginctl or systemd-run,
+    /// so the test stops first.
+    private func macHarness() throws -> HostHarness {
+        let h = try HostHarness()
+        let system = h.shell("uname -s").stdout
+        if system != "Darwin\n" { h.cleanUp() }
+        try #require(system == "Darwin\n", "a test of the macOS side on \(system)")
+        return h
+    }
+
     private func lines(_ text: String) -> [String] { text.split(separator: "\n").map(String.init) }
 
     /// The first field of every line of a report, in order.
@@ -274,10 +285,11 @@ extension HostScriptTests {
         #expect(off.standInCalls("systemd-run") == [])
         #expect(startLines(off) == ["started"])
 
-        // Lingering on, but no systemd-run on PATH (this Mac has none).
+        // Lingering on, but no systemd-run on PATH (this Mac has none). Where there is one, the test stops here, so it
+        // never runs a real systemd-run.
         let missing = try linuxHarness(); defer { missing.cleanUp() }
         try missing.setStandIn("linger", "yes\n")
-        #expect(missing.shell("command -v systemd-run").exitCode != 0)
+        try #require(missing.shell("command -v systemd-run").exitCode != 0)
         #expect(missing.run(["start"]).exitCode == 0)
         #expect(serverUp(missing))
         #expect(missing.standInCalls("loginctl") == [Self.lingerQuery])
@@ -285,7 +297,7 @@ extension HostScriptTests {
     }
 
     @Test func aMacsStartLineIsUnchanged() throws {
-        let h = try HostHarness(); defer { h.cleanUp() }
+        let h = try macHarness(); defer { h.cleanUp() }
         #expect(h.run(["start"]).exitCode == 0)
         #expect(startLines(h) == ["started"])
     }
@@ -318,6 +330,9 @@ extension HostScriptTests {
         #expect(h.standInCalls("ps").contains { $0.hasPrefix("-o tty= -p ") })
         #expect(h.standInCalls("ps").contains("-A -o pid=,ppid="))
         #expect(!h.standInCalls("ps").contains("-axo pid=,ppid="))
+        // As on a Mac, a spare shell that has a terminal was still ended, through the Linux form of the check.
+        try waitFor(seconds: 10) { h.shellsWithoutAPane().isEmpty }
+        #expect(h.shellsWithoutAPane() == [])
     }
 
     @Test func aCloneMayUseTheGitAtUsrBinOnLinux() throws {
@@ -336,6 +351,10 @@ extension HostScriptTests {
         let made = h.run(["desk-new", "Den", "~/Development/garden", "--clone",
                           "file://" + h.home.appendingPathComponent("src/garden").path])
         #expect(made.exitCode == 0, "\(made.stderr)")
+        // The desk's first window ran the clone with that git: once it has finished, the stand-in has noted its run.
+        try waitFor(seconds: 30) { hostLog(h).contains("first-window\tclone finished") }
+        let ran = try String(contentsOf: h.home.appendingPathComponent("placeholder.log"), encoding: .utf8)
+        #expect(ran == "ran\n")
         #expect(h.standInCalls("xcode-select") == [])
     }
 
@@ -473,7 +492,7 @@ extension HostScriptTests {
     }
 
     @Test func aMacsReportSaysDarwinRightAfterItsOSLine() throws {
-        let h = try HostHarness(); defer { h.cleanUp() }
+        let h = try macHarness(); defer { h.cleanUp() }
         let report = lines(h.run(["status"]).stdout)
         let os = try #require(report.firstIndex { $0.hasPrefix("os\t") })
         #expect(report[os + 1] == "system\tdarwin")
@@ -672,7 +691,7 @@ extension HostScriptTests {
     }
 
     @Test func aMacTakesDisableLingerAndRunsNoLoginctl() throws {
-        let h = try HostHarness(); defer { h.cleanUp() }
+        let h = try macHarness(); defer { h.cleanUp() }
         try h.stub("loginctl", script: "echo \"$*\" >> \"$HOME/loginctl.log\"; exit 0")
         let file = try writeAuthorizedKeys(h, "ssh-ed25519 \(keys[0]) first\nssh-ed25519 \(keys[1]) second\n")
         #expect(h.run(["start"]).exitCode == 0)
