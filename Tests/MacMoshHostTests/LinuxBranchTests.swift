@@ -367,8 +367,9 @@ extension HostScriptTests {
         #expect(isOpen(h, "Den") && defined(h, "Den"))
         _ = h.tmux(["send-keys", "-t", "=Den:", "-l", "--", "exit"])
         _ = h.tmux(["send-keys", "-t", "=Den:", "Enter"])
-        try waitFor(seconds: 30) { !defined(h, "Den") }
-        #expect(hostLog(h).contains("desk-closed\tremoved Den: its last shell exited"))
+        // The log line comes just after the desk list is written, so the test waits for the line.
+        try waitFor(seconds: 30) { hostLog(h).contains("desk-closed\tremoved Den: its last shell exited") }
+        #expect(!defined(h, "Den"))
         expectNoMacTool(h)
     }
 
@@ -402,8 +403,9 @@ extension HostScriptTests {
         #expect(made.exitCode == 0, "\(made.stderr)")
         _ = h.tmux(["send-keys", "-t", "=Den:", "-l", "--", "exit"])
         _ = h.tmux(["send-keys", "-t", "=Den:", "Enter"])
-        try waitFor(seconds: 30) { !defined(h, "Den") }
-        #expect(hostLog(h).contains("desk-closed\tremoved Den: its last shell exited"))
+        // The log line comes just after the desk list is written, so the test waits for the line.
+        try waitFor(seconds: 30) { hostLog(h).contains("desk-closed\tremoved Den: its last shell exited") }
+        #expect(!defined(h, "Den"))
         #expect(h.standInCalls("loginctl").contains(Self.stateQuery))
     }
 
