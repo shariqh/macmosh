@@ -47,10 +47,10 @@
 | W8 | 6.1 | linger line | title `Desks stay after you sign out`; fails `Desks on Shed may close when you sign out.`; passes `Lingering is on.` | title from the design's sketch ("approximately"); rest no |
 | W9 | 6.1 | checklist heading | `On Shed:` | no |
 | W10 | 6.2 | desk server progress | `Starting the desk server on Shed.` | no |
-| W11 | 6.2 | apt tab | shows the remote command (W-cmd below), then today's `Type yes to run it: ` | command yes |
+| W11 | 6.2 | apt tab | `This runs on Shed:`, the remote command (W-cmd below), `sudo on Shed asks for your password. You are typing into ssh; MacMosh can't see it.`, then today's `Type yes to run it: `; already there: `tmux and mosh are already installed on Shed.`; on exit 0: `tmux and mosh are installed. Next: macmosh prepare shed --fix` | command yes |
 | W12 | 6.2 | apt tab, exit 90 | `sudo on Shed refused. If this account can't use sudo, ask whoever runs Shed to install tmux and mosh.` | design says "approximately" |
 | W13 | 6.2 | apt tab, other exit | `ssh ended with exit code N. tmux and mosh may not be installed; run this again to try once more.` | no |
-| W14 | 6.2 | linger tab | shows `loginctl enable-linger`, then `Type yes to keep desks on Shed running after you sign out: ` | command yes |
+| W14 | 6.2 | linger tab | `This runs on Shed:`, `loginctl enable-linger`, then `Type yes to keep desks on Shed running after you sign out: `; not yes: `Nothing was changed.` | command yes |
 | W15 | 6.3 | Remove list, `lingerByMacMosh` | `Desks that are open close when the last sign-in to Shed ends.` | no |
 | W16 | 6.3 | Remove, undo failed or script too old | `Lingering is still on for Shed. To turn it off, run on Shed: loginctl disable-linger` | no |
 | W17 | 6.3 | Remove `--forget-only` | `MacMosh turned on lingering on Shed, in case you want to turn it off:` then `  loginctl disable-linger` | no |
@@ -58,9 +58,10 @@
 | W19 | 6.4 | server-only flag on a Mac | `Shed is a Mac. This works only with a Linux server.` | no |
 | W20 | 6.2 | `prepare` help | `--install-tools`: `Install tmux and mosh on a Linux server with apt. It shows the command and asks first; you type the password into ssh.` `--enable-linger`: `Keep a Linux server's desks running after you sign out. It shows the command and asks first.` | flag names yes; help no |
 | W21 | 6.2 | `prepare` usage errors | `Use only one of --restart-desk-server, --install-homebrew, --install-tools and --enable-linger.`; `--restart-desk-server, --install-homebrew, --install-tools and --enable-linger run on their own, without --fix or --json.` | no |
-| W22 | 7.1 | add control | `Add a Linux Server…` beside `Add a Mac…`; the kind's name `Linux server` | yes |
-| W23 | 7.1 | `pair --linux` prompts | `This installs MacMosh's own ssh key on alex@192.168.1.20, so MacMosh can check on that server without a password.`; `At the server, run this and compare: …`; `Next, ssh asks for the server's password. You are typing into ssh; MacMosh can't see it.` | no |
-| W24 | 7.2 | older sentences a server reaches | each "remote Mac" or "this Mac" sentence listed in Task 7.2, with `Shed` or `the server` in its place for a server; a Mac's words unchanged | no |
+| W22 | 7.2, 7.3 | add control | `Add a Linux Server…` beside `Add a Mac…`; the kind's name `Linux server` | yes |
+| W23 | 7.1 | `pair --linux` prompts | `This installs MacMosh's own ssh key on alex@192.168.1.20, so MacMosh can check on that server without a password.`; `At the server, run this and compare: …`; `Next, ssh asks for the server's password. You are typing into ssh; MacMosh can't see it.`; with no target: `Server address: `, `User name on the server [alex]: `, and when nothing is typed `No server was chosen. Run: macmosh pair --linux alex@192.168.1.20, with the server's user name and address.`; the probe's failures (`Pairing.describe`): `The server turned the key down.`, `The server answered with a different host key.`, `The command on the server exited with code N.`; the flag's help `The machine is a Linux server.` | no |
+| W24 | 7.4 | older sentences a server reaches | each "remote Mac" or "this Mac" sentence listed in Task 7.4, with `Shed` or `the server` in its place for a server; a Mac's words unchanged | no |
+| W26 | 7.3 | the window's Add a Linux Server page (open point 3) | heading `Add a Linux Server`; `The button below opens a terminal tab, where the first connection asks for the server's password. MacMosh never sees it.` | no |
 | W25 | 8.1 | `docs/linux-servers.md` | the page as a whole | no |
 
 W-cmd, the apt tab's remote command, exactly (design section 3, wrapped per Ruling R5):
@@ -93,19 +94,28 @@ Each: what was decided, why, what it costs if wrong.
 - **R11. `commands.txt` holds templates.** `copyCommand` now takes a byte count (issue #254), so a fixed count cannot install the real script. Each line is `<name><TAB><command>` with `{N}` for the byte count and `{T}` for the token; the Kit test fills them with 117992 and `0123456789abcdef`, the runner with `wc -c < host/macmosh-host` and a fixed token, and runs each under `/bin/sh` and `/bin/bash` (Ubuntu's default login shell). Cost if wrong: none; the strings still come from one file.
 - **R12. Merge order 1, 2, 3, 4, 6, 5, 7, 8; PR 6 after #470.** PR 6 does not use PR 5's code, so PR 5 (pairing) merges last of the app pieces and no release can make a server pairable while its checklist is a Mac's (the design's release limit). PR 4 then never ships before PR 2. PR 6 is written on #470's `ToolsRow`, `fix(_:_:fetched:progress:)` and `ChecklistFixture`; if #470 is still open when PR 6 starts, PR 6 is cut from `feat/261-11-turn-on` and retargeted to `main` when #470 merges. Cost if wrong: PR 6 waits for #470.
 - **R13. Words where main differs from the design's sketch:** a server whose desk server is down reads today's `Desk server is off` with Finish setting up… (`StatusFormat.swift:45`; the design's "Needs setting up" was the state, not its words). The tools title is #470's `mosh and tmux are installed` for both kinds, one title per check. Cost if wrong: one string.
-- **R14. JSON:** `system` in both `list --json` and `status --json`, and `systemID` in `status --json`, always present, `null` when the report has none, because `StatusRow` promises "Every key is always there" (`StatusFormat.swift:291`). Cost if wrong: a program sees a `null` key.
-- **R15. The add control opens `pair --linux`**, which changes only the pairing tab's words (W23); the kind is still learned from the probe, so nobody is asked "Mac or Linux?". Cost if wrong: one flag.
+- **R14. JSON:** `system` in both `list --json` and `status --json`, and `systemID` in `status --json`, always present, `null` when the report has none, because `StatusRow` promises "Every key is always there" (`StatusFormat.swift:291`). The design's "`systemID` when the report has one" is read as: a value only then. This is a program's view, not a person's, so it is settled here and not asked. Cost if wrong: a program sees a `null` key; dropping it is one `encodeIfPresent`.
+- **R15. The add control opens `pair --linux`**, which changes only the pairing tab's words (W23) and, with no target, skips the Tailscale list (the design's non-goal: "The person types the address"); the kind is still learned from the probe, so nobody is asked "Mac or Linux?". Cost if wrong: one flag.
 - **R16. The v1 non-goal (`docs/superpowers/specs/2026-11-18-macmosh-v1-design.md:75`) is amended in place, one line for one line**, because `ReleaseRunbookTests` pins line 575 of that file on `main` (`Tests/MacMoshHostTests/ReleaseRunbookTests.swift:129-130`). #252, which the design waited for, has merged. Cost if wrong: none.
 - **R17. `WorkhorseSystemTests.swift`** is kept as the design names it, though #252's merge lifted the reason. Cost: none.
-- **R18. The owner's checks are his** (the two sections at the end). The design allowed "the agent over ssh, with the owner's go-ahead"; this plan asks no agent to touch his machines. If he asks at the time, the coordinator may read results the way his memory note "Sittings: the agent does the work" says. Cost if wrong: none.
+- **R18. The owner's checks are his** (the two sections at the end). The design allowed "the agent over ssh, with the owner's go-ahead"; this plan asks no agent to touch his machines, and no step of it runs a command on his Macs or servers. Doing so needs his fresh go-ahead at the time, given for that sitting; only then may the coordinator run and read results over ssh as his note "Sittings: the agent does the work" describes. Cost if wrong: none.
 - **R19. The runner workflow needs no new ask.** The approved design names it (task 3, question 5); the coordinator still checks the maintainer's infrastructure map first (`infra-map` skill) and updates it in the same work, as `tools-probe.yml` did (homelab #115). Cost if wrong: one board question.
+- **R20. `noCallSiteKeepsTheOldLine` looks outside the helpers and skips comments.** On `main`, `xcode-select -p` is also in a comment quoting its man page (`host/macmosh-host:784`), and Task 2.1's `mm_ps_tty` repeats its `ps` line on the Linux side; counting occurrences would fail both. The test cuts each helper with `scriptFunctions`, drops `#` lines, and expects no old line left. Cost if wrong: none; the test is stricter about call sites.
+- **R21. Helpers read `${MM_OS:-}`.** `scriptFunctions` starts with `set -u`, so a bare `$MM_OS` breaks every cut function that does not set it. An unset `MM_OS` takes the Darwin side, so Task 1.1's tests stay unchanged in Task 2.1's gate. Cost if wrong: none; the script itself always sets it.
+- **R22. The contract compares first appearances.** `mm_desk_records` prints `desk`, `window`, `windowinfo` for each desk in turn, and the runner leaves two desks, so run-collapsing would see six runs where the fixture has three. `linux.txt` gains its two `windowinfo` lines so it is a true report. Cost if wrong: an order change inside one desk passes; the Kit tests still parse the fixture.
+- **R23. The apt and linger tabs say who runs what, and the password sentence only where sudo asks.** They follow `installHomebrew`'s `This runs on X:` and its password line (W11, W14 drafts); Homebrew's sentence about its installer has no counterpart. Cost if wrong: a draft line, settled with open point 1.
+- **R24. The connect choice lives in `ConnectRunner` and covers only a server's missing `mosh-server`.** The `macmosh` target has no tests, `ConnectRunner` already said the ssh sentence when `installMosh` is nil, and passing nil for every server would stop MacMosh offering this Mac's mosh. Cost if wrong: none.
+- **R25. `pair`'s abstract and argument help are unchanged; `--linux` gets one help line.** They describe the Mac case truly, and a Mac's words stay as they are. Cost if wrong: a help line.
+- **R26. `HostCommands.noAnswer` stays a constant**, with `noAnswer(for:)` beside it, because `WindowActionRunner` compares failures with it (`:382`, `:436`). Cost if wrong: none.
+- **R27. PR 7 is four tasks** (pairing words, the menu control and its sample, the window, the older sentences), each one commit, so the window's open point holds only Task 7.3. The server sample is the menu's only: the window's row is a Mac's row with another facts line, which Task 4.3 tests. Cost if wrong: none.
 
 ## Open points for the maintainer
 
 Everything below is built as drafted; only merging waits.
 
-1. **The new words** (table above, every row not marked "yes"). PR 2 waits for W1 and W2, PR 6 for W4 to W21, PR 7 for W23 and W24, PR 8 for W25.
-2. **`connect` to a server whose `mosh-server` is missing.** Today it asks "Install mosh now? [y/N]" and runs the automatic fixes (`ConnectRunner.swift:135`), which on a server never install anything (tools are a password tab), so a yes always ends "mosh still isn't installed. Opening over ssh instead." Built: for a server the question is not asked and today's sentence `<reason> Opening over ssh instead.` is said (Task 6.4). The alternative is opening the apt tab from there.
+1. **The new words** (table above, every row not marked "yes"). PR 2 waits for W1 and W2, PR 6 for W4 to W21, PR 7 for W23, W24 and W26 (and open point 3), PR 8 for W25.
+2. **`connect` to a server whose `mosh-server` is missing.** Today it asks "Install mosh now? [y/N]" and runs the automatic fixes (`ConnectRunner.swift:135`), which on a server never install the server's tools (they are a password tab), so a yes always ends "mosh still isn't installed. Opening over ssh instead." Built: for a server missing `mosh-server` the question is not asked and today's sentence `<reason> Opening over ssh instead.` is said; when this Mac's mosh is missing, the question stays (Task 6.4). The alternative is opening the apt tab from there.
+3. **The window's add control for a server** (Task 7.3). The design's question 3 (a) puts "Add a Linux Server…" beside "Add a Mac…" but names no page, and the Add a Mac page speaks only of a Mac's Sharing settings. Built: a sidebar row `Add a Linux Server…` right after `Add a Mac…`, opening a page with the heading `Add a Linux Server`, one sentence (W26) and the button; Settings' `No remote Macs yet. Add a Mac… in the sidebar adds one.` is left as it is. The alternatives are the button on the Add a Mac page (no new row or page), or the menu only (no change to the window). Only Task 7.3 changes with the answer.
 
 ## The order, and where #470 meets this plan
 
@@ -117,7 +127,7 @@ Everything below is built as drafted; only merging waits.
 | 4 | 4 the kind in the app | PR 1 (no shared file with 2) | after PR 3 |
 | 6 | 6 checklist, Remove, CLI | PR 4, #470, PR 2's number; W4 to W21 | after PR 4 |
 | 5 | 5 pairing probe | PR 4, PR 6 | after PR 6 |
-| 7 | 7 words and add control | PR 5; W22 to W24 | after PR 5 |
+| 7 | 7 words and add control | PR 5; W22 to W24, W26; open point 3 | after PR 5 |
 | 8 | 8 docs | #470, PR 7; W25 | last |
 
 **#470 (setup without Homebrew, branch `feat/261-11-turn-on`, 21 files, not merged).** It touches no host-script file and keeps the version at `0.17.0`; it adds `toolsScriptFloor = "0.17.0"`, which every Linux version is above. Overlaps:
@@ -152,11 +162,17 @@ Order: **#470 first, then PR 6** (R12). If PR 6 had to merge first, #470 would r
     #expect(try run(["mm_default_shell"], "mm_default_shell").stdout == "/bin/zsh\n")
     #expect(try run(["mm_ps_tty"], "mm_ps_tty 1").stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "??")
 }
-@Test func noCallSiteKeepsTheOldLine() throws {
-    let text = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("host/macmosh-host"), encoding: .utf8)
-    for old in ["/usr/bin/stat -f %m", "/usr/bin/stat -f %Lp", "ps -axo pid=,ppid=", "ps -o tty= -p", "xcode-select -p"] {
-        #expect(text.components(separatedBy: old).count == 2, "\(old) appears once, inside its helper")
+@Test func noCallSiteKeepsTheOldLine() throws {   // R20: comments are not call sites; a helper may hold its line twice (Task 2.1)
+    var text = try String(contentsOf: HostHarness.repoRoot().appendingPathComponent("host/macmosh-host"), encoding: .utf8)
+    let helpers = ["mm_stat_mtime": "/usr/bin/stat -f %m", "mm_stat_mode": "/usr/bin/stat -f %Lp", "mm_ps_all": "ps -axo pid=,ppid=",
+                   "mm_ps_tty": "ps -o tty= -p", "mm_git_placeholder_ok": "xcode-select -p"]
+    for (name, old) in helpers {
+        let cut = try String(HostHarness.scriptFunctions([name]).dropFirst("set -u\n".count))   // "name() {\n…\n}\n"
+        #expect(cut.contains(old), "\(name) holds \(old)")
+        text = text.replacingOccurrences(of: cut, with: "")
     }
+    let code = text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("#") }.joined(separator: "\n")
+    for old in helpers.values { #expect(!code.contains(old), "\(old) is left outside its helper") }
 }
 // StatusReportTests.versionAndUsage: #expect(version.stdout == "0.17.1\n")
 ```
@@ -192,7 +208,7 @@ Starting text for every task: #409 (`git show 7543adf7:<path>` for `host/macmosh
 ```
 
 - [ ] **Step 2: Run and see them fail.** `swift test --filter LinuxBranchTests`.
-- [ ] **Step 3: Add `MM_OS` and the Linux sides listed under Interfaces; raise the version to the next free minor (0.18.0); re-embed.** Every Linux side is `if [ "$MM_OS" = Linux ]; then …; else <old lines>; fi` inside the function; no function is defined twice. Functions cut with `scriptFunctions` need `MM_OS` set by the test.
+- [ ] **Step 3: Add `MM_OS` and the Linux sides listed under Interfaces; raise the version to the next free minor (0.18.0); re-embed.** Every Linux side is `if [ "${MM_OS:-}" = Linux ]; then …; else <old lines>; fi` inside the function; no function is defined twice. `scriptFunctions` starts its script with `set -u` (`HostHarness.swift:302-311`), so a bare `$MM_OS` would stop a cut function with "unbound variable": with `${MM_OS:-}` a cut function takes the Darwin side, which Task 1.1's `ScriptHelperTests` expect unchanged, and a `LinuxBranchTests` line that cuts a function starts with `MM_OS=Linux` (R21). `mm_ps_tty`'s Linux side repeats the `ps -o tty= -p "$1"` line and maps a lone `?` to `??`; `noCallSiteKeepsTheOldLine` allows that, because it looks only outside the helpers (R20).
 - [ ] **Step 4: Gate(`LinuxBranchTests|ScriptHelperTests|StatusReportTests|DeskTests|DeskLifeTests|CloneDeskTests|KeepTests|AgentTests|HostStatusTests`)**, then `shellcheck host/macmosh-host`.
 - [ ] **Step 5: Commit** `Host script 0.18.0: the desk commands take a Linux branch` / `Part of #<child 2>`.
 
@@ -284,7 +300,7 @@ Built on PR 2's branch (R3). **Before Task 3.2 is built, the coordinator checks 
 
 **Files:** Create `Tests/MacMoshKitTests/Fixtures/status/linux.txt`, `Tests/MacMoshKitTests/Fixtures/host-install/commands.txt`. Modify `Tests/MacMoshKitTests/HostStatusTests.swift`, `Tests/MacMoshKitTests/HostInstallerTests.swift`.
 
-**Interfaces.** Produces `linux.txt`: the record order of Task 2.3 with header `macmosh-host<TAB>1<TAB>0.1.0`, `os<TAB>24.04<TAB>x86_64`, `system<TAB>linux<TAB>ubuntu`, `console<TAB>alex<TAB>self`, `server<TAB>up`, `linger<TAB>yes`, `tool<TAB>mosh-server<TAB>/usr/bin/mosh-server<TAB>1.4.0`, `tool<TAB>tmux<TAB>/usr/bin/tmux<TAB>3.4`, one `desk` `Den` with two `window` lines, one `def` for `Den` in `/home/alex/Development/den`, `end`. `commands.txt`: `#` comment lines saying the format and both readers (as `Fixtures/address/repository-addresses.txt` does), then `install<TAB>` + `copyCommand` with `{N}`, `update<TAB>` + `updateCommand` with `{N}` and `{T}` (R11).
+**Interfaces.** Produces `linux.txt`: the record order of Task 2.3 with header `macmosh-host<TAB>1<TAB>0.1.0`, `os<TAB>24.04<TAB>x86_64`, `system<TAB>linux<TAB>ubuntu`, `console<TAB>alex<TAB>self`, `server<TAB>up`, `linger<TAB>yes`, `tool<TAB>mosh-server<TAB>/usr/bin/mosh-server<TAB>1.4.0`, `tool<TAB>tmux<TAB>/usr/bin/tmux<TAB>3.4`, one `desk` `Den` with two `window` lines and their two `windowinfo` lines (`windowinfo<TAB>Den<TAB>0<TAB>@1<TAB>1<TAB>0`, `windowinfo<TAB>Den<TAB>1<TAB>@2<TAB>0<TAB>0`; `mm_desk_records` prints them after each desk's windows, `host/macmosh-host:2654-2656`), one `def` for `Den` in `/home/alex/Development/den`, `end`. `commands.txt`: `#` comment lines saying the format and both readers (as `Fixtures/address/repository-addresses.txt` does), then `install<TAB>` + `copyCommand` with `{N}`, `update<TAB>` + `updateCommand` with `{N}` and `{T}` (R11).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -316,9 +332,9 @@ Built on PR 2's branch (R3). **Before Task 3.2 is built, the coordinator checks 
 **Interfaces.** The script (plain bash, `#!/bin/bash`, `set -uo pipefail` because it carries on and reports, no `rm`, no `set -x`, precedent `scripts/ci/try-title.sh`) uses a temporary `HOME`, `MACMOSH_HOME` and `MACMOSH_SOCKET=macmosh-test-linux-$$`, writes `PASS`, `FAIL` or `NOTE` rows to a TSV and a `| Fact | Found |` table to `$GITHUB_STEP_SUMMARY`, and exits 1 on any `FAIL`. In order:
 
 1. Facts, printed and checked: `uname -s` is `Linux`; `uname -m`; `id -un` equals `$USER`; `ps -o tty= -p <pid of a setsid sleep with no terminal>` (NOTE its value; FAIL only if it is neither `?` nor `??`); `loginctl show-user "$(id -un)" --property=Linger --value` is `yes` or `no`; `locale -a` (NOTE; NOTE whether `en_US.utf8` is listed); `ID` and `VERSION_ID` of `/etc/os-release`; `command -v scutil pmset` finds nothing; `command -v systemd-run`.
-2. Install: each `commands.txt` line under `/bin/sh` and `/bin/bash`, `{N}` from `wc -c < host/macmosh-host`, `{T}` `0123456789abcdef`, stdin the script; exit 0 and `cmp` equal; a wrong `{N}` exits 1 and leaves no `.new*` file.
+2. Install: the `install` and `update` lines of `commands.txt` (only those two names; the `probe` line Task 5.1 adds is run on its own), each under `/bin/sh` and `/bin/bash`, `{N}` from `wc -c < host/macmosh-host`, `{T}` `0123456789abcdef`, stdin the script; exit 0 and `cmp` equal; a wrong `{N}` exits 1 and leaves no `.new*` file.
 3. Desk commands on the installed script: `start`, `desk-new Den <dir>`, `desk-new Loft <dir> --no-reopen`, `desk-new Shed <dir> --command 'sleep 600'`, `desk-rename Den Attic`, `window-new Attic`, `window-name Attic <window> Spare`, `keep Attic`, `attach --dry-run Attic`, `attach --cc --dry-run Loft`, `status` (also with `env -u LANG -u LC_ALL -u LC_CTYPE`), `desk-remove Shed --kill`; each exit 0; no window named `[tmux]` (Review Focus 2).
-4. Contract: the record types of `status`, in order, equal those of `Tests/MacMoshKitTests/Fixtures/status/linux.txt`, counting each `tool`, `desk`, `window`, `windowinfo` and `def` run as one entry; the `console` record has three fields ending `self`.
+4. Contract: the record types of `status`, each taken once in the order it first appears, equal those of `Tests/MacMoshKitTests/Fixtures/status/linux.txt` taken the same way (`macmosh-host os system console server linger tool desk window windowinfo def end`). Two desks are left (Attic and Loft), so `desk`, `window` and `windowinfo` alternate; first appearance compares them as one desk's (R22). A `view` record, or any type the fixture lacks, is a FAIL. The `console` record has three fields ending `self`.
 5. Lingering: if `loginctl enable-linger` succeeds, `start` again goes through `systemd-run` (the host log names it) and the server is up; then `loginctl disable-linger`. If not allowed, NOTE.
 6. Clean-up: `tmux -L "$MACMOSH_SOCKET" kill-server`; the temporary folders are left for the runner to discard.
 
@@ -419,7 +435,7 @@ Starting text: `chain-225-v-app.diff` (R1), joined with rule 5a and the third `O
 }
 @Test func aServerHasNoGlanceCells()
 @Test func aReadyServerHasNoShareScreenLidOrRestart() { #expect(ButtonRules.forHeadline(readyLinux).isEmpty) }
-@Test func aReadyMacKeepsItsThreeButtons()
+@Test func aReadyMacKeepsItsButtons()   // a laptop report (`battery present`): Share screen, the lid switch, Restart…; a desktop: Share screen, Restart… (`ButtonRules.swift:62-66`, `lid` `:81`)
 ```
 
 - [ ] **Step 2: Run and see them fail.** `swift test --filter 'StatusFormatTests|ButtonRulesTests'`.
@@ -469,7 +485,7 @@ func lingerPassesFailsOrIsUnknown(linger: HostStatus.Tri, passed: Bool?)   // an
 
 **Files:** Modify `Sources/MacMoshKit/Setup/Checklist.swift` (`fix` `.deskServerAndSignIns` case `:378-382`; beside `installHomebrew` `:536-562`), `Sources/MacMoshKit/Model/Workhorse.swift` (`lingerByMacMosh`), `Sources/macmosh/PrepareCommand.swift` (`:23-60`), `Tests/MacMoshKitTests/Support/Samples.swift` (`Workhorse.sample` gains `lingerByMacMosh:`). Test: `LinuxChecklistTests.swift`, `WorkhorseSystemTests.swift`, new `Tests/MacMoshHostTests/LinuxTabCommandTests.swift`.
 
-**Interfaces.** Produces `Workhorse.lingerByMacMosh: Bool?` (`decodeIfPresent`; init parameter `lingerByMacMosh: Bool? = nil` after `system`); `Checklist.aptCommand: String` (W-cmd, exactly); `Checklist.sudoRefusedCode: Int32 = 90`; `Checklist.enableLingerCommand = "loginctl enable-linger"`; `public func installTools(for w: Workhorse, interactive: InteractiveRunner, ui: Interaction) async -> Int32` and `public func enableLinger(for w: Workhorse, interactive: InteractiveRunner, ui: Interaction) async -> Int32`, both shaped like `installHomebrew` (check, `cantVerify` guard, say the command, ask, `runAttached` with a tty; `installTools` ends with W12 on 90 and W13 on another non-zero code; `enableLinger` on 0 saves `lingerByMacMosh = true` through `store.update`, on non-zero leaves loginctl's own output and returns its code). For a server the desk-server fix says W10 and sends `SSHInvocation.hostCommand(["start"])`; never `kickstartCommand`. `PrepareCommand` gains `--install-tools` and `--enable-linger` (help W20), joining the flags that run on their own (W21).
+**Interfaces.** Produces `Workhorse.lingerByMacMosh: Bool?` (`decodeIfPresent`; init parameter `lingerByMacMosh: Bool? = nil` after `system`); `Checklist.aptCommand: String` (W-cmd, exactly); `Checklist.sudoRefusedCode: Int32 = 90`; `Checklist.enableLingerCommand = "loginctl enable-linger"`; `public func installTools(for w: Workhorse, interactive: InteractiveRunner, ui: Interaction) async -> Int32` and `public func enableLinger(for w: Workhorse, interactive: InteractiveRunner, ui: Interaction) async -> Int32`, both shaped like `installHomebrew` (`Checklist.swift:536-562`: check, `cantVerify` guard, say the words, ask, `runAttached` with a tty). `installTools` says W11 in order (already installed: its own line, exit 0; not yes: today's `Nothing was installed.`), ends with W12 on 90, W13 on another non-zero code, and W11's success line on 0. `enableLinger` says W14 in order (not yes: `Nothing was changed.`), on 0 saves `lingerByMacMosh = true` through `store.update` and says W8's `Lingering is on.`, on non-zero leaves loginctl's own output and returns its code. Neither has a sentence about what an installer does; that line of `installHomebrew` is Homebrew's (R23). For a server the desk-server fix says W10 and sends `SSHInvocation.hostCommand(["start"])`; never `kickstartCommand`. `PrepareCommand` gains `--install-tools` and `--enable-linger` (help W20), joining the flags that run on their own (W21).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -519,9 +535,9 @@ func lingerPassesFailsOrIsUnknown(linger: HostStatus.Tri, passed: Bool?)   // an
 
 ### Task 6.4: the commands: refusals, JSON and `connect`
 
-**Files:** Create `Sources/MacMoshKit/Setup/MachineKindRule.swift`, `Tests/MacMoshKitTests/MachineKindRuleTests.swift`. Modify `Sources/macmosh/ScreenCommand.swift`, `RestartCommand.swift`, `PowerCommand.swift`, `UnlockCommand.swift`, `PrepareCommand.swift`, `Sources/MacMoshKit/Format/StatusFormat.swift` (`StatusRow` `:292-315`, `ListRow` `:317-344`), `Sources/macmosh/ConnectCommand.swift` (`installMosh` `:27`). Test: `StatusFormatTests.swift` (`jsonHasAStableShape` `:585`, `listJSONHasAStableShape` `:635`), `ConnectTests.swift`.
+**Files:** Create `Sources/MacMoshKit/Setup/MachineKindRule.swift`, `Tests/MacMoshKitTests/MachineKindRuleTests.swift`. Modify `Sources/macmosh/ScreenCommand.swift`, `RestartCommand.swift`, `PowerCommand.swift`, `UnlockCommand.swift`, `PrepareCommand.swift`, `Sources/MacMoshKit/Format/StatusFormat.swift` (`StatusRow` `:292-315`, `ListRow` `:317-344`), `Sources/MacMoshKit/Connect/ConnectRunner.swift` (the install question, `:121-149`). Test: `StatusFormatTests.swift` (`jsonHasAStableShape` `:585`, `listJSONHasAStableShape` `:635`), `ConnectTests.swift`.
 
-**Interfaces.** Produces `public enum MachineNeed: Sendable { case mac, linux }` and `public enum MachineKindRule { public static func refusal(_ w: Workhorse, needs: MachineNeed) -> String? }` (W18 for a server asked for a Mac's command, W19 for a Mac asked for a server's, nil otherwise). `screen`, `restart`, `power`, `unlock`, `prepare --install-homebrew` and `prepare --restart-desk-server` call it with `.mac`, `--install-tools` and `--enable-linger` with `.linux`, after `findForRecovery` and before any ssh call, ending with `ui.finish(2, reason: refusal)` and exit 2. JSON: `ListRow.system` and `StatusRow.system` (`"linux"`, else `"darwin"`), `StatusRow.systemID` (`String?`, encoded as `null` when nil) (R14). `connect` passes `installMosh: nil` for `w.isLinux`, so `ConnectRunner` says today's `<reason> Opening over ssh instead.` (open point 2).
+**Interfaces.** Produces `public enum MachineNeed: Sendable { case mac, linux }` and `public enum MachineKindRule { public static func refusal(_ w: Workhorse, needs: MachineNeed) -> String? }` (W18 for a server asked for a Mac's command, W19 for a Mac asked for a server's, nil otherwise). `screen`, `restart`, `power`, `unlock`, `prepare --install-homebrew` and `prepare --restart-desk-server` call it with `.mac`, `--install-tools` and `--enable-linger` with `.linux`, after `findForRecovery` and before any ssh call, ending with `ui.finish(2, reason: refusal)` and exit 2. JSON: `ListRow.system` and `StatusRow.system` (`"linux"`, else `"darwin"`), `StatusRow.systemID` (`String?`, encoded as `null` when nil) (R14). In `ConnectRunner.connect`, the "Install mosh now?" question is skipped when `check.isLinux` and the missing tool is the server's (`lacksMoshServer(check.status)`), so it says today's `<reason> Opening over ssh instead.` (open point 2). When it is this Mac's mosh that is missing, a server still gets the question: `applyAutomaticFixes` installs this Mac's mosh (`moshInstalled` is this Mac's check) and the server's `toolsInstalled` passes when its tools are there. `ConnectCommand.swift` is unchanged (R24).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -534,7 +550,10 @@ func lingerPassesFailsOrIsUnknown(linger: HostStatus.Tri, passed: Bool?)   // an
 // StatusFormatTests.jsonHasAStableShape: keys == ["checkedAt", "desks", "hint", "homeReachable", "id", "name", "reason", "state", "system", "systemID"]
 // StatusFormatTests.listJSONHasAStableShape: keys == ["homeAddress", "id", "lastSeen", "localName", "mainAddress", "mode", "name", "paired", "system", "user"]
 @Test func aMacsJSONSaysDarwinAndNoSystemID()            // "system":"darwin", "systemID":null
-@Test func aServerMissingMoshServerIsNotAskedToInstall() // ConnectTests: installMosh nil for a linux workhorse; ui never asked; said "mosh-server isn't installed on Shed. Opening over ssh instead."
+@Test func aServerMissingMoshServerIsNotAskedToInstall() // ConnectTests: linux report without mosh-server, standardInputIsTerminal, installMosh given:
+                                                         // ui never asked, installMosh never called; said "mosh-server isn't installed on Shed. Opening over ssh instead."
+@Test func aServerStillOffersToInstallThisMacsMosh()     // linux report with mosh-server, findMosh nil: asked "… Install mosh now? [y/N] "
+@Test func aMacMissingMoshServerIsStillAsked()           // today's behaviour
 ```
 
 - [ ] **Step 2: Run and see them fail.** `swift test --filter 'MachineKindRuleTests|StatusFormatTests|ConnectTests'`.
@@ -578,37 +597,71 @@ func theProbeAnswerGivesTheNameAndTheKind(answer: String, name: String?, system:
 
 ## PR 7: words and the add control (design task 7)
 
-### Task 7.1: Add a Linux Server…
+Four tasks, one commit each, so open point 3's answer changes only Task 7.3.
 
-**Files:** Modify `Sources/MacMoshKit/Board/ButtonRules.swift` (`addAMac` `:170`), `Sources/MacMoshKit/Menu/MenuModel.swift` (`:141`), `Sources/MacMoshKit/Board/WindowPage.swift` (sidebar `:514`, Add a Mac page `:576-605`), `Sources/MacMoshKit/Board/SettingsPage.swift` (`:79-80`), `Sources/MacMoshApp/Window/AddMacPageView.swift`, `Sources/MacMoshApp/Window/MainWindow.swift` (sidebar), `Sources/macmosh/PairCommand.swift`, `Sources/MacMoshKit/Setup/Pairing.swift` (`:95-110`), `LinuxWords.swift`, `Sources/MacMoshKit/Board/SampleWindow.swift`, `Sources/MacMoshKit/Menu/SampleMenu.swift`, `Tests/MacMoshKitTests/Fixtures/menu/every-sample-menu.txt`. Test: `ButtonRulesTests.swift`, `MenuModelTests.swift`, `PairingTests.swift`, `LinuxWordsTests.swift`, `MenuStoredCopyTests.swift`, `SampleWindowTests.swift`.
+### Task 7.1: `pair --linux`
 
-**Interfaces.** Produces `ButtonRules.addALinuxServer = ActionButton(key: "addLinux", title: "Add a Linux Server…", action: .tab(["pair", "--linux"]))`, listed right after `addAMac` wherever `addAMac` is listed; `PairCommand` flag `--linux`, passed to `Pairing.add` as `wording: PairingWording` (`.mac` default, `.linuxServer`), which changes only the three sentences of W23. A sample `linux-server` (menu and window) with `Attic` a Ready remote Mac and `Shed` a Ready server with desk `logs`, `192.168.1.20`, facts `Ubuntu 24.04`, so the picture workflows draw the row for the owner (D11).
+**Files:** Modify `Sources/macmosh/PairCommand.swift` (flag; `chooseTarget` call `:24-27`; `:39`), `Sources/MacMoshKit/Setup/Pairing.swift` (`pair` `:85-110`, `chooseTarget` `:161-185`, `describe` `:282-292`), `LinuxWords.swift`. Test: `PairingTests.swift`, `LinuxWordsTests.swift`.
+
+**Interfaces.** Produces `public enum PairingWording: Sendable { case mac, linuxServer }`; `pair(_:confirmedFingerprint:ui:wording: PairingWording = .mac)` (the three W23 sentences are said in `pair`, not `add`); `chooseTarget(ui:tailscale:currentUser:wording: PairingWording = .mac)`, which for `.linuxServer` lists no Tailscale device (the design's non-goal: "The person types the address") and asks W23's two questions; `describe(_:wording:)`. `PairCommand` gains `@Flag var linux = false` (help W23) and passes `.linuxServer` when it is set, or when the saved workhorse named is `isLinux`; with no target chosen it says W23's sentence in place of `:39`'s. The abstract and the argument's help stay as they are (R25). A Mac's words are unchanged.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```swift
-@Test func theAddControlsComeInOrder()                  // in the menu, the sidebar and Settings: "Add a Linux Server…" right after "Add a Mac…"
-@Test func addALinuxServerOpensThePairTabForAServer() { #expect(ButtonRules.addALinuxServer.action == .tab(["pair", "--linux"])) }
-@Test func aServersPairingTabNeverSaysRemoteMac()        // wording .linuxServer: no ui line contains "remote Mac" or "that Mac"
-@Test func aMacsPairingTabIsUnchanged()
-// MenuStoredCopyTests: everySampleMenu().count == 12 and the stored file regenerated
+@Test func aServersPairingTabNeverSaysRemoteMac()   // wording .linuxServer, the probe failing with authDenied: no ui line contains "remote Mac" or "that Mac"
+@Test func aServersPickerListsNoTailscaleDevice()    // tailscale with two macOS peers, .linuxServer: asked "Server address: " then "User name on the server [alex]: "; nothing listed
+@Test func aMacsPairingTabIsUnchanged()              // .mac: today's lines, the Tailscale list included
+// LinuxWordsTests: each W23 string equals its draft text
 ```
 
-- [ ] **Step 2: Run and see them fail.** `swift test --filter 'ButtonRulesTests|MenuModelTests|PairingTests|MenuStoredCopyTests|SampleWindowTests'`.
-- [ ] **Step 3: Implement**; regenerate the stored menu copy the way `MenuStoredCopyTests` says.
-- [ ] **Step 4: Gate(`ButtonRulesTests|MenuModelTests|PairingTests|MenuStoredCopyTests|SampleWindowTests|WindowPageTests|LinuxWordsTests`).**
-- [ ] **Step 5: Commit** `Add a Linux Server… sits beside Add a Mac…` / `Part of #<child 7>`.
-
-### Task 7.2: the older sentences a server reaches
-
-**Files:** Modify the sites below, each choosing its words by `w.isLinux` (a Mac's words unchanged): `Sources/MacMoshKit/Setup/Pairing.swift:101`, `:103`, `:109`, `Pairing.explain` `:205-230`; `Sources/MacMoshKit/Host/HostCommands.swift` (the "remote Mac" failures, `:167`, `:189-201`, `:213`); `Sources/MacMoshKit/Format/DeskFormat.swift:93-95`; `Sources/MacMoshKit/Setup/Removal.swift:152`; `Sources/MacMoshKit/Setup/WorkhorseChecks.swift:127`, `:156` (any left after Task 6.1); `Sources/macmosh/PrepareCommand.swift:8`, `:11`; `PairCommand.swift:39`. Test: one test per file in its existing suite.
-
-**Interfaces.** Consumes `Workhorse.isLinux`. Each sentence that names "the remote Mac" takes the machine's name for a server (W24); where a function has no workhorse (`HostCommands.noAnswer`), it gains one.
-
-- [ ] **Step 1: Write the failing tests**: for each site, `#expect(!text.contains("remote Mac"))` with a server workhorse named `Shed`, and `#expect(text == <today's text>)` with a Mac.
-- [ ] **Step 2: Run and see them fail.** `swift test --filter 'PairingTests|HostCommandsTests|DeskFormatWindowTests|RemovalTests|ChecklistTests'`.
+- [ ] **Step 2: Run and see them fail.** `swift test --filter 'PairingTests|LinuxWordsTests'`.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Gate(`PairingTests|HostCommandsTests|DeskFormatWindowTests|RemovalTests|ChecklistTests|LinuxWordsTests`).**
+- [ ] **Step 4: Gate(`PairingTests|LinuxWordsTests`).**
+- [ ] **Step 5: Commit** `macmosh pair --linux pairs a server in a server's words` / `Part of #<child 7>`.
+
+### Task 7.2: Add a Linux Server… in the menu, and a server sample
+
+**Files:** Modify `Sources/MacMoshKit/Board/ButtonRules.swift` (`addAMac` `:170`), `Sources/MacMoshKit/Menu/MenuModel.swift` (`:139-142`, `:162`), `Sources/MacMoshKit/Menu/MenuLog.swift:87` (doc comment), `Sources/MacMoshKit/Menu/SampleMenu.swift`, `Tests/MacMoshKitTests/Support/MenuSamples.swift` (`everySampleInput`), `Tests/MacMoshKitTests/Fixtures/menu/every-sample-menu.txt` (regenerated), `.github/workflows/ci.yml:78`, `scripts/ci/drive-menu-bar.sh:401`. Test: `ButtonRulesTests.swift`, `MenuModelTests.swift`, `MenuLogTests.swift` (`:41`, `:286`, `:325`), `MenuStoredCopyTests.swift` (`:14-15`), `MenuBarPicturesTests.swift:20`.
+
+**Interfaces.** Produces `ButtonRules.addALinuxServer = ActionButton(key: "addLinux", title: "Add a Linux Server…", action: .tab(["pair", "--linux"]))`, right after `addAMac` in both menu lists, so the empty menu has three lines: `menu refreshed: symbol=plus.circle workhorses=0 lines=3` in `MenuLog`'s comment, `MenuLogTests` and `ci.yml:78`. `SampleMenu.linuxServer = "linux-server"` (menu only; the window's row is the same row): `Attic` a Ready remote Mac and `Shed` a Ready server with desk `logs`, `192.168.1.20`, report `system linux ubuntu`, `os 24.04`; added to `everySampleInput()` (count 12) and to `drive-menu-bar.sh`'s `samples=` list and its pin, so the menu picture workflow draws the server's row for the owner (map-b D11).
+
+- [ ] **Step 1: Write the failing tests**
+
+```swift
+@Test func addALinuxServerOpensThePairTabForAServer() { #expect(ButtonRules.addALinuxServer.action == .tab(["pair", "--linux"])) }
+@Test func theAddControlsComeInOrder()   // MenuModelTests: empty menu and full menu: "Add a Linux Server…" right after "Add a Mac…"
+// MenuLogTests :41, :286, :325: "… workhorses=0 lines=3"
+// MenuStoredCopyTests: everySampleMenu().count == 12; stored.count == 12 + moreSampleMenus().count
+// MenuBarPicturesTests: samples="… no-workhorses linux-server"
+```
+
+- [ ] **Step 2: Run and see them fail.** `swift test --filter 'ButtonRulesTests|MenuModelTests|MenuLogTests|MenuStoredCopyTests|MenuBarPicturesTests'`.
+- [ ] **Step 3: Implement**; regenerate the stored menu copy the way `MenuStoredCopyTests` says.
+- [ ] **Step 4: Gate(`ButtonRulesTests|MenuModelTests|MenuLogTests|MenuStoredCopyTests|MenuBarPicturesTests|MenuTreeTests|MenuMarkTests|MenuActionRunnerTests|MenuRefresherTests|SampleWindowTests`).**
+- [ ] **Step 5: Commit** `Add a Linux Server… sits beside Add a Mac… in the menu` / `Part of #<child 7>`.
+
+### Task 7.3: the window's Add a Linux Server (open point 3)
+
+**Files:** Modify `Sources/MacMoshKit/Board/WindowPage.swift` (`WindowSelection` `:491`, `resolve` `:503-511`, `SidebarItem.list` `:540-545`, `AddMacPage` `:576-605`), `Sources/MacMoshApp/Window/MainWindow.swift` (`:57-58`, `:233`, `WindowMarks`), `Sources/MacMoshApp/Window/AddMacPageView.swift` (a page with no steps draws no step list), `scripts/ci/drive-window.sh` (`sidebar_sample` `:907-913`: the row `addLinux|Add a Linux Server…`; the Tab check `:707-739` is unchanged, it looks only for rows it names). Test: `WindowPageTests.swift`, `SampleWindowTests.swift` (`:75-78`). No `DriveWindow*Tests` pins the sidebar's rows today.
+
+**Interfaces.** Produces `WindowSelection.addLinux`, `SidebarItem` `Add a Linux Server…` (symbol `plus`) right after `Add a Mac…`, and `AddMacPage.linuxServer` (heading, no intro, no steps, W26's sentence, `BoardButton(ButtonRules.addALinuxServer)`); `MainWindow` shows `AddMacPageView(page: .linuxServer, …)` for it, mark `sidebar.addLinux`. `SettingsWords.noWorkhorses` is unchanged.
+
+- [ ] **Step 1: Write the failing tests**: the sidebar's spoken labels end `"Add a Mac…", "Add a Linux Server…", "Settings"`; `WindowSelection.resolve(.addLinux, …) == .addLinux`; `AddMacPage.linuxServer.lines == [W26]`; `AddMacPage.standard` unchanged.
+- [ ] **Step 2: Run and see them fail.** `swift test --filter 'WindowPageTests|SampleWindowTests'`.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Gate(`WindowPageTests|SampleWindowTests|SettingsPageTests|BoardModelTests|DriveWindowBarsTests|DriveWindowEmptyTests|DriveWindowGoneTests|LinuxWordsTests`)**, then `shellcheck scripts/ci/drive-window.sh`.
+- [ ] **Step 5: Commit** `The window adds a Linux server from its own sidebar row` / `Part of #<child 7>`.
+
+### Task 7.4: the older sentences a server reaches
+
+**Files:** Modify the sites below, each choosing its words by `w.isLinux` (a Mac's words unchanged): `Pairing.explain` `:199-237` (gains `wording: PairingWording = .mac`; `PairCommand` passes Task 7.1's); `Sources/MacMoshKit/Host/HostCommands.swift` (the "remote Mac" failures `:189-201`, `:213`; `noAnswer` `:167`, below); `Sources/MacMoshKit/Format/DeskFormat.swift:93-95`, `noWindowIDs` `:252-254` (gains `on w: Workhorse`; its caller `DeskFlow.swift:360`); `Sources/MacMoshKit/Board/WindowActionRunner.swift:382`, `:436`; `Sources/MacMoshKit/Setup/Removal.swift:152`; `Sources/MacMoshKit/Setup/WorkhorseChecks.swift:127`, `:156` (any left after Task 6.1); `Sources/macmosh/PrepareCommand.swift:8`, `:11`. Test: one test per file in its existing suite.
+
+**Interfaces.** Consumes `Workhorse.isLinux`. Each sentence that names "the remote Mac" takes the machine's name for a server (W24). `HostCommands.noAnswer` stays a `static let` (a Mac's sentence, unchanged), because `WindowActionRunner` compares a failure with it to spot a timeout; a new `static func noAnswer(for w: Workhorse) -> String` gives a server's, `error(for:)` gains the workhorse, and the two comparisons use `noAnswer(for: w)` (R26).
+
+- [ ] **Step 1: Write the failing tests**: for each site, `#expect(!text.contains("remote Mac"))` with a server workhorse named `Shed`, and `#expect(text == <today's text>)` with a Mac; `WindowActionRunnerTests`: a server's timeout still marks the line unsure.
+- [ ] **Step 2: Run and see them fail.** `swift test --filter 'PairingTests|HostCommandsTests|DeskFormatWindowTests|RemovalTests|ChecklistTests|WindowActionRunnerTests'`.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Gate(`PairingTests|HostCommandsTests|DeskFormatWindowTests|RemovalTests|ChecklistTests|WindowActionRunnerTests|LinuxWordsTests`).**
 - [ ] **Step 5: Commit** `A Linux server is never called a remote Mac` / `Part of #<child 7>`.
 
 ## PR 8: docs (design task 8)
@@ -660,10 +713,10 @@ If something's off: if `host-linux` is not in the list, it has not run on a pull
 
 ## Self-review
 
-**Spec coverage.** Why, What the person gets, Goals: Tasks 2.1 to 7.2. Non-goals and anti-goals: Rulings R7, R13; Task 4.2 (`aMacIsUnchanged`), 6.1 (linger never automatic), 2.1 to 2.4 (Darwin byte for byte). Constraints: Global Constraints. Section 1: Tasks 4.1, 4.2, 5.1. Section 2: Tasks 1.1, 2.1 to 2.4 (every row of its function table: `mm_console_user`, `mm_lock`, `mm_find_git`, `mm_server_children`, `mm_end_spare_shells`, `mm_first_window_shell`, `cmd_keep`, `cmd_desk_closed`, `cmd_install_agent` in 1.1 and 2.1; `mm_require_server`, `cmd_start`, `cmd_restart_server` in 2.2; `cmd_status` in 2.3; `mm_remove_authorized_key` in 1.1 and 2.1; `cmd_uninstall` in 2.4). Section 3: `OSSupport`, `StateResolver` 4.2; `summaryFacts`, `ButtonRules` 4.3; `WorkhorseChecks`, `applyAutomaticFixes` 6.1, 6.2; Remove 6.3; CLI 6.4; Connecting: the owner's section steps 6 and the "if something's off" list, plus Task 3.2's `locale -a`. Section 4: Tasks 6.2 (sudo, other exit), 2.2 (systemd-run), 6.3 (disable-linger), owner's section (UDP, locale, lock, half install). Section 5: Task 4.1 (old saved files), 4.2 (old report keeps saved kind), 2.3 (`system darwin` only). How it is tested: Tasks 2.1 to 2.4 (LinuxBranchTests), 3.1, 3.2, 4.1 to 6.4, the owner's section. Work table: row 0 R2; rows 1 to 8 PRs 1 to 8. Questions: Spec line and R10, R18, R19.
+**Spec coverage.** Why, What the person gets, Goals: Tasks 2.1 to 7.4. Non-goals and anti-goals: Rulings R7, R13; Task 4.2 (`aMacIsUnchanged`), 6.1 (linger never automatic), 2.1 to 2.4 (Darwin byte for byte). Constraints: Global Constraints. Section 1: Tasks 4.1, 4.2, 5.1. Section 2: Tasks 1.1, 2.1 to 2.4 (every row of its function table: `mm_console_user`, `mm_lock`, `mm_find_git`, `mm_server_children`, `mm_end_spare_shells`, `mm_first_window_shell`, `cmd_keep`, `cmd_desk_closed`, `cmd_install_agent` in 1.1 and 2.1; `mm_require_server`, `cmd_start`, `cmd_restart_server` in 2.2; `cmd_status` in 2.3; `mm_remove_authorized_key` in 1.1 and 2.1; `cmd_uninstall` in 2.4). Section 3: `OSSupport`, `StateResolver` 4.2; `summaryFacts`, `ButtonRules` 4.3; `WorkhorseChecks`, `applyAutomaticFixes` 6.1, 6.2; Remove 6.3; CLI 6.4; Connecting: the owner's section steps 6 and the "if something's off" list, plus Task 3.2's `locale -a`. Section 4: Tasks 6.2 (sudo, other exit), 2.2 (systemd-run), 6.3 (disable-linger), owner's section (UDP, locale, lock, half install). Section 5: Task 4.1 (old saved files), 4.2 (old report keeps saved kind), 2.3 (`system darwin` only). How it is tested: Tasks 2.1 to 2.4 (LinuxBranchTests), 3.1, 3.2, 4.1 to 6.4, the owner's section. Work table: row 0 R2; rows 1 to 8 PRs 1 to 8. Questions: Spec line and R10, R18, R19.
 
 **Step scan.** No step says "handle" or "as needed"; each code step names its signature and the values the design fixes; the bodies given are the design's algorithms (`mm_linux_start_server`, `mm_os_release_value`, the probe rule) and exact copy.
 
-**Type consistency.** `MachineSystem.isLinux(_:)`, `Workhorse.system`, `Workhorse.isLinux`, `CheckResult.isLinux`, `HostStatus.system`, `systemID`, `linger`, `Workhorse.lingerByMacMosh`, `CheckID.lingerOn`, `Checklist.aptCommand`, `installTools`, `enableLinger`, `Removal.disableLingerFloor`, `lingerLeftOn`, `MachineKindRule.refusal(_:needs:)`, `LinuxWords`, `Pairing.probeCommand`, `system(from:)` are each defined once and used with the same names after.
+**Type consistency.** `MachineSystem.isLinux(_:)`, `Workhorse.system`, `Workhorse.isLinux`, `CheckResult.isLinux`, `HostStatus.system`, `systemID`, `linger`, `Workhorse.lingerByMacMosh`, `CheckID.lingerOn`, `Checklist.aptCommand`, `installTools`, `enableLinger`, `Removal.disableLingerFloor`, `lingerLeftOn`, `MachineKindRule.refusal(_:needs:)`, `LinuxWords`, `Pairing.probeCommand`, `system(from:)`, `PairingWording`, `ButtonRules.addALinuxServer`, `WindowSelection.addLinux`, `AddMacPage.linuxServer`, `HostCommands.noAnswer(for:)` are each defined once and used with the same names after.
 
-**Proportion.** About 600 lines for a change of several thousand lines of code and tests; the code blocks are test names and assertions.
+**Proportion.** About 720 lines for a change of several thousand lines of code and tests; the code blocks are test names and assertions.
