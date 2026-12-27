@@ -28,16 +28,22 @@ import Testing
 
     // MARK: The command lines
 
-    @Test func theMoshLineIsTheOneTestedInSittingOne() {
+    @Test func theMoshLineIsSittingOnesWithMacMoshsFolderLast() {
         let p = ConnectPlanner.plan(workhorse: .sample(id: "mbp", user: "alex"), desk: DeskName("website")!, mode: .mosh,
                                     address: "workhorse", paths: .test, moshPath: "/opt/homebrew/bin/mosh",
                                     localeEnvironment: ["LANG": "en_GB.UTF-8"])
         #expect(p.argv.first == "/opt/homebrew/bin/mosh")
         #expect(p.argv.contains("--predict=adaptive"))
-        #expect(p.argv.contains("--server=MOSH_SERVER_NETWORK_TMOUT=604800 PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\" mosh-server"))
+        #expect(p.argv.contains("--server=MOSH_SERVER_NETWORK_TMOUT=604800 PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.macmosh/tools/bin\" mosh-server"))
         #expect(Array(p.argv.suffix(7)) == ["alex@workhorse", "--", "/bin/sh", "-c",
                                             "exec \"$HOME/.macmosh/macmosh-host\" attach \"$1\"", "macmosh-host", "website"])
         #expect(p.retryOnDrop == false && p.environment["LANG"] == nil)
+    }
+
+    @Test func theServerArgumentIsTheServerCommand() {
+        #expect(ConnectPlanner.serverCommand(timeout: "20")
+            == "MOSH_SERVER_NETWORK_TMOUT=20 PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.macmosh/tools/bin\" mosh-server")
+        #expect(plan(mode: .mosh).argv.contains("--server=" + ConnectPlanner.serverCommand()))
     }
 
     @Test func theMoshSshStringPinsTheKey() throws {

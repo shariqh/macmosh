@@ -19,12 +19,9 @@ extension HostScriptTests {
         static let systemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
         /// What the command on the server's side prints, looked for in what mosh-client draws.
         static let marker = "mosh-probe-marker"
-        /// A copy of the `--server` line that the change turning on MacMosh's own mosh will ship (design #261, step 11,
-        /// which adds `$HOME/.macmosh/tools/bin` for a remote Mac without Homebrew), not `ConnectPlanner`'s line of today.
-        /// When `ConnectPlanner`'s own line changes, this moves to it. `MOSH_SERVER_NETWORK_TMOUT=20` instead of the
-        /// app's week, so that a server whose client has gone ends soon.
-        static let serverCommand =
-            "MOSH_SERVER_NETWORK_TMOUT=20 PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.macmosh/tools/bin\" mosh-server"
+        /// The app's own `--server` command, with `MOSH_SERVER_NETWORK_TMOUT=20` instead of the app's week, so that a
+        /// server whose client has gone ends soon.
+        static let serverCommand = ConnectPlanner.serverCommand(timeout: "20")
         /// mosh's own failures before the network, by mosh.pl's lines at mosh-1.4.0: "requires Perl 5.14" (50), "Can't
         /// count colors" (314), Perl's own "Died at" from `close COLORCOUNT or die` (320; perlfunc's `die`: an empty
         /// LIST gives "Died", and " at" the script and line follow), "Cannot exec" (400, 411), "Bad MOSH" (419-433),

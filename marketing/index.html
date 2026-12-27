@@ -461,7 +461,7 @@
       <ol class="steps">
         <li><h3>Turn on sharing at the remote Mac.</h3><p>In System Settings &gt; General &gt; Sharing, turn on Remote Login and Screen Sharing.</p></li>
         <li><h3>Choose Add a Mac… on the daily Mac.</h3><p>A terminal tab opens. Type the remote Mac's address and user name, compare the key fingerprint, then type the remote Mac's password into ssh.</p></li>
-        <li><h3>Finish setting up the remote Mac.</h3><p>Choose <span class="ui">Finish setting up…</span> while it shows <span class="ui">Needs setting up</span>. Its tab installs mosh and tmux with Homebrew and puts MacMosh's small script and its login agent on the remote Mac.</p></li>
+        <li><h3>Finish setting up the remote Mac.</h3><p>Choose <span class="ui">Finish setting up…</span> while it shows <span class="ui">Needs setting up</span>. Its tab installs mosh and tmux, with Homebrew where the Mac has it, and puts MacMosh's small script and its login agent on the remote Mac.</p></li>
         <li><h3>Run any fix the tab prints.</h3><p>Run each <span class="ui">Fix: run macmosh …</span> line with the full path <code>/Applications/<wbr>MacMosh.app/<wbr>Contents/<wbr>Helpers/<wbr>macmosh</code>. These fixes need a password, such as keeping the remote Mac awake on power: the command shows what it runs, and you type the password into ssh.</p></li>
         <li><h3>Make your first desk.</h3><p>When the remote Mac shows <span class="ui">Ready</span>, <span class="ui">New desk…</span> makes your first desk.</p></li>
       </ol>
@@ -475,7 +475,7 @@
       <dl class="needs-list">
         <div><dt>The daily Mac</dt><dd>macOS 15 or later on Apple silicon.</dd></div>
         <div><dt>The remote Mac</dt><dd>macOS 15 or later on Apple silicon. Unlocking its disk over ssh after a restart also needs macOS 26 or later; on an older macOS, MacMosh says so and you unlock it at the Mac.</dd></div>
-        <div><dt>Homebrew</dt><dd>The package manager mosh and tmux come from. MacMosh uses it to install mosh on both Macs and tmux on the remote Mac. On the daily Mac you install it yourself; for the remote Mac, the checklist names a command that runs its installer.</dd></div>
+        <div><dt>Homebrew<small>Optional</small></dt><dd>Where it is installed, MacMosh uses it to install mosh and tmux. Without it, MacMosh gets them itself.</dd></div>
         <div><dt>A terminal</dt><dd>Apple's Terminal works. iTerm2 is optional.</dd></div>
         <div><dt>Tailscale<small>Optional</small></dt><dd>A private network between your own devices. It lets you reach the remote Mac away from home. At home, MacMosh uses the home network.</dd></div>
       </dl>

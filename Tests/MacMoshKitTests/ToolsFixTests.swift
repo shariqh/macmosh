@@ -4,8 +4,7 @@ import Testing
 
 /// Design #261, step 5 and "How it is tested", The fix: what `prepare --fix` does about the tools row. With Homebrew,
 /// `brew install` of the missing tools; without it, tmux and mosh-server fetched on this Mac, checked, and copied
-/// with their licences into `~/.macmosh/tools` on the remote Mac. Until task 11 no row asks for the fetch
-/// (`ToolsStayAsTodayTests`), so these tests call it directly. The network is always a stand-in and ssh a
+/// with their licences into `~/.macmosh/tools` on the remote Mac. The network is always a stand-in and ssh a
 /// `FakeRunner`.
 struct ToolsFixTests {
     static let attic = Workhorse.sample(id: "attic", name: "Attic", homeAddress: "192.168.1.20")
@@ -89,7 +88,7 @@ struct ToolsFixTests {
     func fetch(_ programs: [String], _ f: ChecklistFixture, ownTmuxInPlace: Bool = false) async -> [String] {
         let said = ProgressLines()
         await f.checklist.fetchTools(programs, for: Self.attic, address: Self.address, ownTmuxInPlace: ownTmuxInPlace,
-                                     progress: { said.add($0) })
+                                     offerHomebrew: true, progress: { said.add($0) })
         return said.all
     }
 
@@ -305,6 +304,7 @@ struct ToolsFixTests {
         #expect(toolsFix([Self.homebrew, Self.noMosh, Self.brews("tmux", "3.8")]) == .homebrew(["mosh"]))
         #expect(toolsFix([Self.homebrew, Self.brews("mosh-server", "1.4.0"), Self.noTmux]) == .homebrew(["tmux"]))
         #expect(toolsFix([Self.homebrew, Self.brews("mosh-server", "1.4.0"), Self.brews("tmux", "3.8")]) == nil)
+        #expect(toolsFix([Self.homebrew, Self.ours("mosh-server", "1.4.0"), Self.ours("tmux", nil)]) == .fetch(["tmux"]))
     }
 
     /// Without Homebrew, the missing programs and MacMosh's own that don't report their pin's version, tmux first.
@@ -419,6 +419,18 @@ struct ToolsFixTests {
         let said = ProgressLines()
         _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { said.add($0) })
         #expect(said.all.contains("That didn't work (exit code 1): Error: No such formula"))
+        #expect(!said.all.contains(Self.offer))
+    }
+
+    /// Where Homebrew is installed, the fetch only replaces MacMosh's own program that doesn't run, and a failure
+    /// offers no Homebrew: the remote Mac has it already.
+    @Test func aFailedFetchWithHomebrewOffersNoHomebrew() async {
+        let report = Self.report([Self.homebrew, Self.brews("mosh-server", "1.4.0"), Self.ours("tmux", nil)])
+        let f = fixture(report, network: network(tmux: .transportError))
+        let said = ProgressLines()
+        _ = await f.checklist.applyAutomaticFixes(for: Self.attic, progress: { said.add($0) })
+        #expect(said.all.contains("Getting tmux 3.8a from github.com/tmux/tmux-builds."))
+        #expect(said.all.contains("Couldn't reach github.com from this Mac. Nothing changed."))
         #expect(!said.all.contains(Self.offer))
     }
 }

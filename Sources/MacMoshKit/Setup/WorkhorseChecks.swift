@@ -25,23 +25,75 @@ enum WorkhorseChecks {
         case fetch([String])
     }
 
-    /// What `--fix` does when the tools row asks for it (`.automatic`); nil when there is nothing to do. Wherever
-    /// Homebrew is installed, `brew install` of the missing tools only, so a tmux in use is never replaced; without it,
-    /// MacMosh's own copies of the missing programs and of its own programs that don't work.
-    ///
-    /// Until step 4's table turns this on (design #261, task 11), the row asks for a fix only where Homebrew is
-    /// installed, so nothing reaches the fetch ("Shipping in one release"; `ToolsStayAsTodayTests`). Step 4's rows 2 and
-    /// 2m, which fetch MacMosh's broken program again where Homebrew is installed too, come with that table.
+    /// The rows of the tools check (design #261, step 4), worked out once for the row's words and for the fix. Each
+    /// list of missing tools is in `mosh-server`, `tmux` order.
+    enum ToolsRow: Sendable, Equatable {
+        /// Row 1: tmux and mosh-server both work.
+        case passes
+        /// Rows 2 and 2m: MacMosh's own `tmux` or `mosh-server` is there and doesn't work.
+        case broken(String)
+        /// Rows 3 and 4: Homebrew installs the missing ones.
+        case homebrew(missing: [String])
+        /// Row 5: MacMosh gets the missing ones from GitHub.
+        case fetch(missing: [String])
+        /// Row 6: as row 5, but the script on the remote Mac is older than `toolsScriptFloor`. The script's own fix
+        /// goes first, and the next look meets row 5.
+        case waitsForScript(missing: [String])
+        /// Row 7: no Homebrew, on a Mac MacMosh's programs don't run on, so Homebrew's installer is offered in a tab.
+        case homebrewTab(missing: [String])
+    }
+
+    /// The first script that knows `~/.macmosh/tools` (design #261, step 6; task 3).
+    static let toolsScriptFloor = "0.17.0"
+
+    /// Apple silicon and macOS 15 or later, what MacMosh's tmux and mosh need (design #261, step 4). A report with no
+    /// macOS version fits nothing.
+    static func fits(_ s: HostStatus) -> Bool {
+        guard s.arch == "arm64", let major = s.osVersion.split(separator: ".").first.flatMap({ Int($0) }) else {
+            return false
+        }
+        return major >= 15
+    }
+
+    /// Which of step 4's rows the report meets; the first that matches wins. With a script older than
+    /// `toolsScriptFloor` every tool with a path works, as before: MacMosh's own programs can't be there yet.
+    static func toolsRow(_ s: HostStatus, pins: [ToolPin] = ToolPins.all) -> ToolsRow {
+        func tool(_ name: String) -> HostStatus.Tool? { s.tools.first { $0.name == name && $0.path != nil } }
+        let newScript = HostInstaller.isAtLeast(s.scriptVersion, toolsScriptFloor)
+        func working(_ name: String) -> Bool {
+            guard let t = tool(name) else { return false }
+            return !newScript || works(t, next: s.tools.first { $0.name == "\(name)-next" }, pins: pins)
+        }
+        let tmuxWorks = working("tmux")
+        if tmuxWorks && working("mosh-server") { return .passes }
+        // A tool that has a path and doesn't work is MacMosh's own on a new script (`works`).
+        if tool("tmux") != nil && !tmuxWorks { return .broken("tmux") }
+        if tmuxWorks && tool("mosh-server") != nil { return .broken("mosh-server") }
+        let missing = ["mosh-server", "tmux"].filter { tool($0) == nil }
+        if tool("brew") != nil { return .homebrew(missing: missing) }
+        if !fits(s) { return .homebrewTab(missing: missing) }
+        return newScript ? .fetch(missing: missing) : .waitsForScript(missing: missing)
+    }
+
+    /// What `--fix` does when the tools row asks for it (`.automatic`); nil when there is nothing to do, exactly when
+    /// the row is not `.automatic`. Rows 3 and 4: `brew install` of the missing tools only, so a tmux in use is never
+    /// replaced. Rows 2, 2m and 5: MacMosh's own copies, tmux first. Without Homebrew, of every program that is missing
+    /// or doesn't work, in one press; where Homebrew is installed, only of MacMosh's own programs that don't work, and a
+    /// missing one waits for `brew install`.
     static func toolsFix(_ s: HostStatus, pins: [ToolPin] = ToolPins.all) -> ToolsFix? {
         func tool(_ name: String) -> HostStatus.Tool? { s.tools.first { $0.name == name && $0.path != nil } }
-        if tool("brew") != nil {
-            let formulas = ["mosh-server", "tmux"].filter { tool($0) == nil }.map { $0 == "mosh-server" ? "mosh" : $0 }
-            return formulas.isEmpty ? nil : .homebrew(formulas)
+        switch toolsRow(s, pins: pins) {
+        case .passes, .waitsForScript, .homebrewTab:
+            return nil
+        case .homebrew(let missing):
+            return .homebrew(missing.map { $0 == "mosh-server" ? "mosh" : $0 })
+        case .broken, .fetch:
+            let homebrew = tool("brew") != nil
+            return .fetch(["tmux", "mosh-server"].filter { name in
+                guard let t = tool(name) else { return !homebrew }
+                return !works(t, next: s.tools.first { $0.name == "\(name)-next" }, pins: pins)
+            })
         }
-        let wanted = ["tmux", "mosh-server"].filter { name in
-            tool(name).map { !works($0, next: s.tools.first { $0.name == "\(name)-next" }, pins: pins) } ?? true
-        }
-        return wanted.isEmpty ? nil : .fetch(wanted)
     }
 
     /// MacMosh's own program, in `~/.macmosh/tools/bin`, works when it reports its pin's version (design #261, step 4),
@@ -184,24 +236,36 @@ enum WorkhorseChecks {
         return outcome(.osAndChip, nil, .info, title, "macOS \(version)\(chip). \(recovery)")
     }
 
+    /// The tools row, from step 4's table (`toolsRow`; design #261, step 4).
     private static func tools(_ c: Context) -> CheckOutcome {
-        let title = "Homebrew, mosh and tmux are installed"
+        let title = "mosh and tmux are installed"
         guard let s = c.report else { return unknown(.toolsInstalled, title, c) }
         func tool(_ name: String) -> HostStatus.Tool? { s.tools.first { $0.name == name && $0.path != nil } }
-        let missing = ["mosh-server", "tmux"].filter { tool($0) == nil }
-        if missing.isEmpty {
+        func names(_ missing: [String]) -> String {
+            missing.joined(separator: " and ") + (missing.count == 1 ? " isn't" : " aren't")
+        }
+        func fromGitHub(_ missing: [String]) -> String {
+            "\(names(missing)) installed on \(c.name). MacMosh gets \(missing.count == 1 ? "it" : "them") from GitHub."
+        }
+        switch toolsRow(s) {
+        case .passes:
             let list = ["mosh-server", "tmux"].compactMap(tool).map { t in t.version.map { "\(t.name) \($0)" } ?? t.name }
             return outcome(.toolsInstalled, true, .auto, title, list.joined(separator: " and ") + ".")
-        }
-        let names = missing.joined(separator: " and ")
-        if tool("brew") != nil {
+        case .broken(let name):
             return outcome(.toolsInstalled, false, .auto, title,
-                           "\(names) \(missing.count == 1 ? "isn't" : "aren't") installed on \(c.name). MacMosh installs them with its Homebrew.",
-                           .automatic)
+                           "\(name) in ~/.macmosh/tools/bin doesn't run on \(c.name). MacMosh gets it again.", .automatic)
+        case .homebrew(let missing):
+            return outcome(.toolsInstalled, false, .auto, title,
+                           "\(names(missing)) installed on \(c.name). MacMosh installs them with its Homebrew.", .automatic)
+        case .fetch(let missing):
+            return outcome(.toolsInstalled, false, .auto, title, fromGitHub(missing), .automatic)
+        case .waitsForScript(let missing):
+            return outcome(.toolsInstalled, false, .auto, title, fromGitHub(missing))
+        case .homebrewTab(let missing):
+            return outcome(.toolsInstalled, false, .passwordTab, title,
+                           "\(names(missing)) installed on \(c.name), and neither is Homebrew. Homebrew's installer runs in a tab and asks for the Mac's password; then --fix installs the rest.",
+                           .tab(["prepare", c.id, "--install-homebrew"]))
         }
-        return outcome(.toolsInstalled, false, .passwordTab, title,
-                       "\(names) \(missing.count == 1 ? "isn't" : "aren't") installed on \(c.name), and neither is Homebrew. Homebrew's installer runs in a tab and asks for the Mac's password; then --fix installs the rest.",
-                       .tab(["prepare", c.id, "--install-homebrew"]))
     }
 
     private static func script(_ c: Context, installed: InstalledScript, builtIn: String) -> CheckOutcome {
