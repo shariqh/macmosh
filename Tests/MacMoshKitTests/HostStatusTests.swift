@@ -271,6 +271,18 @@ private func versionLine(in text: String) -> String {
         #expect(silent.canUnlockOverSSH)
     }
 
+    @Test func aServerCanNeverUnlockOverSSH() throws {
+        #expect(!OSSupport.canUnlockOverSSH(osVersion: "26.04", arch: "arm64", system: "linux"))
+        #expect(!OSSupport.canUnlockOverSSH(osVersion: nil, arch: nil, system: "linux"))
+        #expect(OSSupport.canUnlockOverSSH(osVersion: "27.3", arch: "arm64", system: "darwin"))
+        #expect(OSSupport.canUnlockOverSSH(osVersion: "27.3", arch: "arm64", system: nil))
+        // The report passes its own kind.
+        let server = try HostStatus.parse(report([["os", "26.04", "arm64"], ["system", "linux", "ubuntu"]]))
+        #expect(!server.canUnlockOverSSH)
+        let mac = try HostStatus.parse(report([["os", "27.3", "arm64"], ["system", "darwin"]]))
+        #expect(mac.canUnlockOverSSH)
+    }
+
     @Test func aWindowLineBeforeItsDeskIsKept() throws {
         let s = try HostStatus.parse(report([
             ["window", "web", "1", "vim"],

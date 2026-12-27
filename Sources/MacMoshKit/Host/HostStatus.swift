@@ -11,11 +11,12 @@ public enum HostStatusError: Error, Equatable {
 
 /// Whether a workhorse can be unlocked over ssh after a restart: Apple silicon and macOS 26 or later
 /// (design 5.5, 7.12). A value that is missing or can't be read counts as able, so the button is not
-/// hidden on a guess.
+/// hidden on a guess. A Linux server never can: the unlock is a Mac's FileVault (issue #225).
 public enum OSSupport {
     public static let firstMacOSWithSSHUnlock = 26
 
-    public static func canUnlockOverSSH(osVersion: String?, arch: String?) -> Bool {
+    public static func canUnlockOverSSH(osVersion: String?, arch: String?, system: String? = nil) -> Bool {
+        if MachineSystem.isLinux(system) { return false }
         if let arch, !arch.isEmpty, arch != "arm64" { return false }
         if let osVersion, let major = Int(osVersion.split(separator: ".").first ?? "") {
             return major >= firstMacOSWithSSHUnlock
@@ -194,10 +195,10 @@ public struct HostStatus: Sendable, Equatable {
     /// A workhorse with a battery is a laptop.
     public var isLaptop: Bool { battery.present }
 
-    /// `OSSupport` with this report's macOS version and chip.
+    /// `OSSupport` with this report's macOS version, chip and kind.
     public var canUnlockOverSSH: Bool {
         OSSupport.canUnlockOverSSH(osVersion: osVersion.isEmpty ? nil : osVersion,
-                                   arch: arch.isEmpty ? nil : arch)
+                                   arch: arch.isEmpty ? nil : arch, system: system)
     }
 
     /// The report's lines, each split at tabs. "\r\n" is one Character in Swift, so it is turned into "\n" first.
