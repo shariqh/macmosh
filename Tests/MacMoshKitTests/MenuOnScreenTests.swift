@@ -145,8 +145,9 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
     }
 
-    /// With no `sleep` given, the object's own wait runs after a close: the real `closingWait` (issue #180).
-    @Test(.timeLimit(.minutes(1))) func aCloseWaitsTheRealMomentWhenNoSleepIsGiven() async {
+    /// With no `sleep` given, the object's own wait runs after a close: the real `closingWait` (issue #180). Only a
+    /// lower bound on the time is checked, and no time limit is set: on a busy Mac this test took 56 seconds.
+    @Test func aCloseWaitsTheRealMomentWhenNoSleepIsGiven() async {
         let log = Lines()
         let answers = Answers([[ready()], [ready("Renamed")]])
         let r = MenuRefresher(load: { [.sample(id: "mbp", name: "MacBook Pro")] }, gather: { _ in answers.next() },
