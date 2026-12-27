@@ -41,7 +41,8 @@
 # check.
 # A form's success shows its Mac's page (issue #327): in "window-forms", Command-comma with the Rename form open asks
 # for Settings (a picture, rename-settings-behind), and "after Rename the window shows its Mac's page again" fails
-# unless Attic's sidebar row alone is then selected; NOT-SHOWN when Settings never showed behind the form.
+# when Attic's sidebar row is not selected or another row is, and is DIFFERS when a row gives no selected state;
+# NOT-SHOWN when Settings never showed behind the form.
 # The Settings page (issue 157, the "window-settings" sample) fails as settings_sample says.
 # Look step 1 adds two checks to the "six-desks" sample: Tab moves keyboard focus across the page's buttons (it fails
 # when Check now, New desk… or a desk's Open is never reached in 25 presses of Tab, or a press sets off the menu-open
