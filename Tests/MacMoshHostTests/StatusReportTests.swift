@@ -486,6 +486,9 @@ extension HostScriptTests {
         #""$MACMOSH_HOME/tools/bin/tmux" "$MACMOSH_HOME/tools/bin/tmux.next" "$MACMOSH_HOME"/tools/bin/tmux.new-* \"#,
         // start's move of a newer tmux into place (issue #261, "Later: new pins").
         #"if ! mv -f "$next" "$MACMOSH_HOME/tools/bin/tmux" 2>/dev/null; then"#,
+        // A server's start through systemd-run when lingering is on (issue #225): mm_tmux is a shell function, so
+        // systemd-run is given the tmux in use itself, with the same -u and socket as mm_tmux.
+        #"systemd-run --user --scope --quiet -- "$MM_TMUX" -u -L "$MACMOSH_SOCKET""#,
     ]
 
     /// The lines of a script that run tmux outside the allowed forms, so outside `mm_tmux`.
@@ -517,13 +520,30 @@ extension HostScriptTests {
         // The two lines that hand the terminal over are the only `exec` of tmux in the script.
         #expect(text.components(separatedBy: #"exec "${MM_TMUX:-tmux}" -L "$MACMOSH_SOCKET""#).count - 1 == 2)
         #expect(!text.contains("exec tmux"))
-        // Only `start` starts the desk server, so tmux's start-server appears once, inside `cmd_start`.
+        // Only `start` starts the desk server. tmux's start-server appears on two lines: the plain start, through
+        // mm_tmux, which names the socket, and a server's start through systemd-run (issue #225), which names it
+        // itself. Both are in the two functions that start the server's process; mm_start_server_process has one
+        // caller, inside `cmd_start`, and mm_linux_start_server one, inside mm_start_server_process.
         // (The subcommand `restart-server` ends in the same letters, so it is not counted.)
         let startServer = try Regex(#"(^|[^A-Za-z0-9_-])start-server"#)
-        #expect(text.matches(of: startServer).count == 1)
+        #expect(text.matches(of: startServer).count == 2)
+        let code = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("#") }
+        let startLines = code.filter { $0.contains(startServer) }
+        #expect(startLines.count == 2)
+        for line in startLines {
+            #expect(line.hasPrefix("mm_tmux ") || line.contains(#" -u -L "$MACMOSH_SOCKET" "#), "\(line)")
+        }
+        let starters = try HostHarness.scriptFunctions(["mm_start_server_process", "mm_linux_start_server"])
+        #expect(starters.matches(of: startServer).count == 2)
+        func callers(_ name: String) -> [String] { code.filter { $0.contains(name) && !$0.hasPrefix("\(name)() {") } }
+        #expect(callers("mm_start_server_process") == ["mm_start_server_process"])
         let startBody = try #require(text.components(separatedBy: "cmd_start() {\n").last?
             .components(separatedBy: "\n}\n").first)
-        #expect(startBody.contains(startServer))
+        #expect(startBody.contains("\n    mm_start_server_process\n"))
+        #expect(callers("mm_linux_start_server").count == 1)
+        #expect(try HostHarness.scriptFunctions(["mm_start_server_process"]).contains("mm_linux_start_server"))
     }
 
     /// The lines that set or test MM_TMUX, the tmux in use (issue #261), in `mm_find_tmux`, `mm_record_tmux` and the

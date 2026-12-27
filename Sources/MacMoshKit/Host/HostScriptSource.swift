@@ -137,6 +137,53 @@ mm_git_placeholder_ok() {
     [ -n "$dev" ] && [ -d "$dev" ]
 }
 
+# Starts the desk server's process: cmd_start is the only caller. On Linux, mm_linux_start_server tries first; when
+# it does not start the server, the plain start below runs, as on a Mac.
+mm_start_server_process() {
+    if [ "${MM_OS:-}" = Linux ] && mm_linux_start_server; then
+        return 0
+    fi
+    mm_tmux -f "$MACMOSH_HOME/tmux.conf" start-server >/dev/null 2>&1
+}
+
+# ---------------------------------------------------------------- Linux only
+
+# Whether lingering is on for this user: yes, no or unknown. With lingering, "a user manager is spawned for the user
+# at boot and kept around after logouts", and for show-user, "If no argument is specified, properties of the manager
+# will be shown." (https://www.freedesktop.org/software/systemd/man/latest/loginctl.html, read 2026-12-14, the
+# design's source 16), so the user is named. The by-hand run of 2026-12-15 saw Linger=yes in property form
+# (docs/sittings/ubuntu-sitting-results.md); what --value prints is unverified, so anything but yes or no, or a
+# failure, is unknown.
+mm_linger() {
+    local user value
+    user=$(id -un 2>/dev/null)
+    if [ -z "$user" ]; then
+        printf '%s' unknown
+        return 0
+    fi
+    value=$(loginctl show-user "$user" --property=Linger --value 2>/dev/null) || value=""
+    case "$value" in
+        yes | no) printf '%s' "$value" ;;
+        *) printf '%s' unknown ;;
+    esac
+}
+
+# Starts the desk server through systemd-run when lingering is on, so it runs in a scope of the user's manager,
+# which lingering keeps after the last sign-out. Without lingering, "user@.service and all services underneath it
+# are terminated" at the last logout (https://manpages.ubuntu.com/manpages/noble/en/man1/systemd-run.1.html, read
+# 2026-12-14, the design's source 15), which would end desks a plain start keeps, so then this does nothing.
+# mm_tmux is a shell function, so systemd-run is given the tmux in use, which cmd_start has just recorded (R6 of the
+# plan for issue #225). Lingering is read again at every start.
+# Unverified: whether systemd-run --user --scope returns once the tmux client exits, and whether a user bus is there
+# over a plain ssh login; the host-linux runner job and the sitting check both.
+# Returns 0 only when it ran and the server is up; otherwise the caller makes a plain start.
+mm_linux_start_server() {
+    [ "$(mm_linger)" = yes ] || return 1
+    command -v systemd-run >/dev/null 2>&1 || return 1
+    systemd-run --user --scope --quiet -- "$MM_TMUX" -u -L "$MACMOSH_SOCKET" -f "$MACMOSH_HOME/tmux.conf" start-server >/dev/null 2>&1 || return 1
+    mm_server_up
+}
+
 # ---------------------------------------------------------------- log
 
 # One line per subcommand: an ISO 8601 time, the subcommand and the result.
@@ -295,7 +342,7 @@ cmd_start() {
     fi
     mm_take_next_tmux
     mm_record_tmux
-    mm_tmux -f "$MACMOSH_HOME/tmux.conf" start-server >/dev/null 2>&1
+    mm_start_server_process
     if mm_server_up; then
         # The hook first, so a reopened desk whose shell ends at once is handled like any other.
         # Nothing is dropped here: a server that was down says nothing about why, so every
@@ -738,12 +785,21 @@ mm_release_lock() {
 # If the desk server is down: with nobody logged in at the screen, exit 3. Otherwise ask macOS to
 # run the login agent, wait up to 5 seconds, and exit 5 if the server is still down, or 3 if another
 # account is at the screen (this one may still be logged in behind it, so the agent is asked all the same).
-# This is the only way these subcommands get a server. They never start one themselves, because a
-# tmux server started from an ssh login can't read the keychain.
+# This is the only way these subcommands get a server. On a Mac they never start one themselves, because a
+# tmux server started from an ssh login can't read the keychain. On Linux, MacMosh installs no login agent and
+# nothing waits for a screen, and a login keychain to wait for is taken to be absent (unverified), so there this
+# runs start (cmd_start, which also reopens the desks marked to reopen) and exits 5 if the server is still down.
 mm_require_server() {
     # $1 the subcommand, for the log
     local who n=0
     if mm_server_up; then return 0; fi
+    if [ "${MM_OS:-}" = Linux ]; then
+        cmd_start >/dev/null 2>&1
+        if mm_server_up; then return 0; fi
+        echo "The desk server didn't start." >&2
+        mm_log "$1" "server did not start"
+        exit 5
+    fi
     who=$(mm_console_whose)
     if [ -z "$who" ]; then
         echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
@@ -2288,8 +2344,9 @@ cmd_restart_server() {
     # Check first: with nobody at the screen the server could not come back, so close nothing. With another
     # account there, a running server is a sign this one may be logged in behind it (unverified), and the app
     # offers this restart then, so it goes ahead; with the server down there is nothing to close, and
-    # mm_require_server exits 3 if the server does not come back.
-    if [ -z "$(mm_console_user)" ]; then
+    # mm_require_server exits 3 if the server does not come back. On Linux mm_require_server starts the server
+    # itself, so nobody needs to be at a screen.
+    if [ "${MM_OS:-}" != Linux ] && [ -z "$(mm_console_user)" ]; then
         echo "Nobody is logged in at this Mac's screen, so desks can't start. Log in first." >&2
         mm_log restart-server "nobody logged in"
         return 3

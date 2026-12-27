@@ -28,6 +28,13 @@ extension HostScriptTests {
         h.tmux(["has-session", "-t", "=\(name)"]).exitCode == 0
     }
 
+    private func serverUp(_ h: HostHarness) -> Bool { h.tmux(["list-sessions"]).exitCode == 0 }
+
+    private func serverPid(_ h: HostHarness) -> String { h.tmux(["display-message", "-p", "#{pid}"]).stdout }
+
+    /// The call `mm_linger` makes, as the stand-in loginctl noted it.
+    private static let lingerQuery = "show-user alex --property=Linger --value"
+
     /// The helpers `names` cut from the script as they are, then `lines`, run by /bin/bash in the harness's home.
     private func functions(_ h: HostHarness, _ names: [String], _ lines: String) throws
         -> (exitCode: Int32, stdout: String, stderr: String) {
@@ -94,6 +101,123 @@ extension HostScriptTests {
         #expect(h.standInCalls("stat") == [])
         #expect(h.standInCalls("ps") == ["-o tty= -p 1", "-axo pid=,ppid="])
         #expect(h.standInCalls("xcode-select") == ["-p"])
+    }
+
+    // MARK: - Lingering
+
+    @Test(arguments: [("yes\n", "yes"), ("no\n", "no"), ("maybe\n", "unknown"), ("", "unknown")])
+    func lingerIsYesNoOrUnknown(answer: String, record expected: String) throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.setStandIn("linger", answer)
+        let out = try functions(h, ["mm_linger"], "MM_OS=Linux\nmm_linger")
+        #expect(out.stdout == expected, "\(out.stderr)")
+        #expect(h.standInCalls("loginctl") == [Self.lingerQuery])
+    }
+
+    @Test func aFailingLoginctlGivesUnknown() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.setStandIn("linger", "yes\n")
+        try h.setStandIn("loginctl-fails", "")
+        let out = try functions(h, ["mm_linger"], "MM_OS=Linux\nmm_linger")
+        #expect(out.stdout == "unknown", "\(out.stderr)")
+        #expect(h.standInCalls("loginctl") == [Self.lingerQuery])
+    }
+
+    // MARK: - Starting the desk server
+
+    @Test func aDeskCommandStartsTheServerItselfAndReopensDesks() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        #expect(!serverUp(h))
+        let made = h.run(["desk-new", "Den", h.home.path])
+        #expect(made.exitCode == 0, "\(made.stderr)")
+        #expect(isOpen(h, "Den"))
+        // The server goes down, as at a restart of the server; the next desk command starts it and brings Den back,
+        // which is marked to reopen and is not permanent.
+        _ = h.tmux(["kill-server"])
+        try waitFor(seconds: 10) { !serverUp(h) }
+        let second = h.run(["desk-new", "Loft", h.home.path])
+        #expect(second.exitCode == 0, "\(second.stderr)")
+        #expect(isOpen(h, "Den") && isOpen(h, "Loft"))
+        #expect(hostLog(h).contains("start\tstarted"))
+        #expect(h.standInCalls("launchctl").isEmpty)
+        expectNoMacTool(h)
+    }
+
+    @Test func aServerThatWillNotStartGivesTodaysMessage() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.stub("tmux", script: "exit 1")
+        let made = h.run(["desk-new", "Den", h.home.path])
+        #expect(made.exitCode == 5)
+        #expect(made.stderr.contains("The desk server didn't start."), "\(made.stderr)")
+        // The script tried to start the server itself and asked no login agent.
+        #expect(hostLog(h).contains("start\tfailed: server did not start"))
+        expectNoMacTool(h)
+    }
+
+    @Test func restartServerNeedsNobodyAtTheScreenOnLinux() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.setStandIn("id-un", "")
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(h.run(["desk-new", "Den", h.home.path]).exitCode == 0)
+        let before = serverPid(h)
+        let restarted = h.run(["restart-server", "--yes"])
+        #expect(restarted.exitCode == 0, "\(restarted.stderr)")
+        #expect(serverUp(h))
+        #expect(serverPid(h) != before)
+        // Den is marked to reopen, so it comes back with the new server.
+        #expect(isOpen(h, "Den"))
+        expectNoMacTool(h)
+    }
+
+    @Test func withLingerOnTheServerStartsThroughSystemdRun() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.stubSystemdRun()
+        try h.setStandIn("linger", "yes\n")
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(serverUp(h))
+        // The tmux in use is the tmux on PATH, which start records just before it starts the server (R6).
+        let tmux = h.shell("command -v tmux").stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        let conf = h.home.appendingPathComponent(".macmosh/tmux.conf").path
+        #expect(h.standInCalls("systemd-run") == ["--user --scope --quiet -- \(tmux) -u -L \(h.socket) -f \(conf) start-server"])
+    }
+
+    @Test func aFailingSystemdRunFallsBackToAPlainStart() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.stubSystemdRun()
+        try h.setStandIn("linger", "yes\n")
+        try h.setStandIn("systemd-run-fails", "")
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(serverUp(h))
+        #expect(h.standInCalls("systemd-run").count == 1)
+    }
+
+    @Test func aSystemdRunThatSucceedsWithNoServerFallsBackToAPlainStart() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.stub("systemd-run", script: "echo \"$*\" >> \"$HOME/systemd-run.log\"; exit 0")
+        try h.setStandIn("linger", "yes\n")
+        #expect(!serverUp(h))
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(serverUp(h))
+        #expect(h.standInCalls("systemd-run").count == 1)
+    }
+
+    @Test func withoutLingerOrSystemdRunTheStartIsPlain() throws {
+        // Lingering off (the stand-in loginctl's answer when no linger file is set): lingering is read, and
+        // systemd-run is not used.
+        let off = try linuxHarness(); defer { off.cleanUp() }
+        try off.stubSystemdRun()
+        #expect(off.run(["start"]).exitCode == 0)
+        #expect(serverUp(off))
+        #expect(off.standInCalls("loginctl") == [Self.lingerQuery])
+        #expect(off.standInCalls("systemd-run") == [])
+
+        // Lingering on, but no systemd-run on PATH (this Mac has none).
+        let missing = try linuxHarness(); defer { missing.cleanUp() }
+        try missing.setStandIn("linger", "yes\n")
+        #expect(missing.shell("command -v systemd-run").exitCode != 0)
+        #expect(missing.run(["start"]).exitCode == 0)
+        #expect(serverUp(missing))
+        #expect(missing.standInCalls("loginctl") == [Self.lingerQuery])
     }
 
     // MARK: - Desk commands
