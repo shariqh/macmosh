@@ -162,6 +162,38 @@ mm_linger() {
     esac
 }
 
+# One value of the system's os-release file, such as ID or VERSION_ID, or nothing when the key or the file is
+# missing. "/etc/os-release takes precedence over /usr/lib/os-release", which is read only "if it is missing";
+# values "must be enclosed in double or single quotes if they include spaces", and shell special characters "must be
+# escaped with backslashes" (https://manpages.ubuntu.com/manpages/noble/en/man5/os-release.5.html, read
+# 2026-12-14, the design's source 12). The file is read, never run: awk takes the first KEY= line, strips one pair
+# of matching outer quotes and drops one level of backslashes, byte by byte (LC_ALL=C). MACMOSH_OS_RELEASE is for
+# the tests only.
+mm_os_release_value() {
+    local file="${MACMOSH_OS_RELEASE:-/etc/os-release}"
+    [ -e "$file" ] || file=/usr/lib/os-release
+    [ -f "$file" ] || return 0
+    mm_clean "$(LC_ALL=C awk -v key="$1" -v sq="'" '
+        index($0, key "=") == 1 {
+            v = substr($0, length(key) + 2)
+            q = substr(v, 1, 1)
+            if (length(v) >= 2 && (q == "\"" || q == sq) && substr(v, length(v), 1) == q) {
+                v = substr(v, 2, length(v) - 2)
+            }
+            out = ""
+            for (i = 1; i <= length(v); i++) {
+                c = substr(v, i, 1)
+                if (c == "\\" && i < length(v)) {
+                    i++
+                    c = substr(v, i, 1)
+                }
+                out = out c
+            }
+            print out
+            exit
+        }' "$file" 2>/dev/null)"
+}
+
 # Starts the desk server through systemd-run when lingering is on, so it runs in a scope of the user's manager,
 # which lingering keeps after the last sign-out. Without lingering, "user@.service and all services underneath it
 # are terminated" at the last logout (https://manpages.ubuntu.com/manpages/noble/en/man1/systemd-run.1.html, read
@@ -2700,8 +2732,11 @@ mm_tool_record() {
 mm_tool_records() {
     local path version
 
-    path=$(command -v brew 2>/dev/null)
-    mm_tool_record brew "$path" ""
+    # A Linux server gets tmux and mosh from its own package manager, never Homebrew, so its report has no brew.
+    if [ "${MM_OS:-}" != Linux ]; then
+        path=$(command -v brew 2>/dev/null)
+        mm_tool_record brew "$path" ""
+    fi
 
     path=$(command -v mosh-server 2>/dev/null)
     version=""
@@ -2868,6 +2903,40 @@ mm_def_records() {
 
 cmd_status() {
     local os_version arch console server signins fv ar custom plain_pmset firewall_text sharing_line sharing agent_file
+    # A Linux server's report, still protocol 1: its version and kind from os-release, the user this runs as, the
+    # desk server, lingering, tmux and mosh-server, and the desks. A server has no keychain, FileVault, power
+    # settings, battery, home address, firewall, screen sharing or login agent to report, and the glance and heat
+    # records would run sysctl, vm_stat and notifyutil, so all of those are left out (R7 of the plan for issue #225).
+    # The app's reader skips a record it doesn't know and keeps a missing one unknown.
+    if [ "${MM_OS:-}" = Linux ]; then
+        if mm_server_up; then
+            server=up
+            mm_set_hook
+            mm_sweep_views
+        else
+            server=down
+        fi
+        {
+            printf 'macmosh-host\t%s\t%s\n' "$MACMOSH_PROTOCOL" "$MACMOSH_HOST_VERSION"
+            printf 'os\t%s\t%s\n' "$(mm_os_release_value VERSION_ID)" "$(mm_clean "$(uname -m 2>/dev/null)")"
+            printf 'system\tlinux\t%s\n' "$(mm_os_release_value ID)"
+            # Three fields, as on a Mac: on Linux mm_console_user is the user this runs as, so the third is self.
+            console=$(mm_console_user)
+            if [ -n "$console" ]; then
+                printf 'console\t%s\t%s\n' "$(mm_clean "$console")" "$(mm_console_whose "$console")"
+            else
+                printf 'console\t\n'
+            fi
+            printf 'server\t%s\n' "$server"
+            printf 'linger\t%s\n' "$(mm_linger)"
+            mm_tool_records
+            mm_desk_records
+            mm_def_records
+            printf 'end\n'
+        }
+        mm_log status "ok"
+        return 0
+    fi
     os_version=$(sw_vers -productVersion 2>/dev/null)
     arch=$(uname -m 2>/dev/null)
 
@@ -2920,6 +2989,9 @@ cmd_status() {
     {
         printf 'macmosh-host\t%s\t%s\n' "$MACMOSH_PROTOCOL" "$MACMOSH_HOST_VERSION"
         printf 'os\t%s\t%s\n' "$(mm_clean "$os_version")" "$(mm_clean "$arch")"
+        # Which system this is (issue #225), new in 0.18.0. An older app skips it, as it skips any record it doesn't
+        # know.
+        printf 'system\tdarwin\n'
         console=$(mm_console_user)
         # A third field from 0.14.4: self or other (mm_console_whose). Older apps read only the second.
         if [ -n "$console" ]; then

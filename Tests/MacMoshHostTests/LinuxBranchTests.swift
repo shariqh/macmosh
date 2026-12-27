@@ -6,11 +6,27 @@ extension HostScriptTests {
 /// PATH. tmux is the real one. These tests show which commands the script runs on Linux and what it does with their
 /// answers; they do not show what GNU, procps or systemd tools print.
 @Suite struct LinuxBranchTests {
-    private func linuxHarness() throws -> HostHarness {
+    private func linuxHarness(osRelease: String = HostHarness.ubuntuOSRelease) throws -> HostHarness {
         let h = try HostHarness()
-        try h.actAsLinux()
+        try h.actAsLinux(osRelease: osRelease)
         return h
     }
+
+    private func lines(_ text: String) -> [String] { text.split(separator: "\n").map(String.init) }
+
+    /// The first field of every line of a report, in order.
+    private func recordTypes(_ report: String) -> [String] {
+        lines(report).map { String($0.split(separator: "\t", omittingEmptySubsequences: false)[0]) }
+    }
+
+    /// The first line of a report whose record type is `type`.
+    private func record(_ report: String, _ type: String) -> String? {
+        lines(report).first { $0.hasPrefix(type + "\t") }
+    }
+
+    /// The record types a Mac's report has and a server's report leaves out (R7 of the plan for issue #225).
+    private static let macOnlyRecords = ["signins", "filevault", "authrestart", "power", "battery", "glance", "heat",
+                                         "home", "firewall", "screensharing", "agent"]
 
     private func desksFile(_ h: HostHarness) -> String {
         (try? String(contentsOf: h.home.appendingPathComponent(".macmosh/desks.tsv"), encoding: .utf8)) ?? ""
@@ -325,6 +341,113 @@ extension HostScriptTests {
                        "file://" + h.home.appendingPathComponent("src/garden").path])
         #expect(r.stdout.contains("MacMosh: git isn't installed on this server, so nothing was cloned.\n"), "\(r.stdout)")
         #expect(!r.stdout.contains("this Mac"))
+    }
+
+    // MARK: - The status report
+
+    @Test func aServersReportHasOnlyTheRecordsAServerHas() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        let r = h.run(["status"])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        let report = r.stdout
+        #expect(recordTypes(report) == ["macmosh-host", "os", "system", "console", "server", "linger", "tool", "tool",
+                                        "end"], "\(report)")
+        #expect(lines(report).first == "macmosh-host\t1\t" + h.scriptVersion)
+        #expect(record(report, "os") == "os\t24.04\tx86_64")
+        #expect(record(report, "system") == "system\tlinux\tubuntu")
+        #expect(record(report, "console") == "console\talex\tself")
+        #expect(record(report, "server") == "server\tdown")
+        #expect(record(report, "linger") == "linger\tno")
+        let tools = lines(report).filter { $0.hasPrefix("tool\t") }.map { String($0.split(separator: "\t")[1]) }
+        #expect(tools == ["mosh-server", "tmux"])
+        for type in Self.macOnlyRecords {
+            #expect(record(report, type) == nil, "a \(type) record")
+        }
+        #expect(!report.contains("tool\tbrew\t"))
+        #expect(h.standInCalls("loginctl") == [Self.lingerQuery])
+    }
+
+    /// With the desk server up and a desk open, so the report's server-up path runs too: the keychain check the Mac's
+    /// report makes through the desk server is not made.
+    @Test func aServersReportRunsNoMacTool() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        let made = h.run(["desk-new", "Den", h.home.path])
+        #expect(made.exitCode == 0, "\(made.stderr)")
+        let r = h.run(["status"])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        #expect(record(r.stdout, "server") == "server\tup")
+        #expect(lines(r.stdout).contains("desk\tDen\t1\t0"), "\(r.stdout)")
+        #expect(lines(r.stdout).contains { $0.hasPrefix("def\tDen\t") }, "\(r.stdout)")
+        #expect(record(r.stdout, "signins") == nil)
+        #expect(lines(r.stdout).last == "end")
+        expectNoMacTool(h)
+    }
+
+    @Test func aMacsReportSaysDarwinRightAfterItsOSLine() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        let report = lines(h.run(["status"]).stdout)
+        let os = try #require(report.firstIndex { $0.hasPrefix("os\t") })
+        #expect(report[os + 1] == "system\tdarwin")
+        #expect(report.filter { $0.hasPrefix("system\t") }.count == 1)
+        // Everything a Mac reported before is still there, and nothing a server reports is added.
+        for type in ["console", "server"] + Self.macOnlyRecords {
+            #expect(report.contains { $0.hasPrefix(type + "\t") }, "no \(type) record")
+        }
+        #expect(report.contains { $0.hasPrefix("tool\tbrew\t") })
+        #expect(!report.contains { $0.hasPrefix("linger\t") })
+    }
+
+    /// Values as os-release allows them: quoted, with a backslash, with a space; the first line of a key wins; and a
+    /// line that would run a command in a shell is only read.
+    @Test func anOddOSReleaseIsReadNotRun() throws {
+        let cases: [(file: String, version: String, id: String)] = [
+            ("ID=\"ubu\\\"ntu\"\nVERSION_ID='24.04'\nID=second\n", "24.04", "ubu\"ntu"),
+            ("ID=\"Ubuntu Linux\"\nVERSION_ID=\"24.04 LTS\"\n", "24.04 LTS", "Ubuntu Linux"),
+            ("ID=\"ub\\$un\\\\tu\"\nVERSION_ID=24.04\n", "24.04", "ub$un\\tu"),
+            ("ID=\"ubuntu'\nVERSION_ID=\"\"\n", "", "\"ubuntu'"),
+        ]
+        for c in cases {
+            let h = try linuxHarness(osRelease: c.file); defer { h.cleanUp() }
+            let report = h.run(["status"]).stdout
+            #expect(record(report, "os") == "os\t\(c.version)\tx86_64", "\(c.file)")
+            #expect(record(report, "system") == "system\tlinux\t\(c.id)", "\(c.file)")
+        }
+
+        let h = try HostHarness(); defer { h.cleanUp() }
+        let proof = h.home.appendingPathComponent("ran")
+        try h.actAsLinux(osRelease: "ID=$(touch '\(proof.path)')\nVERSION_ID=`touch '\(proof.path)'`\n")
+        let report = h.run(["status"]).stdout
+        #expect(record(report, "system") == "system\tlinux\t$(touch '\(proof.path)')")
+        #expect(record(report, "os") == "os\t`touch '\(proof.path)'`\tx86_64")
+        #expect(!FileManager.default.fileExists(atPath: proof.path))
+    }
+
+    @Test func aMissingKeyOrFileGivesAnEmptyField() throws {
+        let h = try linuxHarness(osRelease: "NAME=Ubuntu\n"); defer { h.cleanUp() }
+        var report = h.run(["status"]).stdout
+        #expect(record(report, "os") == "os\t\tx86_64")
+        #expect(record(report, "system") == "system\tlinux\t")
+        // With no file at MACMOSH_OS_RELEASE the script reads /usr/lib/os-release, a fixed path. This half holds only
+        // where that file is missing too, as on a Mac.
+        #expect(!FileManager.default.fileExists(atPath: "/usr/lib/os-release"))
+        h.setEnvironment("MACMOSH_OS_RELEASE", h.home.appendingPathComponent("no-such-file").path)
+        report = h.run(["status"]).stdout
+        #expect(record(report, "os") == "os\t\tx86_64")
+        #expect(record(report, "system") == "system\tlinux\t")
+        #expect(lines(report).last == "end")
+    }
+
+    /// A tab, a carriage return or a newline in a value becomes a space, so each record stays one line with its
+    /// fields where the app looks for them.
+    @Test func theRecordsStayOneLineEach() throws {
+        let h = try linuxHarness(osRelease: "ID=ubu\tntu\r\nVERSION_ID=\"24\t04\"\n"); defer { h.cleanUp() }
+        try h.setStandIn("id-un", "al\tex\nsecond\n")
+        let report = h.run(["status"]).stdout
+        #expect(recordTypes(report) == ["macmosh-host", "os", "system", "console", "server", "linger", "tool", "tool",
+                                        "end"], "\(report)")
+        #expect(record(report, "os") == "os\t24 04\tx86_64")
+        #expect(record(report, "system") == "system\tlinux\tubu ntu ")
+        #expect(record(report, "console") == "console\tal ex second\tself")
     }
 }
 }
