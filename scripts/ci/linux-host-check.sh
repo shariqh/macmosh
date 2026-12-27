@@ -13,7 +13,7 @@
 # a file from the runner's own home: the script runs with a temporary HOME, MACMOSH_HOME and a tmux socket of its own
 # (macmosh-test-linux-<pid>), and the key the uninstall step looks for is made up here from one repeated letter.
 #
-# The steps, in order (plan Task 3.2 and briefs/225-3-runner-additions.md of the 14 December run):
+# The steps, in order (plan Task 3.2, and the steps the review of the script's Linux side added to it):
 #   1. Facts the script relies on: uname, id -un, ps's terminal column for a process with none, ps -A's pid and ppid
 #      columns, loginctl's Linger, locale -a, os-release, no scutil or pmset, systemd-run.
 #   2. The app's install and update commands (Fixtures/host-install/commands.txt), under /bin/sh and /bin/bash, with
@@ -323,16 +323,17 @@ if [ "$STATUS" = 0 ]; then
     row NOTE "loginctl enable-linger without sudo" "$(said); Linger now: $(linger_now)"
     # systemd-run --user needs the user manager's bus. An ssh login gets XDG_RUNTIME_DIR from pam_systemd; this job
     # is no login, so when the job has none and lingering has made /run/user/<uid>, it is set here as a login would
-    # have it (unverified; the NOTE says whether it was set).
+    # have it (unverified; the NOTE says whether it was set). The wait is for the bus socket in that folder, since the
+    # folder appears before the user manager listens.
     if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
         runtime="/run/user/$(id -u)"
-        for _ in 1 2 3 4 5 6 7 8 9 10; do
-            [ -d "$runtime" ] && break
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            [ -S "$runtime/bus" ] && break
             sleep 1
         done
         if [ -d "$runtime" ]; then
             export XDG_RUNTIME_DIR="$runtime"
-            row NOTE "XDG_RUNTIME_DIR for the start" "set here to /run/user/<uid>"
+            row NOTE "XDG_RUNTIME_DIR for the start" "set here to /run/user/<uid>; its bus socket is there: $([ -S "$runtime/bus" ] && echo yes || echo no)"
         else
             row NOTE "XDG_RUNTIME_DIR for the start" "not set: /run/user/<uid> did not appear"
         fi

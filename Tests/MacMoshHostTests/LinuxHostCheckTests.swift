@@ -21,7 +21,7 @@ import Testing
         // It carries on after a failed step and reports every row, so it never stops at the first error.
         let firstCode = text.split(separator: "\n").dropFirst().first { !$0.hasPrefix("#") }
         #expect(firstCode == "set -uo pipefail")
-        // The steps the review of pull request 2 added (briefs/225-3-runner-additions.md): a stale lock, the start
+        // The steps the review of pull request 2 added: a stale lock, the start
         // line in the host log, and uninstall with a plain and a linked authorized_keys.
         for part in ["touch -d '10 minutes ago'", "started through systemd-run", "key-lines-removed", "--disable-linger",
                      "ln -s ", "ps -A -o pid=,ppid="] {
