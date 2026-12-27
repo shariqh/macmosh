@@ -99,6 +99,14 @@ public struct AgentActions: Sendable {
                                                    (.command, input.command), (.windowName, input.windowName)]) {
             return stop
         }
+        // The window's form checks both before it sends, which is why the window's words for the script's exit 6 say
+        // only that the folder must exist. Here nothing checked them, so they stop before any ssh, in words that fit.
+        if !NewDeskForm.isFullPath(input.folder ?? "") {
+            return .failed(.badInput, NewDeskForm.Words.typeAFullPath)
+        }
+        if input.keep && (input.command ?? "").isEmpty {
+            return .failed(.badInput, "--keep needs --command.")
+        }
         let desk = input.desk ?? ""
         return await act(on: input.mac ?? "", desk: desk, unsure: .newDesk, before: nil) { check, ui in
             await flow.newDesk(check, request: request, ui: ui)

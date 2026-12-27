@@ -201,6 +201,32 @@ private func rename(mac: String? = "Attic", desk: String? = "Loft", newName: Str
         #expect(f.host.calls.isEmpty)
     }
 
+    /// The script would refuse a folder that is not a full path with its exit 6, and the window's words for that
+    /// say the folder must exist, which may be false here; so it stops before any check, in the form's words.
+    @Test(arguments: ["code/Loft", "./Loft", "~alex/Loft", " ~/code/Loft"])
+    func aFolderThatIsNotAFullPathIsBadInput(folder: String) async throws {
+        let f = try Fixture()
+        for r in [await f.tool(newDesk(folder: folder)), await f.cli(newDesk(folder: folder))] {
+            #expect(r.cause == .badInput)
+            #expect(r.exitCode == 6)
+            #expect(r.message == "Type a full path, starting with / or with ~.")
+        }
+        #expect(f.checker.checks == 0)
+        #expect(f.host.calls.isEmpty)
+    }
+
+    /// Only the command line can give `--keep`; with no command there is nothing for it to keep.
+    @Test(arguments: [nil, ""] as [String?])
+    func keepWithNoCommandIsBadInput(command: String?) async throws {
+        let f = try Fixture()
+        let r = await f.cli(newDesk(keep: true, command: command))
+        #expect(r.cause == .badInput)
+        #expect(r.exitCode == 6)
+        #expect(r.message == "--keep needs --command.")
+        #expect(f.checker.checks == 0)
+        #expect(f.host.calls.isEmpty)
+    }
+
     @Test(arguments: ["\u{0}", "\t", "\n", "\u{1F}", "\u{7F}"])
     func aControlCharacterIsBadInput(c: String) async throws {
         let f = try Fixture()
