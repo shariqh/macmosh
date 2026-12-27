@@ -3307,7 +3307,7 @@ PY
         sleep 0.5
         # What the field holds before the page is left, for the FAIL row below: whether the typed text reached it or
         # was not sent as the page went (issue #272). val prints nothing for a read that got no value; wax's answer is
-        # in driver.log.
+        # in driver.log, unless no app was started.
         local key_held
         key_held=$(val settings.attic.keyFile)
         click_id "sidebar.attic" > /dev/null
