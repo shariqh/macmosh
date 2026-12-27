@@ -81,7 +81,13 @@ struct DeskCommand: AsyncParsableCommand {
         @Option(name: .customLong("clone"), help: ArgumentHelp(NewDeskRequest.cloneHelp, valueName: "address"))
         var clone: String?
 
+        @Flag(help: "Print JSON for programs instead of words for a person.")
+        var json = false
+
         func run() async throws {
+            if json, let refused = DeskUsageError.forJSON(clone: clone, ask: false) {
+                throw ValidationError(refused.description)
+            }
             let request: NewDeskRequest
             do {
                 request = try NewDeskRequest.fromFlags(name: desk, folder: folder, reopen: reopen, noReopen: noReopen,
@@ -89,6 +95,11 @@ struct DeskCommand: AsyncParsableCommand {
                                                        windowName: windowName, clone: clone)
             } catch let mistake as DeskUsageError {
                 throw ValidationError(mistake.description)
+            }
+            if json {
+                let input = NewDeskInput(mac: workhorse, desk: desk, folder: folder, reopen: reopen, noReopen: noReopen,
+                                         keep: keep, permanent: permanent, command: command, windowName: windowName)
+                return try printJSON(await agentActions().newDesk(input, face: .commandLine))
             }
             let ui = TerminalInteraction()
             var outcome: DeskResult
@@ -126,7 +137,14 @@ struct DeskCommand: AsyncParsableCommand {
         @Flag(help: "Say what will close and ask first. On yes the desk's windows close too, as with --kill. This is what the menu's Remove runs.")
         var ask = false
 
+        @Flag(help: "Print JSON for programs instead of words for a person.")
+        var json = false
+
         func run() async throws {
+            if json {
+                if let refused = DeskUsageError.forJSON(clone: nil, ask: ask) { throw ValidationError(refused.description) }
+                return try printJSON(await agentActions().removeDesk(mac: workhorse, desk: desk, kill: kill, face: .commandLine))
+            }
             let ui = TerminalInteraction()
             var outcome: DeskResult
             switch await checkedForDesk(workhorse) {
@@ -161,7 +179,14 @@ struct DeskCommand: AsyncParsableCommand {
         @Argument(help: "The new name: letters, digits, - and _ only. Leave it out to be asked.")
         var newName: String?
 
+        @Flag(help: "Print JSON for programs instead of words for a person.")
+        var json = false
+
         func run() async throws {
+            if json {
+                return try printJSON(await agentActions().renameDesk(mac: workhorse, desk: desk, newName: newName,
+                                                                     face: .commandLine))
+            }
             let ui = TerminalInteraction()
             var outcome: DeskResult
             switch await checkedForDesk(workhorse) {
@@ -231,7 +256,11 @@ struct DeskCommand: AsyncParsableCommand {
         @Argument(help: "The desk's name.")
         var desk: String
 
+        @Flag(help: "Print JSON for programs instead of words for a person.")
+        var json = false
+
         func run() async throws {
+            if json { return try printJSON(await agentActions().addWindow(mac: workhorse, desk: desk, face: .commandLine)) }
             switch await checkedForDesk(workhorse) {
             case .failure(let failed): try failed.finishPlainly()
             case .success(let check):

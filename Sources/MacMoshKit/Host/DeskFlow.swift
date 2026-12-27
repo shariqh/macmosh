@@ -85,6 +85,17 @@ public enum DeskUsageError: Error, Equatable, CustomStringConvertible {
     case cloneWithCommand
     /// `--clone ""`, or an address that is empty once trimmed (issue #218).
     case cloneEmpty
+    /// `--json` with `--clone`: the agent's actions have no clone (issue #99, design 5).
+    case jsonWithClone
+    /// `desk remove --json --ask`: `--json` never asks (issue #99, design 5).
+    case jsonWithAsk
+
+    /// What `--json` refuses to go with, before anything is checked; nil when nothing is refused.
+    public static func forJSON(clone: String?, ask: Bool) -> DeskUsageError? {
+        if clone != nil { return .jsonWithClone }
+        if ask { return .jsonWithAsk }
+        return nil
+    }
 
     public var description: String {
         switch self {
@@ -94,6 +105,10 @@ public enum DeskUsageError: Error, Equatable, CustomStringConvertible {
             return "--clone can't be used with --command or --keep: the clone runs in the desk's first window, and then it is a plain shell."
         case .cloneEmpty:
             return "--clone needs an address."
+        case .jsonWithClone:
+            return "--json and --clone can't be used together."
+        case .jsonWithAsk:
+            return "--json and --ask can't be used together."
         }
     }
 }

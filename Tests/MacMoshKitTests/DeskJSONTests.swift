@@ -71,4 +71,12 @@ private let attic = Workhorse.sample(id: "attic", name: "Attic")
         let back = try JSONValue.parse(text)
         #expect(back.line() == text)
     }
+
+    /// `--json` runs the agent's actions, which have no clone and never ask, so `--clone` and `--ask` are refused as
+    /// usage mistakes: exit 64 and no JSON (design 5).
+    @Test func jsonRefusesCloneAndAsk() {
+        #expect(DeskUsageError.forJSON(clone: "https://example.com/x.git", ask: false)?.description == "--json and --clone can't be used together.")
+        #expect(DeskUsageError.forJSON(clone: nil, ask: true)?.description == "--json and --ask can't be used together.")
+        #expect(DeskUsageError.forJSON(clone: nil, ask: false) == nil)
+    }
 }
