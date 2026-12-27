@@ -126,6 +126,24 @@ import Testing
         #expect(try Data(contentsOf: other) == Data("another call's".utf8))
     }
 
+    /// The real write refuses a file already at this call's own name, which only another call with the same token can
+    /// have made: that file stays as it is and the install stops.
+    @Test func aFileAtThisCallsOwnNameIsKept() throws {
+        let paths = try temporaryPaths()
+        let home = try #require(paths.hostHome)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let same = home.appendingPathComponent("macmosh-host.new-" + Self.token)
+        try Data("another call's".utf8).write(to: same)
+        do {
+            try installer(paths).firstInstall()
+            Issue.record("the install went on over another call's file")
+        } catch {
+            guard case .couldNotWrite = error else { Issue.record("\(error)"); return }
+        }
+        #expect(names(in: home) == ["macmosh-host.new-" + Self.token])
+        #expect(try Data(contentsOf: same) == Data("another call's".utf8))
+    }
+
     @Test func withNoHostHomeNothingIsWritten() throws {
         let t = try temporaryPaths()
         let paths = Paths(supportDir: t.supportDir, sshDir: t.sshDir, hostHome: nil)
@@ -230,6 +248,31 @@ import Testing
         #expect(await installer(paths).update() == .failed(exitCode: 1))
         #expect(names(in: elsewhere) == ["macmosh-host"])
         #expect(try Data(contentsOf: elsewhere.appendingPathComponent("macmosh-host")) == Data(old.utf8))
+    }
+
+    // MARK: where the tracker's copy goes
+
+    /// `MenuRefresher.scriptCopier`: a remote Mac's copy goes to the remote installer, over ssh to the address given,
+    /// and This Mac's to this installer, which runs nothing.
+    @Test func theTrackersCopyGoesToTheRemoteOrTheLocalInstaller() async throws {
+        let paths = try temporaryPaths()
+        let old = "#!/bin/bash\nMACMOSH_HOST_VERSION=\"0.1.0\"\n"
+        try installScript(old, in: paths)
+        let script = try #require(LocalInvocation.scriptFile(paths))
+        let remoteRunner = FakeRunner { _ in FakeRunner.ok() }, localRunner = FakeRunner { _ in FakeRunner.ok() }
+        let copy = MenuRefresher.scriptCopier(remote: HostInstaller(runner: remoteRunner, paths: paths, token: { Self.token }),
+                                              local: installer(paths, runner: localRunner))
+
+        _ = await copy(.sample(id: "attic", name: "Attic"), "192.168.1.20")
+        #expect(remoteRunner.calls.count == 1)
+        let call = try #require(remoteRunner.calls.first)
+        #expect(isRemoteLine(call.argv) && call.argv.contains { $0.contains("192.168.1.20") }, "\(call.argv)")
+        #expect(try Data(contentsOf: script) == Data(old.utf8))
+
+        #expect(await copy(.thisMac(user: "alex"), "") == .ok)
+        #expect(try Data(contentsOf: script) == Data(HostScript.source.utf8))
+        #expect(remoteRunner.calls.count == 1)
+        #expect(localRunner.calls.isEmpty)
     }
 
     // MARK: the version and the retry rule
