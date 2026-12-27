@@ -16,7 +16,8 @@ import SwiftUI
 struct NewDeskSheet: View {
     @ObservedObject var forms: WindowActionRunner
     @State var form: NewDeskForm
-    let close: () -> Void
+    /// Closes the sheet: with the Mac's id after the desk was made, so the window shows its page; nil on Cancel.
+    let close: (String?) -> Void
     /// Why the last Make desk didn't make it; the sheet stays open with it.
     @State private var failure: String?
     /// Why the projects folder wasn't saved.
@@ -63,7 +64,7 @@ struct NewDeskSheet: View {
                         .lineLimit(1)
                         .accessibilityIdentifier(FormMarks.makeReason)
                 }
-                Button { close() } label: { Text(verbatim: NewDeskForm.Words.cancel) }
+                Button { close(nil) } label: { Text(verbatim: NewDeskForm.Words.cancel) }
                     .buttonStyle(LookButtonStyle(kind: FormButton.cancel.kind))
                     // Apple, KeyboardShortcut.cancelAction (macOS 11.0,
                     // https://developer.apple.com/documentation/swiftui/keyboardshortcut/cancelaction): "The standard
@@ -248,7 +249,7 @@ struct NewDeskSheet: View {
         let sent = form
         Task {
             switch await forms.newDesk(sent) {
-            case .done: close()
+            case .done: close(sent.workhorseID)
             case .failed(let why): failure = why
             }
         }
@@ -260,7 +261,8 @@ struct NewDeskSheet: View {
 struct RenameSheet: View {
     @ObservedObject var forms: WindowActionRunner
     @State var form: RenameForm
-    let close: () -> Void
+    /// Closes the sheet: with the Mac's id after the desk was renamed, so the window shows its page; nil on Cancel.
+    let close: (String?) -> Void
     @State private var failure: String?
 
     private var renaming: Bool { forms.busy[form.workhorseID]?[form.desk] == .rename }
@@ -278,7 +280,7 @@ struct RenameSheet: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                Button { close() } label: { Text(verbatim: RenameForm.Words.cancel) }
+                Button { close(nil) } label: { Text(verbatim: RenameForm.Words.cancel) }
                     .buttonStyle(LookButtonStyle(kind: FormButton.cancel.kind))
                     .keyboardShortcut(.cancelAction)
                     .disabled(renaming)
@@ -306,7 +308,7 @@ struct RenameSheet: View {
         let sent = form
         Task {
             switch await forms.rename(sent) {
-            case .done: close()
+            case .done: close(sent.workhorseID)
             case .failed(let why): failure = why
             }
         }
@@ -320,7 +322,8 @@ struct RenameSheet: View {
 struct WindowNameSheet: View {
     @ObservedObject var forms: WindowActionRunner
     @State var form: WindowNameForm
-    let close: () -> Void
+    /// Closes the sheet: with the Mac's id after the window was named, so the window shows its page; nil on Cancel.
+    let close: (String?) -> Void
     @State private var failure: String?
     /// Apple, TextField.init(_:text:selection:prompt:axis:) with a title that is a `StringProtocol` (macOS 15.0,
     /// https://developer.apple.com/documentation/swiftui/textfield/init(_:text:selection:prompt:axis:)-80y12):
@@ -357,7 +360,7 @@ struct WindowNameSheet: View {
                     .disabled(naming)
                     .accessibilityIdentifier(FormMarks.useProgramsName)
                 Spacer()
-                Button { close() } label: { Text(verbatim: WindowNameForm.Words.cancel) }
+                Button { close(nil) } label: { Text(verbatim: WindowNameForm.Words.cancel) }
                     .buttonStyle(LookButtonStyle(kind: FormButton.cancel.kind))
                     .keyboardShortcut(.cancelAction)
                     .disabled(naming)
@@ -394,7 +397,7 @@ struct WindowNameSheet: View {
         let sent = form
         Task {
             switch await forms.nameWindow(sent, to: chosen) {
-            case .done: close()
+            case .done: close(sent.workhorseID)
             case .failed(let why): failure = why
             }
         }
