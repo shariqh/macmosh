@@ -324,6 +324,10 @@ public struct DeskFlow: Sendable {
     /// `window-name` is in the workhorse script from this version on.
     public static let nameWindowNeeds = "0.11.0"
 
+    /// `desk-rename` is in the remote Mac's script from this version on (section 5.2). The window's Rename and an
+    /// agent's rename check it before they send; the terminal's `desk rename` does not.
+    public static let renameNeeds = "0.6.0"
+
     /// Names one window of a desk, by its id, or lets it follow its program's name again: one call. What isn't
     /// given is asked, which is the form the menu's `Name a window…` runs: with no `window`, the desk's windows
     /// from the check's report, numbered as tmux numbers them, and which one (not asked when the desk has one

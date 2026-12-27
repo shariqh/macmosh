@@ -1,0 +1,372 @@
+import Foundation
+import Testing
+@testable import MacMoshKit
+
+/// The four desk actions an agent runs with no question (issue #99, design 2): arguments checked before any ssh,
+/// the remote Mac found and checked, what the check learned saved, the rename guard (design 7), then the window's
+/// flow with a `QuietInteraction`, and one result in the window's words.
+private let attic = Workhorse.sample(id: "attic", name: "Attic")
+
+/// A Ready report with the desk Loft open, from a script of that version.
+private func ready(_ version: String = "0.12.0") -> ScriptedCheck {
+    var status = HostStatus.recoveryReady(desks: ["Loft"])
+    status.scriptVersion = version
+    return ScriptedCheck(.ready(signIns: true), status: status, answeredAt: "192.168.1.20")
+}
+
+private let locked = ScriptedCheck.usual(.locked)
+
+private let timesOut: @Sendable ([String]) -> CommandResult = { _ in
+    CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true)
+}
+
+private func ends(_ code: Int32) -> @Sendable ([String]) -> CommandResult {
+    { _ in FakeRunner.failed(code) }
+}
+
+/// Collects what an action warns about, on standard error in the real command.
+private final class Warnings: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    var all: [String] { lock.withLock { lines } }
+    func add(_ line: String) { lock.withLock { lines.append(line) } }
+}
+
+/// The remote Macs saved in a temporary folder, a checker that answers from a script, and ssh on a `FakeRunner`.
+private struct Fixture {
+    let paths: Paths
+    let store: WorkhorseStore
+    let checker: ScriptedChecker
+    let host: FakeRunner
+    let warnings = Warnings()
+    let actions: AgentActions
+
+    init(saved: [Workhorse] = [attic], check: ScriptedCheck = ready(),
+         host answer: @escaping @Sendable ([String]) -> CommandResult = { _ in FakeRunner.ok() }) throws {
+        paths = try temporaryPaths()
+        store = WorkhorseStore(paths: paths)
+        try store.save(saved)
+        checker = ScriptedChecker([check])
+        host = FakeRunner(answer)
+        let warnings = self.warnings
+        actions = AgentActions(checker: checker, commands: HostCommands(runner: host, paths: paths), store: store,
+                               warn: { warnings.add($0) })
+    }
+
+    /// The remote string of the host call: the last argument of the one ssh.
+    var remote: String? { host.calls.last?.argv.last }
+
+    func tool(_ input: NewDeskInput) async -> AgentResult { await actions.newDesk(input, face: .tool) }
+    func cli(_ input: NewDeskInput) async -> AgentResult { await actions.newDesk(input, face: .commandLine) }
+    func tool(_ r: Rename) async -> AgentResult {
+        await actions.renameDesk(mac: r.mac, desk: r.desk, newName: r.newName, face: .tool)
+    }
+    func cli(_ r: Rename) async -> AgentResult {
+        await actions.renameDesk(mac: r.mac, desk: r.desk, newName: r.newName, face: .commandLine)
+    }
+}
+
+private func newDesk(mac: String? = "Attic", desk: String? = "Loft", folder: String? = "~/code/Loft",
+                     reopen: Bool = false, noReopen: Bool = false, keep: Bool = false, permanent: Bool = false,
+                     command: String? = nil, windowName: String? = nil) -> NewDeskInput {
+    NewDeskInput(mac: mac, desk: desk, folder: folder, reopen: reopen, noReopen: noReopen, keep: keep,
+                 permanent: permanent, command: command, windowName: windowName)
+}
+
+private struct Rename {
+    var mac: String?
+    var desk: String?
+    var newName: String?
+}
+
+private func rename(mac: String? = "Attic", desk: String? = "Loft", newName: String? = "Den") -> Rename {
+    Rename(mac: mac, desk: desk, newName: newName)
+}
+
+@Suite struct AgentActionsTests {
+    @Test func newDeskOnAReadyMac() async throws {
+        let f = try Fixture()
+        let r = await f.tool(newDesk())
+        #expect(r.line == #"{"desk":"Loft","mac":"attic","message":"Created the desk Loft on Attic.","ok":true}"#)
+        #expect(f.remote == "~/.macmosh/macmosh-host desk-new Loft '~/code/Loft' --reopen --window-name Loft")
+        #expect(f.host.calls.count == 1)
+        #expect(f.checker.checks == 1)
+    }
+
+    @Test func aLockedMacIsNotReadyWithNoHostCall() async throws {
+        let f = try Fixture(check: locked)
+        let check = await ScriptedChecker([locked]).check(try f.store.find("attic"))
+        let results = [
+            await f.tool(newDesk()),
+            await f.tool(rename()),
+            await f.actions.removeDesk(mac: "Attic", desk: "Loft", kill: true, face: .tool),
+            await f.actions.addWindow(mac: "Attic", desk: "Loft", face: .tool),
+        ]
+        for r in results {
+            #expect(r.cause == .notReady)
+            #expect(r.state == "locked")
+            #expect(r.reason == nil)
+            #expect(r.exitCode == 10)
+            #expect(r.message == DeskFormat.notReady(check, for: .window))
+        }
+        #expect(f.host.calls.isEmpty)
+    }
+
+    @Test func hostExitsBecomeCauses() async throws {
+        func outcome(_ code: Int32, _ act: (Fixture) async -> AgentResult) async throws -> AgentResult {
+            let f = try Fixture(host: ends(code))
+            let r = await act(f)
+            #expect(f.host.calls.count == 1)
+            #expect(!(r.message ?? "").contains("macmosh "))
+            return r
+        }
+        let new6 = try await outcome(6) { await $0.tool(newDesk()) }
+        #expect(new6.cause == .badInput)
+        #expect(new6.exitCode == 6)
+        let new7 = try await outcome(7) { await $0.tool(newDesk()) }
+        #expect(new7.cause == .alreadyExists)
+        #expect(new7.exitCode == 7)
+        let rename4 = try await outcome(4) { await $0.tool(rename()) }
+        #expect(rename4.cause == .noSuchDesk)
+        #expect(rename4.exitCode == 4)
+        let rename7 = try await outcome(7) { await $0.tool(rename()) }
+        #expect(rename7.cause == .alreadyExists)
+        let remove4 = try await outcome(4) { await $0.actions.removeDesk(mac: "Attic", desk: "Loft", kill: true, face: .tool) }
+        #expect(remove4.cause == .noSuchDesk)
+        let window4 = try await outcome(4) { await $0.actions.addWindow(mac: "Attic", desk: "Loft", face: .tool) }
+        #expect(window4.cause == .noSuchDesk)
+    }
+
+    @Test func aTimeoutClaimsNeitherOutcome() async throws {
+        let new = try await Fixture(host: timesOut).tool(newDesk())
+        #expect(new.message == DeskFormat.windowUnsure(.newDesk, desk: "Loft", on: attic))
+        let renamed = try await Fixture(host: timesOut).tool(rename())
+        #expect(renamed.message == DeskFormat.windowUnsure(.rename, desk: "Loft", on: attic))
+        let removed = try await Fixture(host: timesOut).actions.removeDesk(mac: "Attic", desk: "Loft", kill: true, face: .tool)
+        #expect(removed.message == DeskFormat.windowUnsure(.remove, desk: "Loft", on: attic))
+        let window = try await Fixture(host: timesOut).actions.addWindow(mac: "Attic", desk: "Loft", face: .tool)
+        #expect(window.message == HostCommands.noAnswer)
+        for r in [new, renamed, removed, window] {
+            #expect(r.cause == .noAnswer)
+            #expect(r.exitCode == 11)
+        }
+    }
+
+    @Test(arguments: [nil, ""] as [String?])
+    func missingOrEmptyArgumentsAskNothing(value: String?) async throws {
+        let f = try Fixture()
+        let expected: [(AgentResult, String)] = [
+            (await f.tool(newDesk(folder: value)), "new_desk needs a folder."),
+            (await f.tool(newDesk(desk: value)), "new_desk needs a desk."),
+            (await f.tool(newDesk(mac: value)), "new_desk needs a mac."),
+            (await f.tool(rename(newName: value)), "rename_desk needs a newName."),
+            (await f.tool(rename(desk: value)), "rename_desk needs a desk."),
+            (await f.actions.removeDesk(mac: value, desk: "Loft", kill: true, face: .tool), "remove_desk needs a mac."),
+            (await f.actions.addWindow(mac: "Attic", desk: value, face: .tool), "add_window needs a desk."),
+            (await f.cli(newDesk(desk: value)), "desk new needs <desk>."),
+            (await f.cli(newDesk(folder: value)), "desk new needs --folder."),
+            (await f.cli(rename(newName: value)), "desk rename needs <new-name>."),
+            (await f.cli(newDesk(mac: value)), "desk new needs <mac>."),
+            (await f.actions.removeDesk(mac: "Attic", desk: value, kill: false, face: .commandLine), "desk remove needs <desk>."),
+            (await f.actions.addWindow(mac: value, desk: "Loft", face: .commandLine), "desk window needs <mac>."),
+        ]
+        for (r, words) in expected {
+            #expect(r.message == words)
+            #expect(r.cause == .badInput)
+            #expect(r.exitCode == 6)
+        }
+        // The first missing argument is the one named.
+        #expect(await f.tool(newDesk(mac: value, desk: value, folder: value)).message == "new_desk needs a mac.")
+        #expect(f.checker.checks == 0)
+        #expect(f.host.calls.isEmpty)
+    }
+
+    @Test func newDeskPassesItsOtherFlags() async throws {
+        let f = try Fixture()
+        let r = await f.cli(newDesk(noReopen: true, keep: true, permanent: true, command: "make", windowName: "Shed"))
+        #expect(r.ok)
+        let remote = try #require(f.remote)
+        for part in [" --no-reopen", " --keep", " --permanent", " --window-name Shed", " --command make"] {
+            #expect(remote.contains(part), "\(part)")
+        }
+        #expect(!remote.contains(" --reopen"))
+    }
+
+    @Test func aReopenClashIsBadInputWithNoCheck() async throws {
+        let f = try Fixture()
+        let r = await f.cli(newDesk(reopen: true, noReopen: true))
+        #expect(r.cause == .badInput)
+        #expect(r.message == DeskUsageError.reopenAndNoReopen.description)
+        #expect(f.checker.checks == 0)
+        #expect(f.host.calls.isEmpty)
+    }
+
+    @Test(arguments: ["\u{0}", "\t", "\n", "\u{1F}", "\u{7F}"])
+    func aControlCharacterIsBadInput(c: String) async throws {
+        let f = try Fixture()
+        #expect(await f.tool(newDesk(folder: "~/x" + c)).message == "folder can't contain a control character.")
+        let named = await f.tool(newDesk(desk: "Lo" + c + "ft"))
+        #expect(named.cause == .badInput)
+        #expect(named.message == "desk can't contain a control character.")
+        #expect(await f.tool(newDesk(mac: "At" + c)).message == "mac can't contain a control character.")
+        #expect(await f.cli(newDesk(mac: "At" + c)).message == "<mac> can't contain a control character.")
+        #expect(await f.cli(newDesk(desk: c)).message == "<desk> can't contain a control character.")
+        #expect(await f.cli(newDesk(folder: c + "~/x")).message == "--folder can't contain a control character.")
+        #expect(await f.cli(newDesk(command: "make" + c)).message == "--command can't contain a control character.")
+        #expect(await f.cli(newDesk(windowName: c)).message == "--window-name can't contain a control character.")
+        #expect(await f.tool(rename(newName: "D" + c + "en")).message == "newName can't contain a control character.")
+        #expect(await f.cli(rename(newName: "D" + c + "en")).message == "<new-name> can't contain a control character.")
+        #expect(await f.tool(rename(desk: c)).message == "desk can't contain a control character.")
+        let removed = await f.actions.removeDesk(mac: "Attic", desk: "Lo" + c, kill: true, face: .commandLine)
+        #expect(removed.message == "<desk> can't contain a control character.")
+        let window = await f.actions.addWindow(mac: "Attic" + c, desk: "Loft", face: .tool)
+        #expect(window.message == "mac can't contain a control character.")
+        #expect(window.cause == .badInput)
+        #expect(window.exitCode == 6)
+        #expect(f.checker.checks == 0)
+        #expect(f.host.calls.isEmpty)
+    }
+
+    @Test func aBadDeskNameIsBadName() async throws {
+        let f = try Fixture()
+        let made = await f.tool(newDesk(desk: "bad name"))
+        let removed = await f.actions.removeDesk(mac: "Attic", desk: "bad name", kill: true, face: .tool)
+        let renamed = await f.tool(rename(newName: "bad name"))
+        for r in [made, removed, renamed] {
+            #expect(r.cause == .badName)
+            #expect(r.exitCode == 13)
+        }
+        #expect(f.host.calls.isEmpty)
+    }
+
+    @Test func renameOnAnOldScriptStopsFirst() async throws {
+        let f = try Fixture(check: ready("0.5.0"))
+        let r = await f.tool(rename())
+        #expect(r.cause == .needsNewerScript)
+        #expect(r.exitCode == 16)
+        #expect(f.host.calls.isEmpty)
+        #expect(r.message == "Renaming a desk needs the MacMosh script 0.6.0 or newer, and Attic has 0.5.0.")
+        let unknown = try await Fixture(check: ready("")).cli(rename())
+        #expect(unknown.cause == .needsNewerScript)
+        #expect(unknown.message == "Renaming a desk needs the MacMosh script 0.6.0 or newer, and Attic has an older one.")
+    }
+
+    @Test func renameOnAReadyMac() async throws {
+        let f = try Fixture(check: ready("0.6.0"))
+        let r = await f.tool(rename())
+        #expect(r.line == #"{"desk":"Den","mac":"attic","message":"Renamed Loft to Den on Attic.","ok":true,"renamedFrom":"Loft"}"#)
+        #expect(f.remote == "~/.macmosh/macmosh-host desk-rename Loft Den")
+    }
+
+    @Test func removeFromTheToolClosesTheWindows() async throws {
+        let f = try Fixture()
+        let r = await f.actions.removeDesk(mac: "Attic", desk: "Den", kill: true, face: .tool)
+        #expect(f.remote == "~/.macmosh/macmosh-host desk-remove Den --kill")
+        #expect(r.message == "Removed the desk Den and closed its windows.")
+        #expect(r.line == #"{"desk":"Den","mac":"attic","message":"Removed the desk Den and closed its windows.","ok":true}"#)
+    }
+
+    @Test func removeWithoutKillLeavesProgramsRunning() async throws {
+        let f = try Fixture()
+        let r = await f.actions.removeDesk(mac: "Attic", desk: "Den", kill: false, face: .commandLine)
+        #expect(f.remote == "~/.macmosh/macmosh-host desk-remove Den")
+        #expect(r.message == "Removed the desk Den. Anything running in it keeps running.")
+        #expect(r.ok)
+    }
+
+    @Test func addWindow() async throws {
+        let f = try Fixture()
+        let r = await f.actions.addWindow(mac: "Attic", desk: "Loft", face: .tool)
+        #expect(r.line == #"{"desk":"Loft","mac":"attic","message":"Added a window to Loft.","ok":true}"#)
+        #expect(f.remote == "~/.macmosh/macmosh-host window-new Loft")
+    }
+
+    @Test func anUnknownMacIsUnknownMac() async throws {
+        let f = try Fixture()
+        let r = await f.actions.addWindow(mac: "Shed", desk: "Loft", face: .tool)
+        #expect(r.line == #"{"cause":"unknown-mac","message":"No remote Mac called \"Shed\".","ok":false}"#)
+        #expect(r.exitCode == 12)
+        #expect(f.checker.checks == 0)
+    }
+
+    @Test func twoMacsWithOneNameAskForTheId() async throws {
+        let f = try Fixture(saved: [attic, .sample(id: "attic-2", name: "Attic")])
+        let r = await f.tool(newDesk())
+        #expect(r.cause == .ambiguousMac)
+        #expect(r.exitCode == 14)
+        #expect(f.checker.checks == 0)
+        #expect(r.message == "More than one remote Mac is called \"Attic\". Use its id.")
+    }
+
+    @Test func unreadableSettingsAreSettingsUnreadable() async throws {
+        let f = try Fixture()
+        try Data("not a list".utf8).write(to: f.paths.workhorsesFile)
+        let r = await f.actions.addWindow(mac: "Attic", desk: "Loft", face: .commandLine)
+        #expect(r.cause == .settingsUnreadable)
+        #expect(r.exitCode == 15)
+        #expect(f.checker.checks == 0)
+        #expect(f.host.calls.isEmpty)
+    }
+
+    @Test func aMacFoundByNameAnswersWithItsId() async throws {
+        let f = try Fixture()
+        let r = await f.actions.addWindow(mac: "ATTIC", desk: "Loft", face: .tool)
+        #expect(r.ok)
+        #expect(r.mac == "attic")
+    }
+
+    @Test func aDashNamedDeskIsRemovedWithDoubleDash() async throws {
+        let f = try Fixture(check: ready("0.15.0"))
+        let r = await f.actions.removeDesk(mac: "Attic", desk: "--old", kill: true, face: .tool)
+        #expect(f.remote == "~/.macmosh/macmosh-host desk-remove --kill -- --old")
+        #expect(r.ok)
+    }
+
+    @Test func whatACheckLearnedIsSaved() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([attic])
+        let warnings = Warnings()
+        let actions = AgentActions(checker: LearningChecker(), commands: HostCommands(runner: FakeRunner { _ in FakeRunner.ok() },
+                                                                                       paths: paths),
+                                   store: store, warn: { warnings.add($0) })
+        let r = await actions.addWindow(mac: "attic", desk: "Loft", face: .tool)
+        #expect(r.ok)
+        #expect(try store.find("attic").osVersion == "27.3")
+        #expect(warnings.all.isEmpty)
+    }
+
+    @Test func noMessageNamesAMacmoshCommand() async throws {
+        var results: [AgentResult] = []
+        results.append(try await Fixture().tool(newDesk()))
+        results.append(try await Fixture().cli(newDesk()))
+        results.append(try await Fixture().tool(rename()))
+        results.append(try await Fixture().actions.removeDesk(mac: "Attic", desk: "Den", kill: true, face: .tool))
+        results.append(try await Fixture().actions.removeDesk(mac: "Attic", desk: "Den", kill: false, face: .commandLine))
+        results.append(try await Fixture().actions.addWindow(mac: "Attic", desk: "Loft", face: .tool))
+        for code: Int32 in [3, 4, 5, 6, 7, 1, 255] {
+            results.append(try await Fixture(host: ends(code)).tool(newDesk()))
+            results.append(try await Fixture(host: ends(code)).actions.addWindow(mac: "Attic", desk: "Loft", face: .commandLine))
+        }
+        results.append(try await Fixture(host: timesOut).tool(newDesk()))
+        results.append(try await Fixture(check: locked).tool(newDesk()))
+        results.append(try await Fixture(check: ready("0.5.0")).cli(rename()))
+        results.append(try await Fixture().actions.addWindow(mac: "Shed", desk: "Loft", face: .commandLine))
+        results.append(try await Fixture(saved: [attic, .sample(id: "attic-2", name: "Attic")]).cli(newDesk()))
+        for r in results {
+            #expect(!(r.message ?? "").contains("macmosh "), "\(r.line)")
+            #expect(r.message?.isEmpty == false, "\(r.line)")
+        }
+    }
+}
+
+/// A check that learned Attic's macOS version, with a Ready report.
+private struct LearningChecker: WorkhorseChecking {
+    func check(_ w: Workhorse) async -> CheckResult {
+        var learned = w
+        learned.osVersion = "27.3"
+        var status = HostStatus.recoveryReady(desks: ["Loft"])
+        status.scriptVersion = "0.12.0"
+        return .sample(.ready(signIns: true), workhorse: learned, status: status, answeredAt: "192.168.1.20")
+    }
+}
