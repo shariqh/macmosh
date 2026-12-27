@@ -6,8 +6,10 @@ import Foundation
 ///
 /// - `uname -s` prints `Linux` and `uname -m` prints `x86_64`; anything else goes to the real `uname`.
 /// - `id -un` prints `alex`, or what the file `<home>/id-un` holds when it exists (an empty file: no name).
-/// - `stat -c %Y` and `stat -c %a` (the GNU forms) are run as the BSD `stat -f %m` and `stat -f %Lp`. The macOS
-///   console test, `stat -f %Su /dev/console`, prints nothing and fails: a server has no Mac screen.
+/// - `stat -c %Y` and `stat -c %a` (the GNU forms) are run as the BSD `stat -f %m` and `stat -f %Lp`, and
+///   `stat -L -c %a` as `stat -L -f %Lp`, the mode of the file a link points to. A plain `stat -c %a` on a link
+///   prints `777`, the mode Linux gives every link itself (the whole-branch review of #489; unverified here). The
+///   macOS console test, `stat -f %Su /dev/console`, prints nothing and fails: a server has no Mac screen.
 /// - `ps -o tty= -p <pid>` prints `?` where macOS prints `??`, as procps is expected to (unverified); `ps -A -o`
 ///   is run as `ps -axo`.
 /// - `loginctl show-user` prints what `<home>/linger` holds, or `no`; with `<home>/loginctl-fails` every
@@ -58,10 +60,13 @@ extension HostHarness {
             """)
         try stub("stat", script: """
             echo "$*" >> "$HOME/stat.log"
+            if [ "$#" = 4 ] && [ "$1" = "-L" ] && [ "$2" = "-c" ] && [ "$3" = "%a" ]; then
+                exec /usr/bin/stat -L -f %Lp "$4"
+            fi
             if [ "$#" = 3 ] && [ "$1" = "-c" ]; then
                 case "$2" in
                     %Y) exec /usr/bin/stat -f %m "$3" ;;
-                    %a) exec /usr/bin/stat -f %Lp "$3" ;;
+                    %a) if [ -L "$3" ]; then echo 777; exit 0; fi; exec /usr/bin/stat -f %Lp "$3" ;;
                 esac
             fi
             if [ "$*" = "-f %Su /dev/console" ]; then exit 1; fi

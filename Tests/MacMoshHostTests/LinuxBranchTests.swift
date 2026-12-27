@@ -115,7 +115,7 @@ extension HostScriptTests {
             """)
         #expect(out.stdout == mtime + "640\nshell /bin/bash\ntty [??]\nfields 2\nplaceholder ok\n", "\(out.stderr)")
         #expect(h.standInCalls("stat").contains("-c %Y \(f.path)"))
-        #expect(h.standInCalls("stat").contains("-c %a \(f.path)"))
+        #expect(h.standInCalls("stat").contains("-L -c %a \(f.path)"))
         #expect(h.standInCalls("ps").contains("-o tty= -p 1"))
         #expect(h.standInCalls("ps").contains("-A -o pid=,ppid="))
         #expect(h.standInCalls("xcode-select") == [])
@@ -493,11 +493,47 @@ extension HostScriptTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == "ssh-ed25519 \(keys[0]) first\n")
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
         #expect(mode == 0o640)
-        #expect(h.standInCalls("stat").contains("-c %a \(file.path)"))
+        #expect(h.standInCalls("stat").contains("-L -c %a \(file.path)"))
         #expect(!FileManager.default.fileExists(atPath: h.home.appendingPathComponent(".macmosh").path))
         #expect(FileManager.default.fileExists(atPath: agentFile(h).path))
         #expect(disableLingerCalls(h) == [])
         expectNoMacTool(h)
+    }
+
+    /// An authorized_keys that is a link: its mode is read through the link, so the file sshd then reads is not given
+    /// the link's own mode, which is 777 on Linux (the stand-in stat answers so).
+    @Test func uninstallOnLinuxKeepsTheModeOfALinkedAuthorizedKeys() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        let dir = h.home.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let target = dir.appendingPathComponent("keys-elsewhere")
+        try "ssh-ed25519 \(keys[0]) first\nssh-ed25519 \(keys[1]) second\n"
+            .write(to: target, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+        let link = dir.appendingPathComponent("authorized_keys")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        #expect(r.stdout == "key-lines-removed\t1\n")
+        #expect(try String(contentsOf: link, encoding: .utf8) == "ssh-ed25519 \(keys[0]) first\n")
+        // The file sshd would read at that path, through a link if one is still there.
+        let read = link.resolvingSymlinksInPath()
+        let mode = try FileManager.default.attributesOfItem(atPath: read.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+        #expect(h.standInCalls("stat").contains("-L -c %a \(link.path)"))
+    }
+
+    /// A mode that lets the group or others write becomes 600 on Linux, since sshd's StrictModes refuses such a file.
+    @Test(arguments: [0o666, 0o620, 0o602])
+    func uninstallOnLinuxLeavesNoAuthorizedKeysOthersCanWrite(mode: Int) throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        let file = try writeAuthorizedKeys(h, "ssh-ed25519 \(keys[0]) first\nssh-ed25519 \(keys[1]) second\n",
+                                           mode: mode)
+        let r = h.run(["uninstall", "--key", keys[1]])
+        #expect(r.exitCode == 0, "\(r.stderr)")
+        #expect(try String(contentsOf: file, encoding: .utf8) == "ssh-ed25519 \(keys[0]) first\n")
+        let after = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        #expect(after == 0o600)
     }
 
     @Test func disableLingerRunsAfterTheKeyAndTheFilesAreGone() throws {

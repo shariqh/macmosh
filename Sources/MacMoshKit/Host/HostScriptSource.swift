@@ -73,7 +73,9 @@ mm_tmux() { command "${MM_TMUX:-tmux}" -u -L "$MACMOSH_SOCKET" "$@"; }
 # tests' stand-in stat on PATH never reaches them. GNU stat takes its format with -c, and -f means file-system
 # status there; %Y is the "time of last data modification, seconds since Epoch" and %a the "permission bits in
 # octal" (https://manpages.ubuntu.com/manpages/noble/en/man1/stat.1.html, read 2026-12-14, the design's source 10).
-# On Linux stat is called by name, so a stand-in can take its place.
+# On Linux stat is called by name, so a stand-in can take its place. The mode is read with -L, so for a link it is the
+# mode of the file the link points to, which is what sshd checks, not the link's own (always 777 on Linux, as the
+# whole-branch review of #489 says; GNU stat's -L and that 777 are unverified here).
 mm_stat_mtime() {
     if [ "${MM_OS:-}" = Linux ]; then
         stat -c %Y "$1"
@@ -84,7 +86,7 @@ mm_stat_mtime() {
 
 mm_stat_mode() {
     if [ "${MM_OS:-}" = Linux ]; then
-        stat -c %a "$1"
+        stat -L -c %a "$1"
     else
         /usr/bin/stat -f %Lp "$1"
     fi
@@ -2429,6 +2431,12 @@ mm_remove_authorized_key() {
     case "$mode" in
         '' | *[!0-7]*) mode=600 ;;
     esac
+    # On Linux a mode that lets the group or others write becomes 600. man sshd (OpenSSH 10.5p1 on macOS 27.3, read
+    # 2026-12-27, FILES, ~/.ssh/authorized_keys): if the file is "writable by other users", "sshd will not allow it to
+    # be used unless the StrictModes option has been set to "no"", and with StrictModes off anyone could add a key.
+    if [ "${MM_OS:-}" = Linux ] && [ "$((8#$mode & 8#022))" != 0 ]; then
+        mode=600
+    fi
     if ! chmod "$mode" "$tmp" || ! mv "$tmp" "$file"; then
         rm -f "$tmp"
         return 1
