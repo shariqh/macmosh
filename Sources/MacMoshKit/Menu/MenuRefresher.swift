@@ -8,8 +8,8 @@ public final class MenuRefresher: ObservableObject {
     @Published public private(set) var menu: MenuLines
     /// The last sentence from an action, shown as the menu's first line until the next action.
     @Published public private(set) var notice: String?
-    /// What the checks have read of each remote Mac's script, and whose update failed (issue #253); the menu reads
-    /// the failures. Set only at the end of a round, with the menu, so a copy's end shows from the next
+    /// What the checks have read of each Mac's script, This Mac's included, and whose update failed (issue #253); the
+    /// menu reads the failures. Set only at the end of a round, with the menu, so a copy's end shows from the next
     /// round's end (Ruling 5).
     @Published public private(set) var scripts = ScriptsSeen()
 
@@ -69,14 +69,15 @@ public final class MenuRefresher: ObservableObject {
     /// Which workhorses have just been logged in to and are given a minute to start their desk server (issue #88).
     private var deskServerWait = DeskServerWait()
     private var endedTracker = EndedDeskTracker()
-    /// Sends the app's script to a remote Mac at an address (`HostInstaller.replaceScript`); nil sends nothing.
+    /// Sends the app's script to a Mac: a remote Mac at an address, This Mac through `LocalInstaller.update`
+    /// (`scriptCopier`); nil sends nothing.
     private let copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)?
-    /// The script version this app carries, which the remote Macs' scripts are compared with.
+    /// The script version this app carries, which the scripts on the remote Macs and on This Mac are compared with.
     private let appScriptVersion: String
     private var scriptUpdates = ScriptUpdates()
     /// How many rounds have loaded the list since the app started; a round's number is the count once it is in.
     private var roundsStarted = 0
-    /// Each copy still running, by its order's `serial`, so that two copies for one remote Mac are both kept.
+    /// Each copy still running, by its order's `serial`, so that two copies for one Mac are both kept.
     /// A copy's task removes itself when its end has reached `scriptUpdates`; nothing else removes or cancels one.
     private var copies: [Int: Task<Void, Never>] = [:]
     /// Puts the script and its login agent on This Mac while This Mac is listed (design #136, part 9); nil does
@@ -102,8 +103,8 @@ public final class MenuRefresher: ObservableObject {
     /// that doesn't wait.
     /// `tabRecords` are the tab records to clear after good reports, with `now` the time that counts; the live
     /// ones, with `tabTerminal`'s answer, go into each menu (issue #124).
-    /// `copyScript` sends the app's script to a remote Mac whose script is older (issue #253); with none, the default,
-    /// nothing is sent and the versions read are still kept. `appScriptVersion` is the version compared with.
+    /// `copyScript` sends the app's script to a Mac whose script is older (issue #253), This Mac included; with none,
+    /// the default, nothing is sent and the versions read are still kept. `appScriptVersion` is the version compared with.
     /// `thisMacSetup` puts the script and the login agent on This Mac before each round's checks, while the list holds
     /// This Mac; with none, the default, nothing is written on this Mac.
     public init(load: @escaping @Sendable () throws -> [Workhorse],
@@ -462,8 +463,9 @@ public final class MenuRefresher: ObservableObject {
 
     /// The real thing: this Mac's saved list and folders, the real checks with a 20-second budget,
     /// and `WorkhorseStore.absorb` to keep what the reports teach. With no workhorses saved it
-    /// makes no ssh call at all. The only refresher that sends a remote Mac the app's script (Ruling 13), and the only
-    /// one that sets up This Mac's (design #136, part 9), which it does only while the list holds This Mac.
+    /// makes no ssh call at all. The only refresher that sends a Mac the app's script (Ruling 13), a remote Mac's over
+    /// ssh and This Mac's through `LocalInstaller.update`, and the only one that sets up This Mac's (design #136, part
+    /// 9), which it does only while the list holds This Mac.
     public static func standard() -> MenuRefresher {
         let paths = Paths.standard()
         let store = WorkhorseStore(paths: paths)

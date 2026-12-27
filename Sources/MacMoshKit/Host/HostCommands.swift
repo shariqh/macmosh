@@ -22,7 +22,8 @@ public enum HostCommandError: Error, Equatable {
     case folderExists
     /// Exit code 9 (script 0.14.0, issue #218): git isn't installed on the remote Mac.
     case gitMissing
-    /// Anything else, in plain words. `exitCode` is the script's, or 255 when ssh itself didn't get through.
+    /// Anything else, in plain words. `exitCode` is the script's, or 255 when ssh itself didn't get through, when a
+    /// call passed its time limit (This Mac's included), or when the key can't be used.
     case failed(exitCode: Int32, message: String)
 
     /// The script's line for `anotherAccountAtScreen` (0.14.4), on its own line of standard error.
@@ -44,9 +45,10 @@ public enum WindowNameError: Error, Equatable {
     static let closedLine = "That window has closed."
 }
 
-/// The desk commands, run on a workhorse through the workhorse script. Every call is one batch ssh
-/// to `address`, which is where a status check just got its answer. Nothing here is checked for
-/// readiness: `DeskFlow` does that first.
+/// The desk commands, run on a workhorse through the workhorse script. Every call to a remote Mac is one batch ssh
+/// to `address`, which is where a status check just got its answer; a call to This Mac (#136) runs its script
+/// directly through `LocalInvocation`, and `address` is not used. Nothing here is checked for readiness: `DeskFlow`
+/// does that first.
 public struct HostCommands: Sendable {
     /// One call gets this long. ssh's own connect limit is 5 seconds (`SSHInvocation`); the script
     /// may wait up to 5 more for the desk server.

@@ -2,7 +2,8 @@ import Foundation
 import Testing
 @testable import MacMoshKit
 
-/// True when an argv's program is ssh, ssh-keyscan, ssh-copy-id, mosh or mosh-client.
+/// True when an argv's program, by the last part of its path, starts with "ssh" or "mosh": ssh, ssh-keyscan,
+/// ssh-copy-id, mosh and mosh-client among them.
 func isRemoteLine(_ argv: [String]) -> Bool {
     let tool = (argv.first.map { ($0 as NSString).lastPathComponent }) ?? ""
     return tool.hasPrefix("ssh") || tool.hasPrefix("mosh")

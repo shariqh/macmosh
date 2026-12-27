@@ -1,7 +1,7 @@
 import Foundation
 
-/// The saved list of remote Macs, plus This Mac when asked (#136). This Mac is never listed when there is no
-/// script folder on this Mac (`Paths.hostHome` nil, as under `MACMOSH_SUPPORT_DIR`).
+/// The saved list of remote Macs, plus This Mac when asked (#136). This Mac is never listed when `Paths.hostHome` is
+/// nil, as under `MACMOSH_SUPPORT_DIR`; whether that folder exists on disk is not looked at here.
 public enum WorkhorseList {
     /// The saved list, then This Mac last when `includeThisMac` and `paths.hostHome` is not nil.
     public static func load(_ store: WorkhorseStore, includeThisMac: Bool) throws -> [Workhorse] {

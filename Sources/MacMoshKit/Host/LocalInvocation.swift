@@ -29,8 +29,9 @@ public enum LocalInvocation {
     }
 
     /// Runs the script with `args`. nil when there is no `hostHome` or the script file is missing: the script is
-    /// missing, and no exit code is guessed at. The runner gets an empty environment: the line itself sets and
-    /// removes the variables the script sees.
+    /// missing, and no exit code is guessed at. The runner is given no variables of its own, so `ProcessRunner` starts
+    /// `env` with the app's own environment (`Spawn.mergedEnvironment` of nothing); `env -u` then removes the names
+    /// in `removed` and the line sets `MACMOSH_HOME` and `MACMOSH_SOCKET` before the script runs.
     public static func run(_ paths: Paths, _ args: [String], runner: CommandRunner,
                            timeout: Duration) async -> CommandResult? {
         guard let script = scriptFile(paths), FileManager.default.fileExists(atPath: script.path),

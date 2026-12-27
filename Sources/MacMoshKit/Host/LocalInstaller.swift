@@ -90,8 +90,9 @@ public struct LocalInstaller: Sendable {
     /// The update the tracker orders for This Mac (Rulings 7 and 25). The installed version is read again here, just
     /// before anything is written, because another app may have written a newer script since the check: unless
     /// `HostInstaller.decide` says `.replace`, the file is kept and this is `.ok`. With the script gone or unreadable,
-    /// or its folder not a real folder, nothing is written and this is `.failed(exitCode: 1)`; the next round then
-    /// finds the file missing and the first install puts it back. The file work runs on a thread of its own
+    /// or its folder not a real folder, nothing is written and this is `.failed(exitCode: 1)`. Only a script that is
+    /// gone is put back by the next round's first install; an unreadable one, or a folder that is not a real one,
+    /// stays as it is. The file work runs on a thread of its own
     /// (`awaitOnOwnThread`, Ruling 25), not on one of Swift's shared threads.
     public func update() async -> ScriptCopyOutcome {
         let installer = self

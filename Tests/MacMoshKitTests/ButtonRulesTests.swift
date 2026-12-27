@@ -288,7 +288,9 @@ import Testing
                                                                   status: fixture, homeReachable: true))]))
         inputs.append(SampleMenuInput(gathered: [.checked(.sample(.ready(signIns: false), workhorse: attic,
                                                                   status: off))]))
-        // This Mac (#136): Ready with desks, in a state of its own, and after Attic, as the list puts it.
+        // This Mac (#136): Ready with desks, in a state of its own, and after Attic, as the list puts it. The third
+        // input lists This Mac twice, which the app's list never does: like case 10 for a remote Mac, it gives This Mac
+        // a block that is not its id's first, whose ids are numbered.
         let thisMac = Workhorse.thisMac(user: "alex")
         inputs.append(SampleMenuInput(gathered: [.checked(.sample(.ready(signIns: true), workhorse: thisMac,
                                                                   status: fixture, homeReachable: true))]))

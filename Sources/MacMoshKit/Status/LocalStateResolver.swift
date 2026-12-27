@@ -4,8 +4,9 @@ import Foundation
 /// function, like `StateResolver`, but it reads no ssh outcome: no ssh ran, so there is no host key, no refused key
 /// and no address to reach.
 public enum LocalStateResolver {
-    /// The rules in order; the first that matches wins. `scriptExists` and `tmuxFound` are the app's own look,
-    /// taken before the run; `outcome` is the run read by `LocalProbe` (nil: nothing ran); `report` is
+    /// The rules in order; the first that matches wins. `StatusChecker` passes as `scriptExists` whether the run
+    /// happened (`outcome` not nil), and as `tmuxFound` the app's own look for tmux, which it takes only when nothing
+    /// ran (true otherwise); `outcome` is the run read by `LocalProbe` (nil: nothing ran); `report` is
     /// `HostStatus.parse` of an `.ok` answer (nil: no `.ok` answer to read).
     public static func resolve(scriptExists: Bool, tmuxFound: Bool, outcome: ProbeOutcome?,
                                report: Result<HostStatus, HostStatusError>?) -> WorkhorseState {

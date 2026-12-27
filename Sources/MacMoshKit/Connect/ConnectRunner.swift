@@ -1,7 +1,8 @@
 import Foundation
 
 /// Opens a desk in this terminal tab: says what is about to happen, names the tab, hands the terminal
-/// to ssh or mosh and, in Tabs mode, tries again while the connection drops (design 5.4, 7.2).
+/// to ssh or mosh and, in Tabs mode, tries again while the connection drops (design 5.4, 7.2). For This Mac (#136)
+/// it says nothing first and hands the terminal to the script's `attach`, run directly on this Mac.
 public struct ConnectRunner: Sendable {
     /// How long to wait before trying again after a drop (sitting 1, item 4).
     static let retryAfter: Duration = .seconds(3)
@@ -28,9 +29,9 @@ public struct ConnectRunner: Sendable {
 
     // MARK: - run
 
-    /// Says the intro, prints the tab's name, hands over the terminal and, with `retryOnDrop`, runs it
-    /// again after each exit code 255 while the workhorse is Ready or can't be reached. Any other state
-    /// (a different key, a locked disk, nobody logged in) stops the loop with that state's words. Any
+    /// Says the intro unless it is empty (This Mac's is), prints the tab's name, hands over the terminal and, with
+    /// `retryOnDrop`, runs it again after each exit code 255 while the workhorse is Ready or can't be reached. Any
+    /// other state (a different key, a locked disk, nobody logged in) stops the loop with that state's words. Any
     /// non-zero end leaves the tab open with the reason and waits for a key.
     public func run(_ plan: ConnectPlan, title: String, ui: Interaction) async -> Int32 {
         await run(plan, title: title, workhorse: nil, ui: ui)

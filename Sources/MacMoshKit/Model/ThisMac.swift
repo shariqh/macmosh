@@ -8,7 +8,9 @@ extension Workhorse {
     public static let thisMacName = "This Mac"
 
     /// The record for the Mac you sit at. It has no address and no pinned key, and its mode is `.ssh`, so no code
-    /// that still reads the mode picks mosh or Tabs for it; nothing builds an ssh line from these fields.
+    /// that still reads the mode picks mosh or Tabs for it. Nothing builds an ssh line from these fields: each flow
+    /// that could reach a remote Mac checks `isThisMac` first, then runs the script through `LocalInvocation` or does
+    /// nothing remote (`ThisMac.refusal`, `ThisMacError.notOnThisMac`). `ThisMacSweepTests` checks it flow by flow.
     /// `settings` will give its projects folder and last desk command once the settings hold them (Task 11).
     public static func thisMac(user: String = NSUserName(), settings: AppSettings = AppSettings()) -> Workhorse {
         Workhorse(id: thisMacID, name: thisMacName, user: user, mainAddress: "", hostKey: "", paired: false,
