@@ -316,11 +316,17 @@ row NOTE "linger record" "$(awk -F '\t' '$1 == "linger" { print $2; exit }' "$re
 
 # The server is stopped first, so start really starts one and the host log says how.
 tmux -L "$MACMOSH_SOCKET" kill-server > /dev/null 2>&1
+# Lingering may be on already (it is for a hosted runner's account), and turning it on without sudo may be refused.
+# What the start must do follows from what Linger says after the try, not from whether the try was allowed.
 run loginctl enable-linger
 enabled=0
 if [ "$STATUS" = 0 ]; then
     enabled=1
     row NOTE "loginctl enable-linger without sudo" "$(said); Linger now: $(linger_now)"
+else
+    row NOTE "loginctl enable-linger without sudo" "not allowed: $(said); Linger now: $(linger_now)"
+fi
+if [ "$(linger_now)" = yes ]; then
     # systemd-run --user needs the user manager's bus. An ssh login gets XDG_RUNTIME_DIR from pam_systemd; this job
     # is no login, so when the job has none and lingering has made /run/user/<uid>, it is set here as a login would
     # have it (unverified; the NOTE says whether it was set). The wait is for the bus socket in that folder, since the
@@ -346,7 +352,6 @@ if [ "$STATUS" = 0 ]; then
         *) row FAIL "host log: started through systemd-run" "[$started]" ;;
     esac
 else
-    row NOTE "loginctl enable-linger without sudo" "not allowed: $(said)"
     expect_ok "start again, lingering off" "$HOST" start
     started=$(last_log start)
     if [ "$started" = started ]; then
