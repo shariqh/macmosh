@@ -332,6 +332,38 @@ private struct SweepFixture {
         #expect(Removal.canUninstall(.notSetUp(.newerScript)) == false)
     }
 
+    // MARK: desk commands (Task 5)
+
+    /// Listing the desks (the status check), and new, new window, remove, rename, name-window and folders, all on This
+    /// Mac. The key is there, so only This Mac's own branch keeps ssh from running.
+    @Test func noDeskCommandBuildsARemoteLine() async throws {
+        let paths = try temporaryPaths()
+        #expect(KeyManager(paths: paths, runner: FakeRunner { _ in FakeRunner.ok() }).identityState(for: .sample()) == .usable)
+        try FileManager.default.createDirectory(at: try #require(paths.hostHome), withIntermediateDirectories: true)
+        try Data("#!/bin/bash\n".utf8).write(to: try #require(LocalInvocation.scriptFile(paths)))
+        let full = try fixture("status/full.txt")
+        let runner = FakeRunner { argv in argv.last == "status" ? FakeRunner.ok(full) : FakeRunner.ok("alpha\n") }
+        let look = LocalLook(scriptExists: LocalLook.standard.scriptExists, tmuxPath: { _ in nil })
+        var m = Workhorse.thisMac(user: "alex")
+        m.projectsFolder = "/Users/alex/Projects"
+        let den = DeskName("Den")!
+        let commands = HostCommands(runner: runner, paths: paths)
+        let r = await StatusChecker(runner: runner, paths: paths, hints: FixedHints(.allFine), look: look).check(m)
+        #expect(r.state == .ready(signIns: true))
+        try await commands.newDesk(on: m, address: "", name: den, folder: "/Users/alex/Projects/Den", reopen: true,
+                                   keep: false, permanent: false, command: nil)
+        try await commands.newWindow(on: m, address: "", desk: den)
+        try await commands.removeDesk(on: m, address: "", name: den, kill: true)
+        try await commands.renameDesk(on: m, address: "", from: den, to: DeskName("Loft")!)
+        try await commands.nameWindow(on: m, address: "", desk: den, window: "@3", to: .afterItsProgram)
+        #expect(try await commands.folders(on: m, address: "") == ["alpha"])
+        #expect(runner.calls.count == 7)
+        for call in runner.calls {
+            #expect(!isRemoteLine(call.argv), "\(call.argv)")
+            #expect(call.argv.first == "/usr/bin/env" && call.stdin == nil, "\(call.argv)")
+        }
+    }
+
     @Test func theRemoteLineTestKnowsEachRemoteProgram() {
         for tool in ["ssh", "/usr/bin/ssh", "ssh-keyscan", "ssh-copy-id", "mosh", "/opt/homebrew/bin/mosh-client"] {
             #expect(isRemoteLine([tool, "x"]))

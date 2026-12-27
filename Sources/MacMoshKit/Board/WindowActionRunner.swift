@@ -382,7 +382,7 @@ public final class WindowActionRunner: ObservableObject {
             // After a timeout the note waits for a check; one that started after the call has answered (issue 156, item 1).
             if case .failed(let line) = outcome {
                 refresher.endedFailed(id: id, desk: desk, reason: line,
-                                      unsureSince: why == HostCommands.noAnswer ? returned : nil)
+                                      unsureSince: HostCommands.isNoAnswer(why) ? returned : nil)
             }
             return outcome
         }
@@ -436,7 +436,7 @@ public final class WindowActionRunner: ObservableObject {
     private func failed(_ kind: WindowActionKind, id: String, desk: String, reason: String?, on w: Workhorse) -> WindowActionResult {
         let why = reason ?? "It didn't work."
         let marked = kind == .rename || kind == .remove ? desk : nil
-        if why == HostCommands.noAnswer {
+        if HostCommands.isNoAnswer(why) {
             let unsure = DeskFormat.windowUnsure(kind, desk: desk, on: w)
             // It may have worked there: neither done nor failed until the next check shows which.
             refresher.finishWindowAction(id: id, result: unsure, kind: .unknown)
