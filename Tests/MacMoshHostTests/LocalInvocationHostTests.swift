@@ -58,12 +58,16 @@ extension HostScriptTests {
                      "XDG_CONFIG_HOME": h.home.appendingPathComponent("config").path,
                      "MACMOSH_HOOK_DELAY": "60"]
 
-        // Everything from "/bin/bash" on becomes "/usr/bin/env", so the child prints the environment it gets.
+        // Everything from "/bin/bash" on becomes "/usr/bin/env", so the child prints the environment it gets. That is
+        // the environment of whoever ran the tests, tokens included, so only the lines of the names checked here are
+        // kept, before any expectation could print them; `printed.stdout` itself is never read again.
         let full = try #require(LocalInvocation.argv(paths(h), [], socket: h.socket))
         let bash = try #require(full.firstIndex(of: "/bin/bash"))
         let printed = h.execute(Array(full[..<bash]) + ["/usr/bin/env"], environment: tmuxs)
-        #expect(printed.exitCode == 0)
+        let checked = Set(LocalInvocation.removed + ["MACMOSH_SOCKET", "MACMOSH_HOME"])
         let lines = printed.stdout.split(separator: "\n").map(String.init)
+            .filter { checked.contains(String($0.prefix { $0 != "=" })) }
+        #expect(printed.exitCode == 0)
         for name in LocalInvocation.removed {
             #expect(!lines.contains { $0.hasPrefix(name + "=") }, "\(name) reached the script")
         }
