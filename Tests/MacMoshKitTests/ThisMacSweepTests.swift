@@ -244,6 +244,94 @@ private struct SweepFixture {
         #expect(f.argvs.isEmpty)
     }
 
+    // MARK: status (Task 4)
+
+    /// Key-less paths with the script written in `hostHome`, and a checker whose look finds the script on disk and
+    /// never looks for a real tmux.
+    private func thisMacChecker(_ runner: FakeRunner) throws -> (Paths, StatusChecker) {
+        let paths = try temporaryPathsWithoutKey()
+        let script = try #require(LocalInvocation.scriptFile(paths))
+        try FileManager.default.createDirectory(at: try #require(paths.hostHome), withIntermediateDirectories: true)
+        try Data("#!/bin/bash\n".utf8).write(to: script)
+        let look = LocalLook(scriptExists: LocalLook.standard.scriptExists, tmuxPath: { _ in nil })
+        let checker = StatusChecker(runner: runner, paths: paths, hints: FixedHints(.allFine),
+                                    now: { Date(timeIntervalSince1970: 1_800_000_000) }, look: look)
+        return (paths, checker)
+    }
+
+    @Test func thisMacIsOneLocalRunWithNoKeyCheck() async throws {
+        let runner = FakeRunner { _ in FakeRunner.ok((try? fixture("status/full.txt")) ?? "") }
+        let (paths, checker) = try thisMacChecker(runner)
+        #expect(!FileManager.default.fileExists(atPath: paths.defaultIdentity.path))
+        let m = Workhorse.thisMac(user: "alex")
+        let r = await checker.check(m)
+        #expect(runner.calls.count == 1)
+        let call = try #require(runner.calls.first)
+        #expect(!isRemoteLine(call.argv), "\(call.argv)")
+        #expect(call.argv == LocalInvocation.argv(paths, ["status"]))
+        #expect(call.timeout == .seconds(15) && call.stdin == nil && call.environment == [:])
+        #expect(r.state == .ready(signIns: true))
+        #expect(r.status != nil)
+        #expect(r.answeredAt == nil && r.homeReachable == nil)
+        #expect(r.probes == ProbeSet())
+        // The report's home address, local name and system are not copied into the record.
+        #expect(r.workhorse == m)
+        #expect(r.workhorse.homeAddress == nil && r.workhorse.lastSeen == nil)
+    }
+
+    @Test func thisMacsCheckKeepsTheHeaderVersion() async throws {
+        let runner = FakeRunner { _ in FakeRunner.ok("macmosh-host\t2\t0.18.0\nend\n") }
+        let (_, checker) = try thisMacChecker(runner)
+        let r = await checker.check(.thisMac(user: "alex"))
+        #expect(r.state == .notSetUp(.newerScript))
+        #expect(r.reportedScriptVersion == "0.18.0")
+        #expect(r.status == nil)
+    }
+
+    @Test func withNoScriptThisMacsCheckRunsNothing() async throws {
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        let paths = try temporaryPaths()
+        for (tmux, state) in [(nil, WorkhorseState.notSetUp(.tmuxMissing)),
+                              ("/opt/homebrew/bin/tmux", .notSetUp(.hostScriptMissing))] {
+            let look = LocalLook(scriptExists: { _ in false }, tmuxPath: { _ in tmux })
+            let r = await StatusChecker(runner: runner, paths: paths, hints: FixedHints(.allFine), look: look)
+                .check(.thisMac(user: "alex"))
+            #expect(r.state == state)
+        }
+        #expect(runner.calls.isEmpty)
+    }
+
+    @Test func theWordsForTheNewProblems() {
+        #expect(StatusFormat.headline(.sample(.notSetUp(.tmuxMissing), workhorse: .thisMac(user: "alex")))
+                == "This Mac · Needs tmux")
+        #expect(StatusFormat.title(.notSetUp(.newerScript)) == "Needs a newer MacMosh")
+        #expect(StatusFormat.reasonName(.notSetUp(.tmuxMissing)) == "tmuxMissing")
+        #expect(StatusFormat.reasonName(.notSetUp(.newerScript)) == "newerScript")
+    }
+
+    @Test func thisMacHasNoRunHint() {
+        let m = Workhorse.thisMac(user: "alex")
+        for problem in [SetupProblem.hostScriptMissing, .hostScriptOutdated, .deskServerDown, .unreadableReport,
+                        .tmuxMissing, .newerScript] {
+            #expect(StatusFormat.hint(.sample(.notSetUp(problem), workhorse: m)) == nil, "\(problem)")
+        }
+        let attic = Workhorse.sample(id: "attic", name: "Attic")
+        for problem in [SetupProblem.hostScriptMissing, .hostScriptOutdated, .deskServerDown] {
+            #expect(StatusFormat.hint(.sample(.notSetUp(problem), workhorse: attic))
+                    == "Run: macmosh prepare attic --fix")
+        }
+        #expect(StatusFormat.hint(.sample(.notSetUp(.unreadableReport), workhorse: attic))
+                == "It answered, but its status report was incomplete. MacMosh will try again. If this stays, run: macmosh prepare attic --fix")
+        for problem in [SetupProblem.tmuxMissing, .newerScript] {
+            #expect(StatusFormat.hint(.sample(.notSetUp(problem), workhorse: attic)) == nil)
+        }
+    }
+
+    @Test func neitherNewProblemCanUninstall() {
+        #expect(Removal.canUninstall(.notSetUp(.tmuxMissing)) == false)
+        #expect(Removal.canUninstall(.notSetUp(.newerScript)) == false)
+    }
+
     @Test func theRemoteLineTestKnowsEachRemoteProgram() {
         for tool in ["ssh", "/usr/bin/ssh", "ssh-keyscan", "ssh-copy-id", "mosh", "/opt/homebrew/bin/mosh-client"] {
             #expect(isRemoteLine([tool, "x"]))

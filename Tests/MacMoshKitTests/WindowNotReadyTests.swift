@@ -17,7 +17,7 @@ private func notReadyChecks() -> [CheckResult] {
         states.append((.cantReach(reason), seen))
     }
     for problem in [SetupProblem.notPaired, .identityUnusable, .hostScriptMissing, .hostScriptOutdated,
-                    .unreadableReport, .deskServerDown] {
+                    .unreadableReport, .deskServerDown, .tmuxMissing, .newerScript] {
         states.append((.notSetUp(problem), attic))
     }
     return states.map { CheckResult.sample($0.0, workhorse: $0.1) }
@@ -62,6 +62,8 @@ private func notReadyChecks() -> [CheckResult] {
         (.notSetUp(.hostScriptOutdated), "Attic · Needs setting up."),
         (.notSetUp(.unreadableReport), "Attic · Couldn't read its status. It answered, but its status report was incomplete. MacMosh will try again."),
         (.notSetUp(.deskServerDown), "Attic · Desk server is off."),
+        (.notSetUp(.tmuxMissing), "Attic · Needs tmux."),
+        (.notSetUp(.newerScript), "Attic · Needs a newer MacMosh."),
     ])
     func eachStatesSentenceInTheWindow(state: WorkhorseState, sentence: String) {
         #expect(DeskFormat.notReady(.sample(state, workhorse: attic), for: .window, now: formatNow, timeZone: formatZone)

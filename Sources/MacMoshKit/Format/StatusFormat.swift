@@ -43,6 +43,8 @@ public enum StatusFormat {
             case .hostScriptMissing, .hostScriptOutdated: return "Needs setting up"
             case .unreadableReport: return "Couldn't read its status"
             case .deskServerDown: return "Desk server is off"
+            case .tmuxMissing: return "Needs tmux"
+            case .newerScript: return "Needs a newer MacMosh"
             }
         }
     }
@@ -88,12 +90,15 @@ public enum StatusFormat {
                 return seen + "Nothing answers at either address: it is off, asleep or disconnected. If it just restarted, its home address may have changed."
             }
         case .notSetUp(let problem):
+            // These hints are about the ssh key, pairing and `macmosh prepare`, which are for a remote Mac only (#136).
+            if w.isThisMac { return nil }
             switch problem {
             case .notPaired: return "Run: macmosh pair \(w.id)"
             case .identityUnusable: return "MacMosh can't use \(identityPath(w))."
             case .hostScriptMissing, .hostScriptOutdated, .deskServerDown: return "Run: \(fix)"
             case .unreadableReport:
                 return "It answered, but its status report was incomplete. MacMosh will try again. If this stays, run: \(fix)"
+            case .tmuxMissing, .newerScript: return nil
             }
         }
     }
