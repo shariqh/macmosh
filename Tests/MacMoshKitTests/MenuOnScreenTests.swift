@@ -145,6 +145,28 @@ private func locked(at offset: TimeInterval = 0) -> Gathered {
         #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
     }
 
+    /// With no `sleep` given, the object's own wait runs after a close: the real `closingWait` (issue #180).
+    @Test(.timeLimit(.minutes(1))) func aCloseWaitsTheRealMomentWhenNoSleepIsGiven() async {
+        let log = Lines()
+        let answers = Answers([[ready()], [ready("Renamed")]])
+        let r = MenuRefresher(load: { [.sample(id: "mbp", name: "MacBook Pro")] }, gather: { _ in answers.next() },
+                              save: { _ in }, log: { _ in }, pause: { _ in })
+        let screen = MenuOnScreen(refresher: r, log: { log.add($0) })
+        await r.refresh()
+        let first = screen.shown
+        screen.menuBegan()
+        await r.refresh()
+        #expect(screen.shown == first)
+        let clock = ContinuousClock()
+        let start = clock.now
+        screen.menuEnded()
+        await screen.closing?.value
+        let elapsed = clock.now - start
+        #expect(elapsed >= MenuOnScreen.closingWait)
+        #expect(headlines(screen.shown.menu).first == "Renamed · Ready")
+        #expect(log.all == ["menu held a change: open with a submenu", "menu showed the held change: closed"])
+    }
+
     @Test func aChangeArrivingJustAfterTheCloseWaitsForTheMomentToo() async {
         let log = Lines()
         let moments = Moments()
