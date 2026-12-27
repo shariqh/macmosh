@@ -3305,6 +3305,11 @@ PY
         # shellcheck disable=SC2088 # the text typed, a tilde and all
         clear_field "settings.attic.keyFile" && tool type "~/.ssh/still_no_key" > /dev/null
         sleep 0.5
+        # What the field holds before the page is left, for the FAIL row below: whether the typed text reached it or
+        # was not sent as the page went (issue #272). val prints nothing for a read that got no value; wax's answer is
+        # in driver.log.
+        local key_held
+        key_held=$(val settings.attic.keyFile)
         click_id "sidebar.attic" > /dev/null
         sleep 1.5
         click_id "sidebar.settings" > /dev/null
@@ -3321,7 +3326,7 @@ PY
             snap refusal-kept
         else
             result FAIL "a key file refused as the page was left is still explained there" \
-                "no settings.attic.keyFile.line; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
+                "no settings.attic.keyFile.line; field held: \"$key_held\"; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
             snap refusal-lost
         fi
     else
