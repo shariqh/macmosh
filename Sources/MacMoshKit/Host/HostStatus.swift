@@ -44,6 +44,10 @@ public enum OSSupport {
 ///   glance.
 /// - a `heat` pressure (script 0.16.0 and later) that is not plain digits, or is too large for `Int`, is nil. Any
 ///   other whole number is kept as it is, whatever its range. A report without the record has no heat.
+/// - a `system` record (script 0.18.0 and later) whose kind is not `darwin` or `linux` is skipped, and a report
+///   without one has no kind. A Linux server's os-release ID, and its version on the `os` line, count as missing when
+///   they have a character other than 0-9, a-z, ".", "_" and "-"; a Mac's version is read as before. A `linger`
+///   value other than `yes` or `no`, or no `linger` record, is unknown.
 public struct HostStatus: Sendable, Equatable {
     public enum Tri: String, Sendable { case yes, no, unknown }
     public struct Power: Sendable, Equatable {
@@ -177,6 +181,15 @@ public struct HostStatus: Sendable, Equatable {
     public var glance: Glance?
     /// nil: the script sent no `heat` record (older than 0.16.0).
     public var heat: Heat?
+    /// The `system` record (script 0.18.0 and later, issue #225): `MachineSystem.darwin` or `.linux`. nil when the
+    /// report has none, which an older script sends, or names a kind this version doesn't know.
+    public var system: String?
+    /// A Linux server's os-release `ID`, such as `ubuntu`. nil without one, or when it has a character os-release
+    /// doesn't allow (`isOSReleaseValue`).
+    public var systemID: String?
+    /// The `linger` record (a Linux server's, script 0.18.0 and later): whether lingering is on for the user MacMosh
+    /// signs in as. Unknown without the record, as on a Mac.
+    public var linger: Tri = .unknown
 
     /// A workhorse with a battery is a laptop.
     public var isLaptop: Bool { battery.present }
@@ -302,10 +315,27 @@ public struct HostStatus: Sendable, Equatable {
                 if let definition = definition(f) { s.definitions.append(definition) }
             case "glance": s.glance = glance(f)
             case "heat": s.heat = heat(f)
+            case "system":
+                // `darwin`, or `linux` and the os-release ID. Any other kind is one this version doesn't know.
+                switch field(f, 1) {
+                case MachineSystem.darwin:
+                    s.system = MachineSystem.darwin
+                    s.systemID = nil
+                case MachineSystem.linux:
+                    s.system = MachineSystem.linux
+                    s.systemID = isOSReleaseValue(field(f, 2)) ? field(f, 2) : nil
+                default:
+                    break
+                }
+            case "linger": s.linger = tri(field(f, 1), yes: "yes", no: "no")
             default:
                 break   // a record type from a later version
             }
         }
+
+        // A server's version is os-release's VERSION_ID, held to the characters that page allows. The `os` line may
+        // come before or after the `system` line, so this waits until both are read. A Mac's version is read as before.
+        if s.system == MachineSystem.linux, !isOSReleaseValue(s.osVersion) { s.osVersion = "" }
 
         // A window line may come before its desk's line, so windows are attached once all are read.
         s.desks = s.desks.map { desk in
@@ -336,6 +366,15 @@ public struct HostStatus: Sendable, Equatable {
         case yes: return .yes
         case no: return .no
         default: return .unknown
+        }
+    }
+
+    /// An os-release `ID` or `VERSION_ID`: not empty, and "no spaces or other characters outside of 0–9, a–z, ".",
+    /// "_" and "-"" (os-release(5), https://manpages.ubuntu.com/manpages/noble/en/man5/os-release.5.html, the
+    /// design's source 12, re-read 26 December 2026).
+    static func isOSReleaseValue(_ value: String) -> Bool {
+        !value.isEmpty && value.unicodeScalars.allSatisfy { c in
+            ("0"..."9").contains(c) || ("a"..."z").contains(c) || c == "." || c == "_" || c == "-"
         }
     }
 
