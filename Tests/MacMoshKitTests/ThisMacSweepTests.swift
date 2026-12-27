@@ -346,6 +346,18 @@ private struct SweepFixture {
         #expect(runner.calls.isEmpty)
     }
 
+    /// This Mac's look runs on a thread of its own, never one of Swift's shared threads: the real `tmuxPath` searches
+    /// every `PATH` folder and more (`awaitOnOwnThread`).
+    @Test func thisMacsLookRunsOnAThreadOfItsOwn() async throws {
+        let threads = Box<[String?]>([])
+        let look = LocalLook(scriptExists: { _ in threads.value.append(Thread.current.name); return false },
+                             tmuxPath: { _ in threads.value.append(Thread.current.name); return nil })
+        let r = await StatusChecker(runner: FakeRunner { _ in FakeRunner.ok() }, paths: try temporaryPaths(),
+                                    hints: FixedHints(.allFine), look: look).check(.thisMac(user: "alex"))
+        #expect(r.state == .notSetUp(.tmuxMissing))
+        #expect(threads.value == ["MacMoshKit.awaitOnOwnThread", "MacMoshKit.awaitOnOwnThread"])
+    }
+
     @Test func theWordsForTheNewProblems() {
         #expect(StatusFormat.headline(.sample(.notSetUp(.tmuxMissing), workhorse: .thisMac(user: "alex")))
                 == "This Mac · Needs tmux")

@@ -135,13 +135,17 @@ public struct StatusChecker: Sendable {
     /// system is not saved, since This Mac is never saved.
     private func checkThisMac(_ w: Workhorse, at checkedAt: Date) async -> CheckResult {
         var outcome: ProbeOutcome?
+        // Both looks run on a thread of their own, not one of Swift's shared threads: the real `tmuxPath` searches every
+        // `PATH` folder and more (`awaitOnOwnThread`).
+        let look = self.look, paths = self.paths
         // nil when the script went in the meantime, or there is no `hostHome`: the script is missing then too.
-        if look.scriptExists(paths), let result = await LocalInvocation.run(paths, ["status"], runner: runner,
-                                                                           timeout: LocalInvocation.statusTimeLimit) {
+        if await awaitOnOwnThread({ look.scriptExists(paths) }),
+           let result = await LocalInvocation.run(paths, ["status"], runner: runner,
+                                                  timeout: LocalInvocation.statusTimeLimit) {
             outcome = LocalProbe.classify(result)
         }
         // The app's look for tmux matters only while there is no script (design part 5), so it is taken only then.
-        let tmuxFound = outcome == nil ? look.tmuxPath(paths) != nil : true
+        let tmuxFound = outcome == nil ? await awaitOnOwnThread({ look.tmuxPath(paths) != nil }) : true
 
         var okText: String?
         if case .ok(let text)? = outcome { okText = text }
