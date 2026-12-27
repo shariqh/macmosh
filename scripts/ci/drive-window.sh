@@ -39,6 +39,9 @@
 # sheet does not open, refuse a name or name its window, Name or Name it after the program running in it (Use its
 # program's name before look step 4) does not send its exact arguments, or the row does not show the name after the
 # check.
+# A form's success shows its Mac's page (issue #327): in "window-forms", Command-comma with the Rename form open asks
+# for Settings (a picture, rename-settings-behind), and "after Rename the window shows its Mac's page again" fails
+# unless Attic's sidebar row alone is then selected; NOT-SHOWN when Settings never showed behind the form.
 # The Settings page (issue 157, the "window-settings" sample) fails as settings_sample says.
 # Look step 1 adds two checks to the "six-desks" sample: Tab moves keyboard focus across the page's buttons (it fails
 # when Check now, New desk… or a desk's Open is never reached in 25 presses of Tab, or a press sets off the menu-open
@@ -1962,6 +1965,16 @@ forms_sample() {
         tool type "api-v2" > /dev/null
         sleep 0.5
         snap rename-filled
+        # Issue #327: Command-comma with the form open shows Settings behind it; once renamed, the window shows
+        # Attic's page again. NOT-SHOWN when Settings never showed. A click in the field gives it the keys back.
+        local asked rc="after Rename the window shows its Mac's page again"
+        tool chord , cmd > /dev/null
+        deadline=$((SECONDS + 3))
+        while asked=$(wax isselected sidebar.settings | grep -E '^(isselected|notfound)' | tail -n 1)
+              [ "$asked" != "isselected true" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.5; done
+        snap rename-settings-behind
+        click_id "form.newName" > /dev/null
+        sleep 0.4
         since=$(moment)
         tool keys 36 1 100 > /dev/null
         expect_log "Rename sends the exact arguments" "$since" \
@@ -1971,6 +1984,11 @@ forms_sample() {
             result PASS "the Rename form closes once renamed" "form.rename gone"
         else
             result FAIL "the Rename form closes once renamed" "$(app_down "the sheet is still there")"
+        fi
+        if [ "$asked" = "isselected true" ]; then
+            selected_only "$rc" sidebar.attic sidebar.settings sidebar.addMac
+        else
+            result NOT-SHOWN "$rc" "Command-comma with the form open did not show Settings: sidebar.settings ${asked:-no answer}"
         fi
         expect_value "the page says what Rename did" "page.result" "Renamed api to api-v2 on Attic." 10
         if gone_id "desk.api" 8 && wait_id "desk.api-v2" 2; then
