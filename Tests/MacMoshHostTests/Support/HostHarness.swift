@@ -6,7 +6,8 @@ import Testing
 /// Safety rules, kept in one place:
 /// - the socket name always starts with `macmosh-test-`, and `init` fails otherwise;
 /// - `TMUX`, `TMUX_PANE`, `XDG_CONFIG_HOME` and `MACMOSH_HOME` are removed from the environment;
-/// - `launchctl` and `stat` are stand-ins from the start, so nothing reaches the real ones; so is `id -un`.
+/// - `launchctl` and `stat` are stand-ins from the start, so nothing reaches the real ones; so is `id -un`;
+/// - the argument-list `execute` refuses a list or environment that could reach another socket (see there).
 final class HostHarness {
     struct Output {
         var exitCode: Int32
@@ -216,8 +217,40 @@ final class HostHarness {
     /// Runs one argument list as the app's runners do: `argv[0]` is the program, with no standard input.
     /// `environment` goes over the harness's own, its values winning; the harness has removed `TMUX` and
     /// `TMUX_PANE`, so a test that wants them gives them here.
+    ///
+    /// A list is built by the app's code, so it could name the real `macmosh` server. Before anything runs this entry
+    /// point refuses, with an issue and exit code -1: a `MACMOSH_SOCKET=` word other than the harness's own socket; a
+    /// list that starts with `/usr/bin/env` and names the script (`macmosh-host`) with no such word; and an
+    /// `environment` that sets `MACMOSH_SOCKET`, `MACMOSH_HOME`, `HOME` or `PATH`, or a `TMUX_TMPDIR` outside the
+    /// harness's folder.
     func execute(_ argv: [String], environment: [String: String], limit: TimeInterval = 60) -> Output {
-        execute(argv[0], Array(argv.dropFirst()), stdin: nil, limit: limit, overriding: environment)
+        if let why = refusal(argv, environment) {
+            Issue.record("the harness refused \(why)")
+            return Output(exitCode: -1, stdout: "", stderr: "harness: refused \(why)")
+        }
+        return execute(argv[0], Array(argv.dropFirst()), stdin: nil, limit: limit, overriding: environment)
+    }
+
+    /// Why `execute(_:environment:limit:)` must not run `argv` with `environment`, or nil. Names only, never a value
+    /// from the environment.
+    private func refusal(_ argv: [String], _ environment: [String: String]) -> String? {
+        let own = "MACMOSH_SOCKET=" + socket
+        let sockets = argv.filter { $0.hasPrefix("MACMOSH_SOCKET=") }
+        if sockets.contains(where: { $0 != own }) { return "a socket that is not its own" }
+        if argv.first == "/usr/bin/env", argv.contains(where: { ($0 as NSString).lastPathComponent == "macmosh-host" }),
+           sockets.isEmpty {
+            return "the script with no socket"
+        }
+        for name in ["MACMOSH_SOCKET", "MACMOSH_HOME", "HOME", "PATH"] where environment[name] != nil {
+            return "an environment that sets \(name)"
+        }
+        // A test may give `TMUX_TMPDIR` to see that the local line removes it; only a folder in the harness's own is
+        // taken, so tmux can find no server but its own there even if it leaked.
+        if let folder = environment["TMUX_TMPDIR"],
+           !URL(fileURLWithPath: folder).standardizedFileURL.path.hasPrefix(home.standardizedFileURL.path + "/") {
+            return "an environment that sets TMUX_TMPDIR outside the harness's folder"
+        }
+        return nil
     }
 
     /// Every call goes through here. `limit` is in seconds; a test of the limit itself passes a short one.

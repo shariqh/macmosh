@@ -71,6 +71,9 @@ extension HostScriptTests {
         for name in LocalInvocation.removed {
             #expect(!lines.contains { $0.hasPrefix(name + "=") }, "\(name) reached the script")
         }
+        // The harness's own environment holds the same socket, so the child's line alone would pass without the word;
+        // the line itself must set it (and the harness refuses a script line that does not).
+        #expect(full.contains("MACMOSH_SOCKET=" + h.socket))
         #expect(lines.contains("MACMOSH_SOCKET=" + h.socket))
         #expect(lines.contains("MACMOSH_HOME=" + h.home.appendingPathComponent(".macmosh").path))
 
