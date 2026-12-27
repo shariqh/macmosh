@@ -12,9 +12,8 @@ import Foundation
 ///   macOS console test, `stat -f %Su /dev/console`, prints nothing and fails: a server has no Mac screen.
 /// - `ps -o tty= -p <pid>` prints `?` where macOS prints `??`, as procps is expected to (unverified); `ps -A -o`
 ///   is run as `ps -axo`.
-/// - `loginctl show-user <user> --property=State` prints what `<home>/user-state` holds, or `active`; any other
-///   `loginctl show-user` prints what `<home>/linger` holds, or `no`; with `<home>/loginctl-fails` every `loginctl`
-///   call fails.
+/// - `loginctl show-user` prints what `<home>/linger` holds, or `no`; with `<home>/loginctl-fails` every
+///   `loginctl` call fails.
 /// - Every tool in `macOnlyTools` only notes that it ran, and fails.
 ///
 /// Every stand-in writes its arguments, one call a line, to `<home>/<tool>.log`.
@@ -87,9 +86,8 @@ extension HostHarness {
         try stub("loginctl", script: """
             echo "$*" >> "$HOME/loginctl.log"
             [ ! -f "$HOME/loginctl-fails" ] || { echo "loginctl: failed" >&2; exit 1; }
-            case "$1 $3" in
-                "show-user --property=State") if [ -f "$HOME/user-state" ]; then cat "$HOME/user-state"; else echo active; fi ;;
-                show-user*) if [ -f "$HOME/linger" ]; then cat "$HOME/linger"; else echo no; fi ;;
+            case "$1" in
+                show-user) if [ -f "$HOME/linger" ]; then cat "$HOME/linger"; else echo no; fi ;;
             esac
             exit 0
             """)

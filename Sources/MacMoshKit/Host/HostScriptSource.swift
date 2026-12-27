@@ -1396,17 +1396,11 @@ cmd_desk_closed() {
     # Last, the screen and the server once more, just before the write: has-session also fails when the
     # server has just gone, and a logout or shutdown may have begun while this waited for the lock. A Linux
     # server has no screen to check; the server check below still catches a server that has just gone.
-    if [ "${MM_OS:-}" = Linux ]; then
-        # In its place, a sign-out keeps the definition, as a log-out does on a Mac: if panes end at sign-out while
-        # the desk server lives on, every desk would otherwise be dropped. That loginctl says "closing" for the user
-        # at that moment comes from the design's reviewer and is not checked (unverified on Ubuntu); any other answer,
-        # a failure or no loginctl goes on as before. This goes beyond the design of issue #225.
-        if [ "$(loginctl show-user "$(id -un)" --property=State --value 2>/dev/null)" = closing ]; then
-            mm_release_lock
-            mm_log desk-closed "kept $name: signing out"
-            return 0
-        fi
-    elif [ -z "$(mm_console_user)" ]; then
+    # Whether a sign-out on a server ends panes while the desk server lives on is not known (unverified on
+    # Ubuntu). logind's user state is no test for it: sd_uid_get_state(3) defines "closing" as "user not logged
+    # in, and not lingering, but some processes are still around", which also fits a person working over mosh
+    # after the ssh login that started it has ended.
+    if [ "${MM_OS:-}" != Linux ] && [ -z "$(mm_console_user)" ]; then
         mm_release_lock
         mm_log desk-closed "kept $name: nobody is logged in at the screen"
         return 0
