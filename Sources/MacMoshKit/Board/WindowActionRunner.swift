@@ -204,7 +204,7 @@ public final class WindowActionRunner: ObservableObject {
     /// list can't be read or lacks `id`.
     public func repositoryDeskForm(_ id: String) async -> RepositoryDeskForm? {
         let store = self.store, includeThisMac = self.includeThisMac()
-        let loaded = await Task.detached(operation: { try? WorkhorseList.load(store, includeThisMac: includeThisMac) })
+        let loaded = Task.detached(operation: { try? WorkhorseList.load(store, includeThisMac: includeThisMac) })
         guard let list = await loaded.value, list.contains(where: { $0.id == id }) else {
             return nil
         }
