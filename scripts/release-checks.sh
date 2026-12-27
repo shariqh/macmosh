@@ -2,7 +2,8 @@
 # The checks of each release stage, on MacMosh.app (issue #36; design section 7, the checks of scripts/release.sh).
 #
 #   scripts/release-checks.sh built --app <MacMosh.app> --version <X.Y.Z> --sdk <X|X.Y|record> [--check <name>]
-#       the producer's build: arm64 only, no build paths (/Users/), no sample menu, the version, and the SDK version
+#       the producer's build: arm64 only, no build paths (/Users/), no sample menu or login trial, the version, and
+#       the SDK version
 #       both programs record (issue #203): --sdk 26 accepts any 26.x, so a point update of the runner's Xcode does
 #       not stop a release; --sdk 15.5 accepts exactly 15.5; with --sdk record it is printed and not checked
 #   scripts/release-checks.sh signed --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--team]
