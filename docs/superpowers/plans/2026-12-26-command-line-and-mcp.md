@@ -35,7 +35,7 @@
 | README setup line | `claude mcp add --transport stdio --scope user macmosh -- /Applications/MacMosh.app/Contents/Helpers/macmosh mcp` | fixed |
 | README section prose (Task 13) | the points listed in Task 13 | draft |
 | Cause names | `unknown-mac`, `ambiguous-mac`, `settings-unreadable`, `not-ready`, `bad-name`, `bad-input`, `needs-newer-script`, `nobody-logged-in`, `no-such-desk`, `server-did-not-start`, `already-exists`, `folder-exists`, `git-missing`, `no-answer`, `failed` | fixed |
-| Cause name | `another-account-at-screen` (Ruling R1) | draft |
+| Cause name | `another-account-at-screen` (Ruling R1) | approved 26 December 2026 |
 | JSON keys | `ok`, `cause`, `state`, `reason`, `message`, `desk`, `mac`, `renamedFrom`, `data` | fixed |
 | Tool names | `list_macs`, `list_desks`, `new_desk`, `rename_desk`, `add_window`, `remove_desk`; `serverInfo.name` `macmosh` | fixed |
 | `list_macs` description | `Lists every remote Mac with its state and its desks.` | draft |
@@ -49,17 +49,17 @@
 | property `folder` | `The folder on the remote Mac, a full path or one starting with ~.` (first sentence of `desk new --folder` help) | existing |
 | property `newName` | `The new name: letters, digits, - and _ only.` (first sentence of `desk rename` argument help) | existing |
 | `bad-input`, missing or empty, tool | `<tool> needs a <key>.`, e.g. `new_desk needs a folder.` | fixed (the example); the pattern for the other keys is draft |
-| `bad-input`, missing or empty, command line | `<command> needs <label>.`: `desk new needs <desk>.`, `desk new needs --folder.`, `desk rename needs <new-name>.`, and for an empty positional `desk new needs <mac>.`, `desk remove needs <desk>.` and so on (`<command>` is `commandName`; `<label>` is `<mac>`, `<desk>`, `--folder` or `<new-name>`) (R18) | draft |
+| `bad-input`, missing or empty, command line | `<command> needs <label>.`: `desk new needs <desk>.`, `desk new needs --folder.`, `desk rename needs <new-name>.`, and for an empty positional `desk new needs <mac>.`, `desk remove needs <desk>.` and so on (`<command>` is `commandName`; `<label>` is `<mac>`, `<desk>`, `--folder` or `<new-name>`) (R18) | approved 26 December 2026 |
 | `bad-input`, wrong type (tool) | `<key> must be a string.` | draft |
 | `bad-input`, unknown argument (tool) | `<tool> has no argument <key>.` | draft |
-| `bad-input`, control character | `<label> can't contain a control character.` (`<label>` is the key, or `<mac>`, `<desk>`, `--folder`, `<new-name>`, `--command`, `--window-name` on the command line) | draft |
-| `ambiguous-mac` | `More than one remote Mac is called "Attic". Use its id.` (today's sentence with its command cut) | draft |
+| `bad-input`, control character | `<label> can't contain a control character.` (`<label>` is the key, or `<mac>`, `<desk>`, `--folder`, `<new-name>`, `--command`, `--window-name` on the command line) | approved 26 December 2026 |
+| `ambiguous-mac` | `More than one remote Mac is called "Attic". Use its id.` (today's sentence with its command cut) | approved 26 December 2026 |
 | `unknown-mac` | `No remote Mac called "Attic".` (`StatusFormat.storeMessage` through `withoutCommand`) | existing |
 | Rename guard | `Renaming a desk needs the MacMosh script 0.6.0 or newer, and Attic has 0.5.0.` | fixed |
-| Rename guard, version unknown | `… and Attic has an older one.` (as `nameWindowNeedsNewerScript`) | draft |
+| Rename guard, version unknown | `… and Attic has an older one.` (as `nameWindowNeedsNewerScript`) | approved 26 December 2026 |
 | Success and failure words | `Created the desk Loft on Attic.`, `Renamed Loft to Den on Attic.`, `Removed the desk Den and closed its windows.`, `Removed the desk Den. Anything running in it keeps running.`, `Added a window to Loft.`, `DeskFormat.message(…, for: .window)`, `DeskFormat.notReady(…, for: .window)`, `DeskFormat.windowUnsure`, `HostCommands.noAnswer` | existing |
 | `--json` help, four commands | `Print JSON for programs instead of words for a person.` (`DesksCommand.swift:14`) | existing |
-| Usage errors (exit 64) | `--json and --clone can't be used together.`, `--json and --ask can't be used together.` | draft |
+| Usage errors (exit 64) | `--json and --clone can't be used together.`, `--json and --ask can't be used together.` | approved 26 December 2026 |
 | Save warning on standard error | `macmosh: could not save what was learned about <name>: <words>` (`Output.swift:20`) | existing |
 | JSON-RPC errors | `Parse error`, `Invalid Request`, `Method not found`, `Missing _meta io.modelcontextprotocol/protocolVersion.`, `Unsupported protocol version`, `Unknown tool: <name>`, `Invalid params for tools/call: 'arguments' must be an object` | fixed |
 | JSON-RPC errors | `Missing _meta io.modelcontextprotocol/clientCapabilities.`, `Invalid params for tools/call: 'name' must be a string` (the fixed patterns, other key) | draft |
@@ -104,7 +104,7 @@ Settled after a builder's read of the plan (26 December 2026):
 
 ## Open points for the maintainer
 
-1. Approve or change the strings marked **draft** in "Words a person or an agent reads" (tool descriptions, `bad-input` sentences, two usage errors, `another-account-at-screen`, two JSON-RPC messages, the README prose). Builders use them as written; the pull request review is where they are approved.
+1. Approve or change the strings marked **draft** in "Words a person or an agent reads" (tool descriptions, `bad-input` sentences, two usage errors, `another-account-at-screen`, two JSON-RPC messages, the README prose). Builders use them as written; the pull request review is where they are approved. The maintainer approved part 1's seven on 26 December 2026 (the rows marked so in the table); part 2's are still draft.
 2. Confirm R10's two changes to the approved design in part 2's review: new-era `server/discover` and `tools/list` results carry `"cacheScope":"public","ttlMs":3600000`, and a reply to a request the client cancelled is not written. Both follow a MUST in today's MCP sources; the transcripts pin them, so a "no" changes Task 9's fixtures and one branch of Task 10, nothing else.
 3. Not part of #99: the README's screenshot description (`README.md:10`) says "The one called Workhorse", the name of a sample Mac in the picture. Whether it, and the picture, should change is a separate issue if wanted.
 
