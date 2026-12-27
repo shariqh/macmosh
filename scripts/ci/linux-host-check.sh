@@ -25,6 +25,17 @@
 #   7. Clean-up: the test desk server ends; the work folder is left for the runner to discard.
 set -uo pipefail
 
+# Stop before any step anywhere but on a GitHub-hosted Linux runner. On a Mac, uninstall would reach the real launchctl
+# and boot out the person's own login agent (its label is fixed; the temporary HOME moves only the agent's file), and on
+# a person's own Linux server, or their self-hosted runner, which sets GITHUB_ACTIONS too, the lingering steps would
+# change their account's lingering. GitHub: "GITHUB_ACTIONS: Always set to true when GitHub Actions is running the
+# workflow."; "RUNNER_ENVIRONMENT: ... github-hosted for GitHub-hosted runners provided by GitHub, and self-hosted for
+# self-hosted runners configured by the repository owner." (regular-app design [S59], as in scripts/ci/drive-window.sh).
+if [ "${GITHUB_ACTIONS:-}" != true ] || [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] || [ "$(uname -s)" != Linux ]; then
+    echo "linux-host-check: runs only on a GitHub-hosted Linux runner; nothing was run" >&2
+    exit 1
+fi
+
 here=$(cd "$(dirname "$0")/../.." && pwd)
 SOURCE="$here/host/macmosh-host"
 FIXTURE="$here/Tests/MacMoshKitTests/Fixtures/status/linux.txt"

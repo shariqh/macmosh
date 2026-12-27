@@ -28,6 +28,49 @@ import Testing
             #expect(text.contains(part), "\(part)") }
     }
 
+    /// On a Mac the script's uninstall step would reach the real launchctl and the person's own login agent (the
+    /// temporary HOME moves only the agent's file), and on a person's own Linux server it would change their
+    /// lingering. So the lines before its first piece of work stop it anywhere but on a GitHub Linux runner. Only
+    /// those lines run here, cut from the file, never the script itself.
+    @Test func theCheckScriptStopsAnywhereButOnALinuxRunner() throws {
+        let text = try read("scripts/ci/linux-host-check.sh")
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let firstWork = try #require(lines.firstIndex { $0.hasPrefix("here=") })
+        let guardLines = lines[..<firstWork].joined(separator: "\n") + "\nexit 0\n"
+        let code = lines[..<firstWork].filter { !$0.hasPrefix("#") }.joined(separator: "\n")
+        #expect(code.contains("GITHUB_ACTIONS")); #expect(code.contains("RUNNER_ENVIRONMENT")); #expect(code.contains("uname -s"))
+        for work in ["mktemp", "loginctl", "uninstall", "tmux", "launchctl", "run "] {
+            #expect(!code.contains(work), "\(work)") }
+
+        let harness = try HostHarness()
+        defer { harness.cleanUp() }
+        let cut = harness.home.appendingPathComponent("guard.sh")
+        try guardLines.write(to: cut, atomically: true, encoding: .utf8)
+        func runGuard() -> HostHarness.Output { harness.execute("/bin/bash", [cut.path], stdin: nil) }
+
+        // This Mac, outside GitHub Actions, then as a job on GitHub's macOS runner.
+        harness.removeEnvironment(prefix: "GITHUB_ACTIONS")
+        harness.removeEnvironment(prefix: "RUNNER_ENVIRONMENT")
+        var out = runGuard()
+        #expect(out.exitCode == 1); #expect(out.stdout.isEmpty); #expect(!out.stderr.isEmpty)
+        harness.setEnvironment("GITHUB_ACTIONS", "true")
+        harness.setEnvironment("RUNNER_ENVIRONMENT", "github-hosted")
+        #expect(runGuard().exitCode == 1)
+
+        // A Linux machine: GitHub's runner goes on; a person's own server, or their self-hosted runner, does not.
+        try harness.stub("uname", script: """
+            if [ "$1" = "-s" ]; then echo Linux; exit 0; fi
+            exec /usr/bin/uname "$@"
+            """)
+        out = runGuard()
+        #expect(out.exitCode == 0, "\(out.stderr)")
+        harness.setEnvironment("RUNNER_ENVIRONMENT", "self-hosted")
+        #expect(runGuard().exitCode == 1)
+        harness.removeEnvironment(prefix: "GITHUB_ACTIONS")
+        harness.removeEnvironment(prefix: "RUNNER_ENVIRONMENT")
+        #expect(runGuard().exitCode == 1)
+    }
+
     @Test func theWorkflowRunsOnTheNamedRunnerWithALimit() throws {
         let yml = try read(".github/workflows/host-linux.yml")
         #expect(yml.contains("runs-on: ubuntu-24.04\n")); #expect(yml.contains("timeout-minutes: 20"))
