@@ -56,17 +56,21 @@ import Testing
 
     @Test func aWindowOptionIsPassedOnLocally() async throws {
         let paths = try temporaryPaths()
-        let interactive = FakeInteractive()
+        // A valid label, so the tab's record is written and the line is the one the script accepts.
+        let label = "5e1f0c2a9d3b7486"
+        let records = Box<[TabRecord]>([])
+        let interactive = FakeInteractive(onRun: { _ in records.value = TabRecordStore(paths: paths).records() })
         _ = await runner(interactive).connect(thisMac(), desk: den, requestedMode: nil, paths: paths,
                                               environment: [:], findMosh: { nil }, ui: ScriptedInteraction(),
-                                              tab: .window("@3"), noting: noting(paths, label: "Loft"))
-        let words = TabRequest(label: "Loft", target: .window("@3")).attachArguments
-        #expect(words == ["--label", "Loft", "--window", "@3"])
+                                              tab: .window("@3"), noting: noting(paths, label: label))
+        #expect(records.value.map(\.label) == [label])
+        let words = TabRequest(label: label, target: .window("@3")).attachArguments
+        #expect(words == ["--label", label, "--window", "@3"])
         #expect(interactive.calls == [try #require(LocalInvocation.argv(paths, ["attach"] + words + ["Den"]))])
         // The same words a remote Mac's mosh line passes before the desk's name.
         let remote = ConnectPlanner.plan(workhorse: .sample(id: "attic", name: "Attic"), desk: den, mode: .mosh,
                                          address: "192.168.1.20", paths: paths, moshPath: "/opt/homebrew/bin/mosh",
-                                         localeEnvironment: [:], tab: TabRequest(label: "Loft", target: .window("@3")))
+                                         localeEnvironment: [:], tab: TabRequest(label: label, target: .window("@3")))
         #expect(Array(remote.argv.suffix(5)) == words + ["Den"])
         #expect(Array(try #require(interactive.calls.first).suffix(5)) == words + ["Den"])
     }
