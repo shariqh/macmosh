@@ -63,6 +63,19 @@ private func versionLine(in text: String) -> String {
         #expect(s.isLaptop)
     }
 
+    /// A Linux server's report (issue #225), the file the runner job on Ubuntu also reads: its record types,
+    /// in the order they first appear, are the ones the host script prints there. Only fields the app reads
+    /// today are checked.
+    @Test func parsesTheLinuxExample() throws {
+        let s = try HostStatus.parse(fixture("status/linux.txt"))
+        #expect(s.osVersion == "24.04")
+        #expect(s.arch == "x86_64")
+        #expect(s.consoleUser == "alex")
+        #expect(s.serverUp)
+        #expect(s.tools.map(\.name) == ["mosh-server", "tmux"])
+        #expect(s.desks.map(\.name.value) == ["Den"])
+    }
+
     @Test func parsesTheTools() throws {
         let s = try HostStatus.parse(fullReport())
         let names: [String] = s.tools.map(\.name)
