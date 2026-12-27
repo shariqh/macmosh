@@ -49,7 +49,7 @@
 | property `folder` | `The folder on the remote Mac, a full path or one starting with ~.` (first sentence of `desk new --folder` help) | existing |
 | property `newName` | `The new name: letters, digits, - and _ only.` (first sentence of `desk rename` argument help) | existing |
 | `bad-input`, missing or empty, tool | `<tool> needs a <key>.`, e.g. `new_desk needs a folder.` | fixed (the example); the pattern for the other keys is draft |
-| `bad-input`, missing, command line | `desk new needs <desk>.`, `desk new needs --folder.`, `desk rename needs <new-name>.` | draft |
+| `bad-input`, missing or empty, command line | `<command> needs <label>.`: `desk new needs <desk>.`, `desk new needs --folder.`, `desk rename needs <new-name>.`, and for an empty positional `desk new needs <mac>.`, `desk remove needs <desk>.` and so on (`<command>` is `commandName`; `<label>` is `<mac>`, `<desk>`, `--folder` or `<new-name>`) (R18) | draft |
 | `bad-input`, wrong type (tool) | `<key> must be a string.` | draft |
 | `bad-input`, unknown argument (tool) | `<tool> has no argument <key>.` | draft |
 | `bad-input`, control character | `<label> can't contain a control character.` (`<label>` is the key, or `<mac>`, `<desk>`, `--folder`, `<new-name>`, `--command`, `--window-name` on the command line) | draft |
@@ -78,23 +78,35 @@ Each: what was decided, why, and what it costs if wrong.
 
 - **R1. `HostCommandError.anotherAccountAtScreen` (added after the design, #294) gets its own cause `another-account-at-screen`, exit 3.** The host script exits 3 for it, the design's rule is "3 to 9 are the host script's own, used only where the meaning is the same", and its remedy differs from `nobody-logged-in`. If wrong: one more name in a stable list; folding it later breaks the interface, so it must be settled before part 1 is released.
 - **R2. `not-ready` keeps exit 10** although script 0.14.4 now returns 10 from `folders` (`host/macmosh-host:2099`, `HostCommands.swift:133-141`). `folders` is not a `--json` desk command and maps to `failed`, so no `--json` line can carry the host's 10. The design's sentence "3 to 9 are the host script's own" is still true; only "10 is free" is not. If wrong: a reader of the host script may think 10 means the same in both.
-- **R3. Rename's success words are main's, `Renamed Loft to Den on Attic.`** (`DeskFlow.swift:298`, `DeskFormat.swift:190`, pinned by `HostCommandsTests.theTerminalsRenameLineIsTheWindows`), not the design's older sentence (design lines 62, 555), which #418 replaced. It is the window's wording that answer 4 (a) asks for.
+- **R3. Rename's success words are main's, `Renamed Loft to Den on Attic.`** (`DeskFlow.swift:298`, `DeskFormat.swift:190`, pinned by `HostCommandsTests.theTerminalsRenameLineIsTheWindows`), not the design's older sentence (design lines 62, 555), which #418 replaced. It is the window's wording that answer 4 (a) asks for. The design settles it itself: `message` is `withoutCommand` over what `DeskFlow` said with `.window` wording (design 2), so `AgentActions` writes no rename sentence of its own and the line takes whatever the window says. What answer 4 (a) makes stable is the keys, the causes and the exit codes; the message follows the window.
 - **R4. `AgentActions` (all desk actions, argument checks, the rename guard) lands in part 1**, because `--json` runs through it (design: "`AgentActions` for task 3 comes with it"). Part 2 adds only the list actions, the JSON-argument layer and the tool dispatch. Design tasks 6 and 7 are split that way.
 - **R5. `JSONValue` and its encoder land in part 1 (Task 3)**, so the MCP text block and the `--json` line come from one encoder: `JSONEncoder` with `[.sortedKeys, .withoutEscapingSlashes]`, as `StatusFormat.encode` (`StatusFormat.swift:367-372`). Decoding uses `JSONDecoder` into the same enum, trying null, Bool, Int64, Double, String, array, object in that order; an id is valid only as `.string` or `.int`. If `JSONDecoder` turns out to blur `true` and `1`, Task 6's test fails and the builder stops and reports.
 - **R6. The `desk new --json` half of the smoke step moves to part 1 (Task 5)**, with a `--json --ask` refusal check, so part 1 does not ship `--json` untried on the built binary. Part 2 adds the `mcp` half above it.
 - **R7. `AgentActions` takes `any WorkhorseChecking`** (`Sources/MacMoshKit/Connect/Recovery.swift:5-9`; `StatusChecker` conforms) and `HostCommands`, and builds its own `DeskFlow(commands:wording: .window)`, so no caller can hand it the terminal's wording. `list_macs` checks in a task group that keeps the list's order. It also takes `now: @Sendable () -> Date` for `StatusFormat.json`.
 - **R8. `list_macs`' `data` is exactly `macmosh status --json`'s rows**, parsed back from `StatusFormat.json(_:now:)` into `JSONValue` (the rows are private, `StatusFormat.swift:280-315`); `list_desks`' `data.desks` is parsed back from `StatusFormat.desksJSON`. The rows' `hint` stays the terminal's, as the design says ("the rows `macmosh status --json` prints"). `list_desks` carries `mac`; `list_macs` does not (design transcript line 476).
 - **R9. The rename version floor moves** from `WindowPage.renameNeeds` (internal, `WindowPage.swift:226`) to `public static let renameNeeds = "0.6.0"` in `DeskFlow` beside `nameWindowNeeds`, and `WindowPage` reads it from there. The guard runs only on a Ready check, so a Locked Mac still gives `not-ready`. `desk-remove` and `window-new` exist from script 0.1.0, as does status protocol 1, so they need no guard (map-c 1).
-- **R10. Today's MCP sources (re-read 26 December 2026) change three things.** `server/discover` and `tools/list` results in the new era now require `ttlMs` and `cacheScope` (2026-07-28 changelog item 5; `schema.md` `CacheableResult`): both carry `"cacheScope":"public","ttlMs":3600000` (the spec's own example value; the list never changes while the server runs). `ping` was removed from 2026-07-28 (changelog item 5): a `ping` with no modern `_meta` is answered `{}` at any time (2025-11-25 allows pings before `initialize`), and a `ping` carrying modern `_meta` before any `initialize` gets -32601. The stdio page now says a server "MUST NOT send any further messages" for a request the client cancelled: `notifications/cancelled` still stops no work (a non-goal), but the reply for a cancelled id that has not been written yet is dropped (Task 10). Claude Code's page was rewritten (S10): on 2.1.323 or later it asks for 2026-07-28 first and falls back to the old handshake; both eras stay right.
-- **R11. Protocol corners the design leaves open.** A line that is not a JSON object (a scalar, an array) is -32600 with no `id`. An object with no `id` key is a notification and is never answered. An `id` that is present but not a string or an integer that fits Int64 is -32600 with no `id`. A request with a valid `id` but `jsonrpc` not `"2.0"` or `method` not a string is -32600 with that `id`. A method this server does not serve in the request's era gets -32601 before any `_meta` check, so the design's `{"jsonrpc":"2.0","id":10,"method":"no/such"}` (no `_meta`) gets -32601 in both eras, as its transcript shows; `_meta` is checked only for `server/discover`, `tools/list` and `tools/call`. Modern `_meta` is checked in this order: `protocolVersion` present and a string (-32602), equal to `"2026-07-28"` (-32022), then `clientCapabilities` present and an object (-32602). After an `initialize`, the process is in the old era (2025-11-25 versioning page: "An `initialize` request selects legacy semantics, scoped to the stdio process"); `_meta` is then ignored and `server/discover` gets -32601. `list_macs`' schema is S5's recommended `{"type":"object","additionalProperties":false}`, with no `properties`. A last line with no newline before the end of input is still read.
+- **R10. Today's MCP sources (re-read 26 December 2026) change two things, each a MUST the design's sources did not have.** `server/discover` and `tools/list` results in the new era now require `ttlMs` and `cacheScope` (2026-07-28 changelog item 5; `schema.md` `CacheableResult`): both carry `"cacheScope":"public","ttlMs":3600000` (the spec's own example value; the list never changes while the server runs). The stdio page now says a server "MUST NOT send any further messages" for a request the client cancelled: `notifications/cancelled` still stops no work (a non-goal), but the reply for a cancelled id that has not been written yet is dropped (Task 10). `ping` was removed from 2026-07-28 (changelog item 5), but nothing forbids answering it, so it stays as the design says (line 451): answered `{}` in both eras, at any time, `_meta` or not ("answering it costs nothing"). Claude Code's page was rewritten (S10): on 2.1.323 or later it asks for 2026-07-28 first and falls back to the old handshake; both eras stay right. Open point 2 asks the maintainer to confirm the two changes in part 2's review; until then they are built as written here.
+- **R11. Protocol corners the design leaves open.** A line that is not a JSON object (a scalar, an array) is -32600 with no `id`. An object with no `id` key is a notification and is never answered, whatever its `method`, missing or not a string included (`RPCMessage.notification(method: nil)`). A request whose `params` is present but not an object is -32600 with its `id` (JSON-RPC 2.0 wants structured params and MCP's are objects; -32600 needs no new words). `tools/call` with no `arguments` key reads it as `{}` (2026-07-28 `schema.md`, `CallToolRequestParams`: `arguments?: { [key: string]: unknown }`, read 26 December 2026, so leaving it out passes the schema and is not a -32602), and each tool then reports its own missing arguments; `list_macs` runs. An `id` that is present but not a string or an integer that fits Int64 is -32600 with no `id`. A request with a valid `id` but `jsonrpc` not `"2.0"` or `method` not a string is -32600 with that `id`. A method this server does not serve in the request's era gets -32601 before any `_meta` check, so the design's `{"jsonrpc":"2.0","id":10,"method":"no/such"}` (no `_meta`) gets -32601 in both eras, as its transcript shows; `_meta` is checked only for `server/discover`, `tools/list` and `tools/call`. Modern `_meta` is checked in this order: `protocolVersion` present and a string (-32602), equal to `"2026-07-28"` (-32022), then `clientCapabilities` present and an object (-32602). After an `initialize`, the process is in the old era (2025-11-25 versioning page: "An `initialize` request selects legacy semantics, scoped to the stdio process"); `_meta` is then ignored and `server/discover` gets -32601. `list_macs`' schema is S5's recommended `{"type":"object","additionalProperties":false}`, with no `properties`. A last line with no newline before the end of input is still read.
 - **R12. Signals.** The server ignores SIGINT and SIGTERM with `signal(_, SIG_IGN)` and catches them with Dispatch signal sources (behaviour unverified, as the design says). Because ignored signals are inherited and `ProcessRunner` resets only SIGINT and SIGPIPE in a child (`ProcessRunner.swift:278-282`), Task 11 adds SIGTERM to that set, so `Child.stop`'s `kill(-pid, SIGTERM)` (`:153`) still works on the server's ssh. The server exits 0 at the end of input, when the client has gone (EPIPE), and after a signal.
 - **R13. `--json` on the command line checks every string it sends**, `--command` and `--window-name` included, for control characters (same `bad-input`, exit 6), and keeps `--keep` like its other flags. The `gaveUp` stop (`DeskFlow.swift:460`) and the fallbacks at `:149` and `:167` are `failed`, as "stops after a question".
 - **R14. The `--json` line is written with `FileHandle.standardOutput.write`, not `print`,** before `throw ExitCode(n)`, so no buffered line can be lost on exit (the smoke step reads it from the built binary).
 - **R15. The owner's try waits for a release that carries part 2, installed by the in-app update**, not just the merge (the owner's rule: install the way a user would).
 
+Settled after a builder's read of the plan (26 December 2026):
+
+- **R16. `JSONValue` conforms to `ExpressibleByStringLiteral` in the library** (Task 3), so tests and `ToolCatalog` write `"Attic"` for `.string("Attic")`. A test-only conformance would be a retroactive one on a library type. No other literal conformance.
+- **R17. `RPCError` conforms to `Error`**, which `Result<RPCMessage, RPCError>` needs. Test functions that call a throwing function are marked `throws`, and `try` never sits right of a binary operator: the value is read into a `let` first.
+- **R18. The command line's "needs" sentence follows one pattern for every argument**, `<command> needs <label>.`, because `mac` and `desk` are positionals a caller can give as `""` (`DeskCommand.swift:54-55`, `:117-121`, `:155-159`, `:228-232`). The new ones are draft, with the three the table already had.
+- **R19. The two list actions run steps (1) to (5) of Task 4 too**, as design 2 says of all six ("finds ... checks it, saves what it learned with `store.absorb`"). `list_macs` reads the list with `store.load()`; a throw is `settings-unreadable` with `storeMessage`, exit 15. Each check's save goes through `awaitOnOwnThread`, a failure to `warn`.
+- **R20. The `errors` transcript ends with its `initialize` line and then the `server/discover` line**, because an `initialize` turns the rest of the process to the old era. Every line before them is new era.
+- **R21. `DeskJSONTests`' "every row" (design, How it is tested) is covered across tasks**: the JSON lines in Task 3; `desk new`'s other flags reaching the host's argv, and the `--reopen`/`--no-reopen` clash, in Task 4 (`AgentActionsTests`, the library half); exit 64 for the clash and for `--json --ask` on the built binary in Task 5's smoke step.
+- **R22. Task 13's "workhorse" check reads only the new section.** `README.md:10`'s screenshot description names a sample Mac called Workhorse in `docs/images/window-light.png`; it predates #99, describes a pinned picture, and is outside this plan (open point 3).
+
 ## Open points for the maintainer
 
 1. Approve or change the strings marked **draft** in "Words a person or an agent reads" (tool descriptions, `bad-input` sentences, two usage errors, `another-account-at-screen`, two JSON-RPC messages, the README prose). Builders use them as written; the pull request review is where they are approved.
+2. Confirm R10's two changes to the approved design in part 2's review: new-era `server/discover` and `tools/list` results carry `"cacheScope":"public","ttlMs":3600000`, and a reply to a request the client cancelled is not written. Both follow a MUST in today's MCP sources; the transcripts pin them, so a "no" changes Task 9's fixtures and one branch of Task 10, nothing else.
+3. Not part of #99: the README's screenshot description (`README.md:10`) says "The one called Workhorse", the name of a sample Mac in the picture. Whether it, and the picture, should change is a separate issue if wanted.
 
 ## Coverage of the design
 
@@ -110,6 +122,7 @@ Each: what was decided, why, and what it costs if wrong.
 | 5, `--json` on desk commands; work row 3 | Task 5 |
 | 6, failure cases | Tasks 4 (`not-ready`, `no-answer`), 10 (end of input, ordering), 13 (README: other clients, the cask, a moved app) |
 | 7, older versions | Task 4 (rename guard), Task 9 (both eras, -32022), Task 13 (restart after an update) |
+| How it is tested: `DeskJSONTests`, every row of design 5's table | Tasks 3, 4, 5 (R21) |
 | How it is tested: smoke step; work row 10 | Tasks 5, 12 |
 | README; work row 11 | Task 13 |
 | Owner sitting; work row 12 | "The owner's try" |
@@ -215,7 +228,7 @@ func eachHostErrorHasItsCause(error: HostCommandError, cause: DeskFailure) { #ex
 **Interfaces:**
 - Consumes: `DeskFailure`, `exitCode` (Task 2); `CheckResult`, `StatusFormat.stateName`, `StatusFormat.reasonName`.
 - Produces:
-  - `public enum JSONValue: Sendable, Equatable, Codable { case null, bool(Bool), int(Int64), double(Double), string(String), array([JSONValue]), object([String: JSONValue]) }`, `public func line() -> String` (one line, Ruling R5's encoder), `public static func parse(_ data: Data) throws -> JSONValue`, `public static func parse(_ text: String) throws -> JSONValue`.
+  - `public enum JSONValue: Sendable, Equatable, Codable, ExpressibleByStringLiteral { case null, bool(Bool), int(Int64), double(Double), string(String), array([JSONValue]), object([String: JSONValue]) }` (a string literal is `.string`, R16), `public func line() -> String` (one line, Ruling R5's encoder), `public static func parse(_ data: Data) throws -> JSONValue`, `public static func parse(_ text: String) throws -> JSONValue`.
   - `public struct AgentResult: Sendable, Equatable` with `cause: DeskFailure?`, `message: String?`, `state: String?`, `reason: String?`, `desk: String?`, `mac: String?`, `renamedFrom: String?`, `data: JSONValue?`; `var ok: Bool` (cause == nil), `var exitCode: Int32` (0 or `cause.exitCode`), `var object: JSONValue`, `var line: String`; and `static func done(desk: String, mac: String, message: String, renamedFrom: String? = nil)`, `static func listed(_ data: JSONValue, mac: String?)`, `static func failed(_ cause: DeskFailure, _ message: String)`, `static func notReady(_ check: CheckResult, message: String)`.
   - Key rule: `ok` always; `state` and `reason` only with `not-ready`, and then `reason` is written even when null; every other key only when non-nil.
 
@@ -246,7 +259,7 @@ func eachHostErrorHasItsCause(error: HostCommandError, cause: DeskFailure) { #ex
     #expect(AgentResult.notReady(.sample(.cantReach(.tailscaleOff), workhorse: attic), message: "M").line
         == #"{"cause":"not-ready","message":"M","ok":false,"reason":"tailscaleOff","state":"cant-reach"}"#)
 }
-@Test func aListCarriesDataAndNoMessage() {
+@Test func aListCarriesDataAndNoMessage() throws {
     let data = try JSONValue.parse(#"{"desks":[{"attached":0,"name":"Loft","windows":1}],"reason":null,"state":"ready"}"#)
     #expect(AgentResult.listed(data, mac: "attic").line
         == #"{"data":{"desks":[{"attached":0,"name":"Loft","windows":1}],"reason":null,"state":"ready"},"mac":"attic","ok":true}"#)
@@ -256,11 +269,12 @@ func eachHostErrorHasItsCause(error: HostCommandError, cause: DeskFailure) { #ex
     #expect(!AgentResult.failed(.failed, "a\nb").line.contains("\n"))
     #expect(AgentResult.failed(.badInput, "~/code/Loft").line.contains("~/code/Loft"))
 }
-@Test func unicodeSurvivesARoundTrip() {
-    let v = JSONValue.object(["name": .string("Loft é ✓"), "n": .int(1), "t": .bool(true), "x": .double(1.5), "z": .null])
-    #expect(try JSONValue.parse(v.line()) == v)
+@Test func unicodeSurvivesARoundTrip() throws {
+    let v = JSONValue.object(["name": "Loft é ✓", "n": .int(1), "t": .bool(true), "x": .double(1.5), "z": .null])
+    let back = try JSONValue.parse(v.line())
+    #expect(back == v)
 }
-@Test func statusJSONParsesBack()  // try JSONValue.parse(StatusFormat.json([…], now: fixed)).line() == the same string
+@Test func statusJSONParsesBack() throws  // try JSONValue.parse(StatusFormat.json([…], now: fixed)).line() == the same string
 ```
 
 - [ ] **Step 2: Run and see it fail.** `swift build` fails: `cannot find 'AgentResult' in scope`.
@@ -288,7 +302,7 @@ func eachHostErrorHasItsCause(error: HostCommandError, cause: DeskFailure) { #ex
     `public func addWindow(mac: String?, desk: String?, face: AgentFace) async -> AgentResult`.
   - `public static func renameNeedsNewerScript(_ w: Workhorse, version: String) -> String` on `DeskFormat`.
 
-Each action, in this order: (1) every argument in its order (`mac`, `desk`, `folder` or `newName`) missing or empty gives `bad-input` with "needs" words; (2) any given string, the optional `command` and `windowName` included, holding a scalar below U+0020 or U+007F gives `bad-input` with control-character words; (3) `store.find` failures give `DeskFailure(error)` with Words-table text (`unknown-mac`: `withoutCommand(storeMessage)`; `ambiguous-mac`: the draft sentence; `settings-unreadable`: `storeMessage`); (4) one check; (5) `store.absorb` on its own thread, a thrown error goes to `warn` with the existing save-warning words; (6) for rename on a Ready check, the version guard; (7) the `.window` flow with a fresh `QuietInteraction`; (8) a result with cause `.notReady` becomes `AgentResult.notReady(check, message:)`; `.noAnswer` for new, rename and remove gets `DeskFormat.windowUnsure(.newDesk / .rename / .remove, desk: <the name given>, on: w)`; any other failure `failed(cause, reason)`; success `done(desk:mac: w.id, message: DeskFormat.withoutCommand(said.joined(separator: " ")))`, with `renamedFrom` for rename. A `--reopen`/`--no-reopen` clash from `NewDeskRequest.fromFlags` (unreachable from the tool) is `bad-input` with `DeskUsageError.description`. `new_desk` calls `fromFlags(name:folder:reopen:noReopen:keep:permanent:command:windowName:)` with the input's values; the tool's input leaves every flag false, which is the design's call.
+Each action, in this order: (1) every argument in its order (`mac`, `desk`, `folder` or `newName`) missing or empty gives `bad-input` with "needs" words (Words table; on the command line `<command> needs <label>.`, R18), then the `--reopen`/`--no-reopen` clash; (2) any given string, the optional `command` and `windowName` included, holding a scalar below U+0020 or U+007F gives `bad-input` with control-character words; (3) `store.find` failures give `DeskFailure(error)` with Words-table text (`unknown-mac`: `withoutCommand(storeMessage)`; `ambiguous-mac`: the draft sentence; `settings-unreadable`: `storeMessage`); (4) one check; (5) `store.absorb` on its own thread, a thrown error goes to `warn` with the existing save-warning words; (6) for rename on a Ready check, the version guard; (7) the `.window` flow with a fresh `QuietInteraction`; (8) a result with cause `.notReady` becomes `AgentResult.notReady(check, message:)`; `.noAnswer` for new, rename and remove gets `DeskFormat.windowUnsure(.newDesk / .rename / .remove, desk: <the name given>, on: w)`; any other failure `failed(cause, reason)`; success `done(desk:mac: w.id, message: DeskFormat.withoutCommand(said.joined(separator: " ")))`, with `renamedFrom` for rename. A `--reopen`/`--no-reopen` clash from `NewDeskRequest.fromFlags` (unreachable from the tool) is `bad-input` with `DeskUsageError.description`. `new_desk` calls `fromFlags(name:folder:reopen:noReopen:keep:permanent:command:windowName:)` with the input's values; the tool's input leaves every flag false, which is the design's call.
 
 - [ ] **Step 1: Write the failing tests.** Helper: Attic (`id: "attic"`) saved in `temporaryPaths()`; `ScriptedChecker` answers; host calls on a `FakeRunner` that records them; a Ready report is `HostStatus.recoveryReady(desks: ["Loft"])` with `scriptVersion` set as the test says. `remote` is the last argv entry of the host call. `tool(…)` and `cli(…)` run the action with face `.tool` and `.commandLine`; `newDesk(…)` and `rename(…)` build inputs for Attic, `Loft`, `~/code/Loft` and `Den` with one value changed.
 
@@ -315,7 +329,17 @@ Each action, in this order: (1) every argument in its order (`mac`, `desk`, `fol
     #expect(cli(newDesk(desk: nil)).message == "desk new needs <desk>.")
     #expect(cli(newDesk(folder: nil)).message == "desk new needs --folder.")
     #expect(cli(rename(newName: nil)).message == "desk rename needs <new-name>.")
+    #expect(cli(newDesk(mac: "")).message == "desk new needs <mac>.")                       // R18
+    // removeDesk(mac: "Attic", desk: "", kill: false, face: .commandLine).message == "desk remove needs <desk>."
     // every one: cause == .badInput, exitCode == 6
+}
+@Test func newDeskPassesItsOtherFlags() async {  // R21; face .commandLine, scriptVersion "0.12.0"; input noReopen,
+    // keep, permanent true, command "make", windowName "Shed": remote has " --no-reopen", " --keep", " --permanent",
+    // " --window-name Shed", " --command make", and no " --reopen"; r.ok
+}
+@Test func aReopenClashIsBadInputWithNoCheck() async { // input reopen and noReopen true
+    #expect(r.cause == .badInput); #expect(r.message == DeskUsageError.reopenAndNoReopen.description)
+    #expect(checker.checks == 0); #expect(host.calls.isEmpty)
 }
 @Test(arguments: ["\u{0}", "\t", "\n", "\u{1F}", "\u{7F}"])
 func aControlCharacterIsBadInput(c: String) async { // in each string argument of each action; checks == 0, no host call
@@ -399,6 +423,9 @@ grep -qx '{"cause":"unknown-mac",.*"ok":false}' "$smoke/out"
 run_with_deadline /dev/null .build/debug/macmosh desk remove Attic Loft --json --ask
 [ "$status" -eq 64 ] || { echo "check.sh: FAILED: desk remove --json --ask exited $status, expected 64" >&2; exit 1; }
 [ ! -s "$smoke/out" ] || { echo "check.sh: FAILED: desk remove --json --ask printed JSON" >&2; exit 1; }
+run_with_deadline /dev/null .build/debug/macmosh desk new Attic Loft --folder '~/x' --reopen --no-reopen --json
+[ "$status" -eq 64 ] || { echo "check.sh: FAILED: desk new --reopen --no-reopen --json exited $status, expected 64" >&2; exit 1; }
+[ ! -s "$smoke/out" ] || { echo "check.sh: FAILED: desk new --reopen --no-reopen --json printed JSON" >&2; exit 1; }
 ```
 
   No line may contain `swift test`, and the two `scripts/test-target.sh` lines stay exactly as they are (`TestTargetScriptTests.checkRunsEachTestTargetInAProcessOfItsOwn`).
@@ -422,8 +449,8 @@ run_with_deadline /dev/null .build/debug/macmosh desk remove Attic Loft --json -
   - `public struct LineSplitter: Sendable { public static let limit = 1_048_576; public init(); public mutating func feed(_ chunk: Data) -> [LineItem]; public mutating func finish() -> [LineItem] }`: splits on `\n`, strips one trailing `\r`, skips a line that is empty or only spaces, emits `.tooLong` once for a line longer than `limit` bytes and discards up to its newline; `finish` gives a last line with no newline.
   - `public enum LineReader { public static func lines(from fd: Int32) -> AsyncStream<LineItem> }`: `read(2)` in 64 KiB chunks on a `Thread` of its own, EINTR retried, the stream finished at end of file or a read error.
   - `public enum RPCID: Sendable, Equatable { case string(String), int(Int64) }` with `var json: JSONValue`.
-  - `public struct RPCError: Sendable, Equatable { code: Int; message: String; data: JSONValue?; id: RPCID? }` with `func line() -> String` (`{"error":{…},"id":…,"jsonrpc":"2.0"}`, `id` left out when nil) and `static let parse = RPCError(code: -32700, message: "Parse error", data: nil, id: nil)`, `static func invalid(_ id: RPCID?) -> RPCError` (-32600 `Invalid Request`).
-  - `public enum RPCMessage: Sendable, Equatable { case request(id: RPCID, method: String, params: [String: JSONValue]?), notification(method: String) }` with `public static func read(_ line: Data) -> Result<RPCMessage, RPCError>` applying Ruling R11's envelope rules.
+  - `public struct RPCError: Error, Sendable, Equatable { code: Int; message: String; data: JSONValue?; id: RPCID? }` (R17) with `func line() -> String` (`{"error":{…},"id":…,"jsonrpc":"2.0"}`, `id` left out when nil) and `static let parse = RPCError(code: -32700, message: "Parse error", data: nil, id: nil)`, `static func invalid(_ id: RPCID?) -> RPCError` (-32600 `Invalid Request`).
+  - `public enum RPCMessage: Sendable, Equatable { case request(id: RPCID, method: String, params: [String: JSONValue]?), notification(method: String?) }` (nil when the method is missing or not a string; never answered) with `public static func read(_ line: Data) -> Result<RPCMessage, RPCError>` applying Ruling R11's envelope rules.
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -444,8 +471,10 @@ run_with_deadline /dev/null .build/debug/macmosh desk remove Attic Loft --json -
     #expect(RPCMessage.read(Data(#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#.utf8)) == .success(.request(id: .int(7), method: "ping", params: nil)))
     #expect(RPCMessage.read(Data(#"{"jsonrpc":"2.0","id":"7","method":"ping"}"#.utf8)) == .success(.request(id: .string("7"), method: "ping", params: nil)))
 }
-@Test func noIdIsANotification()     // {"jsonrpc":"2.0","method":"notifications/no-such"} == .success(.notification(method: "notifications/no-such"))
-@Test func aWrongEnvelopeKeepsItsId() // {"jsonrpc":"1.0","id":3,"method":"ping"} and {"jsonrpc":"2.0","id":3,"method":4} == .failure(.invalid(.int(3)))
+@Test func noIdIsANotification()     // {"jsonrpc":"2.0","method":"notifications/no-such"} == .success(.notification(method: "notifications/no-such"));
+                                     // {"jsonrpc":"2.0"} and {"jsonrpc":"2.0","method":4} == .success(.notification(method: nil)) (R11)
+@Test func aWrongEnvelopeKeepsItsId() // {"jsonrpc":"1.0","id":3,"method":"ping"}, {"jsonrpc":"2.0","id":3,"method":4} and
+                                      // {"jsonrpc":"2.0","id":3,"method":"ping","params":[1]} == .failure(.invalid(.int(3))) (R11)
 @Test func blankLinesAreSkippedAndCRLFIsLF() {
     var s = LineSplitter()
     #expect(s.feed(Data("\n   \r\n{\"a\":1}\r\n".utf8)) == [.line(Data("{\"a\":1}".utf8))])
@@ -483,15 +512,21 @@ run_with_deadline /dev/null .build/debug/macmosh desk remove Attic Loft --json -
   - `public protocol AgentCalling: Sendable { func call(_ tool: AgentTool, arguments: [String: JSONValue]) async -> AgentResult }`, and `extension AgentActions: AgentCalling`.
   - `AgentTool.properties: [String]` (in order: `list_desks` `["mac"]`; `new_desk` `["mac","desk","folder"]`; `rename_desk` `["mac","desk","newName"]`; `add_window`, `remove_desk` `["mac","desk"]`; `list_macs` `[]`), all required.
 
+Both lists follow Task 4's steps (1) to (5) (R19): `listDesks` checks `mac`, finds it, checks it and saves; `listMacs` reads `store.load()` (a throw is `settings-unreadable` with `storeMessage`, exit 15), checks every remote Mac and saves each check on its own thread, a failure to `warn`.
+
 `call` checks, before anything else: an argument not in `properties` (in sorted key order) gives `<tool> has no argument <key>.`; then, in `properties` order, a value that is not `.string` gives `<key> must be a string.`; then it calls the typed action with face `.tool` (`remove_desk` with `kill: true`; `new_desk` with only `mac`, `desk`, `folder`).
 
 - [ ] **Step 1: Write the failing tests.**
 
 ```swift
-@Test func listMacsGivesTheStatusRows() async {   // Attic Ready with Loft, Spare Locked; now fixed
-    #expect(r.data == (try JSONValue.parse(StatusFormat.json(results, now: fixed)))); #expect(r.mac == nil); #expect(r.ok)
+@Test func listMacsGivesTheStatusRows() async throws {   // Attic Ready with Loft, Spare Locked; now fixed
+    let rows = try JSONValue.parse(StatusFormat.json(results, now: fixed))
+    #expect(r.data == rows); #expect(r.mac == nil); #expect(r.ok)
 }
 @Test func listMacsWithNoneSaved() async { #expect(r.line == #"{"data":[],"ok":true}"#) }
+@Test func listMacsOnUnreadableSettings() async  // garbage in paths.workhorsesFile: cause .settingsUnreadable, exit 15, no check
+@Test func listMacsSavesWhatEachCheckLearned() async throws // stand-in checker returns Attic with osVersion "27.3":
+                                                            // try store.find("attic").osVersion == "27.3"
 @Test func listDesksOnAReadyMac() async {
     #expect(r.line == #"{"data":{"desks":[{"attached":0,"name":"Loft","windows":1}],"reason":null,"state":"ready"},"mac":"attic","ok":true}"#)
 }
@@ -532,7 +567,8 @@ Each entry: `name`, `description` (Words table), `inputSchema` `{"additionalProp
 
 ```swift
 @Test func theListIsTheGoldenFile() throws {
-    #expect(ToolCatalog.tools.line() == try fixture("mcp/tools.json").trimmingCharacters(in: .newlines))
+    let golden = try fixture("mcp/tools.json").trimmingCharacters(in: .newlines)
+    #expect(ToolCatalog.tools.line() == golden)
 }
 @Test func removeDeskAsksEveryTime() {
     #expect(ToolCatalog.entry(.removeDesk).line() == #"{"_meta":{"anthropic/requiresUserInteraction":true},"annotations":{"destructiveHint":true},"description":"Removes a desk from a remote Mac and closes its windows.","inputSchema":{"additionalProperties":false,"properties":{"desk":{"description":"The desk's name.","type":"string"},"mac":{"description":"The remote Mac's id or name.","type":"string"}},"required":["mac","desk"],"type":"object"},"name":"remove_desk"}"#)
@@ -557,18 +593,19 @@ Each entry: `name`, `description` (Words table), `inputSchema` `{"additionalProp
 - Consumes: `RPCMessage`, `RPCError`, `LineItem` (Task 6); `AgentCalling`, `AgentTool` (Task 7); `ToolCatalog.tools` (Task 8); `MacMoshInfo.version`.
 - Produces: `public actor MCPServer { public static let modernVersion = "2026-07-28"; public static let legacyVersion = "2025-11-25"; public init(agent: any AgentCalling, version: String = MacMoshInfo.version); public func handle(_ item: LineItem) async -> String? }` (nil means no reply).
 
-Rules: design 3 ("Rules, for both eras", "The old era", "The new era") with Rulings R10 and R11. Methods: `initialize` (answers `protocolVersion` `"2025-11-25"` whatever was asked, `capabilities` `{"tools":{}}`, `serverInfo` `{"name":"macmosh","version":…}`, and switches the process to the old era), `server/discover` (new era: `supportedVersions` `["2026-07-28"]`, `capabilities`, R10's cache fields), `tools/list` (`{"tools":…}`; new era adds `_meta`, `resultType`, R10's cache fields), `tools/call` (unknown tool or non-object `arguments` -32602 with the fixed words; `name` missing or not a string -32602 with the draft words; otherwise `agent.call` and a result `{"content":[{"text":<AgentResult.line>,"type":"text"}],"isError":<!ok>}`, new era adding `_meta`, `resultType`, `structuredContent` = `AgentResult.object`), `ping` (R10), anything else -32601 `Method not found`. Every new-era result carries `"resultType":"complete"` and `"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"macmosh","version":…}}`. `.tooLong` gives `RPCError.invalid(nil)`.
+Rules: design 3 ("Rules, for both eras", "The old era", "The new era") with Rulings R10 and R11. Methods: `initialize` (answers `protocolVersion` `"2025-11-25"` whatever was asked, `capabilities` `{"tools":{}}`, `serverInfo` `{"name":"macmosh","version":…}`, and switches the process to the old era), `server/discover` (new era: `supportedVersions` `["2026-07-28"]`, `capabilities`, R10's cache fields), `tools/list` (`{"tools":…}`; new era adds `_meta`, `resultType`, R10's cache fields), `tools/call` (unknown tool or non-object `arguments` -32602 with the fixed words; `name` missing or not a string -32602 with the draft words; no `arguments` key is `{}`, R11; otherwise `agent.call` and a result `{"content":[{"text":<AgentResult.line>,"type":"text"}],"isError":<!ok>}`, new era adding `_meta`, `resultType`, `structuredContent` = `AgentResult.object`), `ping` (R10), anything else -32601 `Method not found`. Every new-era result carries `"resultType":"complete"` and `"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"macmosh","version":…}}`. `.tooLong` gives `RPCError.invalid(nil)`.
 
 - [ ] **Step 1: Write the golden transcripts and the failing tests.** `-in.jsonl` holds one request per line; `-out.jsonl` the expected replies in order, with `@VERSION@` for the version. The test feeds each in-line to `handle(.line(…))`, keeps the non-nil replies, and compares them with the out-file after putting in `MacMoshInfo.version`. The agent is a real `AgentActions` over `FakeRunner` (host calls answer `.ok()`) and a `ScriptedChecker` (Attic Ready with `recoveryReady(desks: ["Loft"])`, or Locked as the transcript needs).
   - `old-era`: design 3's old-era block verbatim (lines 459-466).
   - `new-era`: design lines 469-480, with the discover reply `{"id":1,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"macmosh","version":"@VERSION@"}},"cacheScope":"public","capabilities":{"tools":{}},"resultType":"complete","supportedVersions":["2026-07-28"],"ttlMs":3600000}}`, the elided `…` filled with the code's own words for the sample, and one valid `tools/list` whose reply is `{"id":…,"jsonrpc":"2.0","result":{"_meta":{…},"cacheScope":"public","resultType":"complete","tools":<tools.json>,"ttlMs":3600000}}`.
-  - `errors` (new era, every `tools/call` with both `_meta` keys; the `no/such`, notification, batch, null-id and bad-JSON lines exactly as the design gives them): design lines 483-498, plus: `"id":"7"` on `ping` with `_meta` gives -32601 with `"id":"7"`; a `ping` with no `_meta` gives `{"id":12,"jsonrpc":"2.0","result":{}}`; `tools/list` with `protocolVersion` but no `clientCapabilities` gives -32602 `Missing _meta io.modelcontextprotocol/clientCapabilities.`; `tools/call` with no `name` gives -32602 `Invalid params for tools/call: 'name' must be a string`; `server/discover` after an `initialize` gives -32601.
+  - `errors` (new era, every `tools/call` with both `_meta` keys; the `no/such`, notification, batch, null-id and bad-JSON lines exactly as the design gives them): design lines 483-498, plus: `"id":"7"` on `no/such` with `_meta` gives -32601 with `"id":"7"`; a `ping` with `_meta` and one with none each give `{"id":…,"jsonrpc":"2.0","result":{}}` (R10); `tools/list` with `protocolVersion` but no `clientCapabilities` gives -32602 `Missing _meta io.modelcontextprotocol/clientCapabilities.`; `tools/call` with no `name` gives -32602 `Invalid params for tools/call: 'name' must be a string`; `tools/call` `list_macs` with no `arguments` key gives an `isError: false` result with the code's own rows for the sample (R11); then, as the last two lines (R20), an `initialize` and a `server/discover`, which gets -32601.
 
 ```swift
 @Test(arguments: ["old-era", "new-era", "errors"]) func theTranscriptIsAnsweredByteForByte(name: String) async throws
 @Test func aMissingArgumentIsAnErrorResultWithNoSsh() async  // design line 488: isError true, text
                                                              // {"cause":"bad-input","message":"new_desk needs a folder.","ok":false}; host.calls.isEmpty
-@Test func aNotificationIsNeverAnswered() async               // notifications/initialized, notifications/no-such, notifications/cancelled: nil
+@Test func aNotificationIsNeverAnswered() async               // notifications/initialized, notifications/no-such, notifications/cancelled,
+                                                              // {"jsonrpc":"2.0"} with no method: nil
 @Test func aLineTooLongIsInvalidRequest() async {
     #expect(await server.handle(.tooLong) == #"{"error":{"code":-32600,"message":"Invalid Request"},"jsonrpc":"2.0"}"#)
 }
@@ -694,7 +731,11 @@ The section says, in the README's words ("the daily Mac", "remote Mac"), short a
         .trimmingCharacters(in: .whitespaces)
     #expect(readme.components(separatedBy: line).count == 2)
     #expect(readme.contains("## Let an AI agent manage your desks\n"))
-    #expect(!readme.lowercased().contains("workhorse"))
+    // the section: from its heading to the next "\n## " (R22; README.md:10 names a sample Mac in a picture)
+    let section = readme.components(separatedBy: "## Let an AI agent manage your desks\n")[1]
+        .components(separatedBy: "\n## ")[0]
+    #expect(!section.lowercased().contains("workhorse"))
+    #expect(!section.contains("\u{2019}"))
 }
 ```
 
