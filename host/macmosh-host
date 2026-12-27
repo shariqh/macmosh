@@ -4,7 +4,7 @@
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.17.1
+MACMOSH_HOST_VERSION=0.18.0
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -36,6 +36,12 @@ mm_find_tmux
 
 TAB=$'\t'
 
+# The system this runs on, read once: "Linux" takes the Linux branch (issue #225); anything else, "Darwin" on a
+# Mac, runs the macOS commands as before. The functions read it as ${MM_OS:-}, so a function cut from this file
+# without this line takes the macOS side. uname -s printed "Darwin" on macOS 27.3 on 2026-12-27, and "Linux" on
+# Ubuntu 24.04 in the by-hand run of 2026-12-15 (docs/sittings/ubuntu-sitting-results.md).
+MM_OS=$(uname -s 2>/dev/null)
+
 # Every tmux call but the two that attach a terminal (see cmd_attach) goes through this one function, so it always
 # names the desk server's socket and runs the tmux in use. With no tmux at all, the bare name fails as before.
 #
@@ -51,43 +57,76 @@ mm_tmux() { command "${MM_TMUX:-tmux}" -u -L "$MACMOSH_SOCKET" "$@"; }
 
 # ---------------------------------------------------------------- system tools
 
-# The commands whose form belongs to macOS, each in one place, so that a later version can give another system its
-# own form without touching the functions that call them (issue #225). Each body is the exact line its caller ran
-# before; the caller keeps its own redirections and pipes.
+# The commands whose form belongs to macOS, each in one place (issue #225). Each macOS side is the exact line its
+# caller ran before 0.17.1; the caller keeps its own redirections and pipes. Each Linux side is the form the design
+# of issue #225 names for Ubuntu.
 
 # The time a file was last changed, in seconds since 1970, and its permission bits in octal, such as 600. Source:
 # man stat on macOS 27.3, read 2026-12-27, section Formats: m is st_mtime and prints in decimal, p prints in octal,
 # and L keeps only the user, group and other bits of p. Both call stat by its absolute path, as before, so the
-# tests' stand-in stat on PATH never reaches them.
+# tests' stand-in stat on PATH never reaches them. GNU stat takes its format with -c, and -f means file-system
+# status there; %Y is the "time of last data modification, seconds since Epoch" and %a the "permission bits in
+# octal" (https://manpages.ubuntu.com/manpages/noble/en/man1/stat.1.html, read 2026-12-14, the design's source 10).
+# On Linux stat is called by name, so a stand-in can take its place.
 mm_stat_mtime() {
-    /usr/bin/stat -f %m "$1"
+    if [ "${MM_OS:-}" = Linux ]; then
+        stat -c %Y "$1"
+    else
+        /usr/bin/stat -f %m "$1"
+    fi
 }
 
 mm_stat_mode() {
-    /usr/bin/stat -f %Lp "$1"
+    if [ "${MM_OS:-}" = Linux ]; then
+        stat -c %a "$1"
+    else
+        /usr/bin/stat -f %Lp "$1"
+    fi
 }
 
 # Every process, one "pid ppid" line each. Source: man ps on macOS 27.3, read 2026-12-27: -a adds other users'
 # processes, -x adds those with no controlling terminal, and keywords that all end in = print no header line.
+# procps ps: -A "Select all processes" (https://manpages.ubuntu.com/manpages/noble/en/man1/ps.1.html, read
+# 2026-12-14, the design's source 11). What procps does with -axo is unverified, so Linux does not use it.
 mm_ps_all() {
-    ps -axo pid=,ppid=
+    if [ "${MM_OS:-}" = Linux ]; then
+        ps -A -o pid=,ppid=
+    else
+        ps -axo pid=,ppid=
+    fi
 }
 
 # The terminal of process $1. mm_end_spare_shells reads "??" as no terminal yet. On macOS 27.3, on 2026-12-15,
 # ps -o tty= -p 1 printed "??" for launchd, which has no terminal (ScriptHelperTests checks it); man ps does not say so.
+# procps is expected to print a lone "?" for such a process (unverified: its man page does not say; the host-linux
+# runner job pins it), and that becomes "??" here, so a hook's job with no terminal is never given a hang-up.
 mm_ps_tty() {
-    ps -o tty= -p "$1"
+    if [ "${MM_OS:-}" = Linux ]; then
+        ps -o tty= -p "$1" | awk '{ if (NF == 1 && $1 == "?") print "??"; else print }'
+    else
+        ps -o tty= -p "$1"
+    fi
 }
 
-# The shell to use when the caller has none of its own (mm_first_window_shell and cmd_keep).
+# The shell to use when the caller has none of its own (mm_first_window_shell and cmd_keep). A new Ubuntu user's
+# login shell "Defaults to /bin/bash" (https://manpages.ubuntu.com/manpages/noble/en/man5/adduser.conf.5.html,
+# read 2026-12-14, the design's source 9).
 mm_default_shell() {
-    printf '%s\n' /bin/zsh
+    if [ "${MM_OS:-}" = Linux ]; then
+        printf '%s\n' /bin/bash
+    else
+        printf '%s\n' /bin/zsh
+    fi
 }
 
 # Whether Apple's placeholder git at /usr/bin/git may be used: only when xcode-select -p succeeds and prints a folder
-# that exists (see mm_find_git).
+# that exists (see mm_find_git). On Linux it always counts: /usr/bin/git there is taken to be the system's own git,
+# not a placeholder (unverified).
 mm_git_placeholder_ok() {
     local dev
+    if [ "${MM_OS:-}" = Linux ]; then
+        return 0
+    fi
     dev=$(xcode-select -p 2>/dev/null) || return 1
     [ -n "$dev" ] && [ -d "$dev" ]
 }
@@ -123,9 +162,14 @@ mm_valid_desk_name() {
 
 mm_server_up() { mm_tmux list-sessions >/dev/null 2>&1; }
 
-# The user logged in at the screen, or nothing.
+# The user logged in at the screen, or nothing. On Linux, the user this runs as, for the report's console record
+# only: nothing on Linux waits for a screen.
 mm_console_user() {
     local who
+    if [ "${MM_OS:-}" = Linux ]; then
+        printf '%s' "$(id -un 2>/dev/null)"
+        return 0
+    fi
     who=$(stat -f %Su /dev/console 2>/dev/null)
     case "$who" in
         root | loginwindow | _mbsetupuser) who="" ;;
@@ -1234,8 +1278,9 @@ cmd_desk_closed() {
         return 0
     fi
     # Last, the screen and the server once more, just before the write: has-session also fails when the
-    # server has just gone, and a logout or shutdown may have begun while this waited for the lock.
-    if [ -z "$(mm_console_user)" ]; then
+    # server has just gone, and a logout or shutdown may have begun while this waited for the lock. A Linux
+    # server has no screen to check; the server check below still catches a server that has just gone.
+    if [ "${MM_OS:-}" != Linux ] && [ -z "$(mm_console_user)" ]; then
         mm_release_lock
         mm_log desk-closed "kept $name: nobody is logged in at the screen"
         return 0
@@ -1998,7 +2043,11 @@ cmd_first_window() {
         mm_first_window_shell "$parent"
     fi
     if ! git=$(mm_find_git); then
-        echo "MacMosh: git isn't installed on this Mac, so nothing was cloned."
+        if [ "${MM_OS:-}" = Linux ]; then
+            echo "MacMosh: git isn't installed on this server, so nothing was cloned."
+        else
+            echo "MacMosh: git isn't installed on this Mac, so nothing was cloned."
+        fi
         mm_first_window_shell "$parent"
     fi
     # MacMosh prints nothing before or after a clone that works: git's own output is enough (the owner's rule of
@@ -2163,6 +2212,11 @@ mm_xml_escape() {
 
 cmd_install_agent() {
     local script agent_dir plist tmp uid status=0
+    # A Linux server has no login agent, so nothing is written and nothing is loaded.
+    if [ "${MM_OS:-}" = Linux ]; then
+        mm_log install-agent "nothing to install on Linux"
+        return 0
+    fi
     script="$MACMOSH_HOME/macmosh-host"
     # The path goes inside double quotes in a zsh command line: refuse what would break out of them.
     case "$script" in

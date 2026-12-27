@@ -1,0 +1,206 @@
+import Foundation
+import Testing
+
+extension HostScriptTests {
+/// The script's Linux branch (issue #225), run on this Mac with the stand-ins of `LinuxStandIns.swift` first on
+/// PATH. tmux is the real one. These tests show which commands the script runs on Linux and what it does with their
+/// answers; they do not show what GNU, procps or systemd tools print.
+@Suite struct LinuxBranchTests {
+    private func linuxHarness() throws -> HostHarness {
+        let h = try HostHarness()
+        try h.actAsLinux()
+        return h
+    }
+
+    private func desksFile(_ h: HostHarness) -> String {
+        (try? String(contentsOf: h.home.appendingPathComponent(".macmosh/desks.tsv"), encoding: .utf8)) ?? ""
+    }
+
+    private func defined(_ h: HostHarness, _ name: String) -> Bool {
+        desksFile(h).split(separator: "\n").contains { $0.hasPrefix(name + "\t") }
+    }
+
+    private func hostLog(_ h: HostHarness) -> String {
+        (try? String(contentsOf: h.home.appendingPathComponent(".macmosh/host.log"), encoding: .utf8)) ?? ""
+    }
+
+    private func isOpen(_ h: HostHarness, _ name: String) -> Bool {
+        h.tmux(["has-session", "-t", "=\(name)"]).exitCode == 0
+    }
+
+    /// The helpers `names` cut from the script as they are, then `lines`, run by /bin/bash in the harness's home.
+    private func functions(_ h: HostHarness, _ names: [String], _ lines: String) throws
+        -> (exitCode: Int32, stdout: String, stderr: String) {
+        let file = h.home.appendingPathComponent("functions.sh")
+        try (HostHarness.scriptFunctions(names) + lines + "\n").write(to: file, atomically: true, encoding: .utf8)
+        return h.shell("/bin/bash \"$HOME/functions.sh\"")
+    }
+
+    private static let helpers = ["mm_stat_mtime", "mm_stat_mode", "mm_ps_all", "mm_ps_tty", "mm_default_shell",
+                                  "mm_git_placeholder_ok"]
+
+    /// No macOS tool ran: none of `HostHarness.macOnlyTools`, and not the console's `stat -f %Su`.
+    private func expectNoMacTool(_ h: HostHarness, sourceLocation: SourceLocation = #_sourceLocation) {
+        for tool in HostHarness.macOnlyTools {
+            #expect(h.standInCalls(tool) == [], "\(tool) ran", sourceLocation: sourceLocation)
+        }
+        #expect(!h.standInCalls("stat").contains { $0.contains("%Su") }, sourceLocation: sourceLocation)
+    }
+
+    // MARK: - The helpers
+
+    @Test func theSystemToolHelpersTakeTheirLinuxForms() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        let f = h.home.appendingPathComponent("some file")
+        try "x".write(to: f, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o640], ofItemAtPath: f.path)
+        let mtime = h.shell("/usr/bin/stat -f %m '\(f.path)'").stdout
+        // Process 1 has no terminal: the stand-in ps prints "?" for it, and the helper gives the caller "??".
+        let out = try functions(h, Self.helpers, """
+            MM_OS=Linux
+            mm_stat_mtime '\(f.path)'
+            mm_stat_mode '\(f.path)'
+            printf 'shell %s\\n' "$(mm_default_shell)"
+            printf 'tty [%s]\\n' "$(mm_ps_tty 1 | tr -d ' ')"
+            mm_ps_all | awk 'NR == 1 { print "fields", NF }'
+            if mm_git_placeholder_ok; then echo "placeholder ok"; else echo "placeholder refused"; fi
+            """)
+        #expect(out.stdout == mtime + "640\nshell /bin/bash\ntty [??]\nfields 2\nplaceholder ok\n", "\(out.stderr)")
+        #expect(h.standInCalls("stat").contains("-c %Y \(f.path)"))
+        #expect(h.standInCalls("stat").contains("-c %a \(f.path)"))
+        #expect(h.standInCalls("ps").contains("-o tty= -p 1"))
+        #expect(h.standInCalls("ps").contains("-A -o pid=,ppid="))
+        #expect(h.standInCalls("xcode-select") == [])
+    }
+
+    /// Without the Linux stand-ins, and with MM_OS unset as in a cut function: the macOS lines, unchanged.
+    @Test func aMacsHelpersAreUnchanged() throws {
+        let h = try HostHarness(); defer { h.cleanUp() }
+        try h.stub("ps", script: "echo \"$*\" >> \"$HOME/ps.log\"; exec /bin/ps \"$@\"")
+        try h.stub("stat", script: "echo \"$*\" >> \"$HOME/stat.log\"; exec /usr/bin/stat \"$@\"")
+        try h.stub("xcode-select", script: "echo \"$*\" >> \"$HOME/xcode-select.log\"; exit 2")
+        let f = h.home.appendingPathComponent("some file")
+        try "x".write(to: f, atomically: true, encoding: .utf8)
+        let out = try functions(h, Self.helpers, """
+            mm_stat_mtime '\(f.path)' >/dev/null
+            mm_stat_mode '\(f.path)' >/dev/null
+            printf 'shell %s\\n' "$(mm_default_shell)"
+            printf 'tty [%s]\\n' "$(mm_ps_tty 1 | tr -d ' ')"
+            mm_ps_all >/dev/null
+            if mm_git_placeholder_ok; then echo "placeholder ok"; else echo "placeholder refused"; fi
+            """)
+        #expect(out.stdout == "shell /bin/zsh\ntty [??]\nplaceholder refused\n", "\(out.stderr)")
+        // stat is called by its absolute path on a Mac, so the stand-in on PATH never runs.
+        #expect(h.standInCalls("stat") == [])
+        #expect(h.standInCalls("ps") == ["-o tty= -p 1", "-axo pid=,ppid="])
+        #expect(h.standInCalls("xcode-select") == ["-p"])
+    }
+
+    // MARK: - Desk commands
+
+    @Test func aStaleLockIsAgedWithGNUStat() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        #expect(h.run(["start"]).exitCode == 0)
+        let lock = h.home.appendingPathComponent(".macmosh/lock")
+        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-600)], ofItemAtPath: lock.path)
+        let made = h.run(["desk-new", "Den", h.home.path])
+        #expect(made.exitCode == 0, "\(made.stderr)")
+        #expect(h.standInCalls("stat").contains("-c %Y \(lock.path)"))
+    }
+
+    /// The Linux form of DeskViewTests.openingATabLeavesAHooksJobAlone: a job the desk server runs for a hook has
+    /// no terminal, which procps is expected to show as "?" (unverified), and must not get a hang-up.
+    @Test func openingATabLeavesAHooksJobAloneOnLinux() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        #expect(h.run(["start"]).exitCode == 0)
+        #expect(h.run(["desk-new", "Den", h.home.path]).exitCode == 0)
+        let proof = h.home.appendingPathComponent("hook-ran")
+        #expect(h.tmux(["set-hook", "-g", "session-created", "run-shell -b 'sleep 1; touch \"\(proof.path)\"'"]).exitCode == 0)
+        try h.startClient("one", ["/bin/bash", h.scriptURL.path, "attach", "--new-window", "Den"])
+        try waitFor(seconds: 30) { h.clients().count == 1 }
+        try waitFor(seconds: 10) { FileManager.default.fileExists(atPath: proof.path) }
+        // The hook's job reached the terminal check, so the "?" answer was read.
+        #expect(h.standInCalls("ps").contains { $0.hasPrefix("-o tty= -p ") })
+        #expect(h.standInCalls("ps").contains("-A -o pid=,ppid="))
+        #expect(!h.standInCalls("ps").contains("-axo pid=,ppid="))
+    }
+
+    @Test func aCloneMayUseTheGitAtUsrBinOnLinux() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        h.removeEnvironment(prefix: "GIT_")
+        h.setEnvironment("GIT_CONFIG_NOSYSTEM", "1")
+        h.setEnvironment("GIT_CONFIG_GLOBAL", "/dev/null")
+        // A stand-in for the system's /usr/bin/git that only notes it ran.
+        let git = h.home.appendingPathComponent("fake-usr-bin/git")
+        try FileManager.default.createDirectory(at: git.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "#!/bin/bash\necho ran >> \"$HOME/placeholder.log\"\n".write(to: git, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: git.path)
+        h.setEnvironment("MACMOSH_GIT_PLACES", git.deletingLastPathComponent().path)
+        h.setEnvironment("MACMOSH_GIT_PLACEHOLDER", git.path)
+        #expect(h.run(["start"]).exitCode == 0)
+        let made = h.run(["desk-new", "Den", "~/Development/garden", "--clone",
+                          "file://" + h.home.appendingPathComponent("src/garden").path])
+        #expect(made.exitCode == 0, "\(made.stderr)")
+        #expect(h.standInCalls("xcode-select") == [])
+    }
+
+    @Test func nobodyAtTheScreenDoesNotStopADeskOnLinux() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        try h.setStandIn("id-un", "")
+        #expect(h.run(["start"]).exitCode == 0)
+        let made = h.run(["desk-new", "Den", h.home.path])
+        #expect(made.exitCode == 0, "\(made.stderr)")
+        #expect(isOpen(h, "Den") && defined(h, "Den"))
+        _ = h.tmux(["send-keys", "-t", "=Den:", "-l", "--", "exit"])
+        _ = h.tmux(["send-keys", "-t", "=Den:", "Enter"])
+        try waitFor(seconds: 30) { !defined(h, "Den") }
+        #expect(hostLog(h).contains("desk-closed\tremoved Den: its last shell exited"))
+        expectNoMacTool(h)
+    }
+
+    @Test func installAgentWritesNothingOnLinux() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        #expect(h.run(["install-agent"]).exitCode == 0)
+        #expect(!FileManager.default.fileExists(atPath: h.home.appendingPathComponent("Library/LaunchAgents").path))
+        #expect(h.standInCalls("launchctl").isEmpty)
+        expectNoMacTool(h)
+    }
+
+    @Test func theDeskCommandsRunNoMacTool() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        #expect(h.run(["start"]).exitCode == 0)
+        let steps: [[String]] = [
+            ["desk-new", "Den", h.home.path],
+            ["desk-rename", "Den", "Loft"],
+            ["window-new", "Loft"],
+        ]
+        for step in steps {
+            let r = h.run(step)
+            #expect(r.exitCode == 0, "\(step): \(r.stderr)")
+        }
+        let window = h.tmux(["list-windows", "-t", "=Loft", "-F", "#{window_id}"]).stdout
+            .split(separator: "\n").first.map(String.init) ?? ""
+        for step in [["window-name", "Loft", window, "notes"], ["keep", "Loft"], ["attach", "--dry-run", "Loft"],
+                     ["desk-remove", "Loft", "--kill"]] {
+            let r = h.run(step)
+            #expect(r.exitCode == 0, "\(step): \(r.stderr)")
+        }
+        #expect(!isOpen(h, "Loft") && !defined(h, "Loft"))
+        expectNoMacTool(h)
+    }
+
+    @Test func aCloneWithoutGitSaysServer() throws {
+        let h = try linuxHarness(); defer { h.cleanUp() }
+        let empty = h.home.appendingPathComponent("empty-bin")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        h.setEnvironment("MACMOSH_GIT_PLACES", empty.path)
+        // first-window prints its lines on the desk's first window, then hands over to a login shell, which ends
+        // here at once: its input is empty.
+        let r = h.run(["first-window", "clone", h.home.appendingPathComponent("garden").path,
+                       "file://" + h.home.appendingPathComponent("src/garden").path])
+        #expect(r.stdout.contains("MacMosh: git isn't installed on this server, so nothing was cloned.\n"), "\(r.stdout)")
+        #expect(!r.stdout.contains("this Mac"))
+    }
+}
+}
