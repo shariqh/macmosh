@@ -58,6 +58,17 @@ private struct SweepFixture {
 
     var installer: HostInstaller { HostInstaller(runner: runner, paths: paths) }
 
+    var connectRunner: ConnectRunner {
+        ConnectRunner(interactive: interactive, sleep: { _ in }, stateNow: { .ready(signIns: true) })
+    }
+
+    /// Notes tabs in this fixture's own support folder, as a process that is running.
+    var noting: TabNoting {
+        TabNoting(store: TabRecordStore(paths: paths, probe: FakeProcessProbe(running: [777: 1_800_000_000_000_001])),
+                  makeLabel: { "0123456789abcdef" }, pid: 777, started: 1_800_000_000_000_001, tty: "/dev/ttys009",
+                  now: { Date(timeIntervalSince1970: 1_800_000_100) })
+    }
+
     /// Every program line recorded: the runner's calls, then the terminal hand-overs.
     var argvs: [[String]] { runner.calls.map(\.argv) + interactive.calls }
 
@@ -234,6 +245,40 @@ private struct SweepFixture {
         #expect(f.paths.hostHome == nil)
         try await f.runEveryFlow()
         #expect(f.argvs.isEmpty)
+
+        // connect refuses at once: no attach, and no tab record written.
+        let ui = ScriptedInteraction()
+        let code = await f.connectRunner.connect(
+            .sample(.ready(signIns: true), workhorse: .thisMac(user: "alex")), desk: DeskName("Den")!,
+            requestedMode: .mosh, paths: f.paths, environment: [:], findMosh: { "/opt/homebrew/bin/mosh" }, ui: ui,
+            tab: .view, noting: f.noting)
+        #expect(code == 1)
+        #expect(ui.said == [ThisMac.refusal])
+        #expect(ui.waits == 1)
+        #expect(f.argvs.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: f.paths.tabsDir.path))
+    }
+
+    @Test func connectBuildsNoRemoteLineForThisMac() async throws {
+        let f = try SweepFixture()
+        for mode in [ConnectionMode?.none, .mosh, .tabs, .ssh] {
+            for tab in [TabTarget?.none, .window("@3"), .newWindow, .view] {
+                for code in [Int32(0), 4, 255] {
+                    let interactive = FakeInteractive(exitCodes: [code])
+                    _ = await ConnectRunner(interactive: interactive, sleep: { _ in }, checkNow: { await f.checker.check(.thisMac(user: "alex")) })
+                        .connect(.sample(.ready(signIns: true), workhorse: .thisMac(user: "alex")), desk: DeskName("Den")!,
+                                 requestedMode: mode, paths: f.paths, environment: [:],
+                                 findMosh: { "/opt/homebrew/bin/mosh" }, ui: ScriptedInteraction(answers: ["y"]),
+                                 tab: tab, noting: f.noting, standardInputIsTerminal: true, installMosh: { true })
+                    #expect(interactive.calls.count == 1)
+                    for argv in interactive.calls + f.runner.calls.map(\.argv) {
+                        #expect(!isRemoteLine(argv), "\(argv)")
+                        #expect(argv.first == "/usr/bin/env", "\(argv)")
+                    }
+                }
+            }
+        }
+        #expect(f.runner.calls.isEmpty)
     }
 
     @Test func noFlowBuildsARemoteLineForThisMac() async throws {

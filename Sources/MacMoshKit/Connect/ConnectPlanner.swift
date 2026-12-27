@@ -33,10 +33,13 @@ public enum ConnectPlanner {
     /// `tab`, for a tab opened with a window option, puts `--label <word>` and that option before the desk's
     /// name (menu design 8.3). Without it the lines are exactly as before. `connect` never asks for it in
     /// Tabs mode.
+    ///
+    /// This Mac gets its local line, whatever the mode and the address.
     public static func plan(workhorse w: Workhorse, desk: DeskName, mode: ConnectionMode, address: String,
                             paths: Paths, moshPath: String, localeEnvironment: [String: String],
                             path: String? = ProcessInfo.processInfo.environment["PATH"],
                             tab: TabRequest? = nil) -> ConnectPlan {
+        if w.isThisMac { return local(desk: desk, paths: paths, tab: tab) }
         switch mode {
         case .mosh:
             return mosh(w, desk: desk, address: address, paths: paths, moshPath: moshPath,
@@ -98,6 +101,15 @@ public enum ConnectPlanner {
                                       extraOptions: SSHInvocation.noPasswordOptions + keepAliveOptions,
                                       remote: SSHInvocation.hostCommand(attach))
         return ConnectPlan(argv: argv, environment: [:], retryOnDrop: control, intro: intro)
+    }
+
+    /// This Mac's line, whatever mode and address it is given (design part 7): the script's `attach` run here
+    /// with no ssh and no mosh, so nothing can drop and there is no intro to say. `connect` refuses This Mac when
+    /// it has no script folder, so `/usr/bin/false` is never reached through it; it is there so nothing crashes.
+    private static func local(desk: DeskName, paths: Paths, tab: TabRequest?) -> ConnectPlan {
+        let attach = ["attach"] + (tab?.attachArguments ?? []) + DeskArguments.script(desk.value)
+        return ConnectPlan(argv: LocalInvocation.argv(paths, attach) ?? ["/usr/bin/false"], environment: [:],
+                           retryOnDrop: false, intro: "")
     }
 
     // MARK: - Pieces
