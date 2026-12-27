@@ -248,6 +248,8 @@ public final class MenuRefresher: ObservableObject {
     private func setUpThisMac(listed: Bool) async {
         guard listed, let setup = thisMacSetup else {
             if thisMacProblem != nil { thisMacProblem = nil }
+            // Put back on the list, This Mac starts afresh: a failure from before would hold up the round it asks for.
+            thisMacRetry = LocalSetupRetry()
             return
         }
         let (scriptExists, tmuxFound) = await awaitOnOwnThread {
@@ -257,7 +259,9 @@ public final class MenuRefresher: ObservableObject {
         let step = LocalInstaller.step(scriptExists: scriptExists, tmuxFound: tmuxFound,
                                        last: latest[Workhorse.thisMacID])
         if step == .installAgent, thisMacAgent != nil || thisMacReportRound < thisMacAgentJudgedFrom { return }
-        guard thisMacRetry.mayTry(step, now: now()) else { return }
+        // Only a step that runs is asked about: asking about `.nothing` would drop a failing step's record, and a round
+        // with no report gives `.nothing`.
+        if step == .firstInstall || step == .installAgent, !thisMacRetry.mayTry(step, now: now()) { return }
         switch step {
         case .firstInstall:
             let ok = await awaitOnOwnThread { () -> Bool in

@@ -165,8 +165,8 @@ public struct LocalInstaller: Sendable {
 }
 
 /// When a failed setup step is tried again (design part 9): on the next round once, then no sooner than
-/// `ScriptUpdates.retryAfter` (10 minutes) after the last failure. A good run, or a round that needs another step,
-/// starts afresh. Pure: times are passed in.
+/// `ScriptUpdates.retryAfter` (10 minutes) after the last failure. A good run, or asking about the other step, starts
+/// afresh; the refresher asks only about a step it will run. Pure: times are passed in.
 public struct LocalSetupRetry: Sendable, Equatable {
     private struct Failure: Sendable, Equatable {
         var step: LocalSetupStep
@@ -179,7 +179,8 @@ public struct LocalSetupRetry: Sendable, Equatable {
     public init() {}
 
     /// Whether `step` may run now. A record of another step's failures is dropped, since that step is done or no
-    /// longer needed. A clock that moved back counts as time enough, as `ScriptUpdates` counts it.
+    /// longer needed; so ask only about a step that will run. A clock that moved back counts as time enough, as
+    /// `ScriptUpdates` counts it.
     public mutating func mayTry(_ step: LocalSetupStep, now: Date) -> Bool {
         guard let failure, failure.step == step else {
             self.failure = nil
