@@ -306,6 +306,21 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(ssh.calls.isEmpty)
     }
 
+    /// The sheet names the page's button that fixes it (issue #155); the page's result line and the menu's notice,
+    /// which sit beside that button, don't.
+    @Test func onlyTheSheetNamesThePagesButton() async throws {
+        let ssh = ok()
+        let rig = try await Rig(ssh: ssh)
+        let f = try await rig.form()
+        rig.checks.setState(.notSetUp(.deskServerDown))
+        await rig.refresher.refresh()
+        #expect(await rig.runner.newDesk(f) == .failed("Attic · Desk server is off. Use Finish setting up… on its page."))
+        await rig.runner.idle()
+        #expect(rig.refresher.results["attic"] == "The desk garden-planner wasn't made. Attic · Desk server is off.")
+        #expect(rig.refresher.notice == "The desk garden-planner wasn't made. Attic · Desk server is off.")
+        #expect(ssh.calls.isEmpty)
+    }
+
     @Test func aFormWithAProblemSendsNothing() async throws {
         let ssh = ok()
         let rig = try await Rig(ssh: ssh)
