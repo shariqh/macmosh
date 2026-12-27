@@ -135,7 +135,8 @@ public final class SettingsRunner: ObservableObject {
     @Published public private(set) var pickForMe: TerminalApp = .iterm2
     /// The changes being saved now, as "<section>.<field>". The same field is not saved twice at once: a second call
     /// waits its turn (`takeTurn`), so pressing Return and then leaving the field saves once and then finds the value
-    /// already stored, and a value typed while the first is saved is saved after it (issue #160, item 5).
+    /// already stored (or, when the first was refused, is refused again), and a value typed while the first is saved
+    /// is saved after it (issue #160, item 5).
     @Published public private(set) var saving: Set<String> = []
     /// The newest call for each field, by number, and the calls waiting for that field's save to end: of the calls
     /// that wait, only the newest runs; one a later call has replaced returns `.unchanged`.
