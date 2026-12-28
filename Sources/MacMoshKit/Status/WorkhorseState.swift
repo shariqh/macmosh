@@ -14,6 +14,11 @@ public enum SetupProblem: String, Sendable, Codable {
     case unreadableReport
     /// Somebody is logged in, but the desk server isn't running.
     case deskServerDown
+    /// This Mac only (#136): no tmux was found, by the app before the script is there, or by the script's report.
+    case tmuxMissing
+    /// This Mac only (#136): the script there speaks a newer status report than this MacMosh reads, so the app is
+    /// the one to update; it never puts its older script over it.
+    case newerScript
 }
 
 /// The likely reason nothing answers, shown under "Can't reach it".

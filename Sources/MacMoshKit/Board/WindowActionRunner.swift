@@ -87,6 +87,8 @@ public final class WindowActionRunner: ObservableObject {
     /// `store.update(id:)`, which the projects folder's save and the New desk command's save go through. Internal
     /// and changed only by tests, which wrap it to see the thread a save runs on (issue #459); the app never changes it.
     var update: @Sendable (_ id: String, _ change: (inout Workhorse) -> Void) throws -> Void
+    /// Whether This Mac is in the list `saved` and `repositoryDeskForm` read (#136). Off until the setting is wired.
+    var includeThisMac: @Sendable () -> Bool = { false }
     /// What follows each action (the tab, the result line, the check), so `idle` can wait for it.
     private var followUps: [UUID: Task<Void, Never>] = [:]
 
@@ -201,8 +203,9 @@ public final class WindowActionRunner: ObservableObject {
     /// list's order, from its last check. A snapshot: Make desk reads the chosen Mac's check again. nil when the saved
     /// list can't be read or lacks `id`.
     public func repositoryDeskForm(_ id: String) async -> RepositoryDeskForm? {
-        let store = self.store
-        guard let list = await Task.detached(operation: { try? store.load() }).value, list.contains(where: { $0.id == id }) else {
+        let store = self.store, includeThisMac = self.includeThisMac()
+        let loaded = Task.detached(operation: { try? WorkhorseList.load(store, includeThisMac: includeThisMac) })
+        guard let list = await loaded.value, list.contains(where: { $0.id == id }) else {
             return nil
         }
         return RepositoryDeskForm(macs: list.map { RepositoryDeskForm.Mac(check: refresher.latest[$0.id], saved: $0) }, from: id)
@@ -379,7 +382,7 @@ public final class WindowActionRunner: ObservableObject {
             // After a timeout the note waits for a check; one that started after the call has answered (issue 156, item 1).
             if case .failed(let line) = outcome {
                 refresher.endedFailed(id: id, desk: desk, reason: line,
-                                      unsureSince: why == HostCommands.noAnswer ? returned : nil)
+                                      unsureSince: HostCommands.isNoAnswer(why) ? returned : nil)
             }
             return outcome
         }
@@ -433,7 +436,7 @@ public final class WindowActionRunner: ObservableObject {
     private func failed(_ kind: WindowActionKind, id: String, desk: String, reason: String?, on w: Workhorse) -> WindowActionResult {
         let why = reason ?? "It didn't work."
         let marked = kind == .rename || kind == .remove ? desk : nil
-        if why == HostCommands.noAnswer {
+        if HostCommands.isNoAnswer(why) {
             let unsure = DeskFormat.windowUnsure(kind, desk: desk, on: w)
             // It may have worked there: neither done nor failed until the next check shows which.
             refresher.finishWindowAction(id: id, result: unsure, kind: .unknown)
@@ -499,8 +502,10 @@ public final class WindowActionRunner: ObservableObject {
 
     /// The workhorse's saved record, read off the main thread.
     private func saved(_ id: String) async -> Workhorse? {
-        let store = self.store
-        return await Task.detached { try? store.load().first { $0.id == id } }.value
+        let store = self.store, includeThisMac = self.includeThisMac()
+        return await Task.detached {
+            try? WorkhorseList.load(store, includeThisMac: includeThisMac).first { $0.id == id }
+        }.value
     }
 
     /// The workhorse's last check with the name as saved, as the board shows it (BoardModel's overlay, issue 160): a

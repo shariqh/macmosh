@@ -217,7 +217,7 @@ import Testing
                 let page = WorkhorsePage(w, now: input.now, timeZone: input.timeZone)
                 #expect(page.hint == block.hint, "\(macID(g))")
                 let onPage = (page.underHint + page.deskButtons + page.foot).map(\.title)
-                for b in block.stateButtons + [block.checklist] { #expect(onPage.contains(b.title), "\(macID(g)): \(b.title)") }
+                for b in block.stateButtons + (block.checklist.map { [$0] } ?? []) { #expect(onPage.contains(b.title), "\(macID(g)): \(b.title)") }
                 checked += 1
             }
         }
