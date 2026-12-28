@@ -20,18 +20,22 @@ private struct Server {
     let server: MCPServer
 
     init(checks: [ScriptedCheck] = [ready]) throws {
-        let paths = try temporaryPaths()
-        let store = WorkhorseStore(paths: paths)
-        try store.save([attic])
-        let fixed = Date(timeIntervalSince1970: 1_800_000_600)
-        let actions = AgentActions(checker: ScriptedChecker(checks), commands: HostCommands(runner: host, paths: paths),
-                                   store: store, warn: { _ in }, now: { fixed })
-        server = MCPServer(agent: actions)
+        server = MCPServer(agent: try actions(checker: ScriptedChecker(checks), runner: host))
     }
 
     func handle(_ text: String) async -> String? {
         await server.handle(.line(Data(text.utf8)))
     }
+}
+
+/// Real `AgentActions` over Attic, saved in a temporary folder, with checks from `checker` and ssh on `runner`.
+private func actions(checker: ScriptedChecker, runner: any CommandRunner) throws -> AgentActions {
+    let paths = try temporaryPaths()
+    let store = WorkhorseStore(paths: paths)
+    try store.save([attic])
+    let fixed = Date(timeIntervalSince1970: 1_800_000_600)
+    return AgentActions(checker: checker, commands: HostCommands(runner: runner, paths: paths),
+                        store: store, warn: { _ in }, now: { fixed })
 }
 
 /// A transcript's lines, with the version put in where the file says `@VERSION@`.
@@ -105,5 +109,294 @@ private func checks(_ name: String) -> [ScriptedCheck] {
             #expect(result["_meta"] == .object(["io.modelcontextprotocol/serverInfo": serverInfo]), "\(line)")
         }
         #expect(results == 5)
+    }
+}
+
+// MARK: - The serve loop
+
+/// A runner that holds every host call while its gate is shut and lets every call through once it is opened, so a
+/// test can act while a call runs. As `HeldRunner` in `WindowActionRunnerTests`, but it stays open, as a desk action
+/// may make more than one call.
+private final class GateRunner: CommandRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var shut = true
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    var held: Int { lock.withLock { waiting.count } }
+
+    func run(_ executable: String, _ arguments: [String], environment: [String: String],
+             stdin: Data?, timeout: Duration) async -> CommandResult {
+        await withCheckedContinuation { c in
+            let go = lock.withLock { () -> Bool in
+                if shut { waiting.append(c) }
+                return !shut
+            }
+            if go { c.resume() }
+        }
+        return FakeRunner.ok()
+    }
+
+    func open() {
+        let all = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            shut = false
+            defer { waiting = [] }
+            return waiting
+        }
+        all.forEach { $0.resume() }
+    }
+
+    /// Waits until `count` calls are held; false if they never come.
+    func waitFor(_ count: Int) async -> Bool {
+        await until { self.held >= count }
+    }
+}
+
+/// Asks `done` every 2 ms, at least 5,000 times, giving the other tasks turns; false if it never holds.
+private func until(_ done: @Sendable () -> Bool) async -> Bool {
+    for _ in 0..<5_000 {
+        if done() { return true }
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+    return false
+}
+
+/// The input `serve` reads, given a line at a time by the test. It counts how often it was asked for a line: `serve`
+/// asks for the next one only after it has taken the one before, so `asked` past n means n lines have been read.
+/// Cancelling the task that reads it ends it, as it does an `AsyncStream`.
+private final class Feed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [LineItem] = []
+    private var ended = false
+    private var waiter: CheckedContinuation<LineItem?, Never>?
+    private var count = 0
+
+    var asked: Int { lock.withLock { count } }
+
+    var stream: AsyncStream<LineItem> {
+        AsyncStream(unfolding: { await self.next() })
+    }
+
+    func send(_ text: String) {
+        let item = LineItem.line(Data(text.utf8))
+        let taker = lock.withLock { () -> CheckedContinuation<LineItem?, Never>? in
+            guard let w = waiter else {
+                lines.append(item)
+                return nil
+            }
+            waiter = nil
+            return w
+        }
+        taker?.resume(returning: item)
+    }
+
+    func end() {
+        let taker = lock.withLock { () -> CheckedContinuation<LineItem?, Never>? in
+            ended = true
+            defer { waiter = nil }
+            return waiter
+        }
+        taker?.resume(returning: nil)
+    }
+
+    /// Waits until `serve` has asked for `count` lines; false if it never does.
+    func waitAsked(_ count: Int) async -> Bool {
+        await until { self.asked >= count }
+    }
+
+    private func next() async -> LineItem? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (c: CheckedContinuation<LineItem?, Never>) in
+                let now = lock.withLock { () -> LineItem?? in
+                    count += 1
+                    if !lines.isEmpty { return .some(lines.removeFirst()) }
+                    if ended { return .some(nil) }
+                    waiter = c
+                    return nil
+                }
+                if let now { c.resume(returning: now) }
+            }
+        } onCancel: {
+            end()
+        }
+    }
+}
+
+/// The lines `serve` wrote, collected behind a lock; each write answers `answer`.
+private final class Written: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+    private let answer: Bool
+
+    init(answer: Bool = true) { self.answer = answer }
+
+    func write(_ line: String) -> Bool {
+        lock.withLock { lines.append(line) }
+        return answer
+    }
+
+    var all: [String] { lock.withLock { lines } }
+
+    /// Each written line's `id`, null for a line that has none.
+    var ids: [JSONValue] {
+        all.map { line in
+            guard case .object(let o)? = try? JSONValue.parse(line) else { return .null }
+            return o["id"] ?? .null
+        }
+    }
+}
+
+/// Set once, read from another task.
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var set = false
+    func raise() { lock.withLock { set = true } }
+    var value: Bool { lock.withLock { set } }
+}
+
+/// A server over real `AgentActions` whose every host call waits at `gate` until the test opens it.
+private struct HeldServer {
+    let gate = GateRunner()
+    let checker = ScriptedChecker([ready])
+    let server: MCPServer
+
+    init() throws {
+        server = MCPServer(agent: try actions(checker: checker, runner: gate))
+    }
+}
+
+private let newEraMeta = #""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#
+
+/// A new-era `new_desk` call for Den, which makes a host call.
+private func newDesk(id: Int) -> String {
+    #"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{"# + newEraMeta
+        + #","name":"new_desk","arguments":{"mac":"Attic","desk":"Den","folder":"~/code/Den"}}}"#
+}
+
+/// A new-era `list_desks` call for Attic, which makes one check and no host call.
+private func listDesks(id: Int) -> String {
+    #"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{"# + newEraMeta
+        + #","name":"list_desks","arguments":{"mac":"Attic"}}}"#
+}
+
+/// A `ping` with `id`, given as JSON.
+private func ping(_ id: String) -> String {
+    #"{"jsonrpc":"2.0","id":\#(id),"method":"ping"}"#
+}
+
+/// The serve loop (issue #99 part 2, design 3 and 4, Ruling R10): answers in the order the lines came, the running
+/// call and the queue answered at the end of input, a cancelled request's reply dropped, and nothing written after
+/// a failed write or once its task is cancelled.
+extension MCPServerTests {
+    @Test func twoLinesGiveTwoAnswersInOrder() async throws {
+        let server = try Server().server
+        let (input, lines) = AsyncStream<LineItem>.makeStream()
+        lines.yield(.line(Data(ping(#""a""#).utf8)))
+        lines.yield(.line(Data(ping(#""b""#).utf8)))
+        lines.finish()
+        let written = Written()
+        await server.serve(input, write: { written.write($0) })
+        #expect(written.ids == ["a", "b"])
+    }
+
+    @Test func aRequestReadWhileACallRunsIsAnsweredAfterIt() async throws {
+        let s = try HeldServer()
+        let feed = Feed()
+        let written = Written()
+        let serving = Task { await s.server.serve(feed.stream, write: { written.write($0) }) }
+        feed.send(newDesk(id: 1))
+        #expect(await s.gate.waitFor(1))
+        feed.send(ping("2"))
+        #expect(await feed.waitAsked(3))
+        #expect(written.all.isEmpty)
+        s.gate.open()
+        feed.end()
+        await serving.value
+        #expect(written.ids == [.int(1), .int(2)])
+    }
+
+    @Test func theEndOfInputWaitsForTheRunningCallAndTheQueue() async throws {
+        let s = try HeldServer()
+        let feed = Feed()
+        let written = Written()
+        let returned = Flag()
+        let serving = Task {
+            await s.server.serve(feed.stream, write: { written.write($0) })
+            returned.raise()
+        }
+        feed.send(newDesk(id: 1))
+        #expect(await s.gate.waitFor(1))
+        feed.send(ping("2"))
+        feed.end()
+        #expect(await feed.waitAsked(3))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!returned.value)
+        #expect(written.all.isEmpty)
+        s.gate.open()
+        await serving.value
+        #expect(written.ids == [.int(1), .int(2)])
+    }
+
+    @Test func aCancelledRequestGetsNoAnswer() async throws {
+        let s = try HeldServer()
+        let feed = Feed()
+        let written = Written()
+        let serving = Task { await s.server.serve(feed.stream, write: { written.write($0) }) }
+        feed.send(newDesk(id: 1))
+        #expect(await s.gate.waitFor(1))
+        feed.send(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#)
+        feed.send(ping("2"))
+        #expect(await feed.waitAsked(4))
+        s.gate.open()
+        feed.end()
+        await serving.value
+        #expect(written.ids == [.int(2)])
+    }
+
+    @Test func aFailedWriteEndsTheLoop() async throws {
+        let s = try HeldServer()
+        let (input, lines) = AsyncStream<LineItem>.makeStream()
+        lines.yield(.line(Data(listDesks(id: 1).utf8)))
+        lines.yield(.line(Data(listDesks(id: 2).utf8)))
+        // The input never ends: `serve` returns without waiting for it.
+        let written = Written(answer: false)
+        await s.server.serve(input, write: { written.write($0) })
+        #expect(written.ids == [.int(1)])
+        #expect(s.checker.checks == 1)
+        withExtendedLifetime(lines) {}
+    }
+
+    @Test func aCancelledServeWritesNothingMore() async throws {
+        let s = try HeldServer()
+        let feed = Feed()
+        let written = Written()
+        let serving = Task { await s.server.serve(feed.stream, write: { written.write($0) }) }
+        feed.send(newDesk(id: 1))
+        #expect(await s.gate.waitFor(1))
+        feed.send(ping("2"))
+        #expect(await feed.waitAsked(3))
+        serving.cancel()
+        s.gate.open()
+        // The input never ends: the cancelled `serve` returns without waiting for it.
+        await serving.value
+        #expect(written.all.isEmpty)
+    }
+
+    /// `handle` lets another line in while a call waits: an `initialize` read then turns the process to the old era,
+    /// but the call still answers in the era it came in.
+    @Test func aCallAnswersInTheEraItCameIn() async throws {
+        let s = try HeldServer()
+        let first = Task { await s.server.handle(.line(Data(newDesk(id: 1).utf8))) }
+        #expect(await s.gate.waitFor(1))
+        let initialize = await s.server.handle(.line(Data(
+            #"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"0.1.0"}}}"#.utf8)))
+        #expect(initialize?.contains(#""protocolVersion":"2025-11-25""#) == true)
+        s.gate.open()
+        let text = await first.value ?? ""
+        let reply = try JSONValue.parse(text)
+        guard case .object(let o) = reply, case .object(let result)? = o["result"] else {
+            Issue.record("not a result: \(text)")
+            return
+        }
+        #expect(result["resultType"] == "complete")
+        #expect(result["structuredContent"] != nil)
     }
 }

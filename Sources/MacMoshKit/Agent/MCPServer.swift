@@ -1,8 +1,10 @@
 import Foundation
+import os
 
-/// The MCP server's answers, one input line at a time (issue #99 part 2, design 3, Rulings R10 and R11). It speaks
-/// both protocol eras: the new one (2026-07-28), where each request carries its version in `_meta`, and the old one
-/// (2025-11-25), which an `initialize` selects for the rest of the process.
+/// The MCP server's answers, one input line at a time (issue #99 part 2, design 3, Rulings R10 and R11), and the
+/// loop that reads its input and writes them (`serve`). It speaks both protocol eras: the new one (2026-07-28), where
+/// each request carries its version in `_meta`, and the old one (2025-11-25), which an `initialize` selects for the
+/// rest of the process.
 public actor MCPServer {
     public static let modernVersion = "2026-07-28"
     public static let legacyVersion = "2025-11-25"
@@ -18,6 +20,70 @@ public actor MCPServer {
         self.version = version
     }
 
+    // MARK: - The serve loop
+
+    /// Reads `input` and writes each reply with `write`, one at a time and in the order the lines came (design 3 and
+    /// 4). It keeps reading while a call runs, so a `notifications/cancelled` line is seen at once: a reply for the id
+    /// it names that is not yet written is dropped, as the stdio transport says a server must send nothing more for
+    /// a request the client cancelled; the work itself is not stopped (Ruling R10). At the end of input it answers
+    /// the running call and the queue, then returns. It returns at once when `write` returns false (the client has
+    /// gone), and once its task is cancelled it writes nothing more. `write` may block on a full pipe, so it runs on a
+    /// thread of its own.
+    ///
+    /// It never waits for `input` to end: when it returns early it stops reading, and an `AsyncStream`'s iterator
+    /// gives nil once its task is cancelled. A `LineReader` thread behind `input` then stays in `read(2)` until its
+    /// descriptor reaches its end; the lines it reads meanwhile go nowhere.
+    public func serve(_ input: AsyncStream<LineItem>, write: @escaping @Sendable (String) -> Bool) async {
+        let cancelled = OSAllocatedUnfairLock<[RPCID]>(initialState: [])
+        let (queue, queued) = AsyncStream<LineItem>.makeStream()
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for await item in input {
+                    if let id = Self.cancelledID(item) { cancelled.withLock { $0.append(id) } }
+                    queued.yield(item)
+                }
+                queued.finish()
+            }
+            for await item in queue {
+                guard !Task.isCancelled else { break }
+                guard let reply = await handle(item) else { continue }
+                guard !Task.isCancelled else { break }
+                if let id = Self.requestID(item), cancelled.withLock({ ids in
+                    guard let i = ids.firstIndex(of: id) else { return false }
+                    ids.remove(at: i)
+                    return true
+                }) {
+                    continue
+                }
+                guard await awaitOnOwnThread({ write(reply) }) else { break }
+            }
+            group.cancelAll()
+        }
+    }
+
+    /// The request id a `notifications/cancelled` line names in `params.requestId`, nil for any other line.
+    private static func cancelledID(_ item: LineItem) -> RPCID? {
+        guard case .line(let data) = item,
+              RPCMessage.read(data) == .success(.notification(method: "notifications/cancelled")),
+              case .object(let o)? = try? JSONValue.parse(data),
+              case .object(let params)? = o["params"] else { return nil }
+        switch params["requestId"] {
+        case .string(let s)?: return .string(s)
+        case .int(let i)?: return .int(i)
+        default: return nil
+        }
+    }
+
+    /// A request line's id, nil for any other line.
+    private static func requestID(_ item: LineItem) -> RPCID? {
+        guard case .line(let data) = item, case .success(.request(let id, _, _)) = RPCMessage.read(data) else {
+            return nil
+        }
+        return id
+    }
+
+    // MARK: - One line
+
     /// The reply line for one input line, or nil when there is none (a notification).
     public func handle(_ item: LineItem) async -> String? {
         guard case .line(let data) = item else { return RPCError.invalid(nil).line() }
@@ -25,7 +91,8 @@ public actor MCPServer {
         case .failure(let error):
             return error.line()
         case .success(.notification):
-            // `notifications/cancelled` stops no work (a non-goal); the serve loop drops a reply not yet written.
+            // `notifications/cancelled` stops no work (a non-goal); `serve` drops the reply for its id when that is
+            // not yet written (Ruling R10).
             return nil
         case .success(.request(let id, let method, let params)):
             switch await answer(method, params ?? [:]) {
