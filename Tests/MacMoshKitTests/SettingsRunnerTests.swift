@@ -319,6 +319,63 @@ import Testing
         #expect(r.reloaded.value == 0)
     }
 
+    // MARK: A key saved by another writer in between
+
+    /// This Mac's three keys, as `WindowActionRunner.updateThisMac` or the desks box would save them while another
+    /// save of settings.json waits for the store's lock.
+    private let savedBetween = AppSettings(desksOnThisMac: true, thisMacProjectsFolder: "/Users/alex/Projects",
+                                           thisMacLastDeskCommand: "make test")
+
+    /// Takes the store's lock (the same `flock` on `supportDir/lock` the store takes), starts `work` on a thread of its
+    /// own, waits long enough for a writer that reads settings.json before taking the lock to have read it, then saves
+    /// `savedBetween` as another writer holding the lock would and lets the lock go. A writer that reads only under the
+    /// lock reads `savedBetween` and keeps it; one that read before writes back its older copy and drops the three keys.
+    /// The wait is a guess at "has read by now": too short, and an older writer would pass, never a correct one fail.
+    private func savedWhileHeld<T: Sendable>(_ paths: Paths, _ work: @escaping @Sendable () -> T) async throws -> T {
+        let fd = open(paths.supportDir.appendingPathComponent("lock").path, O_RDWR | O_CREAT, 0o600)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        try #require(flock(fd, LOCK_EX) == 0)
+        let running = Task { await awaitOnOwnThread(work) }
+        try await Task.sleep(for: .milliseconds(300))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(savedBetween).write(to: paths.settingsFile)
+        flock(fd, LOCK_UN)
+        return await running.value
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aTerminalChoiceKeepsAKeySavedInBetween() async throws {
+        let r = try await rig()
+        let writer = SettingsWriter(store: r.store, home: "/Users/alex", keyFileExists: { _ in false })
+        let outcome = try await savedWhileHeld(r.paths) { writer.saveTerminal("terminal") }
+        #expect(outcome == .saved(SettingLine(field: .terminal, words: "Saved. Used by the next tab MacMosh opens.", isProblem: false)))
+        var expected = savedBetween
+        expected.terminal = .appleTerminal
+        let saved = try r.store.loadSettings()
+        #expect(saved == expected)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theUpdatesBoxKeepsAKeySavedInBetween() async throws {
+        let r = try await rig()
+        let writer = SettingsWriter(store: r.store, home: "/Users/alex", keyFileExists: { _ in false })
+        #expect(try await savedWhileHeld(r.paths) { writer.saveChecksForUpdates(false) })
+        var expected = savedBetween
+        expected.checksForUpdates = false
+        let saved = try r.store.loadSettings()
+        #expect(saved == expected)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theMenuBarBoxKeepsAKeySavedInBetween() async throws {
+        let r = try await rig()
+        let writer = SettingsWriter(store: r.store, home: "/Users/alex", keyFileExists: { _ in false })
+        #expect(try await savedWhileHeld(r.paths) { writer.saveShowsInMenuBar(false) })
+        var expected = savedBetween
+        expected.showsInMenuBar = false
+        let saved = try r.store.loadSettings()
+        #expect(saved == expected)
+    }
+
     // MARK: Open at login
 
     /// macOS's record is the only one: the page reads it when it opens and never changes it (regular-app design rule 12).
