@@ -34,24 +34,32 @@ public actor MCPServer {
     /// an `AsyncStream`'s iterator then giving nil (unverified in Apple's documentation; `aFailedWriteEndsTheLoop`
     /// shows `serve` returning over an `AsyncStream` that never ends). A `LineReader` thread behind `input` then stays
     /// in `read(2)` until its descriptor reaches its end; the lines it reads meanwhile go nowhere.
+    ///
+    /// Each line gets its place in the input. A cancel drops only the reply of an earlier line with its id, and it is
+    /// forgotten once the loop reaches it: by then every earlier line is answered. So a cancel that comes after its
+    /// answer drops nothing, and a later request may use the id again, which the 2026-07-28 basic page allows once the
+    /// client has its answer (its cancellation page: a late cancel "MUST" be handled gracefully).
     public func serve(_ input: AsyncStream<LineItem>, write: @escaping @Sendable (String) -> Bool) async {
-        let cancelled = OSAllocatedUnfairLock<[RPCID]>(initialState: [])
-        let (queue, queued) = AsyncStream<LineItem>.makeStream()
+        let cancelled = OSAllocatedUnfairLock<[(id: RPCID, at: Int)]>(initialState: [])
+        let (queue, queued) = AsyncStream<(at: Int, item: LineItem)>.makeStream()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
+                var at = 0
                 for await item in input {
-                    if let id = Self.cancelledID(item) { cancelled.withLock { $0.append(id) } }
-                    queued.yield(item)
+                    if let id = Self.cancelledID(item) { cancelled.withLock { [at] in $0.append((id, at)) } }
+                    queued.yield((at, item))
+                    at += 1
                 }
                 queued.finish()
             }
-            for await item in queue {
+            for await (at, item) in queue {
                 guard !Task.isCancelled else { break }
+                if Self.cancelledID(item) != nil { cancelled.withLock { $0.removeAll { $0.at == at } } }
                 guard let reply = await handle(item) else { continue }
                 guard !Task.isCancelled else { break }
-                if let id = Self.requestID(item), cancelled.withLock({ ids in
-                    guard let i = ids.firstIndex(of: id) else { return false }
-                    ids.remove(at: i)
+                if let id = Self.requestID(item), cancelled.withLock({ entries in
+                    guard let i = entries.firstIndex(where: { $0.id == id && $0.at > at }) else { return false }
+                    entries.remove(at: i)
                     return true
                 }) {
                     continue

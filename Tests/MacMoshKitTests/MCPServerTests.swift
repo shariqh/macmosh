@@ -373,6 +373,23 @@ extension MCPServerTests {
         #expect(written.ids == [.int(2)])
     }
 
+    /// A cancel that comes after its request was answered drops nothing: the new era lets a client use the id again
+    /// once it has its answer (2026-07-28 basic page), and the cancellation page says a late cancel must be handled
+    /// gracefully.
+    @Test func aCancelAfterTheAnswerLeavesTheNextRequestWithItsIdAlone() async throws {
+        let server = try Server().server
+        let feed = Feed()
+        let written = Written()
+        let serving = Task { await server.serve(feed.stream, write: { written.write($0) }) }
+        feed.send(ping("1"))
+        #expect(await until { written.all.count == 1 })
+        feed.send(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#)
+        feed.send(ping("1"))
+        feed.end()
+        await serving.value
+        #expect(written.ids == [.int(1), .int(1)])
+    }
+
     /// A line that is not a valid request but has an id gets -32600 with that id, so a cancel for the id drops it too.
     @Test func aCancelledInvalidRequestGetsNoAnswer() async throws {
         let s = try HeldServer()
