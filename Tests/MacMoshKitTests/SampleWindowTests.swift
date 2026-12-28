@@ -127,8 +127,10 @@ import Testing
         await r.refresh()
         #expect(macLines(r.menu) == ["Attic", "This Mac"])
         // The Settings page's stand-in holds Attic alone: This Mac is never saved.
-        #expect(try WorkhorseStore(paths: try #require(SampleRun.named("window-this-mac")).settingsPaths).load()
-                    .map(\.id) == ["attic"])
+        let standIn = WorkhorseStore(paths: try #require(SampleRun.named("window-this-mac")).settingsPaths)
+        #expect(try standIn.load().map(\.id) == ["attic"])
+        // Its settings tick Desks on this Mac, so the Settings page agrees with the This Mac it lists.
+        #expect(AppSettings.desksOnThisMac(in: standIn))
     }
 
     // MARK: the settings sample (issue 157)

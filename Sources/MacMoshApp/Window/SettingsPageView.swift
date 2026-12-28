@@ -4,9 +4,9 @@ import SwiftUI
 /// The Settings page (main window design, section 7.1 F, issue 157), drawn from `SettingsPage`, which holds every
 /// word and rule; `SettingsRunner` saves. This decides nothing but which Advanced parts are open.
 ///
-/// Controls: Text, TextField, Button, the two checkboxes of This Mac (Open at login and Show in menu bar, each a Toggle in
-/// the checkbox style), and Pickers in the radio-group style only, each naming its style, because the
-/// default style on macOS is a pop-up button, which is a menu and would set off the menu-open signal (design,
+/// Controls: Text, TextField, Button, the three checkboxes of This Mac (Show in menu bar, Desks on this Mac and Open at
+/// login, each a Toggle in the checkbox style), and Pickers in the radio-group style only, each naming its style,
+/// because the default style on macOS is a pop-up button, which is a menu and would set off the menu-open signal (design,
 /// section 7.2). Apple, PickerStyle.automatic (https://developer.apple.com/documentation/swiftui/pickerstyle/automatic):
 /// "On macOS, the default is a pop-up button." Apple, PickerStyle.radioGroup (macOS 10.15,
 /// https://developer.apple.com/documentation/swiftui/pickerstyle/radiogroup): "A picker style that presents the

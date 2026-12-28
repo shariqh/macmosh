@@ -152,11 +152,12 @@ public final class WindowActionRunner: ObservableObject {
         return .failed(result.reason ?? Self.noCheck(form.workhorseName))
     }
 
-    /// Saves the projects folder through `WorkhorseStore.update`, under the store's lock, with the checks of
-    /// `macmosh set`. nil when it was saved; otherwise why not. The form trims it (`projectsFolderToSave`). The save
-    /// runs on a thread of its own (`awaitOnOwnThread`), not on Swift's shared pool: it waits on the store's lock while
-    /// `macmosh set` or a check holds it, and a pool thread held that way can hold up every other task in the process
-    /// (issue #459).
+    /// Saves the projects folder through `update`: `WorkhorseStore.update` for a remote Mac, or for This Mac
+    /// `updateThisMac`, which writes settings.json through `WorkhorseStore.updateSettings`. Either way under the
+    /// store's lock, with the checks of `macmosh set`. nil when it was saved; otherwise why not. The form trims it
+    /// (`projectsFolderToSave`). The save runs on a thread of its own (`awaitOnOwnThread`), not on Swift's shared pool:
+    /// it waits on the store's lock while `macmosh set` or a check holds it, and a pool thread held that way can hold
+    /// up every other task in the process (issue #459).
     public func saveProjectsFolder(_ id: String, _ folder: String) async -> String? {
         let update = self.update
         let value = folder

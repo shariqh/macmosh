@@ -950,8 +950,8 @@ extension SettingsRunnerTests {
             #expect(r.moved.value == [false])
         }
 
-        /// The Desks on this Mac box's save, asked while Open at login's `register()` runs, waits until that ends, so
-        /// the two never read and write settings.json at once.
+        /// The Desks on this Mac box's save, asked while Open at login's `register()` is held, waits behind it on the
+        /// runner's serial queue (`inOrder`): nothing is saved and no check is asked until `register()` ends.
         @Test func theBoxSaveWaitsItsTurn() async throws {
             let login = FakeLoginItem(status: .notRegistered, holdFirstRegister: true)
             let r = try await outer.rig(login: login)

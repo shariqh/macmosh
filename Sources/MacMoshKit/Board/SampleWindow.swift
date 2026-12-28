@@ -145,7 +145,8 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     /// This Mac in the `thisMac` sample, with the sample's made-up user and no saved settings.
     static let thisMacRecord = Workhorse.thisMac(user: "sample")
 
-    /// This Mac Ready, as a local check gives it: no address, no probe and no home check (`StatusChecker`).
+    /// This Mac Ready, shaped like a local check's result: no address, no probe and no home check (`StatusChecker`).
+    /// Like the other samples' results, it leaves `reportedScriptVersion` nil.
     static func thisMacResult() -> CheckResult {
         CheckResult(workhorse: thisMacRecord, state: .ready(signIns: true), status: try? HostStatus.parse(thisMacReport),
                     probes: ProbeSet(), answeredAt: nil, homeReachable: nil, checkedAt: Date())
@@ -259,13 +260,17 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             case .unreadableList: settingsPaths = SampleSettings.paths(forSample: window.rawValue, list: nil)
             default: settingsPaths = SampleSettings.paths(forSample: window.rawValue, list: window.workhorses)
             }
-            // The box is cleared in the sample's own folder (`settingsPaths`, a temporary folder), never the person's.
+            // A sample's box is set in its own folder (`settingsPaths`, a temporary folder), never the person's.
             if window == .noMenuBarIcon {
                 do {
                     try WorkhorseStore(paths: settingsPaths).saveSettings(AppSettings(showsInMenuBar: false))
                 } catch {
                     MenuLog.write("sample: the no-M sample's setting was not saved")
                 }
+            }
+            // This Mac is listed, so Desks on this Mac is ticked; SampleWindowTests sees it saved.
+            if window == .thisMac {
+                try? WorkhorseStore(paths: settingsPaths).saveSettings(AppSettings(desksOnThisMac: true))
             }
             let stand = SampleUpdates.stand(window)
             return SampleRun(startedLine: "sample menu: \(window.rawValue)", workhorses: window.workhorses,
