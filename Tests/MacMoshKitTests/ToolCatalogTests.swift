@@ -10,7 +10,7 @@ import Testing
     }
 
     @Test func removeDeskAsksEveryTime() {
-        #expect(ToolCatalog.entry(.removeDesk).line() == #"{"_meta":{"anthropic/requiresUserInteraction":true},"annotations":{"destructiveHint":true},"description":"Removes a desk from a remote Mac and closes its windows.","inputSchema":{"additionalProperties":false,"properties":{"desk":{"description":"The desk's name.","type":"string"},"mac":{"description":"The remote Mac's id or name.","type":"string"}},"required":["mac","desk"],"type":"object"},"name":"remove_desk"}"#)
+        #expect(ToolCatalog.entry(.removeDesk).line() == #"{"_meta":{"anthropic/requiresUserInteraction":true},"annotations":{"destructiveHint":true},"description":"Removes a desk from a remote Mac, closing its windows and ending whatever runs in them.","inputSchema":{"additionalProperties":false,"properties":{"desk":{"description":"The desk's name.","type":"string"},"mac":{"description":"The remote Mac's id from list_macs, or its name.","type":"string"}},"required":["mac","desk"],"type":"object"},"name":"remove_desk"}"#)
     }
 
     @Test func onlyRemoveDeskHasMeta() {

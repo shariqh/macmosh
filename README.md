@@ -109,15 +109,15 @@ An AI agent on the daily Mac can list your remote Macs and their desks. It can a
 claude mcp add --transport stdio --scope user macmosh -- /Applications/MacMosh.app/Contents/Helpers/macmosh mcp
 ```
 
-This adds MacMosh to Claude Code for every project, not only the one you are in. It works only with an agent on the daily Mac. An agent running inside a desk on the remote Mac can't use it.
+This adds MacMosh to Claude Code for every project, not only the one you are in. It works only with an agent on the daily Mac. An agent running inside a desk on the remote Mac can't use it. Another agent app starts the same command: the path above followed by `mcp`.
 
 In this section `macmosh` means `/Applications/MacMosh.app/Contents/Helpers/macmosh`. If you installed MacMosh with Homebrew, plain `macmosh` works.
 
-Run by hand in Terminal, `macmosh mcp` prints the line above with its own path. Use the line it prints if you installed MacMosh with Homebrew or keep the app somewhere else, and run it again after you move the app.
+Run by hand in Terminal, `macmosh mcp` prints the line above with its own path. If you installed MacMosh with Homebrew or keep the app somewhere else, run the line it prints instead. After you move the app, run `claude mcp remove macmosh --scope user`. Then run `macmosh mcp` by its new path and the line it prints.
 
 A new desk goes in a folder that already exists on the remote Mac. `macmosh folders <mac> --json` lists the folders in the remote Mac's projects folder.
 
-Claude Code asks you every time before `remove_desk`. Other agent apps may remove a desk without asking. Removing a desk closes its windows, and the MacMosh window then lists the desk under Ended.
+Claude Code asks you every time before `remove_desk`. Other agent apps may remove a desk without asking. Removing a desk closes its windows and stops whatever runs in them. The MacMosh window may then list the desk under Ended.
 
 After MacMosh updates, restart Claude Code or whichever agent app you use.
 
@@ -130,7 +130,9 @@ $ macmosh desk new Attic Loft --folder '~/code/Loft' --json
 {"desk":"Loft","mac":"attic","message":"Created the desk Loft on Attic.","ok":true}
 ```
 
-Success exits 0. A failure has `"ok":false`, a `cause` and a `message`. The `not-ready` cause also includes the remote Mac's `state` and `reason`. A mistake in the command itself, such as an unknown flag, prints its usage and exits 64 with no JSON. The quotes keep `~` for the remote Mac, where it means your home folder there. The causes and exit codes below keep their meaning in later releases.
+The quotes keep `~` for the remote Mac, where it means your home folder there. `desk remove` leaves what is running in the desk running unless you add `--kill`; `remove_desk` always closes its windows.
+
+Success exits 0. A failure has `"ok":false`, a `cause` and a `message`. The `not-ready` cause also includes the remote Mac's `state` and `reason`. A mistake in the command itself, such as an unknown flag, prints its usage and exits 64 with no JSON. The causes and exit codes below keep their meaning in later releases.
 
 | Cause | Exit |
 |---|---|
@@ -141,8 +143,6 @@ Success exits 0. A failure has `"ok":false`, a `cause` and a `message`. The `not
 | `server-did-not-start` | 5 |
 | `bad-input` | 6 |
 | `already-exists` | 7 |
-| `folder-exists` | 8 |
-| `git-missing` | 9 |
 | `not-ready` | 10 |
 | `no-answer` | 11 |
 | `unknown-mac` | 12 |

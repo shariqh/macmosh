@@ -30,17 +30,18 @@ public enum ToolCatalog {
         case .listDesks: return "Lists the desks on a remote Mac."
         case .newDesk: return "Makes a desk on a remote Mac, in a folder that already exists there."
         case .renameDesk: return "Renames a desk on a remote Mac."
-        case .addWindow: return "Adds a window to a desk on a remote Mac."
-        case .removeDesk: return "Removes a desk from a remote Mac and closes its windows."
+        case .addWindow: return "Adds a window to an open desk on a remote Mac."
+        case .removeDesk: return "Removes a desk from a remote Mac, closing its windows and ending whatever runs in them."
         }
     }
 
-    /// The words of the `macmosh desk` commands' help, up to its first sentence: `mac` as every desk command gives
-    /// it, `desk` as `desk remove` and `desk window` give it (`desk new` and `desk rename` say more), `folder` as
-    /// `desk new --folder` and `newName` as `desk rename`'s new name.
+    /// `mac` in words of its own, which point an agent to `list_macs` (settled 28 December 2026); the others are the
+    /// `macmosh desk` commands' help, up to its first sentence: `desk` as `desk remove` and `desk window` give it
+    /// (`desk new` and `desk rename` say more), `folder` as `desk new --folder` and `newName` as `desk rename`'s new
+    /// name.
     static func propertyDescription(_ key: String) -> String {
         switch key {
-        case "mac": return "The remote Mac's id or name."
+        case "mac": return "The remote Mac's id from list_macs, or its name."
         case "desk": return "The desk's name."
         case "folder": return "The folder on the remote Mac, a full path or one starting with ~."
         case "newName": return "The new name: letters, digits, - and _ only."

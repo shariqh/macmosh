@@ -33,7 +33,7 @@
 | `McpHint.text`, line 2 | `  claude mcp add --transport stdio --scope user macmosh -- <path> mcp` (`<path>` through `ShellQuote.posix`) | fixed |
 | README heading | `Let an AI agent manage your desks` | fixed |
 | README setup line | `claude mcp add --transport stdio --scope user macmosh -- /Applications/MacMosh.app/Contents/Helpers/macmosh mcp` | fixed |
-| README section prose (Task 13) | the points listed in Task 13 | draft |
+| README section prose (Task 13) | the points listed in Task 13 | settled 28 December 2026 |
 | Cause names | `unknown-mac`, `ambiguous-mac`, `settings-unreadable`, `not-ready`, `bad-name`, `bad-input`, `needs-newer-script`, `nobody-logged-in`, `no-such-desk`, `server-did-not-start`, `already-exists`, `folder-exists`, `git-missing`, `no-answer`, `failed` | fixed |
 | Cause name | `another-account-at-screen` (Ruling R1) | approved 26 December 2026 |
 | JSON keys | `ok`, `cause`, `state`, `reason`, `message`, `desk`, `mac`, `renamedFrom`, `data` | fixed |
@@ -42,9 +42,9 @@
 | `list_desks` description | `Lists the desks on a remote Mac.` | draft |
 | `new_desk` description | `Makes a desk on a remote Mac, in a folder that already exists there.` (the design requires the folder sentence) | draft |
 | `rename_desk` description | `Renames a desk on a remote Mac.` | draft |
-| `add_window` description | `Adds a window to a desk on a remote Mac.` | draft |
-| `remove_desk` description | `Removes a desk from a remote Mac and closes its windows.` | draft |
-| property `mac` | `The remote Mac's id or name.` (`DeskCommand.swift` argument help) | existing |
+| `add_window` description | `Adds a window to an open desk on a remote Mac.` | settled 28 December 2026 |
+| `remove_desk` description | `Removes a desk from a remote Mac, closing its windows and ending whatever runs in them.` | settled 28 December 2026 |
+| property `mac` | `The remote Mac's id from list_macs, or its name.` | settled 28 December 2026 |
 | property `desk` | `The desk's name.` (`DeskCommand.swift` argument help) | existing |
 | property `folder` | `The folder on the remote Mac, a full path or one starting with ~.` (first sentence of `desk new --folder` help) | existing |
 | property `newName` | `The new name: letters, digits, - and _ only.` (first sentence of `desk rename` argument help) | existing |
