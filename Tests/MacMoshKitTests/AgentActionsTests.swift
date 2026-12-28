@@ -416,6 +416,169 @@ private func rename(mac: String? = "Attic", desk: String? = "Loft", newName: Str
             #expect(r.message?.isEmpty == false, "\(r.line)")
         }
     }
+
+    // MARK: - The two lists (part 2)
+
+    @Test func listMacsGivesTheStatusRows() async throws {
+        let spare = Workhorse.sample(id: "spare", name: "Spare")
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([attic, spare])
+        let checker = ByMacChecker(["attic": ready(), "spare": locked])
+        let fixed = Date(timeIntervalSince1970: 1_800_000_600)
+        let actions = AgentActions(checker: checker, commands: HostCommands(runner: FakeRunner { _ in FakeRunner.ok() },
+                                                                            paths: paths),
+                                   store: store, warn: { _ in }, now: { fixed })
+        let r = await actions.listMacs()
+        let results = [await checker.check(attic), await checker.check(spare)]
+        let rows = try JSONValue.parse(StatusFormat.json(results, now: fixed))
+        #expect(r.data == rows)
+        #expect(r.mac == nil)
+        #expect(r.message == nil)
+        #expect(r.ok)
+    }
+
+    @Test func listMacsWithNoneSaved() async throws {
+        let f = try Fixture(saved: [])
+        let r = await f.actions.listMacs()
+        #expect(r.line == #"{"data":[],"ok":true}"#)
+        #expect(f.checker.checks == 0)
+    }
+
+    @Test func listMacsOnUnreadableSettings() async throws {
+        let f = try Fixture()
+        try Data("not a list".utf8).write(to: f.paths.workhorsesFile)
+        let r = await f.actions.listMacs()
+        #expect(r.cause == .settingsUnreadable)
+        #expect(r.exitCode == 15)
+        #expect(r.data == nil)
+        #expect(f.checker.checks == 0)
+    }
+
+    @Test func listMacsSavesWhatEachCheckLearned() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([attic])
+        let warnings = Warnings()
+        let actions = AgentActions(checker: LearningChecker(), commands: HostCommands(runner: FakeRunner { _ in FakeRunner.ok() },
+                                                                                       paths: paths),
+                                   store: store, warn: { warnings.add($0) })
+        let r = await actions.listMacs()
+        #expect(r.ok)
+        #expect(try store.find("attic").osVersion == "27.3")
+        #expect(warnings.all.isEmpty)
+    }
+
+    @Test func listDesksOnAReadyMac() async throws {
+        let f = try Fixture()
+        let r = await f.actions.listDesks(mac: "Attic", face: .tool)
+        #expect(r.line == #"{"data":{"desks":[{"attached":0,"name":"Loft","windows":1}],"reason":null,"state":"ready"},"mac":"attic","ok":true}"#)
+        #expect(f.checker.checks == 1)
+        #expect(f.host.calls.isEmpty)
+    }
+
+    @Test func listDesksOnALockedMacIsNotReady() async throws {
+        let f = try Fixture(check: locked)
+        let r = await f.actions.listDesks(mac: "Attic", face: .tool)
+        #expect(r.cause == .notReady)
+        #expect(r.data == nil)
+        #expect(r.state == "locked")
+        #expect(r.exitCode == 10)
+        let check = await ScriptedChecker([locked]).check(attic)
+        #expect(r.message == DeskFormat.notReady(check, for: .window))
+    }
+
+    @Test func listDesksChecksItsArgument() async throws {
+        let f = try Fixture()
+        #expect(await f.actions.listDesks(mac: nil, face: .tool).message == "list_desks needs a mac.")
+        #expect(await f.actions.listDesks(mac: "At\n", face: .tool).message == "mac can't contain a control character.")
+        #expect(await f.actions.listDesks(mac: "Shed", face: .tool).cause == .unknownMac)
+        #expect(f.checker.checks == 0)
+    }
+
+    private func call(_ f: Fixture, _ tool: AgentTool, _ arguments: [String: JSONValue]) async -> AgentResult {
+        await f.actions.call(tool, arguments: arguments)
+    }
+
+    @Test func anUnknownArgumentIsBadInput() async throws {
+        let f = try Fixture()
+        let unknown = await call(f, .newDesk, ["mac": "Attic", "desk": "Loft", "folder": "~/x", "colour": "red"])
+        #expect(unknown.message == "new_desk has no argument colour.")
+        #expect(unknown.cause == .badInput)
+        #expect(await call(f, .listMacs, ["x": .int(1)]).message == "list_macs has no argument x.")
+        // The first unknown key in sorted order is the one named.
+        #expect(await call(f, .addWindow, ["zz": "1", "aa": "2", "mac": "Attic"]).message == "add_window has no argument aa.")
+        #expect(f.checker.checks == 0)
+        #expect(f.host.calls.isEmpty)
+    }
+
+    @Test func aWrongTypeIsBadInput() async throws {
+        let f = try Fixture()
+        let r = await call(f, .newDesk, ["mac": .int(1), "desk": "Loft", "folder": "~/x"])
+        #expect(r.message == "mac must be a string.")
+        #expect(r.cause == .badInput)
+        #expect(r.exitCode == 6)
+        #expect(await call(f, .renameDesk, ["mac": "Attic", "desk": .null, "newName": .bool(true)]).message
+            == "desk must be a string.")
+        #expect(f.checker.checks == 0)
+        #expect(f.host.calls.isEmpty)
+    }
+
+    @Test func aMissingArgumentIsBadInputWithNoSsh() async throws {
+        let f = try Fixture()
+        let r = await call(f, .newDesk, ["mac": "Attic", "desk": "Loft"])
+        #expect(r.line == #"{"cause":"bad-input","message":"new_desk needs a folder.","ok":false}"#)
+        #expect(await call(f, .listDesks, [:]).message == "list_desks needs a mac.")
+        #expect(f.checker.checks == 0)
+        #expect(f.host.calls.isEmpty)
+    }
+
+    @Test func removeDeskFromTheToolKills() async throws {
+        let f = try Fixture()
+        let r = await call(f, .removeDesk, ["mac": "Attic", "desk": "Den"])
+        #expect(r.ok)
+        #expect(f.remote?.hasSuffix(" --kill") == true)
+    }
+
+    @Test func eachToolCallsItsAction() async throws {
+        let made = try Fixture()
+        #expect(await call(made, .newDesk, ["mac": "Attic", "desk": "Loft", "folder": "~/code/Loft"]).line
+            == #"{"desk":"Loft","mac":"attic","message":"Created the desk Loft on Attic.","ok":true}"#)
+        let renamed = try Fixture()
+        #expect(await call(renamed, .renameDesk, ["mac": "Attic", "desk": "Loft", "newName": "Den"]).renamedFrom == "Loft")
+        #expect(renamed.remote == "~/.macmosh/macmosh-host desk-rename Loft Den")
+        let window = try Fixture()
+        #expect(await call(window, .addWindow, ["mac": "Attic", "desk": "Loft"]).ok)
+        #expect(window.remote == "~/.macmosh/macmosh-host window-new Loft")
+        let listed = try Fixture()
+        #expect(await call(listed, .listDesks, ["mac": "Attic"]).mac == "attic")
+        #expect(await call(listed, .listMacs, [:]).ok)
+    }
+
+    @Test func theToolsTakeTheirProperties() {
+        #expect(AgentTool.listMacs.properties == [])
+        #expect(AgentTool.listDesks.properties == ["mac"])
+        #expect(AgentTool.newDesk.properties == ["mac", "desk", "folder"])
+        #expect(AgentTool.renameDesk.properties == ["mac", "desk", "newName"])
+        #expect(AgentTool.addWindow.properties == ["mac", "desk"])
+        #expect(AgentTool.removeDesk.properties == ["mac", "desk"])
+    }
+}
+
+/// Answers each remote Mac by its id, whatever order the checks run in: `listMacs` checks them all at once.
+private struct ByMacChecker: WorkhorseChecking {
+    let answers: [String: ScriptedCheck]
+
+    init(_ answers: [String: ScriptedCheck]) {
+        self.answers = answers
+    }
+
+    func check(_ w: Workhorse) async -> CheckResult {
+        let next = answers[w.id] ?? locked
+        return CheckResult(workhorse: w, state: next.state, status: next.status, probes: next.probes,
+                           answeredAt: next.answeredAt, homeReachable: nil,
+                           checkedAt: Date(timeIntervalSince1970: 1_800_000_000))
+    }
 }
 
 /// A Ready check that, while it runs, leaves a remote-Mac list from a newer MacMosh in `file`, so the save after it
