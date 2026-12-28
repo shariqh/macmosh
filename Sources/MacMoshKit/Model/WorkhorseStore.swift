@@ -103,6 +103,16 @@ public struct WorkhorseStore: Sendable {
         }
     }
 
+    /// Reads the settings, applies `change`, and saves, all under the lock, so a key another process saved in
+    /// between survives. A damaged file is refused and left as it is.
+    public func updateSettings(_ change: (inout AppSettings) -> Void) throws {
+        try locked {
+            var settings = try loadSettings()
+            change(&settings)
+            try writeFile(paths.settingsFile, try Self.makeEncoder().encode(settings))
+        }
+    }
+
     // MARK: Reading and writing
 
     private struct Header: Decodable { var version: Int }
