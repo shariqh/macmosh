@@ -58,6 +58,26 @@ public enum MenuLog {
     public static let showNoActivate = "show MacMosh: no activation request (sample)"
     /// The open-application event said the app was started at login (regular-app design [S16]); the delegate then hides the app.
     public static let startedAtLogin = "started at login"
+    /// The line the login check writes each time it runs (issue #325): `started at login` for a start at login, as
+    /// before; else `login check: no event` or `login check: not at login (event aevt/oapp, keys prdt)`. Only
+    /// four-character codes go in, never a value, a path or a name. These lines never hold `started at login`, which
+    /// CI counts (.github/workflows/ci.yml, scripts/ci/drive-window.sh).
+    public static func loginCheck(_ check: LoginCheck) -> String {
+        switch check {
+        case .atLogin: return startedAtLogin
+        case .noEvent: return "login check: no event"
+        case .notAtLogin(let eventClass, let eventID, let keys):
+            let names = keys.isEmpty ? "none" : keys.map(code).joined(separator: ",")
+            return "login check: not at login (event \(code(eventClass))/\(code(eventID)), keys \(names))"
+        }
+    }
+
+    /// A four-character code as its four characters when each is printable ASCII, else as `0x` and eight hex digits.
+    private static func code(_ value: UInt32) -> String {
+        let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: value >> $0) }
+        guard bytes.allSatisfy({ (0x20...0x7E).contains($0) }) else { return String(format: "0x%08x", value) }
+        return String(decoding: bytes, as: UTF8.self)
+    }
     /// `login item: on ok`, `login item: off ok`; `login item: failed` whenever `ok` is false (regular-app design rule 12).
     public static func loginItem(on: Bool, ok: Bool) -> String {
         ok ? "login item: \(on ? "on" : "off") ok" : "login item: failed"

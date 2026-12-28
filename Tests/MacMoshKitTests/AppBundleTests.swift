@@ -172,6 +172,21 @@ private func runBuildScript(_ arguments: [String]) async throws -> (exitCode: In
             #expect(sampleCheck.lowerBound < copy.lowerBound && copy.lowerBound < firstSign.lowerBound) }
         #expect(script.components(separatedBy: "codesign --verify --deep --strict").count == 2) }
 
+    /// Issue #325: the release-binary search looks for the login trial's variable as well as the sample menu's. A
+    /// release build stops on either name in either program; a debug build must hold both, or the search proves nothing.
+    @Test func theBuildScriptLooksForBothDebugOnlyNames() throws {
+        let script = try String(contentsOf: repoRoot().appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
+        for part in ["sample_variable=MACMOSH_SAMPLE_MENU\n", "trial_variable=MACMOSH_LOGIN_TRIAL\n",
+                     "for variable in \"$sample_variable\" \"$trial_variable\"; do",
+                     "if grep -qaF \"$variable\" \"$file\"; then",
+                     "if ! grep -qaF \"$variable\" \"$app/Contents/MacOS/MacMosh\"; then",
+                     "the debug app does not contain $variable, so the release check proves nothing"] {
+            #expect(script.contains(part), "\(part)") }
+        #expect(script.components(separatedBy: "for variable in \"$sample_variable\" \"$trial_variable\"; do").count == 3)
+        let release = try #require(script.range(of: "sample_variable=MACMOSH_SAMPLE_MENU"))
+        let firstSign = try #require(script.range(of: "scripts/sign-app.sh --app \"$app\""))
+        #expect(release.lowerBound < firstSign.lowerBound) }
+
     /// Round 2, decision 2: App/Assets.car is actool's compile of App/AppIcon.icon, committed. An asset catalog is
     /// a BOM file; the three appearance names are those round 1's compile listed (light, dark and tintable).
     @Test func theCommittedAssetsCarIsThere() throws {

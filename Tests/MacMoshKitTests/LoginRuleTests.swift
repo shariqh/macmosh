@@ -77,4 +77,46 @@ import Testing
         #expect(!LoginStart.wasLoginStart(openApplication()))
         #expect(!LoginStart.wasLoginStart(nil))
     }
+
+    /// Issue #325: the check says why it found no start at login, and in which of the two places it found 'lgit'.
+    /// One case per reason; `wasLoginStart` is true for exactly the `atLogin` answers.
+    @Test func theCheckSaysWhyForEachReason() {
+        let aevt: UInt32 = 0x6165_7674, oapp: UInt32 = 0x6F61_7070, prdt: UInt32 = 0x7072_6474
+
+        // No event at all.
+        #expect(LoginStart.check(nil) == .noEvent)
+
+        // 'lgit' as a parameter of its own.
+        let own = openApplication()
+        own.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: 0x6C67_6974)
+        #expect(LoginStart.check(own) == .atLogin(.parameter))
+
+        // 'lgit' as the enum code of keyAEPropData.
+        let inProp = openApplication()
+        inProp.setParam(NSAppleEventDescriptor(enumCode: 0x6C67_6974), forKeyword: prdt)
+        #expect(LoginStart.check(inProp) == .atLogin(.propertyData))
+
+        // An event with no parameters.
+        #expect(LoginStart.check(openApplication()) == .notAtLogin(eventClass: aevt, eventID: oapp, keys: []))
+
+        // keyAEPropData with another enum code: the event's keys are named, never their values.
+        let other = openApplication()
+        other.setParam(NSAppleEventDescriptor(enumCode: 0x7365_7276), forKeyword: prdt)
+        #expect(LoginStart.check(other) == .notAtLogin(eventClass: aevt, eventID: oapp, keys: [prdt]))
+
+        // Two parameters, neither of them 'lgit': both keys, in the event's order.
+        let two = openApplication()
+        two.setParam(NSAppleEventDescriptor(string: "x"), forKeyword: 0x2D2D_2D2D)
+        two.setParam(NSAppleEventDescriptor(string: "login"), forKeyword: prdt)
+        #expect(LoginStart.check(two) == .notAtLogin(eventClass: aevt, eventID: oapp, keys: [0x2D2D_2D2D, prdt]))
+
+        // A descriptor that is not an Apple event has no class, ID or keys.
+        #expect(LoginStart.check(NSAppleEventDescriptor(string: "lgit")) == .notAtLogin(eventClass: 0, eventID: 0, keys: []))
+
+        for event in [nil, own, inProp, openApplication(), other, two, NSAppleEventDescriptor(string: "lgit")] {
+            #expect(LoginStart.check(event).isLoginStart == LoginStart.wasLoginStart(event))
+        }
+        #expect([LoginCheck.atLogin(.parameter), .atLogin(.propertyData), .noEvent,
+                 .notAtLogin(eventClass: aevt, eventID: oapp, keys: [])].map(\.isLoginStart) == [true, true, false, false])
+    }
 }

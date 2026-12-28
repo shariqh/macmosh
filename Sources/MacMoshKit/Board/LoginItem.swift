@@ -85,9 +85,39 @@ public enum LoginStart {
     /// event has a parameter with the keyword 'lgit', or when its keyAEPropData ('prdt') parameter's enum code is 'lgit'.
     /// It does not check the event's class or ID: the caller passes the open-application event it is handling.
     public static func wasLoginStart(_ event: NSAppleEventDescriptor?) -> Bool {
-        guard let event else { return false }
-        if event.paramDescriptor(forKeyword: launchedAsLogInItem) != nil { return true }
-        if let data = event.paramDescriptor(forKeyword: propertyData), data.enumCodeValue == launchedAsLogInItem { return true }
+        check(event).isLoginStart
+    }
+
+    /// The same check as `wasLoginStart`, with its reason (issue #325): no event; 'lgit' found, and in which of the two
+    /// places; or neither, with the event's class, ID and parameter keywords for the log. Never a parameter's value.
+    public static func check(_ event: NSAppleEventDescriptor?) -> LoginCheck {
+        guard let event else { return .noEvent }
+        if event.paramDescriptor(forKeyword: launchedAsLogInItem) != nil { return .atLogin(.parameter) }
+        if let data = event.paramDescriptor(forKeyword: propertyData), data.enumCodeValue == launchedAsLogInItem {
+            return .atLogin(.propertyData)
+        }
+        // Items are numbered from 1. A descriptor that is not an Apple event gives class, ID and count 0 (LoginRuleTests).
+        let keys = event.numberOfItems > 0 ? (1...event.numberOfItems).map { event.keywordForDescriptor(at: $0) } : []
+        return .notAtLogin(eventClass: event.eventClass, eventID: event.eventID, keys: keys)
+    }
+}
+
+/// Where the check found 'lgit': as a parameter of its own, or as the enum code of keyAEPropData ('prdt').
+public enum LoginKeywordPlace: Sendable, Equatable, CaseIterable {
+    case parameter, propertyData
+}
+
+/// What the login check found (issue #325), so the log can say why a start was not taken as a start at login.
+public enum LoginCheck: Sendable, Equatable {
+    /// AppKit gave no current Apple event.
+    case noEvent
+    /// An event without 'lgit' in either place: its four-character class and ID, and its parameters' keywords.
+    case notAtLogin(eventClass: UInt32, eventID: UInt32, keys: [UInt32])
+    /// A start at login, and where 'lgit' was.
+    case atLogin(LoginKeywordPlace)
+
+    public var isLoginStart: Bool {
+        if case .atLogin = self { return true }
         return false
     }
 }
