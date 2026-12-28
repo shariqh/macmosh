@@ -110,6 +110,18 @@ public struct SettingsWriter: Sendable {
             return false
         }
     }
+
+    /// The "Desks on this Mac" box (#136, design 5 (c)): only its key changes, read and written under the store's
+    /// lock (`updateSettings`). It writes settings.json and nothing else: no file of the script or the agent. False
+    /// when nothing was saved, for a file that can't be read as much as a failed write.
+    public func saveDesksOnThisMac(_ on: Bool) -> Bool {
+        do {
+            try store.updateSettings { $0.desksOnThisMac = on }
+            return true
+        } catch {
+            return false
+        }
+    }
 }
 
 /// Runs the Settings page's saves (main window design, section 7.1 F, issue 157): one call per change, each a
@@ -379,6 +391,21 @@ public final class SettingsRunner: ObservableObject {
         setInMenuBar(on)
         log(MenuLog.windowSetting(ok: ok))
         await reload()
+    }
+
+    /// Saves the "Desks on this Mac" box (#136): through `inOrder`, as the other boxes, since it rewrites
+    /// settings.json too. It is logged like any setting but has no line under it; the box then shows the file as read
+    /// again. After a save, `saved` has the window's board read the list again and `check` asks for one round now
+    /// (design part 9), so This Mac shows or goes without waiting for the next check. A save that failed asks for
+    /// neither: nothing changed.
+    public func setDesksOnThisMac(_ on: Bool) async {
+        let writer = self.writer
+        let ok = await inOrder { writer.saveDesksOnThisMac(on) }
+        log(MenuLog.windowSetting(ok: ok))
+        await reload()
+        guard ok else { return }
+        await saved()
+        check()
     }
 
     /// Ticks or clears Open at login (regular-app design rule 12): `register()` or `unregister()`, then `status()`,

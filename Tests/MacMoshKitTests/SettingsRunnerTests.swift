@@ -257,6 +257,68 @@ import Testing
         #expect(saved.showsInMenuBar == false)
     }
 
+    // MARK: Desks on this Mac
+
+    /// #136, design 5 (c) and part 9: the box saves only its own key, keeps every other key of settings.json, and asks
+    /// for one round at once, so This Mac shows or goes without waiting for the next check.
+    @Test func tickingSavesOnlyItsKeyAndAsksForARound() async throws {
+        let r = try await rig()
+        try Data(#"{"terminal":"iterm2","showsInMenuBar":false,"thisMacProjectsFolder":"/Users/alex/Projects"}"#.utf8)
+            .write(to: r.paths.settingsFile)
+        await r.runner.reload()
+        await r.runner.setDesksOnThisMac(true)
+        let saved = try JSONDecoder().decode(AppSettings.self, from: Data(contentsOf: r.paths.settingsFile))
+        #expect(saved == AppSettings(terminal: .iterm2, showsInMenuBar: false, desksOnThisMac: true,
+                                     thisMacProjectsFolder: "/Users/alex/Projects"))
+        #expect(r.runner.page.thisMac.desksOnThisMac)
+        #expect(r.checks.value == 1)
+        #expect(r.reloaded.value == 1)
+        #expect(r.log.value == ["window action: setting ok"])
+        #expect(r.runner.lines.isEmpty)
+        #expect(r.moved.value.isEmpty)
+        #expect(try r.store.load() == [attic, spare])
+    }
+
+    /// Unticking saves false and nothing else: no file under `hostHome` (the script, the agent's files, the desks'
+    /// folder) is written, moved or removed; desks keep running until they are closed.
+    @Test func untickingWritesNothingElse() async throws {
+        let r = try await rig()
+        let hostHome = try #require(r.paths.hostHome)
+        try FileManager.default.createDirectory(at: hostHome.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        try Data("#!/bin/bash\n".utf8).write(to: hostHome.appendingPathComponent("macmosh-host"))
+        try Data("x".utf8).write(to: hostHome.appendingPathComponent("bin/tmux"))
+        func listing() throws -> [String: Data] {
+            var out: [String: Data] = [:]
+            let walker = FileManager.default.enumerator(at: hostHome, includingPropertiesForKeys: nil)
+            while let url = walker?.nextObject() as? URL {
+                out[url.path] = (try? Data(contentsOf: url)) ?? Data()
+            }
+            return out
+        }
+        await r.runner.setDesksOnThisMac(true)
+        let before = try listing()
+        let listBefore = try Data(contentsOf: r.paths.workhorsesFile)
+        await r.runner.setDesksOnThisMac(false)
+        #expect(try listing() == before)
+        #expect(try Data(contentsOf: r.paths.workhorsesFile) == listBefore)
+        #expect(try r.store.loadSettings() == AppSettings(desksOnThisMac: false))
+        #expect(!r.runner.page.thisMac.desksOnThisMac)
+        #expect(r.log.value == ["window action: setting ok", "window action: setting ok"])
+    }
+
+    /// A file that can't be read: nothing is saved, the file stays as it was, the box reads off, and no round is asked.
+    @Test func aDamagedFileSavesNoDesksBox() async throws {
+        let r = try await rig()
+        try Data("not JSON".utf8).write(to: r.paths.settingsFile)
+        await r.runner.setDesksOnThisMac(true)
+        #expect(r.log.value == ["window action: setting failed"])
+        #expect(try Data(contentsOf: r.paths.settingsFile) == Data("not JSON".utf8))
+        #expect(!r.runner.page.thisMac.desksOnThisMac)
+        #expect(!AppSettings.desksOnThisMac(in: r.store))
+        #expect(r.checks.value == 0)
+        #expect(r.reloaded.value == 0)
+    }
+
     // MARK: Open at login
 
     /// macOS's record is the only one: the page reads it when it opens and never changes it (regular-app design rule 12).
@@ -886,6 +948,25 @@ extension SettingsRunnerTests {
             await menuBar.value
             #expect(try r.store.loadSettings().showsInMenuBar == false)
             #expect(r.moved.value == [false])
+        }
+
+        /// The Desks on this Mac box's save, asked while Open at login's `register()` runs, waits until that ends, so
+        /// the two never read and write settings.json at once.
+        @Test func theBoxSaveWaitsItsTurn() async throws {
+            let login = FakeLoginItem(status: .notRegistered, holdFirstRegister: true)
+            let r = try await outer.rig(login: login)
+            let tick = Task { await r.runner.setOpenAtLogin(true) }
+            #expect(await login.registerBegan())
+            let box = Task { await r.runner.setDesksOnThisMac(true) }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(!AppSettings.desksOnThisMac(in: r.store))
+            #expect(r.checks.value == 0)
+            login.letRegisterGo()
+            await tick.value
+            await box.value
+            #expect(try r.store.loadSettings().desksOnThisMac == true)
+            #expect(r.runner.page.thisMac.desksOnThisMac)
+            #expect(r.checks.value == 1)
         }
 
         /// Issue #160, item 5: two terminal choices clicked while the first waits its turn behind Open at login's

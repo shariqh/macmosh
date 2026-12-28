@@ -4698,6 +4698,9 @@ login_sample() {
     login_step "Open at login starts clear, with no line" "" 0 no no login-off login_open || { stop_app; return; }
     v=$(checked settings.thisMac.showInMenuBar)
     result "$([ "$v" = "checked 1" ] && echo PASS || echo FAIL)" "Show in menu bar starts ticked" "settings.thisMac.showInMenuBar: ${v:-no answer}"
+    # Desks on this Mac (#136): the sample's settings.json has no such key, and absent is off.
+    v=$(checked settings.thisMac.desksOnThisMac)
+    result "$([ "$v" = "checked 0" ] && echo PASS || echo FAIL)" "Desks on this Mac starts clear" "settings.thisMac.desksOnThisMac: ${v:-no answer}"
     login_step "ticking Open at login registers it and shows it ticked" "login item: on ok" 1 no no login-on login_click || { stop_app; return; }
     login_step "the page opened again shows Open at login ticked, with no line" "" 1 no no login-enabled login_reopen || { stop_app; return; }
     login_step "clearing Open at login unregisters it and shows it clear" "login item: off ok" 0 no no login-cleared login_click || { stop_app; return; }

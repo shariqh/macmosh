@@ -171,6 +171,12 @@ struct SettingsPageView: View {
                         })) { Text(verbatim: section.showInMenuBarLabel) }
                             .toggleStyle(.checkbox)
                             .accessibilityIdentifier(SettingsMarks.showInMenuBar)
+                        Toggle(isOn: Binding(get: { section.desksOnThisMac }, set: { on in
+                            let settings = settings
+                            Task { await settings.setDesksOnThisMac(on) }
+                        })) { Text(verbatim: section.desksOnThisMacLabel) }
+                            .toggleStyle(.checkbox)
+                            .accessibilityIdentifier(SettingsMarks.desksOnThisMac)
                     }
                 }
             }
@@ -481,11 +487,12 @@ enum SettingsMarks {
     static let none = "settings.none"
     static let terminal = "settings.thisMac.terminal"
     static let pickForMe = "settings.thisMac.pickForMe"
-    /// The two checkboxes under it, the button for a login item waiting for approval, and the line for a refusal.
+    /// The three checkboxes under it, the button for a login item waiting for approval, and the line for a refusal.
     static let openAtLogin = "settings.thisMac.openAtLogin"
     static let loginAllow = "settings.thisMac.openAtLogin.allow"
     static let loginLine = "settings.thisMac.openAtLogin.line"
     static let showInMenuBar = "settings.thisMac.showInMenuBar"
+    static let desksOnThisMac = "settings.thisMac.desksOnThisMac"
     /// "Each change is saved as you make it." under the heading (look step 4).
     static let howSaved = "settings.howSaved"
     static func heading(_ id: String) -> String { "settings.\(id).heading" }
