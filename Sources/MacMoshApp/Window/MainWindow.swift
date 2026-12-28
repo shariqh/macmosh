@@ -129,7 +129,8 @@ struct MainWindow: View {
             Text(verbatim: confirmation.message)
         }
         // File > Close is on only when it would close the window (`CloseButton`, design 3.4): the five above and
-        // Settings' Remove MacMosh from this Mac… confirmation are every sheet and dialog the window presents. Apple, `focusedSceneValue(_:_:)`: "it could use this modifier to
+        // Settings' Remove MacMosh from this Mac… confirmation are every sheet and dialog the window presents.
+        // Apple, `focusedSceneValue(_:_:)`: "it could use this modifier to
         // publish a button action that’s visible to command views as long as the scene is active, and regardless of
         // where focus happens to be in it." (regular-app design [S56]).
         .focusedSceneValue(\.windowCloses, WindowKeys.closes(

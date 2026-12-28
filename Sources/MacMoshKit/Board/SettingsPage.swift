@@ -79,10 +79,10 @@ public enum SettingsWords {
     /// standard confirmation, and the one line when the script's `uninstall --keep-key` did not end well.
     public static let removeFromThisMac = "Remove MacMosh from this Mac…"
     public static let removeFromThisMacTitle = "Remove MacMosh from this Mac?"
-    public static let removeFromThisMacMessage = "This removes MacMosh’s script, desk definitions and login agent "
-        + "from this Mac. Open desks keep running until you close them."
+    public static let removeFromThisMacMessage = "This removes MacMosh's login agent and its files in ~/.macmosh, "
+        + "including your desk definitions. Open desks keep running until you close them."
     public static let removeFromThisMacButton = "Remove"
-    public static let removeFromThisMacFailed = "MacMosh couldn’t be removed from this Mac."
+    public static let removeFromThisMacFailed = "MacMosh couldn't be removed from this Mac."
     public static let allowInLoginItems = "Allow in Login Items…"
     public static let loginFailed = "Couldn't change Open at login."
     public static let keyFile = "ssh key file"
@@ -393,7 +393,8 @@ public struct ThisMacSettings: Sendable, Equatable {
         showInMenuBar = showsInMenuBar
         self.desksOnThisMac = desksOnThisMac
         canRemove = !desksOnThisMac && scriptOnThisMac
-        removeLine = removeFailed ? SettingsWords.removeFromThisMacFailed : nil
+        // The line belongs to the button, so it goes when ticking the box hides the button.
+        removeLine = removeFailed && !desksOnThisMac ? SettingsWords.removeFromThisMacFailed : nil
         if let problem {
             self.line = SettingLine(field: .terminal, words: problem, isProblem: true)
         } else {

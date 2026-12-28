@@ -74,14 +74,21 @@ import Testing
 
         #expect(SettingsWords.removeFromThisMac == "Remove MacMosh from this Mac…")
         #expect(SettingsWords.removeFromThisMacTitle == "Remove MacMosh from this Mac?")
-        #expect(SettingsWords.removeFromThisMacMessage == "This removes MacMosh’s script, desk definitions and login "
-                + "agent from this Mac. Open desks keep running until you close them.")
+        #expect(SettingsWords.removeFromThisMacMessage == "This removes MacMosh's login agent and its files in "
+                + "~/.macmosh, including your desk definitions. Open desks keep running until you close them.")
         #expect(SettingsWords.removeFromThisMacButton == "Remove")
-        #expect(SettingsWords.removeFromThisMacFailed == "MacMosh couldn’t be removed from this Mac.")
+        #expect(SettingsWords.removeFromThisMacFailed == "MacMosh couldn't be removed from this Mac.")
 
         let failed = SettingsPage(list: [attic], listProblem: nil, settings: AppSettings(), settingsProblem: nil,
                                   pickForMe: .iterm2, lines: [:], scriptOnThisMac: true, removeFailed: true).thisMac
-        #expect(failed.removeLine == "MacMosh couldn’t be removed from this Mac.")
+        #expect(failed.removeLine == "MacMosh couldn't be removed from this Mac.")
+        // Ticking the box hides the button, and its line with it.
+        var ticked = AppSettings()
+        ticked.desksOnThisMac = true
+        let hidden = SettingsPage(list: [attic], listProblem: nil, settings: ticked, settingsProblem: nil,
+                                  pickForMe: .iterm2, lines: [:], scriptOnThisMac: true, removeFailed: true).thisMac
+        #expect(!hidden.canRemove)
+        #expect(hidden.removeLine == nil)
     }
 
     /// Rule 15: with no settings the box still shows what this run knows, and the login box does not use the file.

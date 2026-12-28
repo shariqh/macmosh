@@ -386,7 +386,7 @@ import Testing
         await r.runner.reload()
         #expect(await !r.runner.removeFromThisMac())
         #expect(calls.calls.count == 1)
-        #expect(r.runner.page.thisMac.removeLine == "MacMosh couldn’t be removed from this Mac.")
+        #expect(r.runner.page.thisMac.removeLine == "MacMosh couldn't be removed from this Mac.")
         #expect(r.runner.page.thisMac.canRemove)
         #expect(r.log.value == ["window action: setting failed"])
         await r.runner.reload(clearingLines: true)
