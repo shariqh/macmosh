@@ -18,7 +18,7 @@ struct DesksCommand: AsyncParsableCommand {
         let paths = Paths.standard()
         let store = WorkhorseStore(paths: paths)
         let found: Workhorse
-        do { found = try store.find(workhorse) } catch { throw failing(error) }
+        do { found = try WorkhorseList.find(store, includeThisMac: false, workhorse) } catch { throw failing(error) }
         let result = await makeChecker(paths: paths).check(found)
         save([result], in: store)
 

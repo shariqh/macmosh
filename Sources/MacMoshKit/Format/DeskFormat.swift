@@ -46,7 +46,7 @@ public enum DeskFormat {
         case .noProjectsFolder:
             return "No projects folder is set for \(w.name)."
         case .serverDidNotStart:
-            return "The desk server on \(w.name) didn't start. Run the checklist on its page to fix it."
+            return serverDidNotStart(w) + (w.isThisMac ? "" : " Run the checklist on its page to fix it.")
         case .badInput:
             // The script's exit 6. The window's forms check the name, the path's form and the command before
             // they send, so what is left is a folder that isn't there (issue #147).
@@ -55,6 +55,8 @@ public enum DeskFormat {
             return terminalMessage(error, workhorse: w)
         case .folderExists:
             return "The folder is already there on \(w.name), so nothing was made."
+        case .noAnswer:
+            return HostCommands.noAnswer(for: w)
         case .failed(_, let message):
             return withoutCommand(message)
         }
@@ -88,20 +90,30 @@ public enum DeskFormat {
         case .noSuchDesk:
             return "\(w.name) has no desk with that name. See its desks with: macmosh desks \(w.id)"
         case .noProjectsFolder:
-            return "No projects folder is set for \(w.name). Set one with: macmosh set \(w.id) projects-folder <path>"
+            // `macmosh set` answers "not found" for This Mac (#136), so its sentence stops after the first.
+            let first = "No projects folder is set for \(w.name)."
+            return w.isThisMac ? first : first + " Set one with: macmosh set \(w.id) projects-folder <path>"
         case .nobodyLoggedIn:
             return "Nobody is logged in at \(w.name)'s screen, so desks can't start. Log in at that Mac first."
         case .anotherAccountAtScreen:
             return "Another account is logged in at \(w.name)'s screen, so desks can't start. Log in at that Mac first."
         case .serverDidNotStart:
-            return "The desk server on \(w.name) didn't start. Run: macmosh prepare \(w.id) --fix"
+            return serverDidNotStart(w) + (w.isThisMac ? "" : " Run: macmosh prepare \(w.id) --fix")
         case .folderExists:
             return "The folder is already there on \(w.name), so nothing was made."
         case .gitMissing:
             return gitMissing(w)
+        case .noAnswer:
+            return HostCommands.noAnswer(for: w)
         case .failed(_, let message):
             return message
         }
+    }
+
+    /// The first sentence of exit 5's words. This Mac's stop there (#136): it has no checklist, and `macmosh prepare`
+    /// answers "not found" for it.
+    private static func serverDidNotStart(_ w: Workhorse) -> String {
+        "The desk server on \(w.name) didn't start."
     }
 
     // MARK: A new desk from a repository (issue #218)
@@ -112,10 +124,12 @@ public enum DeskFormat {
          "Open it from the menu, or run: macmosh connect \(w.id) \(name.value)"]
     }
 
-    /// A script older than 0.14.0 has no `desk-new --clone`; an empty `version` says "an older one".
+    /// A script older than 0.14.0 has no `desk-new --clone`; an empty `version` says "an older one". This Mac's
+    /// words stop after the first sentence (#136): the app updates its script itself, and it has no checklist.
     public static func cloneNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
         let has = version.isEmpty ? "an older one" : version
         let first = "Making a desk from a repository needs the MacMosh script \(DeskFlow.cloneNeeds) or newer, and \(w.name) has \(has)."
+        if w.isThisMac { return first }
         return wording == .window
             ? first + " Run the checklist… on its page to see how to update it."
             : first + " Update it with: macmosh prepare \(w.id) --fix"
@@ -226,22 +240,29 @@ public enum DeskFormat {
         return "MacMosh didn't hear back from \(w.name) about \(desk) within \(seconds) seconds. The next check shows whether it was \(done)."
     }
 
+    /// A script older than 0.6.0 has no `desk-rename` (issue #99, design 7): an agent's rename stops before any ssh.
+    /// In the window's words, with no `macmosh` command; an empty `version` says "an older one".
+    public static func renameNeedsNewerScript(_ w: Workhorse, version: String) -> String {
+        let has = version.isEmpty ? "an older one" : version
+        return "Renaming a desk needs the MacMosh script \(DeskFlow.renameNeeds) or newer, and \(w.name) has \(has)."
+    }
+
     // MARK: Naming a window (issue 144)
 
     /// A script older than 0.11.0 has no `window-name`. The terminal's words say how to update it; the window's
-    /// don't name a command.
+    /// don't name a command, and neither do This Mac's, whose script the app updates itself (#136).
     public static func nameWindowNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
         let has = version.isEmpty ? "an older one" : version
         let first = "Naming a window needs the MacMosh script \(DeskFlow.nameWindowNeeds) or newer, and \(w.name) has \(has)."
-        return wording == .window ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
+        return wording == .window || w.isThisMac ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
     }
 
     /// A script older than 0.12.0 has no `desk-new --window-name` (issue 163). The terminal's words say how to update
-    /// it; the window's name no `macmosh` command.
+    /// it; the window's name no `macmosh` command, and neither do This Mac's (#136).
     public static func firstWindowNeedsNewerScript(_ w: Workhorse, version: String, for wording: Wording) -> String {
         let has = version.isEmpty ? "an older one" : version
         let first = "Naming a new desk's first window needs the MacMosh script \(DeskFlow.firstWindowNameNeeds) or newer, and \(w.name) has \(has)."
-        return wording == .window ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
+        return wording == .window || w.isThisMac ? first : first + " Update it with: macmosh prepare \(w.id) --fix"
     }
 
     public static let windowByID = "A window is given by its id, such as @3."
@@ -249,8 +270,10 @@ public enum DeskFormat {
     public static let windowClosed = WindowNameError.closedLine
     public static let nothingChanged = "Nothing changed."
 
-    static func noWindowIDs(_ desk: DeskName) -> String {
-        "The remote Mac's report doesn't say which windows \(desk.value) has, so MacMosh can't ask which one."
+    /// Names This Mac's report by its name (#136); a remote Mac's words are as before.
+    static func noWindowIDs(_ desk: DeskName, on w: Workhorse) -> String {
+        let whose = w.isThisMac ? "\(w.name)'s" : "The remote Mac's"
+        return "\(whose) report doesn't say which windows \(desk.value) has, so MacMosh can't ask which one."
     }
 
     /// "  0  claude": the number tmux gives the window, then its name, or `(no name)`.

@@ -47,6 +47,8 @@ public final class BoardOnScreen: ObservableObject {
         var resultKinds: [String: ResultKind] = [:]
         var ended: [String: [EndedDesk]] = [:]
         var scripts = ScriptsSeen()
+        /// `MenuRefresher.thisMacProblem` (#136).
+        var thisMacProblem: String?
     }
 
     private let load: @Sendable () throws -> [Workhorse]
@@ -76,11 +78,12 @@ public final class BoardOnScreen: ObservableObject {
         pagesAsked = asks.publisher
         inputs = Inputs(latest: refresher.latest, lastReady: refresher.lastReady, checking: refresher.checking,
                         waitingForDeskServer: refresher.waitingForDeskServer, tabs: refresher.tabsSeen,
-                        ended: refresher.ended, scripts: refresher.scripts)
+                        ended: refresher.ended, scripts: refresher.scripts, thisMacProblem: refresher.thisMacProblem)
         notice = refresher.notice
         board = BoardModel.build(latest: inputs.latest, lastReady: inputs.lastReady, checking: inputs.checking,
                                  order: [], waitingForDeskServer: inputs.waitingForDeskServer, tabs: inputs.tabs,
-                                 scripts: inputs.scripts, now: now(), timeZone: timeZone)
+                                 scripts: inputs.scripts, thisMacProblem: inputs.thisMacProblem, now: now(),
+                                 timeZone: timeZone)
         // Apple, Published (https://developer.apple.com/documentation/combine/published): "publishing
         // occurs in the property's willSet block, meaning subscribers receive the new value before it's
         // actually set on the property". So the new values are read from the publishers, never from the
@@ -99,7 +102,7 @@ public final class BoardOnScreen: ObservableObject {
                     self.take(Inputs(latest: latest, lastReady: lastReady, checking: checking,
                                      waitingForDeskServer: waiting, tabs: tabs, results: self.inputs.results,
                                      resultKinds: self.inputs.resultKinds, ended: self.inputs.ended,
-                                     scripts: self.inputs.scripts))
+                                     scripts: self.inputs.scripts, thisMacProblem: self.inputs.thisMacProblem))
                 }
             })
         // The result line of the window's last action on each workhorse (step 4), and whether it worked. Only the
@@ -129,6 +132,14 @@ public final class BoardOnScreen: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, self.inputs.scripts != scripts else { return }
                 self.inputs.scripts = scripts
+                self.rebuild()
+            }
+        })
+        // This Mac's setup sentence (#136), which the refresher sets in a round before its checks.
+        watches.append(refresher.$thisMacProblem.sink { [weak self] problem in
+            MainActor.assumeIsolated {
+                guard let self, self.inputs.thisMacProblem != problem else { return }
+                self.inputs.thisMacProblem = problem
                 self.rebuild()
             }
         })
@@ -211,7 +222,8 @@ public final class BoardOnScreen: ObservableObject {
         let next = BoardModel.build(latest: inputs.latest, lastReady: inputs.lastReady, checking: inputs.checking,
                                     order: order, waitingForDeskServer: inputs.waitingForDeskServer, tabs: inputs.tabs,
                                     ended: inputs.ended, results: inputs.results, resultKinds: inputs.resultKinds,
-                                    scripts: inputs.scripts, now: now(), timeZone: timeZone)
+                                    scripts: inputs.scripts, thisMacProblem: inputs.thisMacProblem, now: now(),
+                                    timeZone: timeZone)
         if next != board { board = next }
     }
 }

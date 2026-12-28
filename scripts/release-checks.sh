@@ -2,7 +2,8 @@
 # The checks of each release stage, on MacMosh.app (issue #36; design section 7, the checks of scripts/release.sh).
 #
 #   scripts/release-checks.sh built --app <MacMosh.app> --version <X.Y.Z> --sdk <X|X.Y|record> [--check <name>]
-#       the producer's build: arm64 only, no build paths (/Users/), no sample menu, the version, and the SDK version
+#       the producer's build: arm64 only, no build paths (/Users/), no sample menu or login trial, the version, and
+#       the SDK version
 #       both programs record (issue #203): --sdk 26 accepts any 26.x, so a point update of the runner's Xcode does
 #       not stop a release; --sdk 15.5 accepts exactly 15.5; with --sdk record it is printed and not checked
 #   scripts/release-checks.sh signed --app <MacMosh.app> --version <X.Y.Z> --out <folder> [--team]
@@ -169,12 +170,15 @@ check_build_paths() {
     done
 }
 
+# The sample menus and the runner's login trial (issue #325) are debug-only, and so is the variable that starts each.
 check_sample_menu() {
-    local name
+    local name variable
     for name in $programs; do
-        if LC_ALL=C grep -qaF MACMOSH_SAMPLE_MENU "$app/$name"; then
-            fail "$name contains MACMOSH_SAMPLE_MENU, so it is not a release build."
-        fi
+        for variable in MACMOSH_SAMPLE_MENU MACMOSH_LOGIN_TRIAL; do
+            if LC_ALL=C grep -qaF "$variable" "$app/$name"; then
+                fail "$name contains $variable, so it is not a release build."
+            fi
+        done
     done
 }
 

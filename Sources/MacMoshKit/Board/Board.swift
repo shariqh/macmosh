@@ -67,13 +67,16 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
     /// not be read, and is what Settings > About shows; `scriptVersion` is from the report that was read whole and
     /// decides which features a remote Mac offers.
     public var lastScriptVersion: String?
+    /// This Mac only (#136): "Couldn't set up MacMosh's script on This Mac." while the last first install failed
+    /// (`MenuRefresher.thisMacProblem`); nil otherwise, and always nil for a remote Mac.
+    public var thisMacProblem: String?
 
     public init(id: String, name: String, state: WorkhorseState?, symbol: String, headline: String, hint: String?,
                 checkedAt: Date?, isChecking: Bool, isWaitingForDeskServer: Bool, summary: String?,
                 glance: [GlanceCell] = [], homeReachable: Bool?, desks: [BoardDesk], ended: [EndedDesk], lastReadyDesks: [BoardDesk]?,
                 lastReadyAt: Date?, buttons: [BoardButton], result: String?, scriptVersion: String? = nil,
                 pill: StatePill, resultKind: ResultKind? = nil, updateFailed: Bool = false,
-                lastScriptVersion: String? = nil, consoleIsAnotherAccount: Bool = false) {
+                lastScriptVersion: String? = nil, consoleIsAnotherAccount: Bool = false, thisMacProblem: String? = nil) {
         self.id = id
         self.name = name
         self.state = state
@@ -98,6 +101,7 @@ public struct BoardWorkhorse: Sendable, Equatable, Identifiable {
         self.updateFailed = updateFailed
         self.lastScriptVersion = lastScriptVersion
         self.consoleIsAnotherAccount = consoleIsAnotherAccount
+        self.thisMacProblem = thisMacProblem
     }
 }
 
