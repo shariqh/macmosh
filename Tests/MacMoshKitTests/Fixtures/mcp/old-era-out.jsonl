@@ -1,0 +1,3 @@
+{"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{}},"protocolVersion":"2025-11-25","serverInfo":{"name":"macmosh","version":"@VERSION@"}}}
+{"id":"p","jsonrpc":"2.0","result":{}}
+{"id":2,"jsonrpc":"2.0","result":{"content":[{"text":"{\"desk\":\"Loft\",\"mac\":\"attic\",\"message\":\"Created the desk Loft on Attic.\",\"ok\":true}","type":"text"}],"isError":false}}
