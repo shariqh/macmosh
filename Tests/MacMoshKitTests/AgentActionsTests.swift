@@ -2,9 +2,10 @@ import Foundation
 import Testing
 @testable import MacMoshKit
 
-/// The four desk actions an agent runs with no question (issue #99, design 2): arguments checked before any ssh,
-/// the remote Mac found and checked, what the check learned saved, the rename guard (design 7), then the window's
-/// flow with a `QuietInteraction`, and one result in the window's words.
+/// The agent's actions (issue #99, design 2). The four desk actions an agent runs with no question: arguments checked
+/// before any ssh, the remote Mac found and checked, what the check learned saved, the rename guard (design 7), then
+/// the window's flow with a `QuietInteraction`, and one result in the window's words. The two lists, `list_macs` and
+/// `list_desks`. And a tool's arguments, read and checked by `call` before the action runs.
 private let attic = Workhorse.sample(id: "attic", name: "Attic")
 
 /// A Ready report with the desk Loft open, from a script of that version.

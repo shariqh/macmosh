@@ -35,7 +35,9 @@ public enum ToolCatalog {
         }
     }
 
-    /// The same words as the `macmosh desk` arguments' help, up to its first sentence.
+    /// The words of the `macmosh desk` commands' help, up to its first sentence: `mac` as every desk command gives
+    /// it, `desk` as `desk remove` and `desk window` give it (`desk new` and `desk rename` say more), `folder` as
+    /// `desk new --folder` and `newName` as `desk rename`'s new name.
     static func propertyDescription(_ key: String) -> String {
         switch key {
         case "mac": return "The remote Mac's id or name."
@@ -59,7 +61,7 @@ public enum ToolCatalog {
         return .object(schema)
     }
 
-    /// The hints of design 3's tool table. `destructiveHint` is given as false on the two tools that only add,
+    /// The hints of design 2's tool table. `destructiveHint` is given as false on the two tools that only add,
     /// because its default is true (S6); `rename_desk` has none.
     static func annotations(_ tool: AgentTool) -> JSONValue? {
         switch tool {

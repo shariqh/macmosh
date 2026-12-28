@@ -51,6 +51,31 @@ import Testing
         #expect(items == [.tooLong, .line(Data("{}".utf8))])
     }
 
+    @Test func aLineTooLongInReadSizedChunksIsOneMarker() {
+        var s = LineSplitter()
+        var items: [LineItem] = []
+        for _ in 0..<17 { items += s.feed(Data(repeating: 0x61, count: 65536)) }
+        items += s.feed(Data("\n{}\n".utf8))
+        #expect(items == [.tooLong, .line(Data("{}".utf8))])
+    }
+
+    @Test func aLineOfExactlyTheLimitWithCRLFIsKept() {
+        let line = Data(repeating: 0x61, count: LineSplitter.limit)
+        var whole = LineSplitter()
+        #expect(whole.feed(line + Data("\r\n".utf8)) == [.line(line)])
+        var chunked = LineSplitter()
+        var items: [LineItem] = []
+        for start in stride(from: 0, to: line.count, by: 65536) { items += chunked.feed(line[start..<start + 65536]) }
+        items += chunked.feed(Data("\r".utf8))
+        items += chunked.feed(Data("\n".utf8))
+        #expect(items == [.line(line)])
+    }
+
+    @Test func aLineOfSpacesTooLongIsTooLong() {
+        var s = LineSplitter()
+        #expect(s.feed(Data(repeating: 0x20, count: LineSplitter.limit + 1) + Data("\n".utf8)) == [.tooLong])
+    }
+
     @Test func aCharacterSplitAcrossReadsIsOneLine() {
         var s = LineSplitter()
         let bytes = Array("\"é\"\n".utf8)
@@ -75,6 +100,7 @@ import Testing
         for await item in LineReader.lines(from: pipe.fileHandleForReading.fileDescriptor) {
             items.append(item)
         }
+        withExtendedLifetime(pipe) {}
         #expect(items == [.line(Data("{}".utf8)), .line(Data("{}".utf8))])
     }
 

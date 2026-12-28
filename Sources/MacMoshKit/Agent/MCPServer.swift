@@ -189,7 +189,8 @@ public actor MCPServer {
         return nil
     }
 
-    /// Every new-era result says it is complete and names the server (S13).
+    /// Every new-era result built here says it is complete and names the server (S13). `ping`'s `{}` never comes
+    /// here: it is the same in both eras (Ruling R10).
     private func modern(_ result: [String: JSONValue], cached: Bool = false) -> JSONValue {
         var o = result
         if cached { o.merge(Self.cache) { given, _ in given } }

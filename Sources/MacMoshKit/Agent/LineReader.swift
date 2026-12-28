@@ -59,12 +59,13 @@ public struct LineSplitter: Sendable {
         return take().map { [$0] } ?? []
     }
 
-    /// The pending line with one trailing `\r` taken off, nil when it is empty or only spaces.
+    /// The pending line with one trailing `\r` taken off, nil when it is empty or only spaces. The length comes first,
+    /// so a line of spaces past the limit is too long whether its newline came in the same read or a later one.
     private func take() -> LineItem? {
         var line = pending[...]
         if line.last == 0x0D { line = line.dropLast() }
-        if line.allSatisfy({ $0 == 0x20 }) { return nil }
         if line.count > Self.limit { return .tooLong }
+        if line.allSatisfy({ $0 == 0x20 }) { return nil }
         return .line(Data(line))
     }
 }
