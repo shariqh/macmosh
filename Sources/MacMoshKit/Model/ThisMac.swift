@@ -11,10 +11,11 @@ extension Workhorse {
     /// that still reads the mode picks mosh or Tabs for it. Nothing builds an ssh line from these fields: each flow
     /// that could reach a remote Mac checks `isThisMac` first, then runs the script through `LocalInvocation` or does
     /// nothing remote (`ThisMac.refusal`, `ThisMacError.notOnThisMac`). `ThisMacSweepTests` checks it flow by flow.
-    /// `settings` will give its projects folder and last desk command once the settings hold them (Task 11).
+    /// Its projects folder and last desk command come from `settings` (design 5 (e)), since the record is never saved.
     public static func thisMac(user: String = NSUserName(), settings: AppSettings = AppSettings()) -> Workhorse {
         Workhorse(id: thisMacID, name: thisMacName, user: user, mainAddress: "", hostKey: "", paired: false,
-                  mode: .ssh)
+                  mode: .ssh, projectsFolder: settings.thisMacProjectsFolder,
+                  lastDeskCommand: settings.thisMacLastDeskCommand)
     }
 
     public var isThisMac: Bool { id == Self.thisMacID }

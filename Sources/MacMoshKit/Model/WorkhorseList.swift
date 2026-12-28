@@ -26,6 +26,18 @@ public enum WorkhorseList {
         }
     }
 
+    /// Whether a command of `macmosh` includes This Mac (design question 5 (d)). Given a Mac's name (`connect`, `desk`,
+    /// `desks`, `folders`, `status <name>`) it always does, so a tab opened before the box was unticked still works;
+    /// with no name (`status`, `list`) it follows the box.
+    public static func forCommand(_ store: WorkhorseStore, named: Bool) -> Bool {
+        named || AppSettings.desksOnThisMac(in: store)
+    }
+
+    /// The list as the app shows it: This Mac last while the box is on, read from settings.json at each call.
+    public static func loadFollowingTheBox(_ store: WorkhorseStore) throws -> [Workhorse] {
+        try load(store, includeThisMac: AppSettings.desksOnThisMac(in: store))
+    }
+
     private static func includes(_ store: WorkhorseStore, _ includeThisMac: Bool) -> Bool {
         includeThisMac && store.paths.hostHome != nil
     }

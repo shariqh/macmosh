@@ -474,7 +474,7 @@ public final class MenuRefresher: ObservableObject {
         let installer = HostInstaller(runner: runner, paths: paths)
         let local = LocalInstaller(paths: paths, runner: runner)
         return MenuRefresher(
-            load: { try WorkhorseList.load(store, includeThisMac: false) },
+            load: { try WorkhorseList.loadFollowingTheBox(store) },
             gather: { list in await MenuData.gather(list, checker: checker, budget: .seconds(20)) },
             save: { try? store.absorb($0) },
             tabRecords: TabRecordStore(paths: paths),

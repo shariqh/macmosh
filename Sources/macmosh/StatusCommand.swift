@@ -20,9 +20,9 @@ struct StatusCommand: AsyncParsableCommand {
         let list: [Workhorse]
         do {
             if let workhorse {
-                list = [try WorkhorseList.find(store, includeThisMac: false, workhorse)]
+                list = [try WorkhorseList.find(store, includeThisMac: WorkhorseList.forCommand(store, named: true), workhorse)]
             } else {
-                list = try WorkhorseList.load(store, includeThisMac: false)
+                list = try WorkhorseList.load(store, includeThisMac: WorkhorseList.forCommand(store, named: false))
             }
         } catch {
             throw failing(error)

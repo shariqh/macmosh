@@ -21,9 +21,14 @@ struct SettingsCommand: AsyncParsableCommand {
         func run() async throws {
             let store = WorkhorseStore(paths: Paths.standard())
             do {
+                // A damaged file, then a bad choice, is refused here before the lock is taken, in that order.
                 var settings = try store.loadSettings()
                 try WorkhorseSetting.applyTerminal(choice, to: &settings)
-                try store.saveSettings(settings)
+                // Read again and changed under the store's lock, so a key the app saved since the read above is kept.
+                try store.updateSettings { saved in
+                    try WorkhorseSetting.applyTerminal(choice, to: &saved)
+                    settings = saved
+                }
                 print(WorkhorseSetting.describeTerminal(settings))
             } catch let error as SettingError {
                 printError(error.description)
