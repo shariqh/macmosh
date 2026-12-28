@@ -123,6 +123,28 @@ import Testing
         #expect(!(try String(contentsOf: store.paths.workhorsesFile, encoding: .utf8)).contains("@this-mac"))
     }
 
+    /// Question 5 (d): a command given a Mac's name (`connect`, `desk`, `desks`, `folders`, `status <name>`) always
+    /// finds This Mac, so a tab opened before the box was unticked still works; `status` and `list` with no name
+    /// follow the box.
+    @Test func theCommandLineFollowsQuestion5d() throws {
+        let store = try storeWithAtticAndSpare(try temporaryPaths())
+        #expect(WorkhorseList.forCommand(store, named: true))
+        #expect(!WorkhorseList.forCommand(store, named: false))
+        try store.updateSettings { $0.desksOnThisMac = true }
+        #expect(WorkhorseList.forCommand(store, named: true))
+        #expect(WorkhorseList.forCommand(store, named: false))
+        try store.updateSettings { $0.desksOnThisMac = false }
+        #expect(!WorkhorseList.forCommand(store, named: false))
+    }
+
+    /// The app's list follows the box, read each time it is loaded.
+    @Test func theAppsListFollowsTheBox() throws {
+        let store = try storeWithAtticAndSpare(try temporaryPaths())
+        #expect(try WorkhorseList.loadFollowingTheBox(store).map(\.id) == ["attic", "spare"])
+        try store.updateSettings { $0.desksOnThisMac = true }
+        #expect(try WorkhorseList.loadFollowingTheBox(store).map(\.id) == ["attic", "spare", "@this-mac"])
+    }
+
     @Test func theListLineForThisMacIsItsNameAndId() {
         let text = StatusFormat.listText([.thisMac(user: "alex")])
         #expect(text == "This Mac (@this-mac)\n")

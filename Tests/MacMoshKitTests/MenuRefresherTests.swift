@@ -1385,6 +1385,61 @@ private final class Saved: @unchecked Sendable {
         #expect(runner.calls.isEmpty)
         #expect(r.thisMacProblem == nil)
     }
+
+    // MARK: The box (#136, Task 13)
+
+    /// A refresher shaped like `standard()`'s, on `paths`: its list follows the box in settings.json, read each round;
+    /// every Mac reads Ready, This Mac with its agent there; This Mac's installer runs only `runner`. `seen` gets each
+    /// round's ids, in order.
+    private func followingTheBox(_ paths: Paths, runner: CommandRunner, seen: Box<[[String]]>) -> MenuRefresher {
+        let store = WorkhorseStore(paths: paths)
+        let look = LocalLook(scriptExists: LocalLook.standard.scriptExists, tmuxPath: { _ in "/opt/homebrew/bin/tmux" })
+        let setup = LocalInstaller(paths: paths, runner: runner, look: look, token: { "0123456789abcdef" })
+        let t0 = Self.t0
+        return MenuRefresher(load: { try WorkhorseList.loadFollowingTheBox(store) },
+                             gather: { list in
+                                 seen.value.append(list.map(\.id))
+                                 return list.map {
+                                     $0.isThisMac ? Self.thisMacFound(agent: true)
+                                         : .checked(.sampleReady(id: $0.id, name: $0.name))
+                                 }
+                             },
+                             save: { _ in }, log: { _ in }, pause: { _ in }, now: { t0 }, thisMacSetup: setup)
+    }
+
+    @Test func theMenuListsThisMacOnlyWhileTheBoxIsOn() async throws {
+        let paths = try temporaryPaths(), store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "attic", name: "Attic")])
+        try placeScript(in: paths)
+        let seen = Box<[[String]]>([])
+        let r = followingTheBox(paths, runner: FakeRunner { _ in FakeRunner.ok() }, seen: seen)
+        await r.refresh()
+        #expect(r.latest[Workhorse.thisMacID] == nil)
+        try store.updateSettings { $0.desksOnThisMac = true }
+        await r.refresh()
+        #expect(r.latest[Workhorse.thisMacID] != nil)
+        #expect(seen.value == [["attic"], ["attic", "@this-mac"]])
+    }
+
+    /// Unticking takes This Mac off the list at the next round and runs nothing on it: no desk is removed and the
+    /// script is not uninstalled, so desks keep running and the script stays.
+    @Test func untickingHidesThisMacAndClosesNothing() async throws {
+        let paths = try temporaryPaths(), store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "attic", name: "Attic")])
+        try store.updateSettings { $0.desksOnThisMac = true }
+        try placeScript(in: paths)
+        let runner = FakeRunner { _ in FakeRunner.ok() }, seen = Box<[[String]]>([])
+        let r = followingTheBox(paths, runner: runner, seen: seen)
+        await r.refresh()
+        #expect(r.latest[Workhorse.thisMacID] != nil)
+        try store.updateSettings { $0.desksOnThisMac = false }
+        await r.refresh()
+        await r.thisMacSetupEnded()
+        #expect(r.latest[Workhorse.thisMacID] == nil)
+        #expect(seen.value == [["attic", "@this-mac"], ["attic"]])
+        #expect(runner.calls.allSatisfy { !$0.argv.contains("desk-remove") && !$0.argv.contains("uninstall") })
+        #expect(FileManager.default.fileExists(atPath: try #require(LocalInvocation.scriptFile(paths)).path))
+    }
 }
 
 /// Whether a test's saved list reads as damaged now.

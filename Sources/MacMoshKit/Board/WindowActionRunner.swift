@@ -84,11 +84,13 @@ public final class WindowActionRunner: ObservableObject {
     private let store: WorkhorseStore
     private let menuActions: MenuActionRunner
     private let log: @Sendable (String) -> Void
-    /// `store.update(id:)`, which the projects folder's save and the New desk command's save go through. Internal
-    /// and changed only by tests, which wrap it to see the thread a save runs on (issue #459); the app never changes it.
+    /// `store.update(id:)`, which the projects folder's save and the New desk command's save go through; for This Mac,
+    /// whose record is never saved, `Self.updateThisMac`. Internal and changed only by tests, which wrap it to see the
+    /// thread a save runs on (issue #459); the app never changes it.
     var update: @Sendable (_ id: String, _ change: (inout Workhorse) -> Void) throws -> Void
-    /// Whether This Mac is in the list `saved` and `repositoryDeskForm` read (#136). Off until the setting is wired.
-    var includeThisMac: @Sendable () -> Bool = { false }
+    /// Whether This Mac is in the list `saved` and `repositoryDeskForm` read (#136): the box in settings.json, read
+    /// off the main thread at each call. Tests may replace it.
+    var includeThisMac: @Sendable () -> Bool
     /// What follows each action (the tab, the result line, the check), so `idle` can wait for it.
     private var followUps: [UUID: Task<Void, Never>] = [:]
 
@@ -101,7 +103,10 @@ public final class WindowActionRunner: ObservableObject {
         flow = DeskFlow(commands: self.commands, wording: .window)
         let store = WorkhorseStore(paths: paths)
         self.store = store
-        update = { id, change in try store.update(id: id, change) }
+        update = { id, change in
+            if id == Workhorse.thisMacID { try Self.updateThisMac(store, change) } else { try store.update(id: id, change) }
+        }
+        includeThisMac = { AppSettings.desksOnThisMac(in: store) }
         self.menuActions = menuActions
         self.log = log
     }
@@ -203,8 +208,8 @@ public final class WindowActionRunner: ObservableObject {
     /// list's order, from its last check. A snapshot: Make desk reads the chosen Mac's check again. nil when the saved
     /// list can't be read or lacks `id`.
     public func repositoryDeskForm(_ id: String) async -> RepositoryDeskForm? {
-        let store = self.store, includeThisMac = self.includeThisMac()
-        let loaded = Task.detached(operation: { try? WorkhorseList.load(store, includeThisMac: includeThisMac) })
+        let store = self.store, includeThisMac = self.includeThisMac
+        let loaded = Task.detached(operation: { try? WorkhorseList.load(store, includeThisMac: includeThisMac()) })
         guard let list = await loaded.value, list.contains(where: { $0.id == id }) else {
             return nil
         }
@@ -502,10 +507,22 @@ public final class WindowActionRunner: ObservableObject {
 
     /// The workhorse's saved record, read off the main thread.
     private func saved(_ id: String) async -> Workhorse? {
-        let store = self.store, includeThisMac = self.includeThisMac()
+        let store = self.store, includeThisMac = self.includeThisMac
         return await Task.detached {
-            try? WorkhorseList.load(store, includeThisMac: includeThisMac).first { $0.id == id }
+            try? WorkhorseList.load(store, includeThisMac: includeThisMac()).first { $0.id == id }
         }.value
+    }
+
+    /// Applies `change` to This Mac's record as settings.json gives it, then saves its projects folder and last desk
+    /// command back there (design 5 (e)), under the store's lock and with no other key changed. This Mac is never
+    /// saved in workhorses.json, so `store.update(id:)` can't find it.
+    nonisolated static func updateThisMac(_ store: WorkhorseStore, _ change: (inout Workhorse) -> Void) throws {
+        try store.updateSettings { settings in
+            var record = Workhorse.thisMac(settings: settings)
+            change(&record)
+            settings.thisMacProjectsFolder = record.projectsFolder
+            settings.thisMacLastDeskCommand = record.lastDeskCommand
+        }
     }
 
     /// The workhorse's last check with the name as saved, as the board shows it (BoardModel's overlay, issue 160): a
