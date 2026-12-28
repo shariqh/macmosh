@@ -55,6 +55,35 @@ import Testing
         #expect(!page([attic], settings: nil, settingsProblem: "settings.json: it is damaged.").thisMac.desksOnThisMac)
     }
 
+    /// #494, Open point 2 (a): Remove MacMosh from this Mac… is under the box only while the box is off and MacMosh's
+    /// script is on this Mac. Its confirmation and its failure line are the words settled for it.
+    @Test func theRemoveButtonShowsOnlyWithTheBoxOffAndAScript() {
+        func thisMac(boxOn: Bool, script: Bool) -> ThisMacSettings {
+            SettingsPage(list: [attic], listProblem: nil, settings: AppSettings(desksOnThisMac: boxOn),
+                         settingsProblem: nil, pickForMe: .iterm2, lines: [:], scriptOnThisMac: script).thisMac
+        }
+        #expect(!thisMac(boxOn: true, script: true).canRemove)
+        #expect(!thisMac(boxOn: true, script: false).canRemove)
+        #expect(!thisMac(boxOn: false, script: false).canRemove)
+        let shown = thisMac(boxOn: false, script: true)
+        #expect(shown.canRemove)
+        #expect(shown.removeLabel == "Remove MacMosh from this Mac…")
+        #expect(shown.removeLine == nil)
+        // The default page, as before #494: no script known, so no button.
+        #expect(!page([attic]).thisMac.canRemove)
+
+        #expect(SettingsWords.removeFromThisMac == "Remove MacMosh from this Mac…")
+        #expect(SettingsWords.removeFromThisMacTitle == "Remove MacMosh from this Mac?")
+        #expect(SettingsWords.removeFromThisMacMessage == "This removes MacMosh’s script, desk definitions and login "
+                + "agent from this Mac. Open desks keep running until you close them.")
+        #expect(SettingsWords.removeFromThisMacButton == "Remove")
+        #expect(SettingsWords.removeFromThisMacFailed == "MacMosh couldn’t be removed from this Mac.")
+
+        let failed = SettingsPage(list: [attic], listProblem: nil, settings: AppSettings(), settingsProblem: nil,
+                                  pickForMe: .iterm2, lines: [:], scriptOnThisMac: true, removeFailed: true).thisMac
+        #expect(failed.removeLine == "MacMosh couldn’t be removed from this Mac.")
+    }
+
     /// Rule 15: with no settings the box still shows what this run knows, and the login box does not use the file.
     @Test func anUnreadableSettingsFileKeepsBothBoxes() {
         let p = page([attic], settings: nil, settingsProblem: "settings.json: it is damaged.",

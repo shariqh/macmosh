@@ -177,6 +177,35 @@ import Testing
         #expect(runner.calls.isEmpty)
     }
 
+    // MARK: the removal (#494)
+
+    /// Remove MacMosh from this Mac runs the script's own `uninstall --keep-key` through the local line, with the
+    /// install's 30 seconds: never `desk-remove`, never `--key`, so `~/.ssh/authorized_keys` is not touched.
+    @Test func removeRunsTheScriptsUninstallWithKeepKey() async throws {
+        let paths = try temporaryPaths()
+        try installScript("#!/bin/bash\n", in: paths)
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        #expect(await installer(paths, runner: runner).uninstall())
+        #expect(runner.calls.count == 1)
+        let call = try #require(runner.calls.first)
+        #expect(call.argv == LocalInvocation.argv(paths, ["uninstall", "--keep-key"]))
+        #expect(Array(call.argv.suffix(2)) == ["uninstall", "--keep-key"])
+        #expect(!call.argv.contains("desk-remove") && !call.argv.contains("--key"))
+        #expect(call.timeout == .seconds(30))
+        #expect(call.stdin == nil && call.environment == [:])
+
+        #expect(await !installer(paths, runner: FakeRunner { _ in FakeRunner.failed(1) }).uninstall())
+        let timedOut = FakeRunner { _ in CommandResult(exitCode: 0, stdout: "", stderr: "", timedOut: true) }
+        #expect(await !installer(paths, runner: timedOut).uninstall())
+    }
+
+    @Test func withNoScriptNothingIsRemoved() async throws {
+        let paths = try temporaryPaths()
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        #expect(await !installer(paths, runner: runner).uninstall())
+        #expect(runner.calls.isEmpty)
+    }
+
     // MARK: the update
 
     @Test func theUpdateKeepsThePreviousScript() async throws {

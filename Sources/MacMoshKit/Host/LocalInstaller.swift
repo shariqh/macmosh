@@ -87,6 +87,17 @@ public struct LocalInstaller: Sendable {
         return result.exitCode == 0 && !result.timedOut
     }
 
+    /// Remove MacMosh from this Mac (#494, Open point 2 (a)): the script's own `uninstall --keep-key` through the
+    /// local line, with the install's 30 seconds. `--keep-key` leaves `~/.ssh/authorized_keys` alone; the script
+    /// removes its own files under `hostHome` and the login agent, and leaves the desk server and open desks running
+    /// (`cmd_uninstall`, `host/macmosh-host`). True only on exit 0; false also when the script is not there, since
+    /// nothing runs then.
+    public func uninstall() async -> Bool {
+        guard let result = await LocalInvocation.run(paths, ["uninstall", "--keep-key"], runner: runner,
+                                                     timeout: LocalInvocation.installTimeLimit) else { return false }
+        return result.exitCode == 0 && !result.timedOut
+    }
+
     /// The update the tracker orders for This Mac (Rulings 7 and 25). The installed version is read again here, just
     /// before anything is written, because another app may have written a newer script since the check: unless
     /// `HostInstaller.decide` says `.replace`, the file is kept and this is `.ok`. With the script gone or unreadable,

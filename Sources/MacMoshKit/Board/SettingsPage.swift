@@ -75,6 +75,14 @@ public enum SettingsWords {
     public static let showInMenuBar = "Show in menu bar"
     /// The box that lists This Mac with desks of its own (#136, design 5 (c)).
     public static let desksOnThisMac = "Desks on this Mac"
+    /// The button under that box while it is off and MacMosh's script is on this Mac (#494, Open point 2 (a)), its
+    /// standard confirmation, and the one line when the script's `uninstall --keep-key` did not end well.
+    public static let removeFromThisMac = "Remove MacMosh from this Mac…"
+    public static let removeFromThisMacTitle = "Remove MacMosh from this Mac?"
+    public static let removeFromThisMacMessage = "This removes MacMosh’s script, desk definitions and login agent "
+        + "from this Mac. Open desks keep running until you close them."
+    public static let removeFromThisMacButton = "Remove"
+    public static let removeFromThisMacFailed = "MacMosh couldn’t be removed from this Mac."
     public static let allowInLoginItems = "Allow in Login Items…"
     public static let loginFailed = "Couldn't change Open at login."
     public static let keyFile = "ssh key file"
@@ -321,15 +329,17 @@ public struct SettingsPage: Sendable, Equatable {
     /// (nil when `settingsProblem` says why); `pickForMe` what Pick for me picks on this Mac now; `lines` the last
     /// change's line by section (`thisMacID` or a workhorse id). `login` is the Open at login box and `showsInMenuBar`
     /// the Show in menu bar box, both as this run knows them: neither is read from `settings`, which may be nil
-    /// (regular-app design rule 15).
+    /// (regular-app design rule 15). `scriptOnThisMac` is whether MacMosh's script is in `hostHome` as last looked,
+    /// and `removeFailed` whether the last Remove MacMosh from this Mac… did not end well (#494).
     public init(list: [Workhorse], listProblem: String?, settings: AppSettings?, settingsProblem: String?,
                 pickForMe: TerminalApp, lines: [String: SettingLine], login: LoginBox = LoginBox(),
-                showsInMenuBar: Bool = true) {
+                showsInMenuBar: Bool = true, scriptOnThisMac: Bool = false, removeFailed: Bool = false) {
         heading = SettingsWords.heading
         // The desks box is the saved setting; a missing or unreadable file is off, as `AppSettings.desksOnThisMac(in:)`.
         thisMac = ThisMacSettings(settings: settings, problem: settingsProblem, pickForMe: pickForMe,
                                   line: lines[Self.thisMacID], login: login, showsInMenuBar: showsInMenuBar,
-                                  desksOnThisMac: settings?.desksOnThisMac ?? false)
+                                  desksOnThisMac: settings?.desksOnThisMac ?? false,
+                                  scriptOnThisMac: scriptOnThisMac, removeFailed: removeFailed)
         // Where tabs open: `TabOpener.terminal`'s rule, the setting else Pick for me's; an unreadable file is Pick for me.
         let tabsOpenIn = settings?.terminal ?? pickForMe
         workhorses = list.map { WorkhorseSettings($0, line: lines[$0.id], tabsOpenIn: tabsOpenIn) }
@@ -344,7 +354,8 @@ public struct SettingsPage: Sendable, Equatable {
     }
 }
 
-/// This Mac's section: the terminal tabs open in, the two boxes of regular-app design 1.9, and Desks on this Mac (#136).
+/// This Mac's section: the terminal tabs open in, the two boxes of regular-app design 1.9, Desks on this Mac (#136),
+/// and under it Remove MacMosh from this Mac… while the box is off and the script is there (#494).
 public struct ThisMacSettings: Sendable, Equatable {
     public var heading = SettingsWords.thisMac
     public var label = SettingsWords.terminal
@@ -365,15 +376,24 @@ public struct ThisMacSettings: Sendable, Equatable {
     public var desksOnThisMacLabel = SettingsWords.desksOnThisMac
     /// Whether This Mac is listed with desks of its own (#136), as saved in settings.json.
     public var desksOnThisMac: Bool
+    public var removeLabel = SettingsWords.removeFromThisMac
+    /// Remove MacMosh from this Mac… shows under the box only while the box is off and MacMosh's script is on this
+    /// Mac (#494, Open point 2 (a)). `SettingsRunner.removeFromThisMac()` refuses on its own while the box is on.
+    public var canRemove: Bool
+    /// The one line under it after a removal that did not end well; nil otherwise.
+    public var removeLine: String?
 
     init(settings: AppSettings?, problem: String?, pickForMe: TerminalApp, line: SettingLine?,
-         login: LoginBox = LoginBox(), showsInMenuBar: Bool = true, desksOnThisMac: Bool = false) {
+         login: LoginBox = LoginBox(), showsInMenuBar: Bool = true, desksOnThisMac: Bool = false,
+         scriptOnThisMac: Bool = false, removeFailed: Bool = false) {
         chosen = settings.map(SettingsRules.terminalValue)
         pickLine = SettingsWords.pickForMe(pickForMe)
         openAtLogin = login.isOn
         loginLine = login.line
         showInMenuBar = showsInMenuBar
         self.desksOnThisMac = desksOnThisMac
+        canRemove = !desksOnThisMac && scriptOnThisMac
+        removeLine = removeFailed ? SettingsWords.removeFromThisMacFailed : nil
         if let problem {
             self.line = SettingLine(field: .terminal, words: problem, isProblem: true)
         } else {

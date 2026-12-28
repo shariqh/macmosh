@@ -35,6 +35,9 @@ struct SettingsPageView: View {
     let scripts: [ScriptLine]
     /// Runs a tab button the way the menu runs its line (`MainWindow.run`).
     let run: (BoardButton) -> Void
+    /// True while Remove MacMosh from this Mac…'s confirmation is up. The window owns it, so File > Close follows it
+    /// as it follows the window's other dialogs (`WindowKeys.closes`).
+    @Binding var confirmingThisMacRemove: Bool
     /// The workhorses whose Advanced part is open. Closed by default, and again when the window opens.
     @State private var advanced: Set<String> = []
 
@@ -177,9 +180,46 @@ struct SettingsPageView: View {
                         })) { Text(verbatim: section.desksOnThisMacLabel) }
                             .toggleStyle(.checkbox)
                             .accessibilityIdentifier(SettingsMarks.desksOnThisMac)
+                        removeFromThisMac(section)
                     }
                 }
             }
+        }
+        // The standard confirmation, as the window's Remove… of a desk (`MainWindow`). Apple,
+        // confirmationDialog(_:isPresented:titleVisibility:actions:message:) (macOS 12.0,
+        // https://developer.apple.com/documentation/swiftui/view/confirmationdialog(_:ispresented:titlevisibility:actions:message:)):
+        // "All actions in a confirmation dialog will dismiss the dialog after the action runs." Apple,
+        // ButtonRole.destructive (macOS 12.0, https://developer.apple.com/documentation/swiftui/buttonrole/destructive):
+        // "Use this role for a button that deletes user data, or performs an irreversible operation."
+        .confirmationDialog(SettingsWords.removeFromThisMacTitle, isPresented: $confirmingThisMacRemove,
+                            titleVisibility: .visible) {
+            Button(role: .destructive) {
+                let settings = settings
+                Task { await settings.removeFromThisMac() }
+            } label: { Text(verbatim: SettingsWords.removeFromThisMacButton) }
+            Button(role: .cancel) {} label: { Text(verbatim: RemoveConfirmation.cancel) }
+        } message: {
+            Text(verbatim: SettingsWords.removeFromThisMacMessage)
+        }
+    }
+
+    /// Remove MacMosh from this Mac… under the box, in red words, only while the page model says so (#494); off while
+    /// a removal runs. Under it, only after a removal that did not end well, its one line in the colour of a refused
+    /// save.
+    @ViewBuilder private func removeFromThisMac(_ section: ThisMacSettings) -> some View {
+        if section.canRemove {
+            Button { confirmingThisMacRemove = true } label: { Text(verbatim: section.removeLabel) }
+                .buttonStyle(LookButtonStyle(kind: .destructive))
+                .disabled(settings.removingFromThisMac)
+                .accessibilityIdentifier(SettingsMarks.removeFromThisMac)
+                .padding(.top, 4)
+        }
+        if let line = section.removeLine {
+            Text(verbatim: line)
+                .font(.system(size: LookSize.tagFont))
+                .foregroundStyle(LookColor.text(.cannot, on: .surface))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(SettingsMarks.removeFromThisMacLine)
         }
     }
 
@@ -493,6 +533,9 @@ enum SettingsMarks {
     static let loginLine = "settings.thisMac.openAtLogin.line"
     static let showInMenuBar = "settings.thisMac.showInMenuBar"
     static let desksOnThisMac = "settings.thisMac.desksOnThisMac"
+    /// Remove MacMosh from this Mac… under that box, and its line after a removal that did not end well (#494).
+    static let removeFromThisMac = "settings.thisMac.remove"
+    static let removeFromThisMacLine = "settings.thisMac.remove.line"
     /// "Each change is saved as you make it." under the heading (look step 4).
     static let howSaved = "settings.howSaved"
     static func heading(_ id: String) -> String { "settings.\(id).heading" }
