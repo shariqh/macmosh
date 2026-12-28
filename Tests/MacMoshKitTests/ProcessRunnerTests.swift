@@ -129,6 +129,17 @@ private let timeLimitWithRoom: Duration = .seconds(15)
         #expect(r.exitCode == 137 && !r.timedOut)
     }
 
+    @Test func aChildGetsTheDefaultTerminateBackWhenMacMoshIgnoresIt() async {
+        // `macmosh mcp` ignores SIGTERM (Ruling R12), and an ignored signal stays ignored in a child (execve(2),
+        // DESCRIPTION) unless the spawn sets it back, so `Child.stop`'s SIGTERM would not stop the server's ssh.
+        // The shell sends the signal to itself only.
+        let previous = signal(SIGTERM, SIG_IGN)
+        defer { signal(SIGTERM, previous) }
+        let r = await runner.run("/bin/sh", ["-c", "kill -TERM $$; echo alive"],
+                                 environment: [:], stdin: nil, timeout: .seconds(5))
+        #expect(!r.stdout.contains("alive"))
+    }
+
     @Test func aCommandThatIgnoresSIGTERMIsKilledAfterTheGrace() async {
         // The shell's child inherits the ignored SIGTERM (execve(2), DESCRIPTION), so only SIGKILL stops either.
         // The limit leaves a slow machine time to start the shell; "up" shows the trap was set before it ran out.
