@@ -133,9 +133,16 @@ public final class SettingsRunner: ObservableObject {
     @Published public private(set) var lines: [String: SettingLine] = [:]
     /// What Pick for me picks on this Mac, as last asked.
     @Published public private(set) var pickForMe: TerminalApp = .iterm2
-    /// The changes being saved now, as "<section>.<field>". The same field is not saved twice at once: pressing
-    /// Return and then leaving the field asks twice for one change.
+    /// The changes being saved now, as "<section>.<field>". The same field is not saved twice at once: a second call
+    /// waits its turn (`takeTurn`), so pressing Return and then leaving the field saves once and then finds the value
+    /// already stored (or, when the first was refused, is refused again), and a value typed while the first is saved
+    /// is saved after it (issue #160, item 5).
     @Published public private(set) var saving: Set<String> = []
+    /// The newest call for each field, by number, and the calls waiting for that field's save to end: of the calls
+    /// that wait, only the newest runs; one a later call has replaced returns `.unchanged`.
+    private var fieldCalls = 0
+    private var newestCall: [String: Int] = [:]
+    private var waitingCalls: [String: [CheckedContinuation<Void, Never>]] = [:]
     /// The "Show in menu bar" box as this run knows it, which an unreadable file cannot keep (regular-app design,
     /// rule 15): it changes with every `setShowsInMenuBar`, whether or not the save worked.
     @Published public private(set) var showsInMenuBar: Bool
@@ -304,9 +311,8 @@ public final class SettingsRunner: ObservableObject {
     public func save(_ field: SettingField, of id: String, typed: String, shown: String? = nil) async -> SettingOutcome {
         if let shown, SettingsRules.sameAsShown(field, typed: typed, shown: shown) { return .unchanged }
         let key = "\(id).\(field.rawValue)"
-        guard !saving.contains(key) else { return .unchanged }
-        saving.insert(key)
-        defer { saving.remove(key) }
+        guard await takeTurn(key) else { return .unchanged }
+        defer { endTurn(key) }
         let name = list.first { $0.id == id }?.name ?? id
         let writer = self.writer
         let outcome = await awaitOnOwnThread { writer.save(field, of: id, name: name, typed: typed) }
@@ -318,13 +324,33 @@ public final class SettingsRunner: ObservableObject {
     @discardableResult
     public func chooseTerminal(_ value: String) async -> SettingOutcome {
         let key = "\(SettingsPage.thisMacID).\(SettingField.terminal.rawValue)"
-        guard !saving.contains(key) else { return .unchanged }
-        saving.insert(key)
-        defer { saving.remove(key) }
+        guard await takeTurn(key) else { return .unchanged }
+        defer { endTurn(key) }
         let writer = self.writer
         let outcome = await inOrder { writer.saveTerminal(value) }
         await finish(outcome, section: SettingsPage.thisMacID, field: .terminal)
         return outcome
+    }
+
+    /// Waits until no save of `key` runs, then marks it as running (`saving`). The place is taken before the first
+    /// suspension, so calls made one after the other keep their order. False when a later call for the same field came
+    /// while this one waited: the later value replaces this one, so this one saves nothing.
+    private func takeTurn(_ key: String) async -> Bool {
+        fieldCalls &+= 1
+        let mine = fieldCalls
+        newestCall[key] = mine
+        while saving.contains(key), newestCall[key] == mine {
+            await withCheckedContinuation { waitingCalls[key, default: []].append($0) }
+        }
+        guard newestCall[key] == mine else { return false }
+        saving.insert(key)
+        return true
+    }
+
+    /// Ends the running save of `key` and wakes the calls waiting for it.
+    private func endTurn(_ key: String) {
+        saving.remove(key)
+        waitingCalls.removeValue(forKey: key)?.forEach { $0.resume() }
     }
 
     /// Whether the app looks for updates by itself, as last read.
