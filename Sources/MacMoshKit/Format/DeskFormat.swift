@@ -55,6 +55,8 @@ public enum DeskFormat {
             return terminalMessage(error, workhorse: w)
         case .folderExists:
             return "The folder is already there on \(w.name), so nothing was made."
+        case .noAnswer:
+            return HostCommands.noAnswer(for: w)
         case .failed(_, let message):
             return withoutCommand(message)
         }
@@ -101,6 +103,8 @@ public enum DeskFormat {
             return "The folder is already there on \(w.name), so nothing was made."
         case .gitMissing:
             return gitMissing(w)
+        case .noAnswer:
+            return HostCommands.noAnswer(for: w)
         case .failed(_, let message):
             return message
         }
@@ -234,6 +238,13 @@ public enum DeskFormat {
         case .forget: done = "taken off"
         }
         return "MacMosh didn't hear back from \(w.name) about \(desk) within \(seconds) seconds. The next check shows whether it was \(done)."
+    }
+
+    /// A script older than 0.6.0 has no `desk-rename` (issue #99, design 7): an agent's rename stops before any ssh.
+    /// In the window's words, with no `macmosh` command; an empty `version` says "an older one".
+    public static func renameNeedsNewerScript(_ w: Workhorse, version: String) -> String {
+        let has = version.isEmpty ? "an older one" : version
+        return "Renaming a desk needs the MacMosh script \(DeskFlow.renameNeeds) or newer, and \(w.name) has \(has)."
     }
 
     // MARK: Naming a window (issue 144)
