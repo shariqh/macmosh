@@ -114,6 +114,24 @@ private func checks(_ name: String) -> [ScriptedCheck] {
         }
     }
 
+    /// A `ping` carrying the new era's `_meta` is a 2026-07-28 request, whose result "MUST include a `resultType`
+    /// field" (2026-07-28 basic page): it gets the new era's wrapper and nothing else, and its `_meta` is checked as
+    /// any other new-era request's. With no `_meta`, or after an `initialize`, it is `{}`.
+    @Test func aNewEraPingAnswersAsOne() async throws {
+        let s = try Server()
+        let info = #""_meta":{"io.modelcontextprotocol/serverInfo":{"name":"macmosh","version":"\#(MacMoshInfo.version)"}}"#
+        #expect(await s.handle(#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"# + newEraMeta + "}}")
+            == #"{"id":1,"jsonrpc":"2.0","result":{"# + info + #","resultType":"complete"}}"#)
+        #expect(await s.handle(#"{"jsonrpc":"2.0","id":2,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}"#)
+            == #"{"error":{"code":-32602,"message":"Missing _meta io.modelcontextprotocol/clientCapabilities."},"id":2,"jsonrpc":"2.0"}"#)
+        #expect(await s.handle(#"{"jsonrpc":"2.0","id":3,"method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}"#)
+            == #"{"error":{"code":-32022,"data":{"requested":"2099-01-01","supported":["2026-07-28"]},"message":"Unsupported protocol version"},"id":3,"jsonrpc":"2.0"}"#)
+        #expect(await s.handle(ping("4")) == #"{"id":4,"jsonrpc":"2.0","result":{}}"#)
+        _ = await s.handle(#"{"jsonrpc":"2.0","id":5,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"example","version":"0.1.0"}}}"#)
+        #expect(await s.handle(#"{"jsonrpc":"2.0","id":6,"method":"ping","params":{"# + newEraMeta + "}}")
+            == #"{"id":6,"jsonrpc":"2.0","result":{}}"#)
+    }
+
     @Test func aLineTooLongIsInvalidRequest() async throws {
         let server = try Server().server
         #expect(await server.handle(.tooLong) == #"{"error":{"code":-32600,"message":"Invalid Request"},"jsonrpc":"2.0"}"#)
@@ -143,10 +161,14 @@ private final class GateRunner: CommandRunner, @unchecked Sendable {
     private let lock = NSLock()
     private var shut = true
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var made: [[String]] = []
     var held: Int { lock.withLock { waiting.count } }
+    /// Every call's arguments, in the order the calls came.
+    var calls: [[String]] { lock.withLock { made } }
 
     func run(_ executable: String, _ arguments: [String], environment: [String: String],
              stdin: Data?, timeout: Duration) async -> CommandResult {
+        lock.withLock { made.append(arguments) }
         await withCheckedContinuation { c in
             let go = lock.withLock { () -> Bool in
                 if shut { waiting.append(c) }
@@ -299,6 +321,12 @@ private func listDesks(id: Int) -> String {
         + #","name":"list_desks","arguments":{"mac":"Attic"}}}"#
 }
 
+/// A new-era `remove_desk` call for Loft, which makes a host call.
+private func removeDesk(id: Int) -> String {
+    #"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{"# + newEraMeta
+        + #","name":"remove_desk","arguments":{"mac":"Attic","desk":"Loft"}}}"#
+}
+
 /// A `ping` with `id`, given as JSON.
 private func ping(_ id: String) -> String {
     #"{"jsonrpc":"2.0","id":\#(id),"method":"ping"}"#
@@ -371,6 +399,28 @@ extension MCPServerTests {
         feed.end()
         await serving.value
         #expect(written.ids == [.int(2)])
+    }
+
+    /// A request cancelled while it waits behind a running call is never started, so a desk the person cancelled
+    /// removing is not removed (the 2026-07-28 cancellation page: a server "SHOULD" "Stop processing the cancelled
+    /// request").
+    @Test func aRequestCancelledInTheQueueIsNotStarted() async throws {
+        let s = try HeldServer()
+        let feed = Feed()
+        let written = Written()
+        let serving = Task { await s.server.serve(feed.stream, write: { written.write($0) }) }
+        feed.send(newDesk(id: 1))
+        #expect(await s.gate.waitFor(1))
+        feed.send(removeDesk(id: 2))
+        feed.send(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}"#)
+        #expect(await feed.waitAsked(4))
+        s.gate.open()
+        feed.end()
+        await serving.value
+        #expect(written.ids == [.int(1)])
+        #expect(!s.gate.calls.isEmpty)
+        #expect(!s.gate.calls.contains { $0.joined(separator: " ").contains("Loft") })
+        #expect(s.checker.checks == 1)
     }
 
     /// A cancel that comes after its request was answered drops nothing: the new era lets a client use the id again

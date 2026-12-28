@@ -6,7 +6,7 @@
 {"error":{"code":-32600,"message":"Invalid Request"},"jsonrpc":"2.0"}
 {"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}
 {"error":{"code":-32601,"message":"Method not found"},"id":"7","jsonrpc":"2.0"}
-{"id":12,"jsonrpc":"2.0","result":{}}
+{"id":12,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"macmosh","version":"@VERSION@"}},"resultType":"complete"}}
 {"id":13,"jsonrpc":"2.0","result":{}}
 {"error":{"code":-32602,"message":"Missing _meta io.modelcontextprotocol/clientCapabilities."},"id":14,"jsonrpc":"2.0"}
 {"error":{"code":-32602,"message":"Invalid params for tools/call: 'name' must be a string"},"id":15,"jsonrpc":"2.0"}

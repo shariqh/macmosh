@@ -23,10 +23,11 @@ public actor MCPServer {
     // MARK: - The serve loop
 
     /// Reads `input` and writes each reply with `write`, one at a time and in the order the lines came (design 3 and
-    /// 4). It keeps reading while a call runs, so a `notifications/cancelled` line is seen at once: a reply for the id
-    /// it names that is not yet written is dropped, as the stdio transport says a server must send nothing more for
-    /// a request the client cancelled; the work itself is not stopped (Ruling R10). At the end of input it answers
-    /// the running call and the queue, then returns. It returns at once when `write` returns false (the client has
+    /// 4). It keeps reading while a call runs, so a `notifications/cancelled` line is seen at once. A request it names
+    /// that still waits in the queue is never started and gets no reply, as the cancellation page says a server
+    /// "SHOULD" "Stop processing the cancelled request"; one that is already running is not stopped, but its reply is dropped, as the stdio
+    /// transport says a server must send nothing more for a request the client cancelled (Ruling R10, revised 28
+    /// December 2026). At the end of input it answers the running call and the queue, then returns. It returns at once when `write` returns false (the client has
     /// gone), and once its task is cancelled it writes nothing more. `write` may block on a full pipe, so it runs on a
     /// thread of its own.
     ///
@@ -35,12 +36,21 @@ public actor MCPServer {
     /// shows `serve` returning over an `AsyncStream` that never ends). A `LineReader` thread behind `input` then stays
     /// in `read(2)` until its descriptor reaches its end; the lines it reads meanwhile go nowhere.
     ///
-    /// Each line gets its place in the input. A cancel drops only the reply of an earlier line with its id, and it is
+    /// Each line gets its place in the input. A cancel applies only to an earlier line with its id, and it is
     /// forgotten once the loop reaches it: by then every earlier line is answered. So a cancel that comes after its
     /// answer drops nothing, and a later request may use the id again, which the 2026-07-28 basic page allows once the
     /// client has its answer (its cancellation page: a late cancel "MUST" be handled gracefully).
     public func serve(_ input: AsyncStream<LineItem>, write: @escaping @Sendable (String) -> Bool) async {
         let cancelled = OSAllocatedUnfairLock<[(id: RPCID, at: Int)]>(initialState: [])
+        /// Whether a cancel read after the line at `at` names its id; that cancel is then used up.
+        func takeCancel(_ item: LineItem, _ at: Int) -> Bool {
+            guard let id = Self.requestID(item) else { return false }
+            return cancelled.withLock { entries in
+                guard let i = entries.firstIndex(where: { $0.id == id && $0.at > at }) else { return false }
+                entries.remove(at: i)
+                return true
+            }
+        }
         let (queue, queued) = AsyncStream<(at: Int, item: LineItem)>.makeStream()
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
@@ -55,15 +65,12 @@ public actor MCPServer {
             for await (at, item) in queue {
                 guard !Task.isCancelled else { break }
                 if Self.cancelledID(item) != nil { cancelled.withLock { $0.removeAll { $0.at == at } } }
+                // Cancelled before it started: not started at all.
+                if takeCancel(item, at) { continue }
                 guard let reply = await handle(item) else { continue }
                 guard !Task.isCancelled else { break }
-                if let id = Self.requestID(item), cancelled.withLock({ entries in
-                    guard let i = entries.firstIndex(where: { $0.id == id && $0.at > at }) else { return false }
-                    entries.remove(at: i)
-                    return true
-                }) {
-                    continue
-                }
+                // Cancelled while it ran: it finished, but its reply is not written.
+                if takeCancel(item, at) { continue }
                 guard await awaitOnOwnThread({ write(reply) }) else { break }
             }
             group.cancelAll()
@@ -103,8 +110,8 @@ public actor MCPServer {
         case .failure(let error):
             return error.line()
         case .success(.notification):
-            // `notifications/cancelled` stops no work (a non-goal); `serve` drops the reply for its id when that is
-            // not yet written (Ruling R10).
+            // `notifications/cancelled` stops no running work (a non-goal); `serve` does not start a request it names
+            // that still waits, and drops the reply of one that runs (Ruling R10).
             return nil
         case .success(.request(let id, let method, let params)):
             switch await answer(method, params ?? [:]) {
@@ -121,8 +128,12 @@ public actor MCPServer {
     private func answer(_ method: String, _ params: [String: JSONValue]) async -> Result<JSONValue, RPCError> {
         switch method {
         case "ping":
-            // Answered in both eras, with or without `_meta`: answering it costs nothing (design 3, Ruling R10).
-            return .success(.object([:]))
+            // Answered in both eras: answering it costs nothing (design 3, Ruling R10). One that carries the new era's
+            // `_meta` is a 2026-07-28 request, whose result "MUST include a `resultType` field" (basic page), so it is
+            // checked and wrapped as any other; one with no such `_meta`, or after an `initialize`, gets `{}`.
+            guard !legacy, Self.carriesNewEraMeta(params) else { return .success(.object([:])) }
+            if let error = Self.checkMeta(params) { return .failure(error) }
+            return .success(modern([:]))
         case "initialize":
             legacy = true
             return .success(.object([
@@ -201,8 +212,15 @@ public actor MCPServer {
         return nil
     }
 
-    /// Every new-era result built here says it is complete and names the server (S13). `ping`'s `{}` never comes
-    /// here: it is the same in both eras (Ruling R10).
+    /// Whether `params._meta` holds either of the new era's request fields, complete or not.
+    private static func carriesNewEraMeta(_ params: [String: JSONValue]) -> Bool {
+        guard case .object(let meta)? = params["_meta"] else { return false }
+        return meta["io.modelcontextprotocol/protocolVersion"] != nil
+            || meta["io.modelcontextprotocol/clientCapabilities"] != nil
+    }
+
+    /// Every new-era result built here says it is complete and names the server (S13). A `ping`'s `{}`, with no new
+    /// era `_meta` or in the old era, never comes here (Ruling R10).
     private func modern(_ result: [String: JSONValue], cached: Bool = false) -> JSONValue {
         var o = result
         if cached { o.merge(Self.cache) { given, _ in given } }
