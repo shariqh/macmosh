@@ -164,7 +164,11 @@ public struct AgentActions: Sendable {
                      _ body: (CheckResult, QuietInteraction) async -> DeskResult,
                      done: (Workhorse, String) -> AgentResult) async -> AgentResult {
         let found: Workhorse
-        do { found = try store.find(mac) } catch { return Self.storeFailure(error) }
+        // The plain form's rule (`DeskCommand.swift`'s `checkedForDesk`, #494): a command given a Mac's name finds This
+        // Mac whether the Desks on this Mac box is ticked or not.
+        do {
+            found = try WorkhorseList.find(store, includeThisMac: WorkhorseList.forCommand(store, named: true), mac)
+        } catch { return Self.storeFailure(error) }
         let check = await checker.check(found)
         await save(check)
         if let stop = before?(check) { return stop }

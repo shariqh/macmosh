@@ -83,6 +83,15 @@ private func rename(mac: String? = "Attic", desk: String? = "Loft", newName: Str
     Rename(mac: mac, desk: desk, newName: newName)
 }
 
+/// Puts a stand-in script where This Mac's goes in the fixture's temporary folder, so its desk commands run it there
+/// (on the fixture's `FakeRunner`), and ticks the Desks on this Mac box or leaves it unticked.
+private func addThisMac(to f: Fixture, ticked: Bool) throws {
+    let script = try #require(LocalInvocation.scriptFile(f.paths))
+    try FileManager.default.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data("#!/bin/bash\n".utf8).write(to: script)
+    try f.store.updateSettings { $0.desksOnThisMac = ticked }
+}
+
 @Suite struct AgentActionsTests {
     @Test func newDeskOnAReadyMac() async throws {
         let f = try Fixture()
@@ -352,6 +361,73 @@ private func rename(mac: String? = "Attic", desk: String? = "Loft", newName: Str
         let r = await f.actions.addWindow(mac: "ATTIC", desk: "Loft", face: .tool)
         #expect(r.ok)
         #expect(r.mac == "attic")
+    }
+
+    /// `--json` finds its Mac by the plain form's rule (`WorkhorseList.forCommand(store, named: true)`, #494): the
+    /// name This Mac in any case, or its id, works whether the Desks on this Mac box is ticked or not, and the script
+    /// runs on this Mac, with no ssh.
+    @Test(arguments: [false, true])
+    func theFourActionsRunOnThisMacWhetherTheBoxIsTickedOrNot(ticked: Bool) async throws {
+        let f = try Fixture()
+        try addThisMac(to: f, ticked: ticked)
+        let made = await f.cli(newDesk(mac: "This Mac"))
+        #expect(made.line == #"{"desk":"Loft","mac":"@this-mac","message":"Created the desk Loft on This Mac.","ok":true}"#)
+        let renamed = await f.cli(rename(mac: "this mac"))
+        let removed = await f.actions.removeDesk(mac: "THIS MAC", desk: "Den", kill: false, face: .commandLine)
+        let window = await f.actions.addWindow(mac: Workhorse.thisMacID, desk: "Loft", face: .commandLine)
+        for r in [made, renamed, removed, window] {
+            #expect(r.ok, "\(r.line)")
+            #expect(r.mac == Workhorse.thisMacID, "\(r.line)")
+        }
+        #expect(f.checker.checks == 4)
+        let local = try #require(LocalInvocation.argv(f.paths, []))
+        #expect(f.host.calls.count == 4)
+        for call in f.host.calls {
+            #expect(!isRemoteLine(call.argv))
+            #expect(Array(call.argv.prefix(local.count)) == local)
+        }
+        #expect(f.host.calls.map { Array($0.argv.dropFirst(local.count).prefix(1)) }
+                == [["desk-new"], ["desk-rename"], ["desk-remove"], ["window-new"]])
+        #expect(f.warnings.all.isEmpty)
+    }
+
+    /// The check's save goes through `store.absorb`, which finds no This Mac in the saved list and writes nothing: the
+    /// saved remote Macs are as they were, byte for byte, with no This Mac row.
+    @Test(arguments: [false, true])
+    func anActionOnThisMacLeavesTheSavedRemoteMacsAsTheyWere(ticked: Bool) async throws {
+        let f = try Fixture()
+        try addThisMac(to: f, ticked: ticked)
+        let before = try Data(contentsOf: f.paths.workhorsesFile)
+        let r = await f.cli(newDesk(mac: "This Mac"))
+        #expect(r.ok, "\(r.line)")
+        #expect(try Data(contentsOf: f.paths.workhorsesFile) == before)
+        #expect(try f.store.load().map(\.id) == ["attic"])
+        #expect(f.warnings.all.isEmpty)
+    }
+
+    /// The plain form's rule looks in the saved list first, so a remote Mac saved under the name This Mac is the one
+    /// found by that name; its id still names This Mac.
+    @Test func aRemoteMacSavedAsThisMacIsFoundByThatName() async throws {
+        let f = try Fixture(saved: [attic, .sample(id: "spare", name: "This Mac")])
+        try addThisMac(to: f, ticked: true)
+        #expect(await f.actions.addWindow(mac: "This Mac", desk: "Loft", face: .commandLine).mac == "spare")
+        #expect(await f.actions.addWindow(mac: Workhorse.thisMacID, desk: "Loft", face: .commandLine).mac
+                == Workhorse.thisMacID)
+    }
+
+    /// With no `hostHome` (as under `MACMOSH_SUPPORT_DIR`) there is no This Mac, for `--json` as for the plain form.
+    @Test func withNoHostHomeThisMacIsUnknownMac() async throws {
+        let root = try temporaryPaths()
+        let paths = Paths(supportDir: root.supportDir, sshDir: root.sshDir, hostHome: nil)
+        let store = WorkhorseStore(paths: paths)
+        try store.save([attic])
+        let checker = ScriptedChecker([ready()])
+        let actions = AgentActions(checker: checker, commands: HostCommands(runner: FakeRunner { _ in FakeRunner.ok() },
+                                                                            paths: paths),
+                                   store: store, warn: { _ in })
+        let r = await actions.addWindow(mac: "This Mac", desk: "Loft", face: .commandLine)
+        #expect(r.line == #"{"cause":"unknown-mac","message":"No remote Mac called \"This Mac\".","ok":false}"#)
+        #expect(checker.checks == 0)
     }
 
     @Test func aDashNamedDeskIsRemovedWithDoubleDash() async throws {
