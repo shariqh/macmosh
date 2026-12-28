@@ -184,9 +184,8 @@ public final class SettingsRunner: ObservableObject {
     /// changes of one key would end in no fixed order (the store's lock, `updateSettings`, keeps the other keys, here
     /// and for a writer outside this runner, such as `WindowActionRunner.updateThisMac`). The queue orders only the
     /// work, not what each caller then does on the main actor: that is the turn wait in `inOrder` (`turns`), without
-    /// which a read asked
-    /// before a change of Open at login could still show its older status after the change's newer one, and the log
-    /// lines of two changes could swap (issue #435).
+    /// which a read asked before a change of Open at login could still show its older status after the change's newer
+    /// one, and the log lines of two changes could swap (issue #435).
     ///
     /// A workhorse field's save (`save(_:of:typed:shown:)`, another file, under the store's own lock) does not go
     /// through it, and runs on a thread of its own instead; nor do the removals, which are not this runner's.
