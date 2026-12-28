@@ -61,7 +61,8 @@ public struct WindowActivity: Sendable, Equatable {
 /// (step 5) in this process (main window design, section 7.2),
 /// through `DeskFlow` with a `QuietInteraction`, so nothing can wait on a question. Each is one key-only,
 /// batch ssh call with its input closed and a 15-second limit (`HostCommands`), to the address that last
-/// answered (the refresher's last check). It belongs to the app, not to the window, so an action started just
+/// answered (the refresher's last check); This Mac's run its script here instead, with no ssh (`LocalInvocation`,
+/// #136). It belongs to the app, not to the window, so an action started just
 /// before the window closes still finishes.
 ///
 /// While an action runs, `activity` says so (its button reads "Making…", "Renaming…" or "Removing…"). When it

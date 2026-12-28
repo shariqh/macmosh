@@ -11,7 +11,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// version wrote still shows it. A click or a drag out of the menu bar stores true or false.
     public var showsInMenuBar: Bool?
     /// Whether This Mac is listed with desks of its own (#136, design 5 (c)). Absent means off, so a file an older
-    /// version wrote, or none, lists no This Mac. An older version drops the key when it saves the file.
+    /// version wrote, or none, lists no This Mac. An older version drops this key and the two below when it saves
+    /// the file.
     public var desksOnThisMac: Bool?
     /// This Mac's projects folder and last desk command (design 5 (e)). This Mac is never saved in workhorses.json,
     /// so the two fields a remote Mac keeps in its record live here.

@@ -95,7 +95,7 @@ macOS asks once per terminal app, the first time MacMosh opens a tab there, and 
 
 ### Desks on this Mac
 
-You can also keep desks on the Mac you sit at. Tick `Desks on this Mac` in Settings; it is off by default. This Mac then appears last in the menu and the window, with its desks, like a remote Mac. It needs tmux on this Mac. Without tmux it shows `Needs tmux`.
+You can also keep desks on the Mac you sit at. Tick `Desks on this Mac` in Settings; it is off by default. This Mac then appears last in the window with its desks, like a remote Mac, and last in the menu unless it needs you. It needs tmux on this Mac. Without tmux it shows `Needs tmux`.
 
 Unticking the box hides This Mac. Its desks keep running. On the command line, `connect`, `desk`, `desks`, `folders` and `status` with the name `This Mac` work whether the box is ticked or not. `status` and `list` with no name include This Mac only while the box is ticked.
 
