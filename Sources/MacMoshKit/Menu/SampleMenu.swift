@@ -96,10 +96,11 @@ public enum SampleMenu: String, CaseIterable, Sendable {
     }
 
     /// The sample's tab records: a folder of the sample's own under the temporary folder, never the real
-    /// support folder, with a stand-in that says every record's process is alive.
+    /// support folder, with a stand-in that says every record's process is alive. It has no script folder, so a
+    /// sample never runs anything on this Mac.
     static var records: TabRecordStore {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("macmosh-sample", isDirectory: true)
-        return TabRecordStore(paths: Paths(supportDir: folder, sshDir: folder), probe: SampleAlive())
+        return TabRecordStore(paths: Paths(supportDir: folder, sshDir: folder, hostHome: nil), probe: SampleAlive())
     }
 
     // MARK: The samples

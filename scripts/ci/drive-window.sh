@@ -39,6 +39,10 @@
 # sheet does not open, refuse a name or name its window, Name or Name it after the program running in it (Use its
 # program's name before look step 4) does not send its exact arguments, or the row does not show the name after the
 # check.
+# A form's success shows its Mac's page (issue #327): in "window-forms", Command-comma with the Rename form open asks
+# for Settings (a picture, rename-settings-behind), and "after Rename the window shows its Mac's page again" fails
+# when Attic's sidebar row is not selected or another row is, and is DIFFERS when a row gives no selected state;
+# NOT-SHOWN when Settings never showed behind the form.
 # The Settings page (issue 157, the "window-settings" sample) fails as settings_sample says.
 # Look step 1 adds two checks to the "six-desks" sample: Tab moves keyboard focus across the page's buttons (it fails
 # when Check now, New desk… or a desk's Open is never reached in 25 presses of Tab, or a press sets off the menu-open
@@ -198,6 +202,8 @@
 # brought forward, adds the finding "with MacMosh behind another app, the M's line brings its window in front" (PASS when
 # windowtool's order names MacMosh first within 3 s of the click, DIFFERS otherwise; the detail has the order before the
 # click, since Finder may have no window there, and after it).
+# Desks on this Mac (#136) adds the "window-this-mac" sample, run after window-sidebar: the remote Mac Attic and This
+# Mac, both Ready, This Mac with the desks Den and Loft; this_mac_sample says what fails.
 set -uo pipefail
 
 # No argument: every sample. saved-state: only saved_state_sample. Anything else is refused before anything is started
@@ -957,6 +963,46 @@ sidebar_sample() {
     f=$(applog "$since" | grep -cE "menu opened|menu tracking")
     result "$([ "$f" -eq 0 ] && echo PASS || echo FAIL)" "Tab and Space set off no menu-open signal" \
         "$f 'menu opened' or 'menu tracking' line(s) since the first Tab"
+    stop_app
+}
+
+# The "window-this-mac" sample (#136): the remote Mac Attic and This Mac, the Mac you sit at, both Ready; This Mac has
+# the desks Den and Loft. Each check fails on a miss: the menu has This Mac's line, its sidebar row reads its name and
+# second line, a click on the row shows its page, and the page lists Den and Loft. Pictures: menu (the whole screen)
+# and this-mac-page.
+this_mac_sample() {
+    local found v check
+    start_app window-this-mac || return
+    check="the menu has a line for This Mac"
+    if open_menu; then
+        found=$(max find top "This Mac" | grep '^found' | tail -n 1)
+        if [ -n "$found" ]; then
+            result PASS "$check" "$found"
+        else
+            result FAIL "$check" "no line [This Mac] in the menu"
+        fi
+        snap_screen menu
+        close_menu
+    else
+        result FAIL "$check" "no menu window within 6 s of the click on the menu-bar item"
+    fi
+    if ! open_window; then stop_app; return; fi
+    sleep 1
+    v=$(val "sidebar.@this-mac")
+    result "$([ "$v" = "This Mac, Ready · 2 desks" ] && echo PASS || echo FAIL)" \
+        "This Mac's sidebar row reads its name and second line" "sidebar.@this-mac reads: ${v:-nothing}"
+    check="a click on This Mac's row shows its page"
+    if click_id "sidebar.@this-mac"; then
+        sleep 1.5
+        v=$(val "page.headline")
+        result "$([ "$v" = "This Mac · Ready" ] && echo PASS || echo FAIL)" "$check" "page.headline reads: ${v:-nothing}"
+        expect_row "This Mac's page lists Den" Den "Den, "
+        expect_row "This Mac's page lists Loft" Loft "Loft, "
+    else
+        result FAIL "$check" "no sidebar row for This Mac"
+    fi
+    rest_on_title
+    snap this-mac-page
     stop_app
 }
 
@@ -1962,6 +2008,16 @@ forms_sample() {
         tool type "api-v2" > /dev/null
         sleep 0.5
         snap rename-filled
+        # Issue #327: Command-comma with the form open shows Settings behind it; once renamed, the window shows
+        # Attic's page again. NOT-SHOWN when Settings never showed. A click in the field gives it the keys back.
+        local asked rc="after Rename the window shows its Mac's page again"
+        tool chord , cmd > /dev/null
+        deadline=$((SECONDS + 3))
+        while asked=$(wax isselected sidebar.settings | grep -E '^(isselected|notfound)' | tail -n 1)
+              [ "$asked" != "isselected true" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.5; done
+        snap rename-settings-behind
+        click_id "form.newName" > /dev/null
+        sleep 0.4
         since=$(moment)
         tool keys 36 1 100 > /dev/null
         expect_log "Rename sends the exact arguments" "$since" \
@@ -1971,6 +2027,11 @@ forms_sample() {
             result PASS "the Rename form closes once renamed" "form.rename gone"
         else
             result FAIL "the Rename form closes once renamed" "$(app_down "the sheet is still there")"
+        fi
+        if [ "$asked" = "isselected true" ]; then
+            selected_only "$rc" sidebar.attic sidebar.settings sidebar.addMac
+        else
+            result NOT-SHOWN "$rc" "Command-comma with the form open did not show Settings: sidebar.settings ${asked:-no answer}"
         fi
         expect_value "the page says what Rename did" "page.result" "Renamed api to api-v2 on Attic." 10
         if gone_id "desk.api" 8 && wait_id "desk.api-v2" 2; then
@@ -3305,6 +3366,11 @@ PY
         # shellcheck disable=SC2088 # the text typed, a tilde and all
         clear_field "settings.attic.keyFile" && tool type "~/.ssh/still_no_key" > /dev/null
         sleep 0.5
+        # What the field holds before the page is left, for the FAIL row below: whether the typed text reached it or
+        # was not sent as the page went (issue #272). val prints nothing for a read that got no value; wax's answer is
+        # in driver.log, unless no app was started.
+        local key_held
+        key_held=$(val settings.attic.keyFile)
         click_id "sidebar.attic" > /dev/null
         sleep 1.5
         click_id "sidebar.settings" > /dev/null
@@ -3321,7 +3387,7 @@ PY
             snap refusal-kept
         else
             result FAIL "a key file refused as the page was left is still explained there" \
-                "no settings.attic.keyFile.line; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
+                "no settings.attic.keyFile.line; field held: \"$key_held\"; log: $(setting_lines "$typed_since" | tr '\n' '|' | sed 's/|$//')"
             snap refusal-lost
         fi
     else
@@ -4674,6 +4740,9 @@ login_sample() {
     login_step "Open at login starts clear, with no line" "" 0 no no login-off login_open || { stop_app; return; }
     v=$(checked settings.thisMac.showInMenuBar)
     result "$([ "$v" = "checked 1" ] && echo PASS || echo FAIL)" "Show in menu bar starts ticked" "settings.thisMac.showInMenuBar: ${v:-no answer}"
+    # Desks on this Mac (#136): the sample's settings.json has no such key, and absent is off.
+    v=$(checked settings.thisMac.desksOnThisMac)
+    result "$([ "$v" = "checked 0" ] && echo PASS || echo FAIL)" "Desks on this Mac starts clear" "settings.thisMac.desksOnThisMac: ${v:-no answer}"
     login_step "ticking Open at login registers it and shows it ticked" "login item: on ok" 1 no no login-on login_click || { stop_app; return; }
     login_step "the page opened again shows Open at login ticked, with no line" "" 1 no no login-enabled login_reopen || { stop_app; return; }
     login_step "clearing Open at login unregisters it and shows it clear" "login item: off ok" 0 no no login-cleared login_click || { stop_app; return; }
@@ -5228,6 +5297,7 @@ else
     ready_then_locked
     two_workhorses
     sidebar_sample
+    this_mac_sample
     long_folder
     unreadable_list
     no_workhorses

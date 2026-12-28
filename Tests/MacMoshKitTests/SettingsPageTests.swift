@@ -43,6 +43,18 @@ import Testing
         #expect(!given.showInMenuBar)
     }
 
+    /// #136, design 5 (c): the box is in This Mac's section and off until it is ticked; an unreadable file is off too,
+    /// as `AppSettings.desksOnThisMac(in:)` reads it.
+    @Test func theBoxIsInThisMacsSectionAndOffByDefault() {
+        let plain = page([attic]).thisMac
+        #expect(plain.desksOnThisMacLabel == "Desks on this Mac")
+        #expect(SettingsWords.desksOnThisMac == "Desks on this Mac")
+        #expect(!plain.desksOnThisMac)
+        #expect(page([attic], settings: AppSettings(desksOnThisMac: true)).thisMac.desksOnThisMac)
+        #expect(!page([attic], settings: AppSettings(desksOnThisMac: false)).thisMac.desksOnThisMac)
+        #expect(!page([attic], settings: nil, settingsProblem: "settings.json: it is damaged.").thisMac.desksOnThisMac)
+    }
+
     /// Rule 15: with no settings the box still shows what this run knows, and the login box does not use the file.
     @Test func anUnreadableSettingsFileKeepsBothBoxes() {
         let p = page([attic], settings: nil, settingsProblem: "settings.json: it is damaged.",

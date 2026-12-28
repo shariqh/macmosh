@@ -1121,6 +1121,325 @@ private final class Saved: @unchecked Sendable {
         #expect(r.scripts.failed == ["attic", "spare"])
         #expect(Set(copies.all.map(\.id)) == ["attic", "spare"])
     }
+
+    // MARK: This Mac's script and agent (#136, Task 7b)
+
+    /// This Mac's check as a stand-in gather gives it: with no script, `Needs setting up`; else a report whose agent
+    /// line says `agent`.
+    nonisolated private static func thisMacFound(script: Bool = true, agent: Bool = false) -> Gathered {
+        guard script else {
+            return .checked(.sample(.notSetUp(.hostScriptMissing), workhorse: .thisMac(user: "alex")))
+        }
+        var s = HostStatus()
+        s.agentInstalled = agent
+        s.serverUp = true
+        s.consoleUser = "alex"
+        return .checked(.sample(.ready(signIns: true), workhorse: .thisMac(user: "alex"), status: s,
+                                reportedScriptVersion: HostScript.version))
+    }
+
+    /// A runner that records each line and, while shut, holds every call until `open()`. No sleeps.
+    private final class HeldRunner: CommandRunner, @unchecked Sendable {
+        private let lock = NSLock()
+        private var made: [[String]] = []
+        private var shut: Bool
+        private var held: [CheckedContinuation<Void, Never>] = []
+
+        init(shut: Bool) { self.shut = shut }
+
+        var calls: [[String]] { lock.withLock { made } }
+
+        func run(_ executable: String, _ arguments: [String], environment: [String: String],
+                 stdin: Data?, timeout: Duration) async -> CommandResult {
+            let wait: Bool = lock.withLock {
+                made.append([executable] + arguments)
+                return shut
+            }
+            if wait {
+                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                    let now: Bool = lock.withLock {
+                        if shut { held.append(c); return false }
+                        return true
+                    }
+                    if now { c.resume() }
+                }
+            }
+            return FakeRunner.ok()
+        }
+
+        func open() {
+            let waiting: [CheckedContinuation<Void, Never>] = lock.withLock {
+                shut = false
+                defer { held = [] }
+                return held
+            }
+            for c in waiting { c.resume() }
+        }
+    }
+
+    /// `hostHome` made, with a script file in it.
+    private func placeScript(in paths: Paths) throws {
+        try FileManager.default.createDirectory(at: try #require(paths.hostHome), withIntermediateDirectories: true)
+        try Data("#!/bin/bash\n".utf8).write(to: try #require(LocalInvocation.scriptFile(paths)))
+    }
+
+    /// A refresher whose list is `load`'s and whose every gather gives the next of `steps` (the last one again once
+    /// they run out); This Mac's installer writes only under `paths`, runs only `runner`, and finds tmux at `tmux`.
+    /// The clock is `now`, `t0` by default.
+    private func settingUp(_ paths: Paths, runner: CommandRunner, tmux: String? = "/opt/homebrew/bin/tmux",
+                           load: @escaping @Sendable () -> [Workhorse] = { [.thisMac(user: "alex")] },
+                           steps: [[Gathered]] = [[MenuRefresherTests.thisMacFound(script: false)]],
+                           now: (@Sendable () -> Date)? = nil) -> MenuRefresher {
+        let look = LocalLook(scriptExists: LocalLook.standard.scriptExists, tmuxPath: { _ in tmux })
+        let setup = LocalInstaller(paths: paths, runner: runner, look: look, token: { "0123456789abcdef" })
+        let script = Box(steps), t0 = Self.t0
+        return MenuRefresher(load: load,
+                             gather: { _ in
+                                 let all = script.value
+                                 if all.count > 1 { script.value = Array(all.dropFirst()) }
+                                 return all.first ?? []
+                             },
+                             save: { _ in }, log: { _ in }, pause: { _ in }, now: now ?? { t0 }, thisMacSetup: setup)
+    }
+
+    @Test func nothingIsWrittenWithoutTmux() async throws {
+        let paths = try temporaryPaths(), runner = FakeRunner { _ in FakeRunner.ok() }
+        let r = settingUp(paths, runner: runner, tmux: nil)
+        await r.refresh()
+        await r.refresh()
+        await r.thisMacSetupEnded()
+        #expect(!FileManager.default.fileExists(atPath: try #require(paths.hostHome).path))
+        #expect(runner.calls.isEmpty)
+        #expect(r.thisMacProblem == nil)
+    }
+
+    @Test func theFirstRoundWritesTheScriptThenRunsTheAgent() async throws {
+        let paths = try temporaryPaths(), runner = FakeRunner { _ in FakeRunner.ok() }
+        let r = settingUp(paths, runner: runner)
+        await r.refresh()
+        await r.thisMacSetupEnded()
+        let script = try #require(LocalInvocation.scriptFile(paths))
+        #expect(FileManager.default.contents(atPath: script.path) == Data(HostScript.source.utf8))
+        #expect(runner.calls.map(\.argv) == [try #require(LocalInvocation.argv(paths, ["install-agent"]))])
+        #expect(r.thisMacProblem == nil)
+    }
+
+    @Test func aFailedSetupShowsOneSentence() async throws {
+        let t = try temporaryPaths()
+        let locked = t.sshDir.deletingLastPathComponent().appendingPathComponent("locked", isDirectory: true)
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        let paths = Paths(supportDir: t.supportDir, sshDir: t.sshDir,
+                          hostHome: locked.appendingPathComponent(".macmosh", isDirectory: true))
+        let runner = FakeRunner { _ in FakeRunner.ok() }
+        let r = settingUp(paths, runner: runner)
+        await r.refresh()
+        await r.thisMacSetupEnded()
+        #expect(r.thisMacProblem == "Couldn't set up MacMosh's script on This Mac.")
+        #expect(LocalInstaller.couldntSetUp == "Couldn't set up MacMosh's script on This Mac.")
+        // The agent is not tried after a failed first install.
+        #expect(runner.calls.isEmpty)
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: locked.path)) ?? []).isEmpty)
+    }
+
+    @Test func theSentenceGoesWhenThisMacLeavesTheList() async throws {
+        let t = try temporaryPaths()
+        let notAFolder = t.sshDir.deletingLastPathComponent().appendingPathComponent(".macmosh")
+        try Data("x".utf8).write(to: notAFolder)
+        let paths = Paths(supportDir: t.supportDir, sshDir: t.sshDir, hostHome: notAFolder)
+        let listed = Box(true)
+        let r = settingUp(paths, runner: FakeRunner { _ in FakeRunner.ok() },
+                          load: { listed.value ? [.thisMac(user: "alex")] : [] },
+                          steps: [[Self.thisMacFound(script: false)], []])
+        await r.refresh()
+        #expect(r.thisMacProblem == LocalInstaller.couldntSetUp)
+        listed.value = false
+        await r.refresh()
+        #expect(r.thisMacProblem == nil)
+    }
+
+    /// Leaving the list starts the retry record afresh: after two failed first installs, This Mac taken off the list
+    /// and put back gets its first install in the next round, and the sentence again when it fails.
+    @Test func comingBackToTheListTriesTheFirstInstallAtOnce() async throws {
+        let t = try temporaryPaths()
+        let notAFolder = t.sshDir.deletingLastPathComponent().appendingPathComponent(".macmosh")
+        try Data("x".utf8).write(to: notAFolder)
+        let paths = Paths(supportDir: t.supportDir, sshDir: t.sshDir, hostHome: notAFolder)
+        let listed = Box(true)
+        let missing = [Self.thisMacFound(script: false)]
+        let r = settingUp(paths, runner: FakeRunner { _ in FakeRunner.ok() },
+                          load: { listed.value ? [.thisMac(user: "alex")] : [] },
+                          steps: [missing, missing, [], missing])
+        await r.refresh()
+        await r.refresh()   // the second failure: the next try waits ten minutes
+        #expect(r.thisMacProblem == LocalInstaller.couldntSetUp)
+        listed.value = false
+        await r.refresh()
+        #expect(r.thisMacProblem == nil)
+        listed.value = true
+        await r.refresh()   // the same moment: only a fresh record lets this round try
+        #expect(r.thisMacProblem == LocalInstaller.couldntSetUp)
+    }
+
+    /// A round that finds the script there takes the sentence away, whoever put the script there.
+    @Test func theSentenceGoesWhenTheScriptIsThere() async throws {
+        let t = try temporaryPaths()
+        let home = t.sshDir.deletingLastPathComponent().appendingPathComponent(".macmosh")
+        try Data("x".utf8).write(to: home)
+        let paths = Paths(supportDir: t.supportDir, sshDir: t.sshDir, hostHome: home)
+        let r = settingUp(paths, runner: FakeRunner { _ in FakeRunner.ok() },
+                          steps: [[Self.thisMacFound(script: false)], [Self.thisMacFound(agent: true)]])
+        await r.refresh()
+        #expect(r.thisMacProblem == LocalInstaller.couldntSetUp)
+        try FileManager.default.removeItem(at: home)
+        try placeScript(in: paths)
+        await r.refresh()
+        await r.thisMacSetupEnded()
+        #expect(r.thisMacProblem == nil)
+    }
+
+    /// Only a step the round runs is asked of the retry record: a round with no report (a status time-out) leaves a
+    /// failing agent's record, so the next report that says the agent is missing waits out `ScriptUpdates.retryAfter`
+    /// (design part 9).
+    @Test func aRoundWithNoReportKeepsTheAgentsRetryRecord() async throws {
+        let paths = try temporaryPaths(), runner = FakeRunner { _ in FakeRunner.failed(1) }
+        try placeScript(in: paths)
+        let missing = [Self.thisMacFound(agent: false)]
+        let noReport: [Gathered] = [.checked(.sample(.notSetUp(.unreadableReport), workhorse: .thisMac(user: "alex")))]
+        let clock = Box(Self.t0)
+        let r = settingUp(paths, runner: runner, steps: [missing, missing, noReport, missing],
+                          now: { clock.value })
+        for _ in 0..<3 {   // no report yet, then two failed agent runs
+            await r.refresh()
+            await r.thisMacSetupEnded()
+        }
+        #expect(runner.calls.count == 2)
+        await r.refresh()   // the report from the round before is the time-out's
+        await r.thisMacSetupEnded()
+        await r.refresh()
+        await r.thisMacSetupEnded()
+        #expect(runner.calls.count == 2)
+        clock.value = Self.t0.addingTimeInterval(ScriptUpdates.retryAfter)
+        await r.refresh()
+        await r.thisMacSetupEnded()
+        #expect(runner.calls.count == 3)
+        #expect(runner.calls.allSatisfy { $0.argv.last == "install-agent" })
+    }
+
+    @Test func theAgentIsNeverReinstalledWhileItIsThere() async throws {
+        let paths = try temporaryPaths(), runner = FakeRunner { _ in FakeRunner.ok() }
+        try placeScript(in: paths)
+        let r = settingUp(paths, runner: runner, steps: [[Self.thisMacFound(agent: true)]])
+        for _ in 0..<3 { await r.refresh() }
+        await r.thisMacSetupEnded()
+        #expect(!runner.calls.contains { $0.argv.contains("install-agent") })
+        #expect(runner.calls.isEmpty)
+    }
+
+    /// A report taken before the agent's own install ended still says it is missing; only a check that started after
+    /// that end is acted on (Review Focus 1).
+    @Test func anAgentJustInstalledIsNotInstalledAgainFromAnEarlierReport() async throws {
+        let paths = try temporaryPaths(), runner = FakeRunner { _ in FakeRunner.ok() }
+        let missing = [Self.thisMacFound(agent: false)]
+        let r = settingUp(paths, runner: runner, steps: [missing, missing, missing])
+        await r.refresh()   // the first install, then the agent
+        await r.thisMacSetupEnded()
+        #expect(runner.calls.count == 1)
+        await r.refresh()   // round 1's report was taken while the agent was being installed
+        await r.thisMacSetupEnded()
+        #expect(runner.calls.count == 1)
+        await r.refresh()   // round 2's check started after the install ended, and still finds no agent
+        await r.thisMacSetupEnded()
+        #expect(runner.calls.count == 2)
+        #expect(runner.calls.allSatisfy { $0.argv.last == "install-agent" })
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRoundNeverWaitsForTheAgent() async throws {
+        let paths = try temporaryPaths(), runner = HeldRunner(shut: true)
+        try placeScript(in: paths)
+        let r = settingUp(paths, runner: runner, steps: [[Self.thisMacFound(agent: false)]])
+        await r.refresh()   // no report yet: nothing to do
+        #expect(runner.calls.isEmpty)
+        await withTaskCancellationHandler { await r.refresh() } onCancel: { runner.open() }
+        // The agent's run is held, and the round has ended.
+        #expect(runner.calls.count == 1)
+        #expect(r.checksDone == 2)
+        await withTaskCancellationHandler { await r.refresh() } onCancel: { runner.open() }
+        // One at a time: the run still held is not started again.
+        #expect(r.checksDone == 3)
+        #expect(runner.calls.count == 1)
+        runner.open()
+        await r.thisMacSetupEnded()
+        #expect(runner.calls.first?.last == "install-agent")
+    }
+
+    @Test func nothingLocalRunsWhenThisMacIsNotListed() async throws {
+        let paths = try temporaryPaths(), runner = FakeRunner { _ in FakeRunner.ok() }
+        let r = settingUp(paths, runner: runner, load: { [.sample(id: "attic", name: "Attic")] },
+                          steps: [[.checked(.sampleReady(id: "attic", name: "Attic"))]])
+        await r.refresh()
+        await r.refresh()
+        await r.thisMacSetupEnded()
+        #expect(!FileManager.default.fileExists(atPath: try #require(paths.hostHome).path))
+        #expect(runner.calls.isEmpty)
+        #expect(r.thisMacProblem == nil)
+    }
+
+    // MARK: The box (#136, Task 13)
+
+    /// A refresher shaped like `standard()`'s, on `paths`: its list follows the box in settings.json, read each round;
+    /// every Mac reads Ready, This Mac with its agent there; This Mac's installer runs only `runner`. `seen` gets each
+    /// round's ids, in order.
+    private func followingTheBox(_ paths: Paths, runner: CommandRunner, seen: Box<[[String]]>) -> MenuRefresher {
+        let store = WorkhorseStore(paths: paths)
+        let look = LocalLook(scriptExists: LocalLook.standard.scriptExists, tmuxPath: { _ in "/opt/homebrew/bin/tmux" })
+        let setup = LocalInstaller(paths: paths, runner: runner, look: look, token: { "0123456789abcdef" })
+        let t0 = Self.t0
+        return MenuRefresher(load: { try WorkhorseList.loadFollowingTheBox(store) },
+                             gather: { list in
+                                 seen.value.append(list.map(\.id))
+                                 return list.map {
+                                     $0.isThisMac ? Self.thisMacFound(agent: true)
+                                         : .checked(.sampleReady(id: $0.id, name: $0.name))
+                                 }
+                             },
+                             save: { _ in }, log: { _ in }, pause: { _ in }, now: { t0 }, thisMacSetup: setup)
+    }
+
+    @Test func theMenuListsThisMacOnlyWhileTheBoxIsOn() async throws {
+        let paths = try temporaryPaths(), store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "attic", name: "Attic")])
+        try placeScript(in: paths)
+        let seen = Box<[[String]]>([])
+        let r = followingTheBox(paths, runner: FakeRunner { _ in FakeRunner.ok() }, seen: seen)
+        await r.refresh()
+        #expect(r.latest[Workhorse.thisMacID] == nil)
+        try store.updateSettings { $0.desksOnThisMac = true }
+        await r.refresh()
+        #expect(r.latest[Workhorse.thisMacID] != nil)
+        #expect(seen.value == [["attic"], ["attic", "@this-mac"]])
+    }
+
+    /// Unticking takes This Mac off the list at the next round and runs nothing on it: no desk is removed and the
+    /// script is not uninstalled, so desks keep running and the script stays.
+    @Test func untickingHidesThisMacAndClosesNothing() async throws {
+        let paths = try temporaryPaths(), store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "attic", name: "Attic")])
+        try store.updateSettings { $0.desksOnThisMac = true }
+        try placeScript(in: paths)
+        let runner = FakeRunner { _ in FakeRunner.ok() }, seen = Box<[[String]]>([])
+        let r = followingTheBox(paths, runner: runner, seen: seen)
+        await r.refresh()
+        #expect(r.latest[Workhorse.thisMacID] != nil)
+        try store.updateSettings { $0.desksOnThisMac = false }
+        await r.refresh()
+        await r.thisMacSetupEnded()
+        #expect(r.latest[Workhorse.thisMacID] == nil)
+        #expect(seen.value == [["attic", "@this-mac"], ["attic"]])
+        #expect(runner.calls.allSatisfy { !$0.argv.contains("desk-remove") && !$0.argv.contains("uninstall") })
+        #expect(FileManager.default.fileExists(atPath: try #require(LocalInvocation.scriptFile(paths)).path))
+    }
 }
 
 /// Whether a test's saved list reads as damaged now.

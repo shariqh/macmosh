@@ -61,7 +61,8 @@ public struct WindowActivity: Sendable, Equatable {
 /// (step 5) in this process (main window design, section 7.2),
 /// through `DeskFlow` with a `QuietInteraction`, so nothing can wait on a question. Each is one key-only,
 /// batch ssh call with its input closed and a 15-second limit (`HostCommands`), to the address that last
-/// answered (the refresher's last check). It belongs to the app, not to the window, so an action started just
+/// answered (the refresher's last check); This Mac's run its script here instead, with no ssh (`LocalInvocation`,
+/// #136). It belongs to the app, not to the window, so an action started just
 /// before the window closes still finishes.
 ///
 /// While an action runs, `activity` says so (its button reads "Making…", "Renaming…" or "Removing…"). When it
@@ -84,9 +85,13 @@ public final class WindowActionRunner: ObservableObject {
     private let store: WorkhorseStore
     private let menuActions: MenuActionRunner
     private let log: @Sendable (String) -> Void
-    /// `store.update(id:)`, which the projects folder's save and the New desk command's save go through. Internal
-    /// and changed only by tests, which wrap it to see the thread a save runs on (issue #459); the app never changes it.
+    /// `store.update(id:)`, which the projects folder's save and the New desk command's save go through; for This Mac,
+    /// whose record is never saved, `Self.updateThisMac`. Internal and changed only by tests, which wrap it to see the
+    /// thread a save runs on (issue #459); the app never changes it.
     var update: @Sendable (_ id: String, _ change: (inout Workhorse) -> Void) throws -> Void
+    /// Whether This Mac is in the list `saved` and `repositoryDeskForm` read (#136): the box in settings.json, read
+    /// off the main thread at each call. Tests may replace it.
+    var includeThisMac: @Sendable () -> Bool
     /// What follows each action (the tab, the result line, the check), so `idle` can wait for it.
     private var followUps: [UUID: Task<Void, Never>] = [:]
 
@@ -99,7 +104,10 @@ public final class WindowActionRunner: ObservableObject {
         flow = DeskFlow(commands: self.commands, wording: .window)
         let store = WorkhorseStore(paths: paths)
         self.store = store
-        update = { id, change in try store.update(id: id, change) }
+        update = { id, change in
+            if id == Workhorse.thisMacID { try Self.updateThisMac(store, change) } else { try store.update(id: id, change) }
+        }
+        includeThisMac = { AppSettings.desksOnThisMac(in: store) }
         self.menuActions = menuActions
         self.log = log
     }
@@ -145,11 +153,12 @@ public final class WindowActionRunner: ObservableObject {
         return .failed(result.reason ?? Self.noCheck(form.workhorseName))
     }
 
-    /// Saves the projects folder through `WorkhorseStore.update`, under the store's lock, with the checks of
-    /// `macmosh set`. nil when it was saved; otherwise why not. The form trims it (`projectsFolderToSave`). The save
-    /// runs on a thread of its own (`awaitOnOwnThread`), not on Swift's shared pool: it waits on the store's lock while
-    /// `macmosh set` or a check holds it, and a pool thread held that way can hold up every other task in the process
-    /// (issue #459).
+    /// Saves the projects folder through `update`: `WorkhorseStore.update` for a remote Mac, or for This Mac
+    /// `updateThisMac`, which writes settings.json through `WorkhorseStore.updateSettings`. Either way under the
+    /// store's lock, with the checks of `macmosh set`. nil when it was saved; otherwise why not. The form trims it
+    /// (`projectsFolderToSave`). The save runs on a thread of its own (`awaitOnOwnThread`), not on Swift's shared pool:
+    /// it waits on the store's lock while `macmosh set` or a check holds it, and a pool thread held that way can hold
+    /// up every other task in the process (issue #459).
     public func saveProjectsFolder(_ id: String, _ folder: String) async -> String? {
         let update = self.update
         let value = folder
@@ -201,8 +210,9 @@ public final class WindowActionRunner: ObservableObject {
     /// list's order, from its last check. A snapshot: Make desk reads the chosen Mac's check again. nil when the saved
     /// list can't be read or lacks `id`.
     public func repositoryDeskForm(_ id: String) async -> RepositoryDeskForm? {
-        let store = self.store
-        guard let list = await Task.detached(operation: { try? store.load() }).value, list.contains(where: { $0.id == id }) else {
+        let store = self.store, includeThisMac = self.includeThisMac
+        let loaded = Task.detached(operation: { try? WorkhorseList.load(store, includeThisMac: includeThisMac()) })
+        guard let list = await loaded.value, list.contains(where: { $0.id == id }) else {
             return nil
         }
         return RepositoryDeskForm(macs: list.map { RepositoryDeskForm.Mac(check: refresher.latest[$0.id], saved: $0) }, from: id)
@@ -379,7 +389,7 @@ public final class WindowActionRunner: ObservableObject {
             // After a timeout the note waits for a check; one that started after the call has answered (issue 156, item 1).
             if case .failed(let line) = outcome {
                 refresher.endedFailed(id: id, desk: desk, reason: line,
-                                      unsureSince: why == HostCommands.noAnswer ? returned : nil)
+                                      unsureSince: HostCommands.isNoAnswer(why) ? returned : nil)
             }
             return outcome
         }
@@ -433,7 +443,7 @@ public final class WindowActionRunner: ObservableObject {
     private func failed(_ kind: WindowActionKind, id: String, desk: String, reason: String?, on w: Workhorse) -> WindowActionResult {
         let why = reason ?? "It didn't work."
         let marked = kind == .rename || kind == .remove ? desk : nil
-        if why == HostCommands.noAnswer {
+        if HostCommands.isNoAnswer(why) {
             let unsure = DeskFormat.windowUnsure(kind, desk: desk, on: w)
             // It may have worked there: neither done nor failed until the next check shows which.
             refresher.finishWindowAction(id: id, result: unsure, kind: .unknown)
@@ -499,8 +509,22 @@ public final class WindowActionRunner: ObservableObject {
 
     /// The workhorse's saved record, read off the main thread.
     private func saved(_ id: String) async -> Workhorse? {
-        let store = self.store
-        return await Task.detached { try? store.load().first { $0.id == id } }.value
+        let store = self.store, includeThisMac = self.includeThisMac
+        return await Task.detached {
+            try? WorkhorseList.load(store, includeThisMac: includeThisMac()).first { $0.id == id }
+        }.value
+    }
+
+    /// Applies `change` to This Mac's record as settings.json gives it, then saves its projects folder and last desk
+    /// command back there (design 5 (e)), under the store's lock and with no other key changed. This Mac is never
+    /// saved in workhorses.json, so `store.update(id:)` can't find it.
+    nonisolated static func updateThisMac(_ store: WorkhorseStore, _ change: (inout Workhorse) -> Void) throws {
+        try store.updateSettings { settings in
+            var record = Workhorse.thisMac(settings: settings)
+            change(&record)
+            settings.thisMacProjectsFolder = record.projectsFolder
+            settings.thisMacLastDeskCommand = record.lastDeskCommand
+        }
     }
 
     /// The workhorse's last check with the name as saved, as the board shows it (BoardModel's overlay, issue 160): a

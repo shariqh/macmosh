@@ -32,6 +32,10 @@ public enum WorkhorseSetting {
             guard !name.contains(where: { $0.isNewline || $0 == "\t" }) else {
                 throw SettingError.badValue(key: key, message: "The name can't contain a tab or a new line.")
             }
+            // "This Mac" names the Mac you sit at (#136).
+            guard !ThisMac.isReservedName(name) else {
+                throw SettingError.badValue(key: key, message: ThisMac.reservedNameRefusal)
+            }
             w.name = name
         case "mode":
             guard let mode = ConnectionMode(rawValue: value) else {

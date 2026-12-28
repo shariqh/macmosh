@@ -70,6 +70,8 @@ private func locked(_ w: Workhorse) -> CheckResult { .sample(.locked, workhorse:
         #expect(why(.notSetUp(.hostScriptOutdated)) == "needs update")
         #expect(why(.notSetUp(.unreadableReport)) == "can't read status")
         #expect(why(.notSetUp(.deskServerDown)) == "desk server off")
+        #expect(why(.notSetUp(.tmuxMissing)) == "needs tmux")
+        #expect(why(.notSetUp(.newerScript)) == "needs update")
         #expect(RepositoryDeskForm.Mac(check: nil, saved: den()).whyNot == "checking")
         // A Ready Mac whose script has no version is older than the floor too.
         #expect(RepositoryDeskForm.Mac(check: .sample(.ready(signIns: true), workhorse: den(), status: nil), saved: den()).whyNot == "needs update")

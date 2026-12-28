@@ -13,7 +13,12 @@ struct ListCommand: ParsableCommand {
 
     func run() throws {
         let list: [Workhorse]
-        do { list = try WorkhorseStore(paths: Paths.standard()).load() } catch { throw failing(error) }
+        do {
+            let store = WorkhorseStore(paths: Paths.standard())
+            list = try WorkhorseList.load(store, includeThisMac: WorkhorseList.forCommand(store, named: false))
+        } catch {
+            throw failing(error)
+        }
         if json {
             print(try StatusFormat.listJSON(list))
         } else {
