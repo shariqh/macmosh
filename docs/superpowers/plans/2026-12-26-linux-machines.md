@@ -37,8 +37,8 @@
 
 | # | Task | Where | Draft text | Fixed? |
 |---|---|---|---|---|
-| W1 | 2.4 | script usage error and usage list | `usage: uninstall --key <base64 key> \| --keep-key [--disable-linger]` | no |
-| W2 | 2.1 | script, `desk-new --clone` on Linux | `MacMosh: git isn't installed on this server, so nothing was cloned.` | no |
+| W1 | 2.4 | script usage error and usage list | `usage: uninstall --key <base64 key> \| --keep-key [--disable-linger]` || approved 27 December 2026 |
+| W2 | 2.1 | script, `desk-new --clone` on Linux | `MacMosh: git isn't installed on this server, so nothing was cloned.` || approved 27 December 2026 |
 | W3 | 4.3 | facts line | `Ubuntu 24.04`; `Ubuntu` for ID `ubuntu`, any other accepted ID as it is, `Linux` with no ID | yes |
 | W4 | 6.1 | remote login line | title `ssh is on`; passes `Shed answers ssh.`; fails `Nothing answered ssh. <today's hint>`, no step | no |
 | W5 | 6.1 | tools line | title `mosh and tmux are installed` (#470's Mac title); fails `tmux and mosh aren't installed on Shed.` (or `tmux isn't` / `mosh-server isn't`) | title from #470; detail no |
