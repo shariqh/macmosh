@@ -30,9 +30,10 @@ public actor MCPServer {
     /// gone), and once its task is cancelled it writes nothing more. `write` may block on a full pipe, so it runs on a
     /// thread of its own.
     ///
-    /// It never waits for `input` to end: when it returns early it stops reading, and an `AsyncStream`'s iterator
-    /// gives nil once its task is cancelled. A `LineReader` thread behind `input` then stays in `read(2)` until its
-    /// descriptor reaches its end; the lines it reads meanwhile go nowhere.
+    /// It never waits for `input` to end: when it returns early it cancels the task that reads `input`, and relies on
+    /// an `AsyncStream`'s iterator then giving nil (unverified in Apple's documentation; `aFailedWriteEndsTheLoop`
+    /// shows `serve` returning over an `AsyncStream` that never ends). A `LineReader` thread behind `input` then stays
+    /// in `read(2)` until its descriptor reaches its end; the lines it reads meanwhile go nowhere.
     public func serve(_ input: AsyncStream<LineItem>, write: @escaping @Sendable (String) -> Bool) async {
         let cancelled = OSAllocatedUnfairLock<[RPCID]>(initialState: [])
         let (queue, queued) = AsyncStream<LineItem>.makeStream()
@@ -74,12 +75,15 @@ public actor MCPServer {
         }
     }
 
-    /// A request line's id, nil for any other line.
+    /// The id a line's reply carries: a request's, or that of a line refused with its own id (-32600). Nil for any
+    /// other line.
     private static func requestID(_ item: LineItem) -> RPCID? {
-        guard case .line(let data) = item, case .success(.request(let id, _, _)) = RPCMessage.read(data) else {
-            return nil
+        guard case .line(let data) = item else { return nil }
+        switch RPCMessage.read(data) {
+        case .success(.request(let id, _, _)): return id
+        case .failure(let error): return error.id
+        case .success(.notification): return nil
         }
-        return id
     }
 
     // MARK: - One line

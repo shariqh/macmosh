@@ -56,7 +56,8 @@ run_with_deadline() {
 # Standard output carries only protocol lines, and the server ends at the end of its input.
 run_with_deadline Tests/MacMoshKitTests/Fixtures/mcp/smoke-in.jsonl .build/debug/macmosh mcp
 [ "$status" -eq 0 ] || { echo "check.sh: FAILED: macmosh mcp exited $status" >&2; exit 1; }
-cmp "$smoke/expected" "$smoke/out"
+cmp "$smoke/expected" "$smoke/out" \
+    || { echo "check.sh: FAILED: macmosh mcp did not print the expected lines" >&2; exit 1; }
 
 # The ~ is the remote Mac's, so it stays unexpanded here.
 # shellcheck disable=SC2088

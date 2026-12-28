@@ -172,7 +172,7 @@ private final class GateRunner: CommandRunner, @unchecked Sendable {
     }
 }
 
-/// Asks `done` every 2 ms, at least 5,000 times, giving the other tasks turns; false if it never holds.
+/// Asks `done` every 2 ms, at most 5,000 times, giving the other tasks turns; false if it never holds.
 private func until(_ done: @Sendable () -> Bool) async -> Bool {
     for _ in 0..<5_000 {
         if done() { return true }
@@ -371,6 +371,23 @@ extension MCPServerTests {
         feed.end()
         await serving.value
         #expect(written.ids == [.int(2)])
+    }
+
+    /// A line that is not a valid request but has an id gets -32600 with that id, so a cancel for the id drops it too.
+    @Test func aCancelledInvalidRequestGetsNoAnswer() async throws {
+        let s = try HeldServer()
+        let feed = Feed()
+        let written = Written()
+        let serving = Task { await s.server.serve(feed.stream, write: { written.write($0) }) }
+        feed.send(newDesk(id: 1))
+        #expect(await s.gate.waitFor(1))
+        feed.send(#"{"jsonrpc":"2.0","id":2,"method":"ping","params":[]}"#)
+        feed.send(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}"#)
+        #expect(await feed.waitAsked(4))
+        s.gate.open()
+        feed.end()
+        await serving.value
+        #expect(written.ids == [.int(1)])
     }
 
     @Test func aFailedWriteEndsTheLoop() async throws {

@@ -11,8 +11,9 @@ public enum McpHint {
 
     /// The path the command was started by: `argv0` as given when it starts with `/`; a bare name through
     /// `findOnPath`, then `executablePath`; anything else through `executablePath`; `argv0` itself when both give
-    /// nil. It is never resolved through links, so a command started through Homebrew's link names the link
-    /// (design 4).
+    /// nil. `ownPath` resolves no links itself, so a command started by a path or a bare name through Homebrew's link
+    /// names the link; whether `Bundle.main.executablePath`, which `executablePath` gives, resolves links is
+    /// unverified (design 4).
     public static func ownPath(argv0: String, findOnPath: (String) -> String?, executablePath: () -> String?) -> String {
         if argv0.hasPrefix("/") { return argv0 }
         if !argv0.contains("/"), let found = findOnPath(argv0) { return found }
