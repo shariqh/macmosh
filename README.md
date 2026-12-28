@@ -111,7 +111,9 @@ claude mcp add --transport stdio --scope user macmosh -- /Applications/MacMosh.a
 
 This adds MacMosh to Claude Code for every project, not only the one you are in. It works only with an agent on the daily Mac. An agent running inside a desk on the remote Mac can't use it.
 
-When run by hand in Terminal, `macmosh mcp` prints that line with its own path. If you installed MacMosh with Homebrew, run `macmosh mcp` and use the line it prints. If you move the app, do the same from its new location.
+In this section `macmosh` means `/Applications/MacMosh.app/Contents/Helpers/macmosh`. If you installed MacMosh with Homebrew, plain `macmosh` works.
+
+Run by hand in Terminal, `macmosh mcp` prints the line above with its own path. Use the line it prints if you installed MacMosh with Homebrew or keep the app somewhere else, and run it again after you move the app.
 
 A new desk goes in a folder that already exists on the remote Mac. `macmosh folders <mac> --json` lists the folders in the remote Mac's projects folder.
 
@@ -124,11 +126,11 @@ After MacMosh updates, restart Claude Code or whichever agent app you use.
 `macmosh desk new`, `desk rename`, `desk remove` and `desk window` take `--json`. With it, the command asks nothing, prints one line of JSON and exits with a code that says what happened:
 
 ```
-$ macmosh desk new Attic Loft --folder ~/code/Loft --json
+$ macmosh desk new Attic Loft --folder '~/code/Loft' --json
 {"desk":"Loft","mac":"attic","message":"Created the desk Loft on Attic.","ok":true}
 ```
 
-Success exits 0. A failure has `"ok":false`, a `cause` and a `message`. The `not-ready` cause also includes the remote Mac's `state` and `reason`. A mistake in the command itself, such as an unknown flag, prints its usage and exits 64 with no JSON. The causes and exit codes below stay the same from this release on.
+Success exits 0. A failure has `"ok":false`, a `cause` and a `message`. The `not-ready` cause also includes the remote Mac's `state` and `reason`. A mistake in the command itself, such as an unknown flag, prints its usage and exits 64 with no JSON. The quotes keep `~` for the remote Mac, where it means your home folder there. The causes and exit codes below keep their meaning in later releases.
 
 | Cause | Exit |
 |---|---|

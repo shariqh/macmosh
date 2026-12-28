@@ -7,8 +7,10 @@ import MacMoshKit
 /// writes one reply per line on standard output (issue #99 part 2, design 4). A person who runs it in a terminal gets
 /// the hint that says how to connect Claude Code instead.
 struct McpCommand: AsyncParsableCommand {
-    // No abstract yet: the plan's table of words has none for this command, and no new words go in without approval.
-    static let configuration = CommandConfiguration(commandName: "mcp")
+    static let configuration = CommandConfiguration(
+        commandName: "mcp",
+        abstract: "Start the MCP server an AI agent uses to manage desks. Run by hand, it prints how to connect Claude Code."
+    )
 
     func run() async throws {
         if isatty(STDIN_FILENO) == 1 {
