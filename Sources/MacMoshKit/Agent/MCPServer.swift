@@ -25,11 +25,11 @@ public actor MCPServer {
     /// Reads `input` and writes each reply with `write`, one at a time and in the order the lines came (design 3 and
     /// 4). It keeps reading while a call runs, so a `notifications/cancelled` line is seen at once. A request it names
     /// that still waits in the queue is never started and gets no reply, as the cancellation page says a server
-    /// "SHOULD" "Stop processing the cancelled request"; one that is already running is not stopped, but its reply is dropped, as the stdio
-    /// transport says a server must send nothing more for a request the client cancelled (Ruling R10, revised 28
-    /// December 2026). At the end of input it answers the running call and the queue, then returns. It returns at once when `write` returns false (the client has
-    /// gone), and once its task is cancelled it writes nothing more. `write` may block on a full pipe, so it runs on a
-    /// thread of its own.
+    /// "SHOULD" "Stop processing the cancelled request"; one that is already running is not stopped, but its reply is
+    /// dropped, as the stdio transport says a server must send nothing more for a request the client cancelled
+    /// (Ruling R10, revised 28 December 2026). At the end of input it finishes the running call and goes through the
+    /// queue, then returns. It returns at once when `write` returns false (the client has gone), and once its task is
+    /// cancelled it writes nothing more. `write` may block on a full pipe, so it runs on a thread of its own.
     ///
     /// It never waits for `input` to end: when it returns early it cancels the task that reads `input`, and relies on
     /// an `AsyncStream`'s iterator then giving nil (unverified in Apple's documentation; `aFailedWriteEndsTheLoop`
@@ -37,9 +37,10 @@ public actor MCPServer {
     /// in `read(2)` until its descriptor reaches its end; the lines it reads meanwhile go nowhere.
     ///
     /// Each line gets its place in the input. A cancel applies only to an earlier line with its id, and it is
-    /// forgotten once the loop reaches it: by then every earlier line is answered. So a cancel that comes after its
-    /// answer drops nothing, and a later request may use the id again, which the 2026-07-28 basic page allows once the
-    /// client has its answer (its cancellation page: a late cancel "MUST" be handled gracefully).
+    /// forgotten once the loop reaches it: by then every earlier line is answered or passed over. So a cancel that
+    /// comes after its answer drops nothing, and a later request may use the id again, which the 2026-07-28 basic
+    /// page allows once the client has its answer (its cancellation page: a late cancel "MUST" be handled
+    /// gracefully).
     public func serve(_ input: AsyncStream<LineItem>, write: @escaping @Sendable (String) -> Bool) async {
         let cancelled = OSAllocatedUnfairLock<[(id: RPCID, at: Int)]>(initialState: [])
         /// Whether a cancel read after the line at `at` names its id; that cancel is then used up.

@@ -74,6 +74,8 @@
 
 ## Rulings
 
+> **Note of 28 December 2026.** The whole-branch review of part 2 changed four things after the tasks below were written; the code and the fixtures are the record. A new-era `ping` answers with `resultType`, and a request cancelled while it waits in the queue is not started (both under R10's dated paragraph). The `remove_desk` and `add_window` descriptions and the `mac` property have the texts in the table above, not the ones in Task 8's step. The README section follows the pull request's text, not Task 13's points on a moved app and on Ended. Part 2's draft words are settled, so open point 1 has nothing left in it.
+
 Each: what was decided, why, and what it costs if wrong.
 
 - **R1. `HostCommandError.anotherAccountAtScreen` (added after the design, #294) gets its own cause `another-account-at-screen`, exit 3.** The host script exits 3 for it, the design's rule is "3 to 9 are the host script's own, used only where the meaning is the same", and its remedy differs from `nobody-logged-in`. If wrong: one more name in a stable list; folding it later breaks the interface, so it must be settled before part 1 is released.
