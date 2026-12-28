@@ -208,7 +208,7 @@ public final class SettingsRunner: ObservableObject {
     public init(store: WorkhorseStore, home: String, keyFileExists: @escaping @Sendable (String) -> Bool,
                 pickForMe: @escaping @Sendable () -> TerminalApp,
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) },
-                saved: @escaping @MainActor @Sendable () async -> Void = {},
+                saved: (@MainActor @Sendable () async -> Void)? = nil,
                 check: @escaping @MainActor @Sendable () -> Void = {},
                 loginItem: LoginItemService,
                 showsInMenuBar: Bool = true,
@@ -219,7 +219,10 @@ public final class SettingsRunner: ObservableObject {
         writer = SettingsWriter(store: store, home: home, keyFileExists: keyFileExists)
         pick = pickForMe
         self.log = log
-        self.saved = saved
+        // With none, nothing runs after a save. The empty closure is written here, not as a default argument, so that
+        // only MacMoshKit compiles it: an open Swift report (swiftlang/swift issue 92017) says each module that leaves
+        // out an async closure default argument gets its own copy, and the copies can disagree (#180).
+        self.saved = saved ?? {}
         self.check = check
     }
 
