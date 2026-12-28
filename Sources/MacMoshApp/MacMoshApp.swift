@@ -94,7 +94,8 @@ struct MacMoshApp: App {
         // each init hands `AppStart` its own launch work, so a second init would start a second refresher's checks
         // loop and a second update schedule, and with it a second automatic update check.
         let refresher = MenuRefresher.standard()
-        let realBoard = BoardOnScreen(refresher: refresher, load: { try WorkhorseStore(paths: Paths.standard()).load() })
+        let realBoard = BoardOnScreen(refresher: refresher,
+                                      load: { try WorkhorseList.loadFollowingTheBox(WorkhorseStore(paths: Paths.standard())) })
         board = realBoard
         actions = MenuActionRunner(
             macmoshPath: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/macmosh").path,

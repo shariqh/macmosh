@@ -663,6 +663,66 @@ private func ok(_ stdout: String = "") -> FakeRunner { FakeRunner { _ in FakeRun
         #expect(try rig.store.load().first?.projectsFolder == "~/Code")
         #expect(savedOn.value == ["MacMoshKit.awaitOnOwnThread"])
     }
+
+    // MARK: This Mac and the box (#136, Task 13)
+
+    /// The app's runner on fresh folders: Attic saved with `~/Attic` as its projects folder, the box on, MacMosh's
+    /// script in place under `hostHome`, and a refresher whose list follows the box and has checked once.
+    private func thisMacRig(_ commands: CommandRunner) async throws
+        -> (store: WorkhorseStore, refresher: MenuRefresher, runner: WindowActionRunner) {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "attic", name: "Attic", user: "alex", projectsFolder: "~/Attic")])
+        try store.updateSettings { $0.desksOnThisMac = true }
+        try FileManager.default.createDirectory(at: try #require(paths.hostHome), withIntermediateDirectories: true)
+        try Data("#!/bin/bash\n".utf8).write(to: try #require(LocalInvocation.scriptFile(paths)))
+        let checks = Checks(try board())
+        let refresher = MenuRefresher(load: { try WorkhorseList.loadFollowingTheBox(store) },
+                                      gather: { checks.gather($0) }, save: { _ in }, log: { _ in }, pause: { _ in })
+        let menuActions = MenuActionRunner(macmoshPath: "/Applications/MacMosh.app/Contents/Helpers/macmosh",
+                                           tabs: RecordingTabs(), runner: FakeRunner { _ in FakeRunner.ok() },
+                                           records: scratchTabRecords())
+        let runner = WindowActionRunner(refresher: refresher, commands: commands, paths: paths,
+                                        menuActions: menuActions, log: { _ in })
+        await refresher.refresh()
+        return (store, refresher, runner)
+    }
+
+    /// With the box on, This Mac's New desk form opens; unticked, it no longer does, even before the next round.
+    @Test func theNewDeskFormOpensForThisMac() async throws {
+        let rig = try await thisMacRig(ok())
+        let form = try #require(await rig.runner.newDeskForm(Workhorse.thisMacID))
+        #expect(form.workhorseID == Workhorse.thisMacID && form.workhorseName == "This Mac")
+        try rig.store.updateSettings { $0.desksOnThisMac = false }
+        #expect(await rig.runner.newDeskForm(Workhorse.thisMacID) == nil)
+    }
+
+    /// This Mac's projects folder and last desk command go to settings.json (design 5 (e)); workhorses.json is not
+    /// written. A remote Mac's save still goes to its record.
+    @Test func thisMacsFolderAndCommandSaveToSettings() async throws {
+        let commands = ok()
+        let rig = try await thisMacRig(commands)
+        let listFile = rig.store.paths.workhorsesFile
+        let before = try Data(contentsOf: listFile)
+        #expect(await rig.runner.saveProjectsFolder(Workhorse.thisMacID, "~/Code") == nil)
+        #expect(try rig.store.loadSettings().thisMacProjectsFolder == "~/Code")
+        var f = try #require(await rig.runner.newDeskForm(Workhorse.thisMacID))
+        #expect(f.projectsFolder == "~/Code")
+        f.folders = .listed(["garden-planner"])
+        f.choose("garden-planner")
+        f.command = "cyolo --continue"
+        f.openInTab = false
+        #expect(await rig.runner.newDesk(f) == .done("Created the desk garden-planner on This Mac."))
+        #expect(try rig.store.loadSettings().thisMacLastDeskCommand == "cyolo --continue")
+        #expect(try rig.store.loadSettings().desksOnThisMac == true)
+        #expect(try Data(contentsOf: listFile) == before)
+        #expect(commands.calls.allSatisfy { $0.argv.first == "/usr/bin/env" })
+        // A remote Mac's save is as before: its record, not settings.json.
+        #expect(await rig.runner.saveProjectsFolder("attic", "~/Projects") == nil)
+        #expect(try rig.store.load().first?.projectsFolder == "~/Projects")
+        #expect(try rig.store.loadSettings().thisMacProjectsFolder == "~/Code")
+        await rig.runner.idle()
+    }
 }
 
 /// Naming a window from the window's sheet (issue 144): one key-only ssh call like Rename's, a fixed-words log line,

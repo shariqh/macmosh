@@ -10,7 +10,7 @@ func connectToDesk(_ workhorseName: String, desk: DeskName, mode: ConnectionMode
     let store = WorkhorseStore(paths: paths)
     let found: Workhorse
     do {
-        found = try WorkhorseList.find(store, includeThisMac: false, workhorseName)
+        found = try WorkhorseList.find(store, includeThisMac: WorkhorseList.forCommand(store, named: true), workhorseName)
     } catch {
         return ui.finish(1, reason: StatusFormat.storeMessage(error))
     }

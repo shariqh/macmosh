@@ -95,7 +95,42 @@ import Testing
         #expect(throws: StoreError.unreadable("workhorses.json: not JSON")) { try SampleRun.named("unreadable-list")?.load() }
         #expect(SampleRun.named("window-forms")?.workhorses.map(\.id) == ["attic"])
         #expect(SampleRun.named("window-settings")?.workhorses.map(\.id) == ["attic", "spare"])
+        // This Mac is never saved, so it is in the sample's load and checks only, never in its workhorses (#136).
+        #expect(SampleRun.named("window-this-mac")?.workhorses.map(\.id) == ["attic"])
+        #expect((try? SampleRun.named("window-this-mac")?.load())?.map(\.id) == ["attic", Workhorse.thisMacID])
         #expect(SampleRun.named("nope") == nil)
+    }
+
+    // MARK: the This Mac sample (#136)
+
+    /// What drive-window.sh's This Mac sample relies on: This Mac, last, Ready with the desks Den and Loft, beside the
+    /// remote Attic, with no address, as a local check gives it; the menu's lines, the sidebar rows and the page read as
+    /// the drive expects.
+    @Test func theThisMacSampleHasThisMacReadyBesideAttic() async throws {
+        let s = try #require(SampleWindow(rawValue: "window-this-mac"))
+        let order = try s.load()
+        #expect(order.map(\.name) == ["Attic", "This Mac"])
+        var latest: [String: CheckResult] = [:]
+        for case .checked(let result) in s.gathered(check: 0) { latest[result.workhorse.id] = result }
+        let thisMac = try #require(latest[Workhorse.thisMacID])
+        #expect(thisMac.state == .ready(signIns: true) && thisMac.answeredAt == nil)
+        #expect(thisMac.status?.desks.map(\.name.value) == ["Den", "Loft"])
+        #expect(latest["attic"]?.state == .ready(signIns: true))
+        let board = BoardModel.build(latest: latest, lastReady: [:], checking: [], order: order,
+                                     waitingForDeskServer: [], now: Date(), timeZone: .current)
+        #expect(SidebarItem.list(board).map(\.spokenLabel)
+                == ["Attic, Ready · 4 desks", "This Mac, Ready · 2 desks", "Add a Mac…", "Settings"])
+        let page = try #require(board.workhorses.last.map { WorkhorsePage($0, now: Date(), timeZone: .current) })
+        #expect(page.headline == "This Mac · Ready")
+        #expect(page.desks.map(\.name) == ["Den", "Loft"])
+        let r = s.refresher()
+        await r.refresh()
+        #expect(macLines(r.menu) == ["Attic", "This Mac"])
+        // The Settings page's stand-in holds Attic alone: This Mac is never saved.
+        let standIn = WorkhorseStore(paths: try #require(SampleRun.named("window-this-mac")).settingsPaths)
+        #expect(try standIn.load().map(\.id) == ["attic"])
+        // Its settings tick Desks on this Mac, so the Settings page agrees with the This Mac it lists.
+        #expect(AppSettings.desksOnThisMac(in: standIn))
     }
 
     // MARK: the settings sample (issue 157)
