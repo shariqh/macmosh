@@ -49,11 +49,11 @@ public final class MenuOnScreen: ObservableObject {
     private var updates: AnyCancellable?
 
     /// Follows `refresher`'s menu and notice from now on. `inMenuBar` is whether the M starts in the menu bar.
-    /// `log` takes the lines of `MenuLog`; `sleep` is how the moment after a close is waited out, and tests pass a
-    /// stand-in that doesn't wait.
+    /// `log` takes the lines of `MenuLog`; `sleep` is how the moment after a close is waited out; with none it is
+    /// `Task.sleep`, and tests pass a stand-in that doesn't wait.
     public init(refresher: MenuRefresher, inMenuBar: Bool = true,
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) },
-                sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+                sleep: (@Sendable (Duration) async -> Void)? = nil) {
         let first = MenuShown(menu: refresher.menu, notice: refresher.notice)
         shown = first
         self.inMenuBar = inMenuBar
@@ -61,7 +61,11 @@ public final class MenuOnScreen: ObservableObject {
         latest = first
         self.refresher = refresher
         self.log = log
-        self.sleep = sleep
+        // The real wait is written here, not as a default argument, so that only MacMoshKit compiles it. An open
+        // Swift report (swiftlang/swift issue 92017) says each module that leaves out an async closure default
+        // argument gets its own copy, and the copies can disagree. That this caused the abort in #180 is likely,
+        // not proven.
+        self.sleep = sleep ?? { try? await Task.sleep(for: $0) }
         // Apple, Published (https://developer.apple.com/documentation/combine/published): "publishing
         // occurs in the property's willSet block, meaning subscribers receive the new value before it's
         // actually set on the property". So this reads the new pair from the publishers, never from the
