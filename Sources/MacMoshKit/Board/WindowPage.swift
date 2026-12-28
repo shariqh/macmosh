@@ -195,7 +195,7 @@ public struct WorkhorsePage: Sendable, Equatable {
         }
         desksHeading = isReady ? WindowWords.desks : nil
         let version = w.scriptVersion ?? ""
-        let canRename = HostInstaller.isAtLeast(version, Self.renameNeeds)
+        let canRename = HostInstaller.isAtLeast(version, DeskFlow.renameNeeds)
         canKeepClosed = HostInstaller.isAtLeast(version, Self.keepClosedNeeds)
         var rows = w.desks.map { DeskRow($0, activity: activity, canRename: canRename) }
         // A desk just made has a row of its own, "Updating…", until the check that brings it lands.
@@ -232,8 +232,8 @@ public struct WorkhorsePage: Sendable, Equatable {
         return notice
     }
 
-    /// Rename needs script 0.6.0 (`desk-rename`, section 5.2); "Keep it, closed" needs 0.5.0 (`--permanent`).
-    static let renameNeeds = "0.6.0"
+    /// Rename needs script 0.6.0 (`desk-rename`, section 5.2; `DeskFlow.renameNeeds`); "Keep it, closed" needs 0.5.0
+    /// (`--permanent`).
     static let keepClosedNeeds = "0.5.0"
 }
 

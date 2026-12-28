@@ -70,10 +70,20 @@ private func newDeskError(_ runner: CommandRunner, paths: Paths, on w: Workhorse
 
     @Test func aLocalTimeOutNamesThisMac() async throws {
         let paths = try pathsWithScript()
-        #expect(await newDeskError(timedOut(), paths: paths)
-                == .failed(exitCode: 255, message: "MacMosh's script on This Mac didn't finish within 15 seconds."))
+        // A time-out is `noAnswer` on This Mac too (issue #99), so `--json` gives the cause `no-answer`.
+        #expect(await newDeskError(timedOut(), paths: paths) == .noAnswer)
         #expect(HostCommands.noAnswer(for: m) == "MacMosh's script on This Mac didn't finish within 15 seconds.")
         #expect(HostCommands.noAnswer(for: .sample(name: "Attic")) == HostCommands.noAnswer)
+    }
+
+    /// `noAnswer`'s words name This Mac's script on This Mac, and stay the remote Mac's sentence elsewhere.
+    @Test func noAnswersWordsFollowTheMac() {
+        let attic = Workhorse.sample(id: "attic", name: "Attic")
+        let thisMacs = "MacMosh's script on This Mac didn't finish within 15 seconds."
+        #expect(DeskFormat.message(HostCommandError.noAnswer, workhorse: m) == thisMacs)
+        #expect(DeskFormat.message(HostCommandError.noAnswer, workhorse: m, for: .window) == thisMacs)
+        #expect(DeskFormat.message(HostCommandError.noAnswer, workhorse: attic) == HostCommands.noAnswer)
+        #expect(DeskFormat.message(HostCommandError.noAnswer, workhorse: attic, for: .window) == HostCommands.noAnswer)
     }
 
     @Test func bothTimeOutSentencesCountAsNoAnswer() {
