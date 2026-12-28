@@ -49,7 +49,7 @@ public struct AgentResult: Sendable, Equatable {
 
     public var line: String { object.line() }
 
-    /// A desk action that worked. `mac` is the remote Mac's id.
+    /// A desk action that worked. `mac` is the Mac's id.
     public static func done(desk: String, mac: String, message: String, renamedFrom: String? = nil) -> AgentResult {
         AgentResult(message: message, desk: desk, mac: mac, renamedFrom: renamedFrom)
     }

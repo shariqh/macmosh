@@ -10,7 +10,7 @@ enum HostScriptSource {
 # Plain bash 3.2 (what macOS ships at /bin/bash): no associative arrays, no mapfile, no ${var,,}.
 set -u
 
-MACMOSH_HOST_VERSION=0.17.0
+MACMOSH_HOST_VERSION=0.17.1
 MACMOSH_PROTOCOL=1
 AGENT_LABEL=io.github.shariqh.macmosh.host
 
@@ -54,6 +54,49 @@ TAB=$'\t'
 # man tmux (3.8), -u: "Write UTF-8 output to the terminal even if the first environment variable of LC_ALL,
 # LC_CTYPE, or LANG that is set does not contain "UTF-8" or "UTF8"."
 mm_tmux() { command "${MM_TMUX:-tmux}" -u -L "$MACMOSH_SOCKET" "$@"; }
+
+# ---------------------------------------------------------------- system tools
+
+# The commands whose form belongs to macOS, each in one place, so that a later version can give another system its
+# own form without touching the functions that call them (issue #225). Each body is the exact line its caller ran
+# before; the caller keeps its own redirections and pipes.
+
+# The time a file was last changed, in seconds since 1970, and its permission bits in octal, such as 600. Source:
+# man stat on macOS 27.3, read 2026-12-27, section Formats: m is st_mtime and prints in decimal, p prints in octal,
+# and L keeps only the user, group and other bits of p. Both call stat by its absolute path, as before, so the
+# tests' stand-in stat on PATH never reaches them.
+mm_stat_mtime() {
+    /usr/bin/stat -f %m "$1"
+}
+
+mm_stat_mode() {
+    /usr/bin/stat -f %Lp "$1"
+}
+
+# Every process, one "pid ppid" line each. Source: man ps on macOS 27.3, read 2026-12-27: -a adds other users'
+# processes, -x adds those with no controlling terminal, and keywords that all end in = print no header line.
+mm_ps_all() {
+    ps -axo pid=,ppid=
+}
+
+# The terminal of process $1. mm_end_spare_shells reads "??" as no terminal yet. On macOS 27.3, on 2026-12-15,
+# ps -o tty= -p 1 printed "??" for launchd, which has no terminal (ScriptHelperTests checks it); man ps does not say so.
+mm_ps_tty() {
+    ps -o tty= -p "$1"
+}
+
+# The shell to use when the caller has none of its own (mm_first_window_shell and cmd_keep).
+mm_default_shell() {
+    printf '%s\n' /bin/zsh
+}
+
+# Whether Apple's placeholder git at /usr/bin/git may be used: only when xcode-select -p succeeds and prints a folder
+# that exists (see mm_find_git).
+mm_git_placeholder_ok() {
+    local dev
+    dev=$(xcode-select -p 2>/dev/null) || return 1
+    [ -n "$dev" ] && [ -d "$dev" ]
+}
 
 # ---------------------------------------------------------------- log
 
@@ -624,7 +667,7 @@ mm_lock() {
     local lock="$MACMOSH_HOME/lock" tries=0 mtime now
     mkdir -p "$MACMOSH_HOME" || return 1
     while ! mkdir "$lock" 2>/dev/null; do
-        mtime=$(/usr/bin/stat -f %m "$lock" 2>/dev/null)
+        mtime=$(mm_stat_mtime "$lock" 2>/dev/null)
         case "$mtime" in
             '' | *[!0-9]*) mtime="" ;;
         esac
@@ -793,14 +836,13 @@ mm_clone_part_dashed() {
 # MACMOSH_GIT_PLACES (folders, separated by spaces) and MACMOSH_GIT_PLACEHOLDER are for the tests only.
 mm_find_git() {
     local places="${MACMOSH_GIT_PLACES:-/usr/bin /opt/homebrew/bin /usr/local/bin}"
-    local placeholder="${MACMOSH_GIT_PLACEHOLDER:-/usr/bin/git}" place git dev
+    local placeholder="${MACMOSH_GIT_PLACEHOLDER:-/usr/bin/git}" place git
     # shellcheck disable=SC2086  # the places are split on spaces on purpose
     for place in $places; do
         git="$place/git"
         [ -f "$git" ] && [ -x "$git" ] || continue
         if [ "$git" = "$placeholder" ]; then
-            dev=$(xcode-select -p 2>/dev/null) || continue
-            [ -n "$dev" ] && [ -d "$dev" ] || continue
+            mm_git_placeholder_ok || continue
         fi
         printf '%s' "$git"
         return 0
@@ -1403,7 +1445,7 @@ mm_server_children() {
     case "$server" in
         ''|*[!0-9]*) return 0 ;;
     esac
-    ps -axo pid=,ppid= 2>/dev/null | awk -v server="$server" '$2 == server { print $1 }'
+    mm_ps_all 2>/dev/null | awk -v server="$server" '$2 == server { print $1 }'
 }
 
 mm_end_spare_shells() {
@@ -1419,7 +1461,7 @@ mm_end_spare_shells() {
         case "$panes" in *" $pid "*) continue ;; esac
         tries=0
         while :; do
-            tty=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
+            tty=$(mm_ps_tty "$pid" 2>/dev/null | tr -d ' ')
             case "$tty" in
                 '') break ;;
                 '??')
@@ -1995,7 +2037,7 @@ mm_first_window_shell() {
     if ! cd -- "$1" 2>/dev/null; then cd -- "$HOME" 2>/dev/null || :; fi
     shell=$(mm_tmux show-options -gv default-shell 2>/dev/null)
     if [ -z "$shell" ] || [ ! -x "$shell" ]; then shell="${SHELL:-}"; fi
-    if [ -z "$shell" ] || [ ! -x "$shell" ]; then shell=/bin/zsh; fi
+    if [ -z "$shell" ] || [ ! -x "$shell" ]; then shell=$(mm_default_shell); fi
     trap - INT QUIT
     exec -l "$shell"
 }
@@ -2061,7 +2103,7 @@ cmd_keep() {
         began=$(date +%s)
         # Ctrl-C goes to the command. This script only has to live through it.
         trap ':' INT
-        "${SHELL:-/bin/zsh}" -lc "$command"
+        "${SHELL:-$(mm_default_shell)}" -lc "$command"
         code=$?
         trap - INT
         took=$(($(date +%s) - began))
@@ -2240,7 +2282,7 @@ mm_remove_authorized_key() {
         echo 0
         return 0
     fi
-    mode=$(/usr/bin/stat -f %Lp "$file" 2>/dev/null)
+    mode=$(mm_stat_mode "$file" 2>/dev/null)
     case "$mode" in
         '' | *[!0-7]*) mode=600 ;;
     esac

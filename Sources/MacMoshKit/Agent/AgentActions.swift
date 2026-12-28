@@ -72,9 +72,9 @@ public struct NewDeskInput: Sendable, Equatable {
 }
 
 /// The desk actions an agent runs, through the MCP server or `--json` (issue #99, design 2). Each never asks: it
-/// checks its arguments before any ssh, finds the remote Mac, checks it once, saves what the check learned, then
-/// runs the window's `DeskFlow` with a fresh `QuietInteraction`, so its words name no `macmosh` command. It returns
-/// one `AgentResult`.
+/// checks its arguments before any ssh, finds the Mac (a remote Mac, or on the command line This Mac), checks it
+/// once, saves what the check learned, then runs the window's `DeskFlow` with a fresh `QuietInteraction`, so its
+/// words name no `macmosh` command. It returns one `AgentResult`.
 public struct AgentActions: Sendable {
     private let checker: any WorkhorseChecking
     private let flow: DeskFlow
@@ -124,7 +124,7 @@ public struct AgentActions: Sendable {
             return .failed(.badInput, "--keep needs --command.")
         }
         let desk = input.desk ?? ""
-        return await act(on: input.mac ?? "", desk: desk, unsure: .newDesk, before: nil) { check, ui in
+        return await act(on: input.mac ?? "", face: face, desk: desk, unsure: .newDesk, before: nil) { check, ui in
             await flow.newDesk(check, request: request, ui: ui)
         } done: { w, message in
             .done(desk: desk, mac: w.id, message: message)
@@ -136,7 +136,7 @@ public struct AgentActions: Sendable {
         if let stop = Self.needs(.renameDesk, face, given) { return stop }
         if let stop = Self.controlCharacter(face, given) { return stop }
         let old = desk ?? "", new = newName ?? ""
-        return await act(on: mac ?? "", desk: old, unsure: .rename, before: Self.renameGuard) { check, ui in
+        return await act(on: mac ?? "", face: face, desk: old, unsure: .rename, before: Self.renameGuard) { check, ui in
             await flow.renameDesk(check, from: old, to: new, ui: ui)
         } done: { w, message in
             .done(desk: new, mac: w.id, message: message, renamedFrom: old)
@@ -150,7 +150,7 @@ public struct AgentActions: Sendable {
         if let stop = Self.needs(.removeDesk, face, given) { return stop }
         if let stop = Self.controlCharacter(face, given) { return stop }
         let name = desk ?? ""
-        return await act(on: mac ?? "", desk: name, unsure: .remove, before: nil) { check, ui in
+        return await act(on: mac ?? "", face: face, desk: name, unsure: .remove, before: nil) { check, ui in
             await flow.removeDesk(check, name: name, kill: kill, ui: ui)
         } done: { w, message in
             .done(desk: name, mac: w.id, message: message)
@@ -163,7 +163,7 @@ public struct AgentActions: Sendable {
         if let stop = Self.needs(.addWindow, face, given) { return stop }
         if let stop = Self.controlCharacter(face, given) { return stop }
         let name = desk ?? ""
-        return await act(on: mac ?? "", desk: name, unsure: nil, before: nil) { check, ui in
+        return await act(on: mac ?? "", face: face, desk: name, unsure: nil, before: nil) { check, ui in
             await flow.newWindow(check, desk: name, ui: ui)
         } done: { w, message in
             .done(desk: name, mac: w.id, message: message)
@@ -225,15 +225,21 @@ public struct AgentActions: Sendable {
 
     // MARK: - One action, after its arguments
 
-    /// Finds the remote Mac, checks it once, saves what the check learned, runs `before` (the rename guard), then
+    /// Finds the Mac, checks it once, saves what the check learned, runs `before` (the rename guard), then
     /// `body` with a fresh `QuietInteraction`, and turns its `DeskResult` into the agent's result. `desk` is the name
     /// as given, for the words of a timeout; `unsure` is the window's kind of action for them, nil for none.
-    private func act(on mac: String, desk: String, unsure: WindowActionKind?,
+    private func act(on mac: String, face: AgentFace, desk: String, unsure: WindowActionKind?,
                      before: ((CheckResult) -> AgentResult?)?,
                      _ body: (CheckResult, QuietInteraction) async -> DeskResult,
                      done: (Workhorse, String) -> AgentResult) async -> AgentResult {
         let found: Workhorse
-        do { found = try store.find(mac) } catch { return Self.storeFailure(error) }
+        // The plain form's rule (`DeskCommand.swift`'s `checkedForDesk`, #494): a command given a Mac's name finds This
+        // Mac whether the Desks on this Mac box is ticked or not. A tool finds saved remote Macs only, as its design
+        // says (#99).
+        let includeThisMac = face == .commandLine && WorkhorseList.forCommand(store, named: true)
+        do { found = try WorkhorseList.find(store, includeThisMac: includeThisMac, mac) } catch {
+            return Self.storeFailure(error)
+        }
         let check = await checker.check(found)
         await save(check)
         if let stop = before?(check) { return stop }
@@ -320,7 +326,7 @@ public struct AgentActions: Sendable {
         return .failed(.badInput, "\(argument.label(face)) can't contain a control character.")
     }
 
-    /// `store.find`'s failures in words with no `macmosh` command: `unknown-mac` and `settings-unreadable` in
+    /// `WorkhorseList.find`'s failures in words with no `macmosh` command: `unknown-mac` and `settings-unreadable` in
     /// `storeMessage`'s words, `ambiguous-mac` in its own, which says to use the id.
     static func storeFailure(_ error: Error) -> AgentResult {
         let cause = DeskFailure(error)
