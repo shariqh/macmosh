@@ -8,8 +8,8 @@ public final class MenuRefresher: ObservableObject {
     @Published public private(set) var menu: MenuLines
     /// The last sentence from an action, shown as the menu's first line until the next action.
     @Published public private(set) var notice: String?
-    /// What the checks have read of each remote Mac's script, and whose update failed (issue #253); the menu reads
-    /// the failures. Set only at the end of a round, with the menu, so a copy's end shows from the next
+    /// What the checks have read of each Mac's script, This Mac's included, and whose update failed (issue #253); the
+    /// menu reads the failures. Set only at the end of a round, with the menu, so a copy's end shows from the next
     /// round's end (Ruling 5).
     @Published public private(set) var scripts = ScriptsSeen()
 
@@ -44,6 +44,10 @@ public final class MenuRefresher: ObservableObject {
     /// By workhorse id, the desks that ended (main window design, section 7.1 C): `EndedDeskTracker`, fed from
     /// every check here, so it keeps track while the window is closed. Memory only; the menu never reads it.
     @Published public private(set) var ended: [String: [EndedDesk]] = [:]
+    /// The one sentence a failed first install of This Mac's script leaves (design #136, part 9): nil, or
+    /// `LocalInstaller.couldntSetUp`. A good install clears it, and so does a round that finds the script there or
+    /// that has This Mac off the list.
+    @Published public private(set) var thisMacProblem: String?
 
     private let load: @Sendable () throws -> [Workhorse]
     private let gather: @Sendable ([Workhorse]) async -> [Gathered]
@@ -65,16 +69,29 @@ public final class MenuRefresher: ObservableObject {
     /// Which workhorses have just been logged in to and are given a minute to start their desk server (issue #88).
     private var deskServerWait = DeskServerWait()
     private var endedTracker = EndedDeskTracker()
-    /// Sends the app's script to a remote Mac at an address (`HostInstaller.replaceScript`); nil sends nothing.
+    /// Sends the app's script to a Mac: a remote Mac at an address, This Mac through `LocalInstaller.update`
+    /// (`scriptCopier`); nil sends nothing.
     private let copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)?
-    /// The script version this app carries, which the remote Macs' scripts are compared with.
+    /// The script version this app carries, which the scripts on the remote Macs and on This Mac are compared with.
     private let appScriptVersion: String
     private var scriptUpdates = ScriptUpdates()
     /// How many rounds have loaded the list since the app started; a round's number is the count once it is in.
     private var roundsStarted = 0
-    /// Each copy still running, by its order's `serial`, so that two copies for one remote Mac are both kept.
+    /// Each copy still running, by its order's `serial`, so that two copies for one Mac are both kept.
     /// A copy's task removes itself when its end has reached `scriptUpdates`; nothing else removes or cancels one.
     private var copies: [Int: Task<Void, Never>] = [:]
+    /// Puts the script and its login agent on This Mac while This Mac is listed (design #136, part 9); nil does
+    /// nothing.
+    private let thisMacSetup: LocalInstaller?
+    /// When a failed setup step on This Mac is tried again.
+    private var thisMacRetry = LocalSetupRetry()
+    /// The `install-agent` run under way, in a task of its own: one at a time, and no round waits for it (Ruling 8).
+    private var thisMacAgent: Task<Void, Never>?
+    /// The round whose check gave This Mac's `latest` result, and the first round whose check started after the last
+    /// good `install-agent` ended. A report from an earlier round may still say the agent is missing; acting on it
+    /// would install the agent again while it is there (Review Focus 1).
+    private var thisMacReportRound = 0
+    private var thisMacAgentJudgedFrom = 0
 
     /// How long to wait before looking again at a workhorse that has just stopped answering.
     static let secondLook: Duration = .seconds(5)
@@ -86,8 +103,10 @@ public final class MenuRefresher: ObservableObject {
     /// that doesn't wait.
     /// `tabRecords` are the tab records to clear after good reports, with `now` the time that counts; the live
     /// ones, with `tabTerminal`'s answer, go into each menu (issue #124).
-    /// `copyScript` sends the app's script to a remote Mac whose script is older (issue #253); with none, the default,
-    /// nothing is sent and the versions read are still kept. `appScriptVersion` is the version compared with.
+    /// `copyScript` sends the app's script to a Mac whose script is older (issue #253), This Mac included; with none,
+    /// the default, nothing is sent and the versions read are still kept. `appScriptVersion` is the version compared with.
+    /// `thisMacSetup` puts the script and the login agent on This Mac before each round's checks, while the list holds
+    /// This Mac; with none, the default, nothing is written on this Mac.
     public init(load: @escaping @Sendable () throws -> [Workhorse],
                 gather: @escaping @Sendable ([Workhorse]) async -> [Gathered],
                 save: @escaping @Sendable (CheckResult) -> Void,
@@ -97,7 +116,8 @@ public final class MenuRefresher: ObservableObject {
                 now: @escaping @Sendable () -> Date = { Date() },
                 tabTerminal: @escaping @Sendable () -> TerminalApp = { .iterm2 },
                 copyScript: (@Sendable (Workhorse, String) async -> ScriptCopyOutcome)? = nil,
-                appScriptVersion: String = HostScript.version) {
+                appScriptVersion: String = HostScript.version,
+                thisMacSetup: LocalInstaller? = nil) {
         self.load = load
         self.gather = gather
         self.save = save
@@ -112,6 +132,7 @@ public final class MenuRefresher: ObservableObject {
         self.tabTerminal = tabTerminal
         self.copyScript = copyScript
         self.appScriptVersion = appScriptVersion
+        self.thisMacSetup = thisMacSetup
         self.menu = MenuLines(symbol: MenuModel.stillCheckingSymbol,
                               entries: [MenuEntry(id: "top:checking", title: "Checking…")])
     }
@@ -155,6 +176,8 @@ public final class MenuRefresher: ObservableObject {
         // run `checking` goes from empty to every id here and back to empty in `keep`.
         let all = Set(list.map(\.id))
         if checking != all { checking = all }
+        // Before the checks, so this round's check reads what the setup did (design #136, part 9).
+        await setUpThisMac(listed: list.contains(where: \.isThisMac))
         var gathered = await gather(list)
         // One check that can't reach a workhorse is not news yet: a Mac that has just woken has no
         // network for a moment (issue #83). So the first miss gets a second look a few seconds
@@ -178,6 +201,9 @@ public final class MenuRefresher: ObservableObject {
         // From here to the menu there is no wait, so the window's board takes the new results and the tabs
         // that go with them in the same turn of the main actor.
         keep(gathered, list: list)
+        if gathered.contains(where: { if case .checked(let r) = $0 { return r.workhorse.isThisMac }; return false }) {
+            thisMacReportRound = round
+        }
         let (orders, lines) = scriptUpdates.take(checked, round: round, onList: all, appVersion: appScriptVersion,
                                                  copies: copyScript != nil, now: now)
         for line in lines { log(line) }
@@ -214,6 +240,74 @@ public final class MenuRefresher: ObservableObject {
     /// Waits for every copy started so far (tests).
     func copiesEnded() async {
         for task in Array(copies.values) { await task.value }
+    }
+
+    /// This Mac's setup step for one round (design #136, part 9; Rulings 6 and 8): chosen from a look at the script
+    /// file and tmux, taken on a thread of its own, and This Mac's result from the round before. The first install is
+    /// awaited here, on a thread of its own; `install-agent` runs in a task of its own. A failed step is tried again as
+    /// `LocalSetupRetry` says. With This Mac off the list, or no installer, nothing is looked at or written.
+    private func setUpThisMac(listed: Bool) async {
+        guard listed, let setup = thisMacSetup else {
+            if thisMacProblem != nil { thisMacProblem = nil }
+            // Put back on the list, This Mac starts afresh: a failure from before would hold up the round it asks for.
+            thisMacRetry = LocalSetupRetry()
+            return
+        }
+        let (scriptExists, tmuxFound) = await awaitOnOwnThread {
+            (setup.look.scriptExists(setup.paths), setup.look.tmuxPath(setup.paths) != nil)
+        }
+        if scriptExists, thisMacProblem != nil { thisMacProblem = nil }
+        let step = LocalInstaller.step(scriptExists: scriptExists, tmuxFound: tmuxFound,
+                                       last: latest[Workhorse.thisMacID])
+        if step == .installAgent, thisMacAgent != nil || thisMacReportRound < thisMacAgentJudgedFrom { return }
+        // Only a step that runs is asked about: asking about `.nothing` would drop a failing step's record, and a round
+        // with no report gives `.nothing`.
+        if step == .firstInstall || step == .installAgent, !thisMacRetry.mayTry(step, now: now()) { return }
+        switch step {
+        case .firstInstall:
+            let ok = await awaitOnOwnThread { () -> Bool in
+                do {
+                    try setup.firstInstall()
+                    return true
+                } catch {
+                    return false
+                }
+            }
+            thisMacRetry.ended(.firstInstall, ok: ok, now: now())
+            let problem = ok ? nil : LocalInstaller.couldntSetUp
+            if thisMacProblem != problem { thisMacProblem = problem }
+            if ok { startThisMacAgent(setup) }
+        case .installAgent:
+            startThisMacAgent(setup)
+        case .nothing, .waitForTmux:
+            break
+        }
+    }
+
+    /// Runs `install-agent` on This Mac in a task of its own, unless one is running. Its 30 seconds exceed a round's
+    /// budget, so no round waits for it (Ruling 8). A good run sets the first round whose check can show the agent.
+    private func startThisMacAgent(_ setup: LocalInstaller) {
+        guard thisMacAgent == nil else { return }
+        thisMacAgent = Task { @MainActor in
+            let ok = await setup.installAgent()
+            self.thisMacRetry.ended(.installAgent, ok: ok, now: self.now())
+            if ok { self.thisMacAgentJudgedFrom = self.roundsStarted + 1 }
+            self.thisMacAgent = nil
+        }
+    }
+
+    /// Waits for This Mac's `install-agent` run, if one is under way (tests).
+    func thisMacSetupEnded() async {
+        await thisMacAgent?.value
+    }
+
+    /// Where the tracker's copy goes: This Mac's to `LocalInstaller.update`, which needs no address, and every other
+    /// Mac's to `HostInstaller.replaceScript` at the address that answered (design #136, part 9).
+    nonisolated static func scriptCopier(remote: HostInstaller, local: LocalInstaller)
+        -> @Sendable (Workhorse, String) async -> ScriptCopyOutcome {
+        { w, address in
+            w.isThisMac ? await local.update() : await remote.replaceScript(on: w, address: address)
+        }
     }
 
     /// Takes in one check's results: each answer replaces that workhorse's `latest` (and its
@@ -369,15 +463,18 @@ public final class MenuRefresher: ObservableObject {
 
     /// The real thing: this Mac's saved list and folders, the real checks with a 20-second budget,
     /// and `WorkhorseStore.absorb` to keep what the reports teach. With no workhorses saved it
-    /// makes no ssh call at all. The only refresher that sends a remote Mac the app's script (Ruling 13).
+    /// makes no ssh call at all. The only refresher that sends a Mac the app's script (Ruling 13), a remote Mac's over
+    /// ssh and This Mac's through `LocalInstaller.update`, and the only one that sets up This Mac's (design #136, part
+    /// 9), which it does only while the list holds This Mac.
     public static func standard() -> MenuRefresher {
         let paths = Paths.standard()
         let store = WorkhorseStore(paths: paths)
         let runner = ProcessRunner()
         let checker = StatusChecker(runner: runner, paths: paths, hints: SystemHints(runner: runner))
         let installer = HostInstaller(runner: runner, paths: paths)
+        let local = LocalInstaller(paths: paths, runner: runner)
         return MenuRefresher(
-            load: { try store.load() },
+            load: { try WorkhorseList.load(store, includeThisMac: false) },
             gather: { list in await MenuData.gather(list, checker: checker, budget: .seconds(20)) },
             save: { try? store.absorb($0) },
             tabRecords: TabRecordStore(paths: paths),
@@ -385,7 +482,8 @@ public final class MenuRefresher: ObservableObject {
                 TabOpener.terminal(settings: (try? store.loadSettings()) ?? AppSettings(),
                                    fileExists: { FileManager.default.fileExists(atPath: $0) })
             },
-            copyScript: { w, address in await installer.replaceScript(on: w, address: address) })
+            copyScript: scriptCopier(remote: installer, local: local),
+            thisMacSetup: local)
     }
 }
 

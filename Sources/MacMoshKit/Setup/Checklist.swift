@@ -226,7 +226,9 @@ public struct Checklist: Sendable {
 
     /// Runs every check and changes nothing. The outcomes come in `CheckID`'s order.
     public func run(for w: Workhorse) async -> [CheckOutcome] {
-        await look(w).outcomes
+        // This Mac has no checklist: every check is about a remote Mac reached over ssh (#136).
+        guard !w.isThisMac else { return [] }
+        return await look(w).outcomes
     }
 
     /// iTerm2 when it is installed, otherwise Terminal, unless the setting names one.
@@ -295,6 +297,7 @@ public struct Checklist: Sendable {
     /// asked again. That is safe: `kickstartCommand` has no `-k`, so a running agent is left alone. `toolsInstalled`
     /// comes before `deskServerAndSignIns` in `CheckID`'s order, so the tools go in first.
     public func applyAutomaticFixes(for w: Workhorse, progress: @Sendable (String) -> Void) async -> [CheckOutcome] {
+        guard !w.isThisMac else { return [] }
         let before = await look(w)
         var ran: Set<CheckID> = []
         var scriptInstalled = false
@@ -498,6 +501,7 @@ public struct Checklist: Sendable {
     /// For a desk server whose sign-ins don't work: lists the open desks, says they will close, asks
     /// for the word `restart`, and only then runs `macmosh-host restart-server --yes`. True when it ran.
     public func restartDeskServer(for w: Workhorse, ui: Interaction) async -> Bool {
+        guard !w.isThisMac else { return false }
         let r = await checker.check(w)
         let canRestart: Bool
         switch r.state {
@@ -534,6 +538,7 @@ public struct Checklist: Sendable {
     /// command, says what it does, asks for `yes`, and hands the terminal to ssh with `-t`. The
     /// password `sudo` asks for is typed into ssh, never into MacMosh. Returns the exit code.
     public func installHomebrew(for w: Workhorse, interactive: InteractiveRunner, ui: Interaction) async -> Int32 {
+        guard !w.isThisMac else { return 1 }
         let r = await checker.check(w)
         guard r.state != .cantVerify, let address = WorkhorseChecks.signedInAddress(r) else {
             ui.say(StatusFormat.headline(r))

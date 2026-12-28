@@ -141,7 +141,7 @@ public struct AgentActions: Sendable {
         }
     }
 
-    /// Adding a window has no `WindowActionKind`, so a timeout keeps `HostCommands.noAnswer` (design 2).
+    /// Adding a window has no `WindowActionKind`, so a timeout keeps `HostCommands.noAnswer(for:)` (design 2).
     public func addWindow(mac: String?, desk: String?, face: AgentFace) async -> AgentResult {
         let given: [(Argument, String?)] = [(.mac, mac), (.desk, desk)]
         if let stop = Self.needs(.addWindow, face, given) { return stop }

@@ -40,13 +40,16 @@ public struct StatusChecker: Sendable {
     private let paths: Paths
     private let hints: HintsProvider
     private let now: @Sendable () -> Date
+    /// What the app looks at on this Mac before This Mac's script runs (#136).
+    private let look: LocalLook
 
     public init(runner: CommandRunner, paths: Paths, hints: HintsProvider,
-                now: @escaping @Sendable () -> Date = Date.init) {
+                now: @escaping @Sendable () -> Date = Date.init, look: LocalLook = .standard) {
         self.runner = runner
         self.paths = paths
         self.hints = hints
         self.now = now
+        self.look = look
     }
 
     /// Which address a call went to, for telling the report's source apart.
@@ -58,6 +61,7 @@ public struct StatusChecker: Sendable {
     /// workhorse's shell (`.ok` or `.remoteFailed`), and goes on after any other outcome.
     public func check(_ w: Workhorse) async -> CheckResult {
         let checkedAt = now()
+        if w.isThisMac { return await checkThisMac(w, at: checkedAt) }
         guard KeyManager(paths: paths, runner: runner).identityState(for: w) == .usable else {
             return CheckResult(workhorse: w, state: .notSetUp(.identityUnusable), status: nil, probes: ProbeSet(),
                                answeredAt: nil, homeReachable: nil, checkedAt: checkedAt)
@@ -124,6 +128,37 @@ public struct StatusChecker: Sendable {
             for await pair in group { results.append(pair) }
             return results.sorted { $0.0 < $1.0 }.map(\.1)
         }
+    }
+
+    /// This Mac (#136): one run of the script's `status` on this Mac, before any key check, with no address, no
+    /// probe and no hints. The record is given back as it was: what the report says about this Mac's network and
+    /// system is not saved, since This Mac is never saved.
+    private func checkThisMac(_ w: Workhorse, at checkedAt: Date) async -> CheckResult {
+        var outcome: ProbeOutcome?
+        // Both looks run on a thread of their own, not one of Swift's shared threads: the real `tmuxPath` searches every
+        // `PATH` folder and more (`awaitOnOwnThread`).
+        let look = self.look, paths = self.paths
+        // nil when the script went in the meantime, or there is no `hostHome`: the script is missing then too.
+        if await awaitOnOwnThread({ look.scriptExists(paths) }),
+           let result = await LocalInvocation.run(paths, ["status"], runner: runner,
+                                                  timeout: LocalInvocation.statusTimeLimit) {
+            outcome = LocalProbe.classify(result)
+        }
+        // The app's look for tmux matters only while there is no script (design part 5), so it is taken only then.
+        let tmuxFound = outcome == nil ? await awaitOnOwnThread({ look.tmuxPath(paths) != nil }) : true
+
+        var okText: String?
+        if case .ok(let text)? = outcome { okText = text }
+        let parsed = okText.map { text in
+            Result { try HostStatus.parse(text) }.mapError { $0 as? HostStatusError ?? .noHeader }
+        }
+        var report: HostStatus?
+        if case .success(let s)? = parsed { report = s }
+        let state = LocalStateResolver.resolve(scriptExists: outcome != nil, tmuxFound: tmuxFound,
+                                               outcome: outcome, report: parsed)
+        return CheckResult(workhorse: w, state: state, status: report, probes: ProbeSet(), answeredAt: nil,
+                           homeReachable: nil, checkedAt: checkedAt,
+                           reportedScriptVersion: okText.flatMap(HostStatus.headerVersion))
     }
 
     // MARK: - Pieces

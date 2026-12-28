@@ -22,10 +22,11 @@ public enum HostCommandError: Error, Equatable {
     case folderExists
     /// Exit code 9 (script 0.14.0, issue #218): git isn't installed on the remote Mac.
     case gitMissing
-    /// No answer within the time limit, which includes ssh's own connect timeout, when nothing reached the remote
-    /// Mac (issue #99).
+    /// No answer within the time limit (issue #99): for a remote Mac, ssh's, which includes its own connect timeout,
+    /// when nothing reached the remote Mac; for This Mac, `LocalInvocation.deskTimeLimit`.
     case noAnswer
-    /// Anything else, in plain words. `exitCode` is the script's, or 255 when ssh itself didn't get through.
+    /// Anything else, in plain words. `exitCode` is the script's, or 255 when ssh itself didn't get through, or when
+    /// the key can't be used.
     case failed(exitCode: Int32, message: String)
 
     /// The script's line for `anotherAccountAtScreen` (0.14.4), on its own line of standard error.
@@ -47,9 +48,10 @@ public enum WindowNameError: Error, Equatable {
     static let closedLine = "That window has closed."
 }
 
-/// The desk commands, run on a workhorse through the workhorse script. Every call is one batch ssh
-/// to `address`, which is where a status check just got its answer. Nothing here is checked for
-/// readiness: `DeskFlow` does that first.
+/// The desk commands, run on a workhorse through the workhorse script. Every call to a remote Mac is one batch ssh
+/// to `address`, which is where a status check just got its answer; a call to This Mac (#136) runs its script
+/// directly through `LocalInvocation`, and `address` is not used. Nothing here is checked for readiness: `DeskFlow`
+/// does that first.
 public struct HostCommands: Sendable {
     /// One call gets this long. ssh's own connect limit is 5 seconds (`SSHInvocation`); the script
     /// may wait up to 5 more for the desk server.
@@ -127,7 +129,7 @@ public struct HostCommands: Sendable {
             throw WindowNameError.windowClosed
         }
         if case .ok = outcome { return }
-        throw Self.error(for: outcome)
+        throw Self.error(for: outcome, on: w)
     }
 
     /// The names of the folders inside the workhorse's projects folder, sorted by the workhorse.
@@ -139,7 +141,7 @@ public struct HostCommands: Sendable {
         if case .remoteFailed(10, _) = outcome {
             throw HostCommandError.failed(exitCode: 10, message: "MacMosh can't read \(projects) on \(w.name).")
         }
-        guard case .ok(let out) = outcome else { throw Self.error(for: outcome) }
+        guard case .ok(let out) = outcome else { throw Self.error(for: outcome, on: w) }
         return out.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty }
     }
 
@@ -150,11 +152,20 @@ public struct HostCommands: Sendable {
     private func run(_ w: Workhorse, _ address: String, _ arguments: [String]) async throws -> String {
         let outcome = try await call(w, address, arguments)
         if case .ok(let stdout) = outcome { return stdout }
-        throw Self.error(for: outcome)
+        throw Self.error(for: outcome, on: w)
     }
 
-    /// The one ssh call, and how it ended.
+    /// The one ssh call, and how it ended. This Mac (#136) runs its script directly with the same arguments and no
+    /// input, needs no key, and is read by its exit code alone; a script that isn't there (the gate checked status
+    /// first, so a race) ends as bash ends for a file it can't find, with code 127.
     private func call(_ w: Workhorse, _ address: String, _ arguments: [String]) async throws -> ProbeOutcome {
+        if w.isThisMac {
+            guard let result = await LocalInvocation.run(paths, arguments, runner: runner,
+                                                         timeout: LocalInvocation.deskTimeLimit) else {
+                return .remoteFailed(exitCode: 127, stderr: "")
+            }
+            return LocalProbe.classify(result)
+        }
         guard KeyManager(paths: paths, runner: runner).identityState(for: w) == .usable else {
             throw HostCommandError.failed(exitCode: 255, message: "Your ssh key is locked: MacMosh can't use its key file. Run: macmosh status \(w.id)")
         }
@@ -169,7 +180,21 @@ public struct HostCommands: Sendable {
     /// did its work (`DeskFormat.windowUnsure`).
     public static let noAnswer = "The remote Mac didn't answer within \(Int(timeLimit.components.seconds)) seconds."
 
-    private static func error(for outcome: ProbeOutcome) -> HostCommandError {
+    /// This Mac's `noAnswer` (#136): its script was stopped at `LocalInvocation.deskTimeLimit`, maybe after its work.
+    static let noAnswerOnThisMac =
+        "MacMosh's script on \(Workhorse.thisMacName) didn't finish within \(Int(LocalInvocation.deskTimeLimit.components.seconds)) seconds."
+
+    /// Why a call to `w` failed when it passed the time limit.
+    public static func noAnswer(for w: Workhorse) -> String {
+        w.isThisMac ? noAnswerOnThisMac : noAnswer
+    }
+
+    /// True for either time-out sentence, so the window keeps its "unsure" line for This Mac too.
+    public static func isNoAnswer(_ why: String) -> Bool {
+        why == noAnswer || why == noAnswerOnThisMac
+    }
+
+    private static func error(for outcome: ProbeOutcome, on w: Workhorse) -> HostCommandError {
         func failed(_ message: String) -> HostCommandError { .failed(exitCode: 255, message: message) }
         switch outcome {
         case .ok:
@@ -186,7 +211,7 @@ public struct HostCommands: Sendable {
             case 7: return .alreadyExists
             case 8: return .folderExists
             case 9: return .gitMissing
-            default: return .failed(exitCode: code, message: scriptMessage(code, stderr))
+            default: return .failed(exitCode: code, message: scriptMessage(code, stderr, on: w))
             }
         case .authDenied:
             return failed("The remote Mac turned MacMosh's key down. Check it with: macmosh status")
@@ -207,13 +232,14 @@ public struct HostCommands: Sendable {
         }
     }
 
-    /// The script's own last line of complaint, without its `macmosh-host: ` prefix.
-    private static func scriptMessage(_ code: Int32, _ stderr: String) -> String {
+    /// The script's own last line of complaint, without its `macmosh-host: ` prefix. With none, the sentence names
+    /// This Mac, or "the remote Mac".
+    private static func scriptMessage(_ code: Int32, _ stderr: String, on w: Workhorse) -> String {
         let last = stderr.split(whereSeparator: \.isNewline).last.map(String.init)?
             .trimmingCharacters(in: .whitespaces) ?? ""
         let prefix = "macmosh-host: "
         let text = last.hasPrefix(prefix) ? String(last.dropFirst(prefix.count)) : last
-        if text.isEmpty { return "The script on the remote Mac stopped with exit code \(code)." }
+        if text.isEmpty { return "The script on \(w.isThisMac ? w.name : "the remote Mac") stopped with exit code \(code)." }
         return text.prefix(1).uppercased() + text.dropFirst() + (text.hasSuffix(".") ? "" : ".")
     }
 }

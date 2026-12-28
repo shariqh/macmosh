@@ -120,9 +120,11 @@ public struct WorkhorsePage: Sendable, Equatable {
     public var stale: StaleDesks?
     public var foot: [BoardButton]
     /// Under the name of a Ready remote Mac whose script the app could not replace: "Couldn't update MacMosh's script
-    /// on <name>." (issue #253, Ruling 10); nil otherwise.
+    /// on <name>." (issue #253, Ruling 10); nil otherwise. On This Mac's page (#136) it is its setup sentence while
+    /// that is set, in any state, else the same update line.
     public var updateLine: String?
-    /// Finish setting up…, drawn under `updateLine` while that is set; nil otherwise. The checklist stays in `foot`.
+    /// Finish setting up…, drawn under `updateLine` while that is set; nil otherwise, and always nil for This Mac (#136).
+    /// The checklist stays in `foot`.
     public var updateButton: BoardButton?
     /// "Home address reachable from here: yes", the menu's line.
     public var home: String?
@@ -169,16 +171,24 @@ public struct WorkhorsePage: Sendable, Equatable {
             deskButtons = Array(buttons[first...last])
             foot = Array(buttons[(last + 1)...])
         } else {
-            // Not Ready: the checklist is always the last button (`WorkhorseBlock.buttons`).
-            underHint = Array(buttons.dropLast())
+            // Not Ready: the checklist goes to the foot and every other button under the hint. It is found by what
+            // it does, not by its place, since This Mac has none (#136, `WorkhorseBlock.checklist`).
+            let checklist = BoardButton(ButtonRules.checklist(w.id))
+            underHint = buttons.filter { $0.action != checklist.action }
             deskButtons = []
-            foot = Array(buttons.suffix(1))
+            foot = buttons.filter { $0.action == checklist.action }
         }
         var isReady = false
         if case .ready? = w.state { isReady = true }
-        if w.updateFailed, isReady {
+        let isThisMac = w.id == Workhorse.thisMacID
+        if isThisMac, let problem = w.thisMacProblem {
+            // This Mac's setup sentence, in any state (#136, Ruling 14). No button: Finish setting up… runs `prepare`,
+            // which This Mac refuses.
+            updateLine = problem
+            updateButton = nil
+        } else if w.updateFailed, isReady {
             updateLine = ScriptUpdateWords.couldntUpdate(w.name)
-            updateButton = BoardButton(ButtonRules.finish(w.id))
+            updateButton = isThisMac ? nil : BoardButton(ButtonRules.finish(w.id))
         } else {
             updateLine = nil
             updateButton = nil

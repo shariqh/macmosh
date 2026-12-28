@@ -134,10 +134,11 @@ func macName(_ g: Gathered) -> String {
 /// Each Mac's headline in menu order, as the window words it (`StatusFormat.headline`), from the Mac's line: since
 /// look step 7 after the owner's look (issue 200) a plainly Ready Mac's line is its name alone and stands for
 /// "<name> · Ready", and a Ready Mac's "<name> · Sign-ins off" stands for "<name> · Ready, sign-ins off"; every other
-/// line is the headline's words. A Ready line is the one that opens a submenu.
+/// line is the headline's words. A Ready line is the one with lines under it (its desks and New desk…); a remote
+/// Mac's also opens a submenu, This Mac's opens none (#136), since it has no rarer buttons, facts or checklist.
 func headlines(_ menu: MenuLines) -> [String] {
     menu.entries.filter { $0.id.hasPrefix("wh:") }.map { e in
-        guard e.opensSubmenu else { return e.title }
+        guard e.opensSubmenu || !e.children.isEmpty else { return e.title }
         if e.mark == nil { return "\(e.title) · Ready" }
         let off = " · " + MenuModel.signInsOffWords
         return e.title.hasSuffix(off) ? String(e.title.dropLast(off.count)) + " · Ready, sign-ins off" : e.title

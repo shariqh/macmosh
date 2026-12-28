@@ -7,11 +7,15 @@ public enum HostScript {
 
     /// Read from the script's own `MACMOSH_HOST_VERSION=` line the first time it is used, so the
     /// version is written once. Empty if the script has no such line.
-    public static let version: String = {
+    public static let version: String = version(in: source)
+
+    /// The `MACMOSH_HOST_VERSION=` value of a script's text, "" when it has none. This Mac's installer reads the
+    /// installed script's version with it just before it replaces that script (#136).
+    public static func version(in text: String) -> String {
         let prefix = "MACMOSH_HOST_VERSION="
-        for line in source.split(separator: "\n") where line.hasPrefix(prefix) {
+        for line in text.split(separator: "\n") where line.hasPrefix(prefix) {
             return String(line.dropFirst(prefix.count)).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
         }
         return ""
-    }()
+    }
 }

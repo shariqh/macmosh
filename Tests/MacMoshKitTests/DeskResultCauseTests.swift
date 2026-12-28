@@ -174,7 +174,7 @@ private func given(_ name: String = "loft", folder: String? = "~/Development/lof
                                                                                to: .name("api"), ui: ScriptedInteraction()),
              DeskFormat.windowClosed),
             (":360", await f.nameWindow(withoutIDs, desk: "website", window: nil, to: nil, ui: ScriptedInteraction()),
-             DeskFormat.noWindowIDs(DeskName("website")!)),
+             DeskFormat.noWindowIDs(DeskName("website")!, on: attic)),
             (":366", await f.nameWindow(ready(), desk: "website", window: nil, to: nil, ui: ScriptedInteraction(answers: [""])),
              DeskFormat.nothingChanged),
             (":374", await f.nameWindow(ready(), desk: "website", window: nil, to: nil,

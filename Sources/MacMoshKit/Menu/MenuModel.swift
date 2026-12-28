@@ -217,7 +217,7 @@ public enum MenuModel {
 
     /// Share screen, a laptop's lid-closed switch, Restart…; then the summary, one fact per line (issue #124:
     /// the single line was cut in the middle on a small screen), and the home-address light, as text; then
-    /// the checklist. A separator between each group that has lines.
+    /// the checklist when there is one (This Mac has none, #136). A separator between each group that has lines.
     private static func headlineSubmenu(_ block: WorkhorseBlock, under id: String) -> [MenuEntry] {
         var texts: [MenuEntry] = block.summaryFacts.enumerated().map { i, fact in
             MenuEntry(id: "\(id):summary:\(i + 1)", title: fact)
@@ -226,7 +226,7 @@ public enum MenuModel {
             texts.append(MenuEntry(id: "\(id):home", title: WorkhorseBlock.homeLine(reachable)))
         }
         let groups = [block.rareButtons.map { MenuEntry.button($0, under: id) }, texts,
-                      [.button(block.checklist, under: id)]]
+                      block.checklist.map { [.button($0, under: id)] } ?? []]
         return joined(groups.filter { !$0.isEmpty }, under: id)
     }
 

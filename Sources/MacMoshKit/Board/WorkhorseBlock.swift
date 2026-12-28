@@ -6,7 +6,8 @@ import Foundation
 /// Each face lays these out its own way; neither decides which there are.
 ///
 /// The buttons come in this order, desks aside: the state's own (under the hint), New desk…, the
-/// rarer ones (in the menu, the headline's submenu), and the checklist last. `buttons` lists them so.
+/// rarer ones (in the menu, the headline's submenu), and the checklist last. `buttons` lists them so. This Mac (#136)
+/// has no checklist and none of a remote Mac's rarer buttons, facts or home light: its desks and New desk… only.
 public struct WorkhorseBlock: Sendable, Equatable {
     public enum Kind: Sendable, Equatable {
         /// Ready, with sign-ins working or off: desks, New desk… and the rarer buttons.
@@ -39,12 +40,12 @@ public struct WorkhorseBlock: Sendable, Equatable {
     public var glance: [GlanceCell] = []
     /// Ready only, when a home address is known: whether this Mac can reach it (`homeLine` words it).
     public var homeReachable: Bool?
-    /// Every workhorse has the checklist, last.
-    public var checklist: ActionButton
+    /// Every workhorse has the checklist, last, except This Mac, whose is nil (#136).
+    public var checklist: ActionButton?
 
     /// Every button but the desks', in the order both faces show them.
     public var buttons: [ActionButton] {
-        stateButtons + (newDesk.map { [$0] } ?? []) + rareButtons + [checklist]
+        stateButtons + (newDesk.map { [$0] } ?? []) + rareButtons + (checklist.map { [$0] } ?? [])
     }
 
     /// The headline's words after the name while it waits for its desk server, and the window's pill for it.
@@ -70,7 +71,7 @@ public struct WorkhorseBlock: Sendable, Equatable {
     /// `tabs`, which only the menu gives, adds each desk's line per window (`ButtonRules.desks`).
     public static func of(_ r: CheckResult, waitingForDeskServer: Set<String>, now: Date,
                           timeZone: TimeZone, tabs: TabsOnThisMac? = nil) -> WorkhorseBlock {
-        let checklist = ButtonRules.checklist(r.workhorse.id)
+        let checklist = checklistButton(for: r.workhorse)
         if isWaitingForDeskServer(r, waitingForDeskServer) {
             // No "Finish setting up…": the login agent is about to do it.
             return WorkhorseBlock(kind: .waitingForDeskServer,
@@ -87,16 +88,24 @@ public struct WorkhorseBlock: Sendable, Equatable {
         block.desks = ButtonRules.desks(r, tabs: tabs, now: now)
         block.newDesk = ButtonRules.newDesk(r.workhorse.id)
         block.rareButtons = ButtonRules.forHeadline(r)
+        // This Mac's page shows its desks only (design part 10): its facts and glance name a remote Mac's switches,
+        // and it has no home address.
+        guard !r.workhorse.isThisMac else { return block }
         block.summaryFacts = r.status.map(StatusFormat.summaryFacts) ?? []
         block.glance = r.status.map(StatusFormat.glanceCells) ?? []
         block.homeReachable = r.homeReachable
         return block
     }
 
-    /// A workhorse that hasn't answered yet: its name, "Still checking…", and the checklist.
+    /// A workhorse that hasn't answered yet: its name, "Still checking…", and the checklist (none for This Mac).
     public static func stillChecking(_ w: Workhorse) -> WorkhorseBlock {
         WorkhorseBlock(kind: .stillChecking, headline: "\(w.name) · \(stillCheckingTitle)", hint: nil, stateButtons: [],
                        desks: [], newDesk: nil, rareButtons: [], summaryFacts: [], homeReachable: nil,
-                       checklist: ButtonRules.checklist(w.id))
+                       checklist: checklistButton(for: w))
+    }
+
+    /// Run the checklist… for a remote Mac; nil for This Mac, which has no checklist (#136).
+    private static func checklistButton(for w: Workhorse) -> ActionButton? {
+        w.isThisMac ? nil : ButtonRules.checklist(w.id)
     }
 }
