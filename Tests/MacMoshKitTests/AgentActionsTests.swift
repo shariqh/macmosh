@@ -415,6 +415,20 @@ private func addThisMac(to f: Fixture, ticked: Bool) throws {
                 == Workhorse.thisMacID)
     }
 
+    /// The rule is the command line's. A tool (the MCP server's face) finds saved remote Macs only, as its design
+    /// says, so This Mac's name and id are unknown to it whether the box is ticked or not.
+    @Test(arguments: [false, true])
+    func aToolFindsOnlySavedRemoteMacs(ticked: Bool) async throws {
+        let f = try Fixture()
+        try addThisMac(to: f, ticked: ticked)
+        let byName = await f.tool(newDesk(mac: "This Mac"))
+        #expect(byName.line == #"{"cause":"unknown-mac","message":"No remote Mac called \"This Mac\".","ok":false}"#)
+        let byID = await f.actions.addWindow(mac: Workhorse.thisMacID, desk: "Loft", face: .tool)
+        #expect(byID.cause == .unknownMac, "\(byID.line)")
+        #expect(f.checker.checks == 0)
+        #expect(f.host.calls.isEmpty)
+    }
+
     /// With no `hostHome` (as under `MACMOSH_SUPPORT_DIR`) there is no This Mac, for `--json` as for the plain form.
     @Test func withNoHostHomeThisMacIsUnknownMac() async throws {
         let root = try temporaryPaths()
