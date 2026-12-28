@@ -101,6 +101,54 @@ macOS asks once per terminal app, the first time MacMosh opens a tab there, and 
 - **Selecting text in a desk doesn't copy it**: in iTerm2, turn on "Applications in terminal may access clipboard" under Settings > General > Selection.
 - **A tab stops answering after Ctrl-b then Ctrl-z**: those keys suspend tmux in the tab. Close the tab. The desk and its programs keep running, and the menu opens it again in a new tab.
 
+## Let an AI agent manage your desks
+
+An AI agent on the daily Mac can list your remote Macs and their desks. It can also make, rename and remove a desk and add a window to one. To connect Claude Code, run this once in Terminal:
+
+```
+claude mcp add --transport stdio --scope user macmosh -- /Applications/MacMosh.app/Contents/Helpers/macmosh mcp
+```
+
+This adds MacMosh to Claude Code for every project, not only the one you are in. It works only with an agent on the daily Mac. An agent running inside a desk on the remote Mac can't use it.
+
+When run by hand in Terminal, `macmosh mcp` prints that line with its own path. If you installed MacMosh with Homebrew, run `macmosh mcp` and use the line it prints. If you move the app, do the same from its new location.
+
+A new desk goes in a folder that already exists on the remote Mac. `macmosh folders <mac> --json` lists the folders in the remote Mac's projects folder.
+
+Claude Code asks you every time before `remove_desk`. Other agent apps may remove a desk without asking. Removing a desk closes its windows, and the MacMosh window then lists the desk under Ended.
+
+After MacMosh updates, restart Claude Code or whichever agent app you use.
+
+### On the command line
+
+`macmosh desk new`, `desk rename`, `desk remove` and `desk window` take `--json`. With it, the command asks nothing, prints one line of JSON and exits with a code that says what happened:
+
+```
+$ macmosh desk new Attic Loft --folder ~/code/Loft --json
+{"desk":"Loft","mac":"attic","message":"Created the desk Loft on Attic.","ok":true}
+```
+
+Success exits 0. A failure has `"ok":false`, a `cause` and a `message`. The `not-ready` cause also includes the remote Mac's `state` and `reason`. A mistake in the command itself, such as an unknown flag, prints its usage and exits 64 with no JSON. The causes and exit codes below stay the same from this release on.
+
+| Cause | Exit |
+|---|---|
+| `failed` | 1 |
+| `nobody-logged-in` | 3 |
+| `another-account-at-screen` | 3 |
+| `no-such-desk` | 4 |
+| `server-did-not-start` | 5 |
+| `bad-input` | 6 |
+| `already-exists` | 7 |
+| `folder-exists` | 8 |
+| `git-missing` | 9 |
+| `not-ready` | 10 |
+| `no-answer` | 11 |
+| `unknown-mac` | 12 |
+| `bad-name` | 13 |
+| `ambiguous-mac` | 14 |
+| `settings-unreadable` | 15 |
+| `needs-newer-script` | 16 |
+
 ## Remove MacMosh
 
 Remove it from each remote Mac first, while the app and its key are still on the daily Mac. Then remove it from the daily Mac.

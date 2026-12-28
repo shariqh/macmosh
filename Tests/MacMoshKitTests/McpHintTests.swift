@@ -23,6 +23,19 @@ import Testing
         #expect(McpHint.ownPath(argv0: "./macmosh", findOnPath: { _ in nil }, executablePath: { app }) == app)
     }
 
+    @Test func theReadmeHasTheSetupLineOnce() throws {
+        let readme = try String(contentsOf: repoRoot().appendingPathComponent("README.md"), encoding: .utf8)
+        let line = McpHint.text(path: "/Applications/MacMosh.app/Contents/Helpers/macmosh").components(separatedBy: "\n")[1]
+            .trimmingCharacters(in: .whitespaces)
+        #expect(readme.components(separatedBy: line).count == 2)
+        #expect(readme.contains("## Let an AI agent manage your desks\n"))
+        // the section: from its heading to the next "\n## " (R22; README.md:10 names a sample Mac in a picture)
+        let after = try #require(readme.components(separatedBy: "## Let an AI agent manage your desks\n").dropFirst().first)
+        let section = after.components(separatedBy: "\n## ")[0]
+        #expect(!section.lowercased().contains("workhorse"))
+        #expect(!section.contains("\u{2019}"))
+    }
+
     @Test func aLineIsWrittenWithItsNewline() async throws {
         let pipe = Pipe()
         let writer = pipe.fileHandleForWriting
