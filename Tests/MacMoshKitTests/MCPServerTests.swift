@@ -66,6 +66,28 @@ private func checks(_ name: String) -> [ScriptedCheck] {
         }
     }
 
+    /// The transcript `scripts/check.sh` pipes into the built binary, with no remote Mac saved, as there: every call
+    /// stops before a check or any ssh.
+    @Test func theSmokeTranscriptIsAnsweredByteForByte() async throws {
+        let paths = try temporaryPaths()
+        let checker = ScriptedChecker([ready])
+        let host = FakeRunner { _ in FakeRunner.ok() }
+        let server = MCPServer(agent: AgentActions(checker: checker, commands: HostCommands(runner: host, paths: paths),
+                                                   store: WorkhorseStore(paths: paths), warn: { _ in },
+                                                   now: { Date(timeIntervalSince1970: 1_800_000_600) }))
+        var replies: [String] = []
+        for line in try lines("smoke-in.jsonl") {
+            if let reply = await server.handle(.line(Data(line.utf8))) { replies.append(reply) }
+        }
+        let expected = try lines("smoke-out.jsonl")
+        #expect(replies.count == expected.count)
+        for (i, (got, want)) in zip(replies, expected).enumerated() {
+            #expect(got == want, "reply \(i + 1)")
+        }
+        #expect(checker.checks == 0)
+        #expect(host.calls.isEmpty)
+    }
+
     @Test func aMissingArgumentIsAnErrorResultWithNoSsh() async throws {
         let s = try Server()
         let meta = #""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#
