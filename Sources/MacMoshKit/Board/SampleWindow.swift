@@ -58,13 +58,17 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     /// Issue #241: Attic, alternately Ready and Locked at each check, started with Show in menu bar cleared in the
     /// sample's own settings.json, so the window opens with no M and the checks still log.
     case noMenuBarIcon = "window-no-m"
+    /// Issue #136: the remote Mac Attic, Ready, and This Mac, the Mac you sit at, Ready with the desks Den and Loft, for
+    /// This Mac's row and page. This Mac is never saved, so it is in `load` and `gathered` only, never in `workhorses`,
+    /// which the Settings page's stand-in holds.
+    case thisMac = "window-this-mac"
 
     var workhorses: [Workhorse] {
         switch self {
         case .unreadableList: return []
         case .forms, .formsOlderScript, .ended: return [SampleForms.attic]
         case .settings: return [SampleSettings.attic, SampleSettings.spare]
-        case .updates, .updatesCurrent, .updatesElsewhere, .login, .noMenuBarIcon: return [SampleSettings.attic]
+        case .updates, .updatesCurrent, .updatesElsewhere, .login, .noMenuBarIcon, .thisMac: return [SampleSettings.attic]
         case .scriptUpdate: return SampleScriptUpdate.remoteMacs
         case .repository: return SampleRepository.workhorses
         case .sidebar: return [SampleMenu.main, Self.attic, SampleMenu.spare, Self.den, Self.loft, Self.annex, Self.shed]
@@ -79,6 +83,7 @@ public enum SampleWindow: String, CaseIterable, Sendable {
         if self == .forms || self == .formsOlderScript { return try WorkhorseStore(paths: SampleForms.paths).load() }
         if self == .settings { return try WorkhorseStore(paths: SampleSettings.paths).load() }
         if self == .repository { return try WorkhorseStore(paths: SampleRepository.paths).load() }
+        if self == .thisMac { return workhorses + [Self.thisMacRecord] }
         return workhorses
     }
 
@@ -112,6 +117,8 @@ public enum SampleWindow: String, CaseIterable, Sendable {
             return [.checked(SampleMenu.result(SampleSettings.attic, .locked, report: nil, home: nil))]
         case .repository:
             return SampleRepository.gathered(workhorses)
+        case .thisMac:
+            return [.checked(SampleForms.result(SampleSettings.attic)), .checked(Self.thisMacResult())]
         case .sidebar:
             // Loft has no entry, so it never answers.
             return [.checked(SampleMenu.result(SampleMenu.main, .ready(signIns: true), report: SampleMenu.report(change: nil),
@@ -134,6 +141,23 @@ public enum SampleWindow: String, CaseIterable, Sendable {
     private static let loft = sample("loft", "Loft")
     private static let annex = sample("annex", "Workhorse-in-the-attic-by-the-window")
     private static let shed = sample("shed", "Shed")
+
+    /// This Mac in the `thisMac` sample, with the sample's made-up user and no saved settings.
+    static let thisMacRecord = Workhorse.thisMac(user: "sample")
+
+    /// This Mac Ready, as a local check gives it: no address, no probe and no home check (`StatusChecker`).
+    static func thisMacResult() -> CheckResult {
+        CheckResult(workhorse: thisMacRecord, state: .ready(signIns: true), status: try? HostStatus.parse(thisMacReport),
+                    probes: ProbeSet(), answeredAt: nil, homeReachable: nil, checkedAt: Date())
+    }
+
+    /// A workhorse script 0.8.0 report with This Mac's two desks, Den (one window) and Loft (two), both made by MacMosh.
+    static let thisMacReport = ["macmosh-host\t1\t0.8.0", "os\t26.1\tarm64", "console\tsample", "server\tup",
+        "signins\tok", "agent\tinstalled", "power\tsleep=0\twomp=1", "battery\tpresent\tac\t82",
+        "desk\tDen\t1\t0", "window\tDen\t0\tzsh",
+        "desk\tLoft\t2\t0", "window\tLoft\t0\tclaude", "window\tLoft\t1\tzsh",
+        "def\tDen\t1\t0\t1\t/Users/sample/Development/den", "def\tLoft\t1\t0\t1\t/Users/sample/Development/loft",
+        "end"].joined(separator: "\n") + "\n"
 
     /// The long-named desk of `longFolder`: 45 characters.
     static let longName = "garden-planner-for-the-allotment-by-the-river"

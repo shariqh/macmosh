@@ -64,6 +64,8 @@ name: Menu pictures
 # Show in menu bar and Open at login (issue #241): drive-window.sh pictures This Mac's two boxes through every row of
 # the login rule with a stand-in (window-login), starts with the M off and brings it back and removes it with the window
 # closed (window-no-m), and makes the runner's one real registration of the ad hoc debug app (login_trial).
+# Desks on this Mac (#136): drive-window.sh starts window-this-mac (Attic and This Mac, both Ready, This Mac with the
+# desks Den and Loft) and checks This Mac's menu line, its sidebar row, its page's headline and its two desks.
 # The window's drive has 50 minutes, its job 80 (pictures) or 66 (window-dark): a drive that ran to its 50 minutes left
 # the dark job about 4 minutes for three more steps and the upload, and a job that hits its own limit is cancelled with
 # its pictures (regular-app design [S60]).
