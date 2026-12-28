@@ -29,6 +29,42 @@ swiftc -typecheck scripts/disk-image/draw-background.swift
 echo "check.sh: swift build"
 swift build
 
+echo "check.sh: macmosh desk --json on the built binary"
+# With no remote Macs saved in a fresh support folder, each run stops before any ssh or key file (issue #99).
+smoke=$(mktemp -d)
+
+# Runs "$@" with standard input from $1 and a deadline of 30 seconds; its exit status goes in $status,
+# its standard output in $smoke/out.
+run_with_deadline() {
+    local input=$1; shift
+    MACMOSH_SUPPORT_DIR="$smoke/support" "$@" < "$input" > "$smoke/out" 2> "$smoke/err" &
+    local pid=$! deadline=$((SECONDS + 30))
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            kill "$pid"
+            echo "check.sh: FAILED: $* did not finish within 30 seconds" >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    status=0
+    wait "$pid" || status=$?
+}
+
+# The ~ is the remote Mac's, so it stays unexpanded here.
+# shellcheck disable=SC2088
+run_with_deadline /dev/null .build/debug/macmosh desk new Attic Loft --folder '~/x' --json
+[ "$status" -eq 12 ] || { echo "check.sh: FAILED: desk new --json exited $status, expected 12" >&2; exit 1; }
+grep -qx '{"cause":"unknown-mac",.*"ok":false}' "$smoke/out" \
+    || { echo "check.sh: FAILED: desk new --json did not print an unknown-mac line" >&2; exit 1; }
+run_with_deadline /dev/null .build/debug/macmosh desk remove Attic Loft --json --ask
+[ "$status" -eq 64 ] || { echo "check.sh: FAILED: desk remove --json --ask exited $status, expected 64" >&2; exit 1; }
+[ ! -s "$smoke/out" ] || { echo "check.sh: FAILED: desk remove --json --ask printed JSON" >&2; exit 1; }
+# shellcheck disable=SC2088
+run_with_deadline /dev/null .build/debug/macmosh desk new Attic Loft --folder '~/x' --reopen --no-reopen --json
+[ "$status" -eq 64 ] || { echo "check.sh: FAILED: desk new --reopen --no-reopen --json exited $status, expected 64" >&2; exit 1; }
+[ ! -s "$smoke/out" ] || { echo "check.sh: FAILED: desk new --reopen --no-reopen --json printed JSON" >&2; exit 1; }
+
 # The limits the timed tests run under, for reading a stall in the log (issue #441). A key this macOS lacks prints
 # nothing and fails nothing.
 echo "check.sh: $(sysctl -n hw.ncpu 2> /dev/null || true) CPUs, $(sysctl -n hw.activecpu 2> /dev/null || true) active," \

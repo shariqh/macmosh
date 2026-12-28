@@ -55,6 +55,8 @@ public struct Pairing: Sendable {
     /// nothing: it returns the saved record when the key is the pinned one and throws `.keyDiffers`
     /// when it isn't. It never replaces a pinned key.
     public func add(target: String, name: String?) async throws -> Workhorse {
+        // "This Mac" names the Mac you sit at (#136), so no remote Mac may take it. Checked before any ssh runs.
+        if let name, ThisMac.isReservedName(name) { throw ThisMacError.reservedName }
         let (user, address) = try Self.parse(target)
         // Scanned where ssh would really connect; the typed address is what gets saved, so every
         // later ssh call reads the same settings.
@@ -83,6 +85,8 @@ public struct Pairing: Sendable {
     /// unless `confirmedFingerprint` is that fingerprint, says who asks for the password, hands the
     /// terminal to `ssh-copy-id`, checks the key now signs in, and only then marks it paired.
     public func pair(_ idOrTarget: String, confirmedFingerprint: String?, ui: Interaction) async throws -> Workhorse {
+        // First: "@this-mac" holds an "@", so it would otherwise be read as a user and an address (#136).
+        guard idOrTarget != Workhorse.thisMacID else { throw ThisMacError.notOnThisMac }
         let w = idOrTarget.contains("@") ? try await add(target: idOrTarget, name: nil) : try store.find(idOrTarget)
 
         // Key first: MacMosh makes only its own key, and never signs in with one it can't use.
@@ -124,7 +128,9 @@ public struct Pairing: Sendable {
         try store.update(id: w.id) { saved in
             saved.paired = true
             saved.lastKeyAccepted = accepted
-            if let computerName, saved.name == Self.nameFromAddress(saved.mainAddress) { saved.name = computerName }
+            // A ComputerName of "This Mac" is not taken: that name is the Mac you sit at's (#136).
+            if let computerName, !ThisMac.isReservedName(computerName),
+               saved.name == Self.nameFromAddress(saved.mainAddress) { saved.name = computerName }
         }
         let paired = try store.find(w.id)
         ui.say("Paired. Next: macmosh prepare \(paired.id) --fix")
@@ -228,6 +234,10 @@ public struct Pairing: Sendable {
                 + "Check the address, or pair the remote Mac at an address ssh reaches directly."
         case StoreError.notFound(let name):
             return "No remote Mac called \"\(name)\". Run: macmosh list"
+        case ThisMacError.reservedName:
+            return ThisMac.reservedNameRefusal
+        case ThisMacError.notOnThisMac:
+            return ThisMac.refusal
         default:
             return "Pairing stopped: \(error). Run: macmosh pair \(target)"
         }

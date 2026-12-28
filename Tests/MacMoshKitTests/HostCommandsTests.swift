@@ -209,7 +209,6 @@ private func desksListing(_ names: [String]) -> FakeRunner {
         let cases: [(CommandResult, String)] = [
             (CommandResult(exitCode: 1, stdout: "", stderr: "macmosh-host: could not create the desk\n", timedOut: false),
              "could not create the desk"),
-            (CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true), "didn't answer"),
             (FakeRunner.failed(255, stderr: sshRefusal), "key"),
             (FakeRunner.failed(255, stderr: "Host key verification failed.\n"), "different"),
             (FakeRunner.failed(255, stderr: "ssh: connect to host x port 22: Connection refused\n"), "refused"),
@@ -225,6 +224,15 @@ private func desksListing(_ names: [String]) -> FakeRunner {
             } catch {
                 Issue.record("wrong error \(error)")
             }
+        }
+    }
+
+    /// The time limit here and ssh's own connect timeout are one failure, `noAnswer` (issue #99).
+    @Test(arguments: [CommandResult(exitCode: -1, stdout: "", stderr: "", timedOut: true), sshTimedOut])
+    func aTimeoutIsNoAnswer(result: CommandResult) async {
+        let runner = FakeRunner { _ in result }
+        await #expect(throws: HostCommandError.noAnswer) {
+            try await commands(runner).newWindow(on: .sample(), address: "workhorse", desk: web)
         }
     }
 
@@ -271,6 +279,8 @@ private func desksListing(_ names: [String]) -> FakeRunner {
         for error in named {
             #expect(DeskFormat.message(error, workhorse: w).contains("MacBook Pro"), "\(error)")
         }
+        #expect(DeskFormat.message(HostCommandError.noAnswer, workhorse: w) == HostCommands.noAnswer)
+        #expect(DeskFormat.message(HostCommandError.noAnswer, workhorse: w, for: .window) == HostCommands.noAnswer)
         let projects = DeskFormat.message(.noProjectsFolder, workhorse: w)
         #expect(projects == "No projects folder is set for MacBook Pro. Set one with: macmosh set mbp projects-folder <path>")
         #expect(DeskFormat.message(.failed(exitCode: 1, message: "It broke."), workhorse: w) == "It broke.")
