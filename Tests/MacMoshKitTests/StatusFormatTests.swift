@@ -651,4 +651,80 @@ private func report(replacing target: String? = nil, with new: String = "") thro
         let rows = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [[String: Any]])
         #expect(rows.count == 1 && rows[0].keys.sorted() == ["attached", "name", "windows"])
     }
+
+    // MARK: a Linux server (issue #225)
+
+    @Test func aServersFactsAreItsSystemAndVersion() throws {
+        #expect(StatusFormat.summaryFacts(linux(id: "ubuntu", version: "24.04")) == ["Ubuntu 24.04"])
+        #expect(StatusFormat.summaryFacts(linux(id: "ubuntu", version: "")) == ["Ubuntu"])
+        #expect(StatusFormat.summaryFacts(linux(id: nil, version: "24.04")) == ["Linux 24.04"])
+        #expect(StatusFormat.summaryFacts(linux(id: "debian", version: "13")) == ["debian 13"])
+        #expect(StatusFormat.summaryFacts(linux(id: nil, version: "")) == ["Linux"])
+        // The example report the runner job checks the script against.
+        let example = try HostStatus.parse(fixture("status/linux.txt"))
+        #expect(StatusFormat.summaryFacts(example) == ["Ubuntu 24.04"])
+        #expect(StatusFormat.summaryLine(example) == "Ubuntu 24.04")
+    }
+
+    /// No sign-ins, power, lid or battery facts for a server, whatever its report says of them.
+    @Test func aServerHasNoneOfAMacsFacts() {
+        var s = linux(id: "ubuntu", version: "24.04")
+        s.signIns = .yes
+        s.power.sleepOnPower = 0
+        s.power.disableSleep = 1
+        s.battery = .init(present: true, onAC: false, percent: 40)
+        #expect(StatusFormat.summaryFacts(s) == ["Ubuntu 24.04"])
+        #expect(StatusFormat.summaryLine(s) == "Ubuntu 24.04")
+    }
+
+    /// Design section 3: `ubuntu` gives "Ubuntu", any other accepted ID is shown as it is, and no ID gives "Linux".
+    @Test func theSystemsNameComesFromItsID() {
+        #expect(StatusFormat.systemName(nil) == "Linux")
+        #expect(StatusFormat.systemName("ubuntu") == "Ubuntu")
+        #expect(StatusFormat.systemName("debian") == "debian")
+        #expect(StatusFormat.systemName("fedora") == "fedora")
+    }
+
+    /// A server shows no load, memory, disk or heat cells, even from a report that carries the records (R7).
+    @Test func aServerHasNoGlanceCells() throws {
+        var s = linux(id: "ubuntu", version: "24.04")
+        s.glance = .sample
+        s.heat = HostStatus.Heat(pressure: 2)
+        #expect(StatusFormat.glanceCells(s).isEmpty)
+        #expect(StatusFormat.glanceCells(try HostStatus.parse(fixture("status/linux.txt"))).isEmpty)
+    }
+
+    /// A Mac's report that names its kind, as a 0.18.0 script's does, keeps today's facts and cells.
+    @Test func aMacsFactsAndGlanceAreUnchangedByItsKind() throws {
+        for kind in [nil, MachineSystem.darwin] as [String?] {
+            var s = try report()
+            s.system = kind
+            s.glance = .sample
+            #expect(StatusFormat.summaryFacts(s) == ["Sign-ins working", "Awake on power", "Lid-closed mode off", "On power, 82%"])
+            #expect(StatusFormat.glanceCells(s).map(\.label) == ["Load", "Memory", "Free"])
+        }
+    }
+
+    /// `macmosh status` ends a Ready server's lines with the same facts line.
+    @Test func theCommandLineShowsAServersFactsLine() throws {
+        let shed = Workhorse.sample(id: "shed", name: "Shed", system: MachineSystem.linux)
+        let r = CheckResult.sample(.ready(signIns: true), workhorse: shed,
+                                   status: try HostStatus.parse(fixture("status/linux.txt")))
+        let lines = StatusFormat.text([r]).split(separator: "\n").map(String.init)
+        #expect(lines.last == "  Ubuntu 24.04")
+        #expect(!lines.contains { $0.contains("Sign-ins") || $0.contains("power") })
+    }
+}
+
+/// A Ready server's report with this os-release ID and version.
+private func linux(id: String?, version: String) -> HostStatus {
+    var s = HostStatus()
+    s.scriptVersion = "0.1.0"
+    s.system = MachineSystem.linux
+    s.systemID = id
+    s.osVersion = version
+    s.arch = "x86_64"
+    s.consoleUser = "alex"
+    s.serverUp = true
+    return s
 }

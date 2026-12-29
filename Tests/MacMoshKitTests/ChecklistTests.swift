@@ -480,6 +480,15 @@ private func with(_ change: (inout HostStatus) -> Void) -> HostStatus {
         #expect(old.detail.contains("unlock it at the Mac"))
     }
 
+    @Test func aServerIsNeverOfferedRestartRecoveryOverSSH() {
+        // Issue #225: the third caller of OSSupport.canUnlockOverSSH passes the result's kind.
+        let server = check(.osAndChip, answered(with { $0.osVersion = "26.04"; $0.arch = "arm64"; $0.system = "linux" }))
+        #expect(!server.detail.contains("Restart recovery over ssh is offered"))
+        let saved = check(.osAndChip, answered(with { $0.osVersion = "26.04"; $0.arch = "arm64" },
+                                               workhorse: .sample(system: MachineSystem.linux)))
+        #expect(!saved.detail.contains("Restart recovery over ssh is offered"))
+    }
+
     @Test func toolsInstalledPasses() {
         #expect(check(.toolsInstalled, answered(.everythingRight)).passed == true)
     }

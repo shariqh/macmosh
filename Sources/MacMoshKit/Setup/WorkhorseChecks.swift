@@ -178,7 +178,8 @@ enum WorkhorseChecks {
         case let other?: chip = " (\(other))"
         case nil: chip = ""
         }
-        let recovery = OSSupport.canUnlockOverSSH(osVersion: version, arch: arch)
+        let recovery = OSSupport.canUnlockOverSSH(osVersion: version, arch: arch,
+                                                  system: c.r.isLinux ? MachineSystem.linux : nil)
             ? "Restart recovery over ssh is offered."
             : "Restart recovery over ssh needs macOS 26 or later on Apple silicon, so after a restart you unlock it at the Mac."
         return outcome(.osAndChip, nil, .info, title, "macOS \(version)\(chip). \(recovery)")

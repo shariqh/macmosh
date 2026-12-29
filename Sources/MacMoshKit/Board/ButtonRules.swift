@@ -60,9 +60,10 @@ public enum ButtonRules {
     }
 
     /// The buttons in a Ready workhorse's own submenu (issue #107): Share screen, on a laptop the
-    /// lid-closed switch, and Restart…. None in any other state, and none for This Mac (#136): it is the Mac you sit at.
+    /// lid-closed switch, and Restart…. None in any other state, none for a Linux server, where all three are a
+    /// Mac's (issue #225), and none for This Mac (#136): it is the Mac you sit at.
     public static func forHeadline(_ r: CheckResult) -> [ActionButton] {
-        guard case .ready = r.state, !r.workhorse.isThisMac else { return [] }
+        guard case .ready = r.state, !r.isLinux, !r.workhorse.isThisMac else { return [] }
         let id = r.workhorse.id
         return [share(id)] + (lid(r).map { [$0] } ?? []) + [restart(id)]
     }

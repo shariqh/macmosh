@@ -51,13 +51,14 @@ extension Workhorse {
         arch: String? = nil,
         lastSeen: Date? = nil,
         lastKeyAccepted: Date? = nil,
-        powerChanges: [String] = []
+        powerChanges: [String] = [],
+        system: String? = nil
     ) -> Workhorse {
         Workhorse(id: id, name: name, user: user, mainAddress: mainAddress, homeAddress: homeAddress,
                   homePrefix: homePrefix, localName: localName, hostKey: hostKey, paired: paired,
                   mode: mode, prediction: prediction, projectsFolder: projectsFolder,
                   identityFile: identityFile, osVersion: osVersion, arch: arch, lastSeen: lastSeen,
-                  lastKeyAccepted: lastKeyAccepted, powerChanges: powerChanges)
+                  lastKeyAccepted: lastKeyAccepted, powerChanges: powerChanges, system: system)
     }
 }
 

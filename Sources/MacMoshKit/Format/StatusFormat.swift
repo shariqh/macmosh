@@ -138,7 +138,13 @@ public enum StatusFormat {
     }
 
     /// The facts `summaryLine` joins, one each, in its order: what the menu draws one per line (issue #124).
+    /// A Linux server has one: its system and version, such as "Ubuntu 24.04", or the system alone with no version
+    /// (issue #225). Sign-ins, power, the lid and the battery are a Mac's.
     public static func summaryFacts(_ s: HostStatus) -> [String] {
+        if MachineSystem.isLinux(s.system) {
+            let name = systemName(s.systemID)
+            return [s.osVersion.isEmpty ? name : "\(name) \(s.osVersion)"]
+        }
         var parts: [String] = [s.signIns == .yes ? "Sign-ins working" : "Sign-ins off"]
         parts.append(s.power.sleepOnPower == 0 ? "Awake on power" : "Sleeps on power")
         if s.isLaptop { parts.append(s.power.disableSleep == 1 ? "Lid-closed mode on" : "Lid-closed mode off") }
@@ -149,6 +155,18 @@ public enum StatusFormat {
             parts.append("On power")
         }
         return parts
+    }
+
+    /// A Linux server's system as a person reads it, from its os-release ID: `ubuntu` by its name, any other accepted
+    /// ID as it is, and "Linux" without one (os-release(5): "If not set, a default of "ID=linux" may be used",
+    /// https://manpages.ubuntu.com/manpages/noble/en/man5/os-release.5.html, the design's source 12, re-read 26
+    /// December 2026). The design (section 3) fixes these words.
+    static func systemName(_ id: String?) -> String {
+        switch id {
+        case nil: return "Linux"
+        case "ubuntu"?: return "Ubuntu"
+        case let other?: return other
+        }
     }
 
     // MARK: Heat (issue #91)
@@ -185,9 +203,10 @@ public enum StatusFormat {
     /// out and the others stay. Heat joins only beside load, memory or free disk: alone, a grey thermometer would state
     /// the normal case, so with none of them there are no cells. None of them is one of `summaryFacts`, so the
     /// summary's words and the menu's summary ids stay as they are. Load, memory and disk pictures are the faintest
-    /// grey, whatever the numbers; only heat's changes colour.
+    /// grey, whatever the numbers; only heat's changes colour. A Linux server has no cells: its script sends neither
+    /// record, and the numbers would come from macOS tools (issue #225).
     public static func glanceCells(_ s: HostStatus) -> [GlanceCell] {
-        guard let g = s.glance else { return [] }
+        guard !MachineSystem.isLinux(s.system), let g = s.glance else { return [] }
         let parts = [loadCell(g), memoryCell(g), diskCell(g)].compactMap { $0 }
         guard !parts.isEmpty else { return [] }
         return parts + [heatCell(s.heat)].compactMap { $0 }

@@ -943,4 +943,20 @@ private func sidebar(_ latest: [String: CheckResult], order: [Workhorse], checki
         #expect(slot == ResultSlot(sentence: unsure, kind: .unknown, isResult: true, notice: nil, sentenceLines: 2))
         #expect(ResultKind.unknown.textRole == .secondary)
     }
+
+    // MARK: A Linux server (issue #225)
+
+    /// R27: a Ready server's page is a Mac's page with another facts line, no glance, and only the checklist at
+    /// its foot.
+    @Test func aReadyServersPageHasItsSystemAsItsFactsAndOnlyTheChecklistAtItsFoot() throws {
+        var example = try HostStatus.parse(fixture("status/linux.txt"))
+        example.glance = .sample
+        let p = try page(result(.ready(signIns: true), status: example))
+        #expect(p.headline == "Attic · Ready")
+        #expect(p.summary == "Ubuntu 24.04")
+        #expect(p.glance.isEmpty)
+        #expect(titles(p.foot) == ["Run the checklist…"])
+        #expect(titles(p.footLeft) == ["Run the checklist…"] && p.footRight == nil)
+        #expect(titles(p.deskButtons).contains("New desk…"))
+    }
 }

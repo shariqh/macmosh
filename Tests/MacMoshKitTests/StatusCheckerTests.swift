@@ -326,4 +326,51 @@ private let fullyNamed = Workhorse.sample(mainAddress: "workhorse", homeAddress:
         #expect(!Workhorse.sample(osVersion: "27.3", arch: "x86_64").canUnlockOverSSH)
         #expect(Workhorse.sample().canUnlockOverSSH)         // nothing saved yet counts as able
     }
+
+    @Test func aSavedServerCanNeverUnlockOverSSH() {
+        #expect(!Workhorse.sample(osVersion: "26.04", arch: "arm64", system: MachineSystem.linux).canUnlockOverSSH)
+        #expect(!Workhorse.sample(system: MachineSystem.linux).canUnlockOverSSH)
+        #expect(Workhorse.sample(osVersion: "27.3", arch: "arm64", system: MachineSystem.darwin).canUnlockOverSSH)
+    }
+
+    // MARK: the kind (issue #225)
+
+    @Test func aServersKindIsSavedThroughAbsorb() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "mbp")])
+        let runner = sshRunner(["alex@workhorse": FakeRunner.ok(try fixture("status/linux.txt"))])
+        let r = await checker(runner, paths: paths).check(try store.find("mbp"))
+        #expect(r.workhorse.system == MachineSystem.linux)
+        #expect(r.isLinux)
+        #expect(r.state == .ready(signIns: true))           // the example has no keychain record
+        try store.absorb(r)
+        #expect(try store.find("mbp").system == MachineSystem.linux)
+    }
+
+    @Test func aReportWithoutTheRecordLeavesASavedKindAlone() async throws {
+        let paths = try temporaryPaths()
+        let store = WorkhorseStore(paths: paths)
+        try store.save([.sample(id: "mbp", system: MachineSystem.linux)])
+        let r = await checker(sshRunner(["alex@workhorse": try fullReport()]), paths: paths).check(try store.find("mbp"))
+        #expect(r.status != nil && r.status?.system == nil)
+        #expect(r.workhorse.system == MachineSystem.linux)
+        #expect(r.isLinux)
+        try store.absorb(r)
+        #expect(try store.find("mbp").system == MachineSystem.linux)
+    }
+
+    @Test func theResultsKindIsTheReportsElseTheSavedOne() {
+        var linux = HostStatus()
+        linux.system = MachineSystem.linux
+        var darwin = HostStatus()
+        darwin.system = MachineSystem.darwin
+        let server = Workhorse.sample(system: MachineSystem.linux)
+        #expect(CheckResult.sample(.ready(signIns: true), status: linux).isLinux)
+        #expect(CheckResult.sample(.ready(signIns: true), workhorse: server, status: HostStatus()).isLinux)
+        #expect(CheckResult.sample(.cantReach(.nothingAnswers), workhorse: server).isLinux)
+        #expect(!CheckResult.sample(.ready(signIns: true), workhorse: server, status: darwin).isLinux)
+        #expect(!CheckResult.sample(.ready(signIns: true), status: HostStatus()).isLinux)
+        #expect(!CheckResult.sample(.cantReach(.nothingAnswers)).isLinux)
+    }
 }
