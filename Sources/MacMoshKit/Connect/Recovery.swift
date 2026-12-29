@@ -61,6 +61,8 @@ public struct Recovery: Sendable {
     /// key. The fresh check still needs the key, and without it reads "Your ssh key is locked", which
     /// stops the unlock below: without a check, nothing shows the host key is the pinned one.
     public func unlock(_ w: Workhorse, ui: Interaction) async -> Int32 {
+        // This Mac's disk is unlocked at the Mac you sit at, never over ssh (#136).
+        guard !w.isThisMac else { return ui.finish(1, reason: ThisMac.refusal) }
         let r = await checker.check(w)
         switch r.state {
         case .cantVerify:
@@ -156,6 +158,8 @@ public struct Recovery: Sendable {
     /// Restarts a workhorse that is up: lists the desks that will close, says what the restart will do,
     /// asks for the word `restart`, and only then hands the terminal to ssh with `sudo` and the command.
     public func restart(_ w: Workhorse, full: Bool, ui: Interaction) async -> Int32 {
+        // MacMosh never restarts the Mac you sit at (#136).
+        guard !w.isThisMac else { return ui.finish(1, reason: ThisMac.refusal) }
         // Key first: with a missing `-i` file ssh would quietly try the user's own keys.
         guard KeyManager(paths: paths, runner: NoCommands()).identityState(for: w) == .usable else {
             let r = CheckResult(workhorse: w, state: .notSetUp(.identityUnusable), status: nil, probes: ProbeSet(),
@@ -222,6 +226,8 @@ public struct Recovery: Sendable {
     /// so an odd user name stays inside the user part. nil when no address answered, and always when
     /// the host key differs: Screen Sharing asks for a password too.
     public static func screenSharingURL(for result: CheckResult) -> URL? {
+        // Screen Sharing to the Mac you sit at means nothing (#136).
+        guard !result.workhorse.isThisMac else { return nil }
         guard result.state != .cantVerify, let address = result.answeredAt, !address.isEmpty else { return nil }
         var parts = URLComponents()
         parts.scheme = "vnc"
@@ -240,6 +246,7 @@ public struct Recovery: Sendable {
 
     /// Checks the workhorse, says the address, and opens Screen Sharing there with `open`.
     public func screen(_ w: Workhorse, runner: CommandRunner, ui: Interaction) async -> Int32 {
+        guard !w.isThisMac else { return ui.finish(1, reason: ThisMac.refusal) }
         let r = await checker.check(w)
         guard let url = Self.screenSharingURL(for: r), let address = r.answeredAt else {
             ui.say(StatusFormat.headline(r))

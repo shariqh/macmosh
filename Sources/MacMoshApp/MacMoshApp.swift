@@ -94,7 +94,8 @@ struct MacMoshApp: App {
         // each init hands `AppStart` its own launch work, so a second init would start a second refresher's checks
         // loop and a second update schedule, and with it a second automatic update check.
         let refresher = MenuRefresher.standard()
-        let realBoard = BoardOnScreen(refresher: refresher, load: { try WorkhorseStore(paths: Paths.standard()).load() })
+        let realBoard = BoardOnScreen(refresher: refresher,
+                                      load: { try WorkhorseList.loadFollowingTheBox(WorkhorseStore(paths: Paths.standard())) })
         board = realBoard
         actions = MenuActionRunner(
             macmoshPath: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/macmosh").path,
@@ -460,11 +461,13 @@ struct MacMoshApp: App {
     /// Apple does not document that `currentAppleEvent` is the open-application event during this call ([S15] covers
     /// handlers registered with `setEventHandler`), nor that a start through `SMAppService.mainApp` carries 'lgit'
     /// (risk 3); step 9 of the sitting settles both.
+    ///
+    /// Every call writes one line (issue #325): `started at login` as before, or a `login check: ` line that says why
+    /// this was not taken as a start at login, so a failed sitting can tell an absent event from one without 'lgit'.
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        if LoginStart.wasLoginStart(NSAppleEventManager.shared().currentAppleEvent) {
-            MenuLog.write(MenuLog.startedAtLogin)
-            NSApp.hide(nil)
-        }
+        let check = LoginStart.check(NSAppleEventManager.shared().currentAppleEvent)
+        MenuLog.write(MenuLog.loginCheck(check))
+        if check.isLoginStart { NSApp.hide(nil) }
         return true
     }
 

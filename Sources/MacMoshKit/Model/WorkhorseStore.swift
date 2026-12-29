@@ -103,6 +103,16 @@ public struct WorkhorseStore: Sendable {
         }
     }
 
+    /// Reads the settings, applies `change`, and saves, all under the lock, so a key another process saved in
+    /// between survives. A damaged file is refused and left as it is, and a change that throws writes nothing.
+    public func updateSettings(_ change: (inout AppSettings) throws -> Void) throws {
+        try locked {
+            var settings = try loadSettings()
+            try change(&settings)
+            try writeFile(paths.settingsFile, try Self.makeEncoder().encode(settings))
+        }
+    }
+
     // MARK: Reading and writing
 
     private struct Header: Decodable { var version: Int }
@@ -119,12 +129,15 @@ public struct WorkhorseStore: Sendable {
         }
         if header.version > Self.fileVersion { throw StoreError.newerVersion(header.version) }
         if header.version < 1 { throw StoreError.unreadable("\(name): version \(header.version) is not known") }
-        do { return try decoder.decode(Envelope.self, from: data).workhorses } catch {
+        // This Mac's id is never saved (#136); a file that holds it anyway, written by hand, is read without it.
+        do { return try decoder.decode(Envelope.self, from: data).workhorses.filter { !$0.isThisMac } } catch {
             throw StoreError.unreadable("\(name): \(Self.describe(error))")
         }
     }
 
     private func writeList(_ list: [Workhorse]) throws {
+        // This Mac is built in code and never saved, nor its key pinned (#136).
+        let list = list.filter { !$0.isThisMac }
         let data = try Self.makeEncoder().encode(Envelope(version: Self.fileVersion, workhorses: list))
         try writeFile(paths.workhorsesFile, data)
         // One pinned key per workhorse, under its alias. A key with a line break in it would

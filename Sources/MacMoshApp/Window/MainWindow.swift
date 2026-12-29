@@ -84,8 +84,14 @@ struct MainWindow: View {
         // Apple, sheet(item:onDismiss:content:) (macOS 10.15,
         // https://developer.apple.com/documentation/swiftui/view/sheet(item:ondismiss:content:)): "Presents a
         // sheet using the given item as a data source for the sheet's content."
+        // After a form succeeds the window shows the page of the Mac its desk is on, so its result line and the row are
+        // in view even when Settings or About took the page while the form was open (issue #327). Cancel, Escape and a
+        // failure leave the page as it is.
         .sheet(item: $newDesk) { form in
-            NewDeskSheet(forms: forms, form: form) { newDesk = nil }
+            NewDeskSheet(forms: forms, form: form) { made in
+                newDesk = nil
+                if let made { chosen = .workhorse(made) }
+            }
         }
         // After Make desk the window shows the chosen Mac's page, so its result line and the new row are in view
         // (design section 13, point 3).
@@ -96,10 +102,16 @@ struct MainWindow: View {
             }
         }
         .sheet(item: $renaming) { form in
-            RenameSheet(forms: forms, form: form) { renaming = nil }
+            RenameSheet(forms: forms, form: form) { renamedOn in
+                renaming = nil
+                if let renamedOn { chosen = .workhorse(renamedOn) }
+            }
         }
         .sheet(item: $namingWindow) { form in
-            WindowNameSheet(forms: forms, form: form) { namingWindow = nil }
+            WindowNameSheet(forms: forms, form: form) { namedOn in
+                namingWindow = nil
+                if let namedOn { chosen = .workhorse(namedOn) }
+            }
         }
         // Apple, confirmationDialog(_:isPresented:titleVisibility:presenting:actions:message:) (macOS 13.0,
         // https://developer.apple.com/documentation/swiftui/view/confirmationdialog(_:ispresented:titlevisibility:presenting:actions:message:)):

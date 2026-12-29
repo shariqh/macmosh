@@ -13,8 +13,9 @@ public enum SettingOutcome: Sendable, Equatable {
 
 /// Writes one change to the saved files, off the main thread: `macmosh set`'s path for a workhorse setting
 /// (`WorkhorseSetting.apply` inside `WorkhorseStore.update`, under the store's lock), and `macmosh settings
-/// terminal`'s for the terminal (`applyTerminal`, `loadSettings`, `saveSettings`). Nothing here uses ssh or asks
-/// anything.
+/// terminal`'s for the terminal (`applyTerminal` inside `WorkhorseStore.updateSettings`). Every save of settings.json
+/// reads, changes its own key and writes under that lock, so a key another writer saved in between is kept. Nothing
+/// here uses ssh or asks anything.
 public struct SettingsWriter: Sendable {
     public let store: WorkhorseStore
     /// The home folder, for a leading `~` in a key file's path when the file is looked for.
@@ -69,15 +70,15 @@ public struct SettingsWriter: Sendable {
     public func saveTerminal(_ value: String) -> SettingOutcome {
         func refused(_ words: String) -> SettingOutcome { .refused(SettingLine(field: .terminal, words: words, isProblem: true)) }
         do {
-            var settings = try store.loadSettings()
+            let settings = try store.loadSettings()
             switch SettingsRules.planTerminal(value, stored: settings) {
             case .unchanged:
                 return .unchanged
             case .refused(let why):
                 return refused(why)
             case .set:
-                try WorkhorseSetting.applyTerminal(value, to: &settings)
-                try store.saveSettings(settings)
+                // Read again and changed under the lock, so a key another writer saved since the read above is kept.
+                try store.updateSettings { try WorkhorseSetting.applyTerminal(value, to: &$0) }
                 return .saved(SettingLine(field: .terminal, words: SettingsWords.saved(.terminal, nil), isProblem: false))
             }
         } catch {
@@ -89,9 +90,7 @@ public struct SettingsWriter: Sendable {
     /// terminal choice stays. False when nothing was saved, for a file that can't be read as much as a failed write.
     public func saveChecksForUpdates(_ on: Bool) -> Bool {
         do {
-            var settings = try store.loadSettings()
-            settings.checksForUpdates = on
-            try store.saveSettings(settings)
+            try store.updateSettings { $0.checksForUpdates = on }
             return true
         } catch {
             return false
@@ -102,9 +101,19 @@ public struct SettingsWriter: Sendable {
     /// and the updates box stay. False when nothing was saved, for a file that can't be read as much as a failed write.
     public func saveShowsInMenuBar(_ on: Bool) -> Bool {
         do {
-            var settings = try store.loadSettings()
-            settings.showsInMenuBar = on
-            try store.saveSettings(settings)
+            try store.updateSettings { $0.showsInMenuBar = on }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// The "Desks on this Mac" box (#136, design 5 (c)): only its key changes, read and written under the store's
+    /// lock (`updateSettings`). It writes settings.json and nothing else: no file of the script or the agent. False
+    /// when nothing was saved, for a file that can't be read as much as a failed write.
+    public func saveDesksOnThisMac(_ on: Bool) -> Bool {
+        do {
+            try store.updateSettings { $0.desksOnThisMac = on }
             return true
         } catch {
             return false
@@ -133,9 +142,16 @@ public final class SettingsRunner: ObservableObject {
     @Published public private(set) var lines: [String: SettingLine] = [:]
     /// What Pick for me picks on this Mac, as last asked.
     @Published public private(set) var pickForMe: TerminalApp = .iterm2
-    /// The changes being saved now, as "<section>.<field>". The same field is not saved twice at once: pressing
-    /// Return and then leaving the field asks twice for one change.
+    /// The changes being saved now, as "<section>.<field>". The same field is not saved twice at once: a second call
+    /// waits its turn (`takeTurn`), so pressing Return and then leaving the field saves once and then finds the value
+    /// already stored (or, when the first was refused, is refused again), and a value typed while the first is saved
+    /// is saved after it (issue #160, item 5).
     @Published public private(set) var saving: Set<String> = []
+    /// The newest call for each field, by number, and the calls waiting for that field's save to end: of the calls
+    /// that wait, only the newest runs; one a later call has replaced returns `.unchanged`.
+    private var fieldCalls = 0
+    private var newestCall: [String: Int] = [:]
+    private var waitingCalls: [String: [CheckedContinuation<Void, Never>]] = [:]
     /// The "Show in menu bar" box as this run knows it, which an unreadable file cannot keep (regular-app design,
     /// rule 15): it changes with every `setShowsInMenuBar`, whether or not the save worked.
     @Published public private(set) var showsInMenuBar: Bool
@@ -164,11 +180,12 @@ public final class SettingsRunner: ObservableObject {
     /// in no fixed order, and three things go wrong: Show in menu bar cleared then ticked can leave `false` in the file
     /// while the box and the M show on, so the M is gone at the next start; Open at login ticked then cleared can run
     /// `unregister()` before `register()`, so macOS keeps the login item while the box is clear; and the saves of the
-    /// terminal, the updates box and the menu-bar box each read `settings.json`, change one key and write the whole
-    /// file, so two at once can lose one key's change. The queue orders only the work, not what each caller then does
-    /// on the main actor: that is the turn wait in `inOrder` (`turns`), without which a read asked before a change of
-    /// Open at login could still show its older status after the change's newer one, and the log lines of two changes
-    /// could swap (issue #435).
+    /// terminal, the updates box, the menu-bar box and the desks box each change one key of `settings.json`, and two
+    /// changes of one key would end in no fixed order (the store's lock, `updateSettings`, keeps the other keys, here
+    /// and for a writer outside this runner, such as `WindowActionRunner.updateThisMac`). The queue orders only the
+    /// work, not what each caller then does on the main actor: that is the turn wait in `inOrder` (`turns`), without
+    /// which a read asked before a change of Open at login could still show its older status after the change's newer
+    /// one, and the log lines of two changes could swap (issue #435).
     ///
     /// A workhorse field's save (`save(_:of:typed:shown:)`, another file, under the store's own lock) does not go
     /// through it, and runs on a thread of its own instead; nor do the removals, which are not this runner's.
@@ -201,7 +218,7 @@ public final class SettingsRunner: ObservableObject {
     public init(store: WorkhorseStore, home: String, keyFileExists: @escaping @Sendable (String) -> Bool,
                 pickForMe: @escaping @Sendable () -> TerminalApp,
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) },
-                saved: @escaping @MainActor @Sendable () async -> Void = {},
+                saved: (@MainActor @Sendable () async -> Void)? = nil,
                 check: @escaping @MainActor @Sendable () -> Void = {},
                 loginItem: LoginItemService,
                 showsInMenuBar: Bool = true,
@@ -212,7 +229,10 @@ public final class SettingsRunner: ObservableObject {
         writer = SettingsWriter(store: store, home: home, keyFileExists: keyFileExists)
         pick = pickForMe
         self.log = log
-        self.saved = saved
+        // With none, nothing runs after a save. The empty closure is written here, not as a default argument, so that
+        // only MacMoshKit compiles it: an open Swift report (swiftlang/swift issue 92017) says each module that leaves
+        // out an async closure default argument gets its own copy, and the copies can disagree (#180).
+        self.saved = saved ?? {}
         self.check = check
     }
 
@@ -304,9 +324,8 @@ public final class SettingsRunner: ObservableObject {
     public func save(_ field: SettingField, of id: String, typed: String, shown: String? = nil) async -> SettingOutcome {
         if let shown, SettingsRules.sameAsShown(field, typed: typed, shown: shown) { return .unchanged }
         let key = "\(id).\(field.rawValue)"
-        guard !saving.contains(key) else { return .unchanged }
-        saving.insert(key)
-        defer { saving.remove(key) }
+        guard await takeTurn(key) else { return .unchanged }
+        defer { endTurn(key) }
         let name = list.first { $0.id == id }?.name ?? id
         let writer = self.writer
         let outcome = await awaitOnOwnThread { writer.save(field, of: id, name: name, typed: typed) }
@@ -318,13 +337,33 @@ public final class SettingsRunner: ObservableObject {
     @discardableResult
     public func chooseTerminal(_ value: String) async -> SettingOutcome {
         let key = "\(SettingsPage.thisMacID).\(SettingField.terminal.rawValue)"
-        guard !saving.contains(key) else { return .unchanged }
-        saving.insert(key)
-        defer { saving.remove(key) }
+        guard await takeTurn(key) else { return .unchanged }
+        defer { endTurn(key) }
         let writer = self.writer
         let outcome = await inOrder { writer.saveTerminal(value) }
         await finish(outcome, section: SettingsPage.thisMacID, field: .terminal)
         return outcome
+    }
+
+    /// Waits until no save of `key` runs, then marks it as running (`saving`). The place is taken before the first
+    /// suspension, so calls made one after the other keep their order. False when a later call for the same field came
+    /// while this one waited: the later value replaces this one, so this one saves nothing.
+    private func takeTurn(_ key: String) async -> Bool {
+        fieldCalls &+= 1
+        let mine = fieldCalls
+        newestCall[key] = mine
+        while saving.contains(key), newestCall[key] == mine {
+            await withCheckedContinuation { waitingCalls[key, default: []].append($0) }
+        }
+        guard newestCall[key] == mine else { return false }
+        saving.insert(key)
+        return true
+    }
+
+    /// Ends the running save of `key` and wakes the calls waiting for it.
+    private func endTurn(_ key: String) {
+        saving.remove(key)
+        waitingCalls.removeValue(forKey: key)?.forEach { $0.resume() }
     }
 
     /// Whether the app looks for updates by itself, as last read.
@@ -350,6 +389,21 @@ public final class SettingsRunner: ObservableObject {
         setInMenuBar(on)
         log(MenuLog.windowSetting(ok: ok))
         await reload()
+    }
+
+    /// Saves the "Desks on this Mac" box (#136): through `inOrder`, as the other boxes, since it rewrites
+    /// settings.json too. It is logged like any setting but has no line under it; the box then shows the file as read
+    /// again. After a save, `saved` has the window's board read the list again and `check` asks for one round now
+    /// (design part 9), so This Mac shows or goes without waiting for the next check. A save that failed asks for
+    /// neither: nothing changed.
+    public func setDesksOnThisMac(_ on: Bool) async {
+        let writer = self.writer
+        let ok = await inOrder { writer.saveDesksOnThisMac(on) }
+        log(MenuLog.windowSetting(ok: ok))
+        await reload()
+        guard ok else { return }
+        await saved()
+        check()
     }
 
     /// Ticks or clears Open at login (regular-app design rule 12): `register()` or `unregister()`, then `status()`,

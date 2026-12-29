@@ -100,6 +100,94 @@ import Testing
         #expect(!AppSettings.inMenuBar(in: store))
     }
 
+    // MARK: Desks on this Mac (#136, design 5 (c) and 5 (e))
+
+    @Test func anAbsentDesksKeyMeansOff() throws {
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"terminal":"iterm2"}"#.utf8))
+        #expect(old.desksOnThisMac == nil)
+        #expect(old.thisMacProjectsFolder == nil && old.thisMacLastDeskCommand == nil)
+        let written = String(decoding: try JSONEncoder().encode(AppSettings()), as: UTF8.self)
+        #expect(!written.contains("desksOnThisMac") && !written.contains("thisMac"))
+        let store = WorkhorseStore(paths: try temporaryPaths())
+        #expect(!AppSettings.desksOnThisMac(in: store))
+        try store.saveSettings(AppSettings(terminal: .iterm2))
+        #expect(!AppSettings.desksOnThisMac(in: store))
+    }
+
+    @Test func anUnreadableSettingsFileMeansOff() throws {
+        let paths = try temporaryPaths()
+        try FileManager.default.createDirectory(at: paths.supportDir, withIntermediateDirectories: true)
+        try Data(#"{"desksOnThisMac":tru"#.utf8).write(to: paths.settingsFile)
+        let store = WorkhorseStore(paths: paths)
+        #expect(throws: StoreError.self) { try store.loadSettings() }
+        #expect(!AppSettings.desksOnThisMac(in: store))
+    }
+
+    @Test func theDesksKeyIsSavedAndReadBack() throws {
+        let store = WorkhorseStore(paths: try temporaryPaths())
+        let saved = AppSettings(desksOnThisMac: true, thisMacProjectsFolder: "/Users/alex/Projects",
+                                thisMacLastDeskCommand: "claude")
+        try store.saveSettings(saved)
+        #expect(try store.loadSettings() == saved)
+        #expect(AppSettings.desksOnThisMac(in: store))
+        try store.saveSettings(AppSettings(desksOnThisMac: false))
+        #expect(try store.loadSettings().desksOnThisMac == false)
+        #expect(!AppSettings.desksOnThisMac(in: store))
+    }
+
+    /// An older copy keeps only the keys it knows, so opening the file with it and saving loses all three: the
+    /// box reads off again and This Mac forgets its folder and command (the documented downgrade cost).
+    @Test func anOlderCopyDropsTheDesksKey() throws {
+        struct OlderSettings: Codable { var terminal: TerminalApp?; var checksForUpdates: Bool?; var showsInMenuBar: Bool? }
+        let file = try JSONEncoder().encode(AppSettings(terminal: .iterm2, desksOnThisMac: true,
+                                                        thisMacProjectsFolder: "/Users/alex/Projects",
+                                                        thisMacLastDeskCommand: "claude"))
+        let older = try JSONDecoder().decode(OlderSettings.self, from: file)
+        let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(older)) as? [String: Any]
+        #expect(object?.keys.sorted() == ["terminal"])
+        let again = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(older))
+        #expect(again == AppSettings(terminal: .iterm2))
+        #expect(again.desksOnThisMac == nil)
+    }
+
+    @Test func updateSettingsChangesOnlyItsKey() throws {
+        let store = WorkhorseStore(paths: try temporaryPaths())
+        try store.saveSettings(AppSettings(terminal: .appleTerminal, showsInMenuBar: false))
+        try store.updateSettings { $0.desksOnThisMac = true }
+        #expect(try store.loadSettings()
+                == AppSettings(terminal: .appleTerminal, showsInMenuBar: false, desksOnThisMac: true))
+        try store.updateSettings { $0.thisMacProjectsFolder = "/Users/alex/Projects" }
+        #expect(try store.loadSettings()
+                == AppSettings(terminal: .appleTerminal, showsInMenuBar: false, desksOnThisMac: true,
+                               thisMacProjectsFolder: "/Users/alex/Projects"))
+        // A damaged file is refused, as `saveSettings` refuses it, and left as it was.
+        let damaged = Data(#"{"terminal":"#.utf8)
+        try damaged.write(to: store.paths.settingsFile)
+        #expect(throws: StoreError.self) { try store.updateSettings { $0.desksOnThisMac = false } }
+        #expect(try Data(contentsOf: store.paths.settingsFile) == damaged)
+    }
+
+    @Test func thisMacCarriesItsTwoKeys() throws {
+        let settings = AppSettings(thisMacProjectsFolder: "/Users/alex/Projects", thisMacLastDeskCommand: "claude")
+        #expect(Workhorse.thisMac(user: "alex", settings: settings).projectsFolder == "/Users/alex/Projects")
+        #expect(Workhorse.thisMac(user: "alex", settings: settings).lastDeskCommand == "claude")
+        #expect(Workhorse.thisMac(user: "alex").projectsFolder == nil)
+        #expect(Workhorse.thisMac(user: "alex").lastDeskCommand == nil)
+        let store = WorkhorseStore(paths: try temporaryPaths())
+        try store.saveSettings(settings)
+        let listed = try WorkhorseList.load(store, includeThisMac: true).last
+        #expect(listed?.isThisMac == true)
+        #expect(listed?.projectsFolder == "/Users/alex/Projects")
+        #expect(listed?.lastDeskCommand == "claude")
+        let found = try WorkhorseList.find(store, includeThisMac: true, Workhorse.thisMacID)
+        #expect(found.projectsFolder == "/Users/alex/Projects" && found.lastDeskCommand == "claude")
+    }
+
+    /// The two keys live in settings.json, so the list's file format does not change.
+    @Test func workhorsesFileVersionStaysOne() {
+        #expect(WorkhorseStore.fileVersion == 1)
+    }
+
     @Test func pathsAreBuiltFromTheTwoFolders() {
         let p = Paths(supportDir: URL(fileURLWithPath: "/x/Support"), sshDir: URL(fileURLWithPath: "/x/ssh"))
         #expect(p.workhorsesFile.path == "/x/Support/workhorses.json")

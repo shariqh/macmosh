@@ -43,6 +43,8 @@ public enum StatusFormat {
             case .hostScriptMissing, .hostScriptOutdated: return "Needs setting up"
             case .unreadableReport: return "Couldn't read its status"
             case .deskServerDown: return "Desk server is off"
+            case .tmuxMissing: return "Needs tmux"
+            case .newerScript: return "Needs a newer MacMosh"
             }
         }
     }
@@ -88,12 +90,15 @@ public enum StatusFormat {
                 return seen + "Nothing answers at either address: it is off, asleep or disconnected. If it just restarted, its home address may have changed."
             }
         case .notSetUp(let problem):
+            // These hints are about the ssh key, pairing and `macmosh prepare`, which are for a remote Mac only (#136).
+            if w.isThisMac { return nil }
             switch problem {
             case .notPaired: return "Run: macmosh pair \(w.id)"
             case .identityUnusable: return "MacMosh can't use \(identityPath(w))."
             case .hostScriptMissing, .hostScriptOutdated, .deskServerDown: return "Run: \(fix)"
             case .unreadableReport:
                 return "It answered, but its status report was incomplete. MacMosh will try again. If this stays, run: \(fix)"
+            case .tmuxMissing, .newerScript: return nil
             }
         }
     }
@@ -290,7 +295,9 @@ public enum StatusFormat {
     public static func listText(_ list: [Workhorse]) -> String {
         if list.isEmpty { return noWorkhorses + "\n" }
         return list.map { w in
-            "\(w.name) (\(w.id)) · \(w.user)@\(w.mainAddress) · \(w.paired ? "paired" : "not paired")\n"
+            // This Mac has no address and is never paired, so its line is its name and id only.
+            if w.isThisMac { return "\(w.name) (\(w.id))\n" }
+            return "\(w.name) (\(w.id)) · \(w.user)@\(w.mainAddress) · \(w.paired ? "paired" : "not paired")\n"
         }.joined()
     }
 
@@ -399,6 +406,8 @@ public enum StatusFormat {
         case StoreError.newerVersion(let v): return "MacMosh's saved settings are from a newer version (\(v)). Update MacMosh."
         case StoreError.ambiguous(let x): return "More than one remote Mac is called \"\(x)\". Use its id: macmosh list"
         case StoreError.notFound(let x): return "No remote Mac called \"\(x)\". Run: macmosh list"
+        case ThisMacError.reservedName: return ThisMac.reservedNameRefusal
+        case ThisMacError.notOnThisMac: return ThisMac.refusal
         default: return "\(error)"
         }
     }

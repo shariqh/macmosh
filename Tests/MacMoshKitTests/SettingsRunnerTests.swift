@@ -257,6 +257,125 @@ import Testing
         #expect(saved.showsInMenuBar == false)
     }
 
+    // MARK: Desks on this Mac
+
+    /// #136, design 5 (c) and part 9: the box saves only its own key, keeps every other key of settings.json, and asks
+    /// for one round at once, so This Mac shows or goes without waiting for the next check.
+    @Test func tickingSavesOnlyItsKeyAndAsksForARound() async throws {
+        let r = try await rig()
+        try Data(#"{"terminal":"iterm2","showsInMenuBar":false,"thisMacProjectsFolder":"/Users/alex/Projects"}"#.utf8)
+            .write(to: r.paths.settingsFile)
+        await r.runner.reload()
+        await r.runner.setDesksOnThisMac(true)
+        let saved = try JSONDecoder().decode(AppSettings.self, from: Data(contentsOf: r.paths.settingsFile))
+        #expect(saved == AppSettings(terminal: .iterm2, showsInMenuBar: false, desksOnThisMac: true,
+                                     thisMacProjectsFolder: "/Users/alex/Projects"))
+        #expect(r.runner.page.thisMac.desksOnThisMac)
+        #expect(r.checks.value == 1)
+        #expect(r.reloaded.value == 1)
+        #expect(r.log.value == ["window action: setting ok"])
+        #expect(r.runner.lines.isEmpty)
+        #expect(r.moved.value.isEmpty)
+        #expect(try r.store.load() == [attic, spare])
+    }
+
+    /// Unticking saves false and nothing else: no file under `hostHome` (the script, the agent's files, the desks'
+    /// folder) is written, moved or removed; desks keep running until they are closed.
+    @Test func untickingWritesNothingElse() async throws {
+        let r = try await rig()
+        let hostHome = try #require(r.paths.hostHome)
+        try FileManager.default.createDirectory(at: hostHome.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        try Data("#!/bin/bash\n".utf8).write(to: hostHome.appendingPathComponent("macmosh-host"))
+        try Data("x".utf8).write(to: hostHome.appendingPathComponent("bin/tmux"))
+        func listing() throws -> [String: Data] {
+            var out: [String: Data] = [:]
+            let walker = FileManager.default.enumerator(at: hostHome, includingPropertiesForKeys: nil)
+            while let url = walker?.nextObject() as? URL {
+                out[url.path] = (try? Data(contentsOf: url)) ?? Data()
+            }
+            return out
+        }
+        await r.runner.setDesksOnThisMac(true)
+        let before = try listing()
+        let listBefore = try Data(contentsOf: r.paths.workhorsesFile)
+        await r.runner.setDesksOnThisMac(false)
+        #expect(try listing() == before)
+        #expect(try Data(contentsOf: r.paths.workhorsesFile) == listBefore)
+        #expect(try r.store.loadSettings() == AppSettings(desksOnThisMac: false))
+        #expect(!r.runner.page.thisMac.desksOnThisMac)
+        #expect(r.log.value == ["window action: setting ok", "window action: setting ok"])
+    }
+
+    /// A file that can't be read: nothing is saved, the file stays as it was, the box reads off, and no round is asked.
+    @Test func aDamagedFileSavesNoDesksBox() async throws {
+        let r = try await rig()
+        try Data("not JSON".utf8).write(to: r.paths.settingsFile)
+        await r.runner.setDesksOnThisMac(true)
+        #expect(r.log.value == ["window action: setting failed"])
+        #expect(try Data(contentsOf: r.paths.settingsFile) == Data("not JSON".utf8))
+        #expect(!r.runner.page.thisMac.desksOnThisMac)
+        #expect(!AppSettings.desksOnThisMac(in: r.store))
+        #expect(r.checks.value == 0)
+        #expect(r.reloaded.value == 0)
+    }
+
+    // MARK: A key saved by another writer in between
+
+    /// This Mac's three keys, as `WindowActionRunner.updateThisMac` or the desks box would save them while another
+    /// save of settings.json waits for the store's lock.
+    private let savedBetween = AppSettings(desksOnThisMac: true, thisMacProjectsFolder: "/Users/alex/Projects",
+                                           thisMacLastDeskCommand: "make test")
+
+    /// Takes the store's lock (the same `flock` on `supportDir/lock` the store takes), starts `work` on a thread of its
+    /// own, waits long enough for a writer that reads settings.json before taking the lock to have read it, then saves
+    /// `savedBetween` as another writer holding the lock would and lets the lock go. A writer that reads only under the
+    /// lock reads `savedBetween` and keeps it; one that read before writes back its older copy and drops the three keys.
+    /// The wait is a guess at "has read by now": too short, and an older writer would pass, never a correct one fail.
+    private func savedWhileHeld<T: Sendable>(_ paths: Paths, _ work: @escaping @Sendable () -> T) async throws -> T {
+        let fd = open(paths.supportDir.appendingPathComponent("lock").path, O_RDWR | O_CREAT, 0o600)
+        try #require(fd >= 0)
+        defer { close(fd) }
+        try #require(flock(fd, LOCK_EX) == 0)
+        let running = Task { await awaitOnOwnThread(work) }
+        try await Task.sleep(for: .milliseconds(300))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(savedBetween).write(to: paths.settingsFile)
+        flock(fd, LOCK_UN)
+        return await running.value
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aTerminalChoiceKeepsAKeySavedInBetween() async throws {
+        let r = try await rig()
+        let writer = SettingsWriter(store: r.store, home: "/Users/alex", keyFileExists: { _ in false })
+        let outcome = try await savedWhileHeld(r.paths) { writer.saveTerminal("terminal") }
+        #expect(outcome == .saved(SettingLine(field: .terminal, words: "Saved. Used by the next tab MacMosh opens.", isProblem: false)))
+        var expected = savedBetween
+        expected.terminal = .appleTerminal
+        let saved = try r.store.loadSettings()
+        #expect(saved == expected)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theUpdatesBoxKeepsAKeySavedInBetween() async throws {
+        let r = try await rig()
+        let writer = SettingsWriter(store: r.store, home: "/Users/alex", keyFileExists: { _ in false })
+        #expect(try await savedWhileHeld(r.paths) { writer.saveChecksForUpdates(false) })
+        var expected = savedBetween
+        expected.checksForUpdates = false
+        let saved = try r.store.loadSettings()
+        #expect(saved == expected)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theMenuBarBoxKeepsAKeySavedInBetween() async throws {
+        let r = try await rig()
+        let writer = SettingsWriter(store: r.store, home: "/Users/alex", keyFileExists: { _ in false })
+        #expect(try await savedWhileHeld(r.paths) { writer.saveShowsInMenuBar(false) })
+        var expected = savedBetween
+        expected.showsInMenuBar = false
+        let saved = try r.store.loadSettings()
+        #expect(saved == expected)
+    }
+
     // MARK: Open at login
 
     /// macOS's record is the only one: the page reads it when it opens and never changes it (regular-app design rule 12).
@@ -715,6 +834,94 @@ import Testing
         let w = try r.store.find("attic")
         #expect(w.name == "Loft" && w.mode == .ssh)
     }
+
+    // MARK: Issue #160, item 5: a second value for one field, asked while the first is being saved
+
+    /// A runner whose first key-file check waits for `gate`, so the first save is held while it runs, on a thread of
+    /// its own. Each check records the path it looked for and the key file stored at that moment. A path that ends in
+    /// `id_typo` has no file.
+    private struct HeldSave {
+        let store: WorkhorseStore
+        let runner: SettingsRunner
+        let gate: DispatchSemaphore
+        let checks: Box<[String]>
+        let log: Box<[String]>
+    }
+
+    private func heldSave() async throws -> HeldSave {
+        let store = WorkhorseStore(paths: try temporaryPaths())
+        try store.save([attic, spare])
+        let gate = DispatchSemaphore(value: 0), checks = Box<[String]>([]), log = Box<[String]>([])
+        let runner = SettingsRunner(store: store, home: "/Users/alex", keyFileExists: { path in
+            let stored = (try? store.find("attic"))?.identityFile ?? "none"
+            checks.value.append("\(path) with \(stored)")
+            if checks.value.count == 1 { _ = gate.wait(timeout: .now() + 120) }
+            return !path.hasSuffix("id_typo")
+        }, pickForMe: { .iterm2 }, log: { log.value.append($0) }, loginItem: FakeLoginItem(status: .notRegistered))
+        await runner.reload()
+        return HeldSave(store: store, runner: runner, gate: gate, checks: checks, log: log)
+    }
+
+    private let keyFileSaved = SettingOutcome.saved(SettingLine(field: .keyFile, words: "Saved. Used for Attic from the next check on.",
+                                                                isProblem: false))
+
+    /// Return pressed on one key file, then another typed and the field left before the first save has ended: the
+    /// second waits until the first has ended and is then saved, so it is what is stored, and its caller gets its own
+    /// outcome. Its check ran after the first value was written: the two saves never overlapped.
+    @Test(.timeLimit(.minutes(1))) func aSecondValueAskedWhileTheFirstIsSavedIsSavedAfterIt() async throws {
+        let h = try await heldSave()
+        let first = Task { await h.runner.save(.keyFile, of: "attic", typed: "~/.ssh/id_a") }
+        #expect(await eventually { h.checks.value.count == 1 })
+        let asked = Box(0)
+        let second = Task { asked.value += 1; return await h.runner.save(.keyFile, of: "attic", typed: "~/.ssh/id_b") }
+        #expect(await eventually { asked.value == 1 })
+        h.gate.signal()
+        #expect(await first.value == keyFileSaved)
+        #expect(await second.value == keyFileSaved)
+        #expect(try h.store.find("attic").identityFile == "~/.ssh/id_b")
+        #expect(h.checks.value == ["/Users/alex/.ssh/id_a with none", "/Users/alex/.ssh/id_b with ~/.ssh/id_a"])
+        #expect(h.log.value == ["window action: setting ok", "window action: setting ok"])
+        #expect(h.runner.stored(.keyFile, of: "attic") == "~/.ssh/id_b")
+    }
+
+    /// Three values asked while the first is being saved: the last one asked is what is stored, and its caller gets
+    /// its own outcome.
+    @Test(.timeLimit(.minutes(1))) func threeValuesAskedWhileTheFirstIsSavedLeaveTheLast() async throws {
+        let h = try await heldSave()
+        let first = Task { await h.runner.save(.keyFile, of: "attic", typed: "~/.ssh/id_a") }
+        #expect(await eventually { h.checks.value.count == 1 })
+        let asked = Box(0)
+        var later: [Task<SettingOutcome, Never>] = []
+        for name in ["id_b", "id_c", "id_d"] {
+            later.append(Task { asked.value += 1; return await h.runner.save(.keyFile, of: "attic", typed: "~/.ssh/\(name)") })
+            #expect(await eventually { asked.value == later.count })
+        }
+        h.gate.signal()
+        _ = await first.value
+        var outcomes: [SettingOutcome] = []
+        for task in later { outcomes.append(await task.value) }
+        #expect(outcomes.last == keyFileSaved)
+        #expect(try h.store.find("attic").identityFile == "~/.ssh/id_d")
+        #expect(h.runner.stored(.keyFile, of: "attic") == "~/.ssh/id_d")
+    }
+
+    /// A second value that is refused, asked while the first is being saved: its refusal is shown under the field, and
+    /// the first value stays.
+    @Test(.timeLimit(.minutes(1))) func aSecondValueRefusedWhileTheFirstIsSavedShowsItsRefusal() async throws {
+        let h = try await heldSave()
+        let first = Task { await h.runner.save(.keyFile, of: "attic", typed: "~/.ssh/id_a") }
+        #expect(await eventually { h.checks.value.count == 1 })
+        let asked = Box(0)
+        let second = Task { asked.value += 1; return await h.runner.save(.keyFile, of: "attic", typed: "~/.ssh/id_typo") }
+        #expect(await eventually { asked.value == 1 })
+        h.gate.signal()
+        let refusal = "There is no file at ~/.ssh/id_typo on this Mac, so it was not saved."
+        #expect(await first.value == keyFileSaved)
+        #expect(await second.value == .refused(SettingLine(field: .keyFile, words: refusal, isProblem: true)))
+        #expect(h.runner.page.workhorses[0].under(.keyFile)?.words == refusal)
+        #expect(try h.store.find("attic").identityFile == "~/.ssh/id_a")
+        #expect(h.log.value == ["window action: setting ok", "window action: setting failed"])
+    }
 }
 
 
@@ -798,6 +1005,46 @@ extension SettingsRunnerTests {
             await menuBar.value
             #expect(try r.store.loadSettings().showsInMenuBar == false)
             #expect(r.moved.value == [false])
+        }
+
+        /// The Desks on this Mac box's save, asked while Open at login's `register()` is held, waits behind it on the
+        /// runner's serial queue (`inOrder`): nothing is saved and no check is asked until `register()` ends.
+        @Test func theBoxSaveWaitsItsTurn() async throws {
+            let login = FakeLoginItem(status: .notRegistered, holdFirstRegister: true)
+            let r = try await outer.rig(login: login)
+            let tick = Task { await r.runner.setOpenAtLogin(true) }
+            #expect(await login.registerBegan())
+            let box = Task { await r.runner.setDesksOnThisMac(true) }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(!AppSettings.desksOnThisMac(in: r.store))
+            #expect(r.checks.value == 0)
+            login.letRegisterGo()
+            await tick.value
+            await box.value
+            #expect(try r.store.loadSettings().desksOnThisMac == true)
+            #expect(r.runner.page.thisMac.desksOnThisMac)
+            #expect(r.checks.value == 1)
+        }
+
+        /// Issue #160, item 5: two terminal choices clicked while the first waits its turn behind Open at login's
+        /// `register()`. The second is not dropped: the last one clicked is what is saved.
+        @Test func aSecondTerminalChoiceIsSavedAfterTheFirst() async throws {
+            let login = FakeLoginItem(status: .notRegistered, holdFirstRegister: true)
+            let r = try await outer.rig(login: login)
+            let tick = Task { await r.runner.setOpenAtLogin(true) }
+            #expect(await login.registerBegan())
+            let asked = Box(0)
+            let first = Task { asked.value += 1; return await r.runner.chooseTerminal("terminal") }
+            let second = Task { asked.value += 1; return await r.runner.chooseTerminal("iterm2") }
+            #expect(await outer.eventually { asked.value == 2 })
+            login.letRegisterGo()
+            await tick.value
+            let saved = SettingOutcome.saved(SettingLine(field: .terminal, words: "Saved. Used by the next tab MacMosh opens.",
+                                                         isProblem: false))
+            #expect(await first.value == saved)
+            #expect(await second.value == saved)
+            #expect(try r.store.loadSettings().terminal == .iterm2)
+            #expect(r.runner.page.thisMac.chosen == "iterm2")
         }
     }
 }

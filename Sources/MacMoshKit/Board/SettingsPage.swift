@@ -73,6 +73,8 @@ public enum SettingsWords {
     public static let advanced = "Advanced"
     public static let openAtLogin = "Open at login"
     public static let showInMenuBar = "Show in menu bar"
+    /// The box that lists This Mac with desks of its own (#136, design 5 (c)).
+    public static let desksOnThisMac = "Desks on this Mac"
     public static let allowInLoginItems = "Allow in Login Items…"
     public static let loginFailed = "Couldn't change Open at login."
     public static let keyFile = "ssh key file"
@@ -324,8 +326,10 @@ public struct SettingsPage: Sendable, Equatable {
                 pickForMe: TerminalApp, lines: [String: SettingLine], login: LoginBox = LoginBox(),
                 showsInMenuBar: Bool = true) {
         heading = SettingsWords.heading
+        // The desks box is the saved setting; a missing or unreadable file is off, as `AppSettings.desksOnThisMac(in:)`.
         thisMac = ThisMacSettings(settings: settings, problem: settingsProblem, pickForMe: pickForMe,
-                                  line: lines[Self.thisMacID], login: login, showsInMenuBar: showsInMenuBar)
+                                  line: lines[Self.thisMacID], login: login, showsInMenuBar: showsInMenuBar,
+                                  desksOnThisMac: settings?.desksOnThisMac ?? false)
         // Where tabs open: `TabOpener.terminal`'s rule, the setting else Pick for me's; an unreadable file is Pick for me.
         let tabsOpenIn = settings?.terminal ?? pickForMe
         workhorses = list.map { WorkhorseSettings($0, line: lines[$0.id], tabsOpenIn: tabsOpenIn) }
@@ -340,7 +344,7 @@ public struct SettingsPage: Sendable, Equatable {
     }
 }
 
-/// This Mac's section: the terminal tabs open in, and the two boxes of regular-app design 1.9.
+/// This Mac's section: the terminal tabs open in, the two boxes of regular-app design 1.9, and Desks on this Mac (#136).
 public struct ThisMacSettings: Sendable, Equatable {
     public var heading = SettingsWords.thisMac
     public var label = SettingsWords.terminal
@@ -358,14 +362,18 @@ public struct ThisMacSettings: Sendable, Equatable {
     public var loginLine: LoginLine?
     public var showInMenuBarLabel = SettingsWords.showInMenuBar
     public var showInMenuBar: Bool
+    public var desksOnThisMacLabel = SettingsWords.desksOnThisMac
+    /// Whether This Mac is listed with desks of its own (#136), as saved in settings.json.
+    public var desksOnThisMac: Bool
 
     init(settings: AppSettings?, problem: String?, pickForMe: TerminalApp, line: SettingLine?,
-         login: LoginBox = LoginBox(), showsInMenuBar: Bool = true) {
+         login: LoginBox = LoginBox(), showsInMenuBar: Bool = true, desksOnThisMac: Bool = false) {
         chosen = settings.map(SettingsRules.terminalValue)
         pickLine = SettingsWords.pickForMe(pickForMe)
         openAtLogin = login.isOn
         loginLine = login.line
         showInMenuBar = showsInMenuBar
+        self.desksOnThisMac = desksOnThisMac
         if let problem {
             self.line = SettingLine(field: .terminal, words: problem, isProblem: true)
         } else {

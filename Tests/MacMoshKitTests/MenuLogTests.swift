@@ -113,6 +113,37 @@ private final class Lines: @unchecked Sendable {
         }
     }
 
+    /// Issue #325: one line each time the login check runs. A start at login writes today's `started at login` line;
+    /// the other answers write `login check: ` lines with four-character codes only, which never hold `started at login`
+    /// (CI counts that text: .github/workflows/ci.yml and scripts/ci/drive-window.sh).
+    @Test func theLoginCheckLinesAreFixedWords() {
+        let aevt: UInt32 = 0x6165_7674, oapp: UInt32 = 0x6F61_7070, prdt: UInt32 = 0x7072_6474
+        #expect(MenuLog.loginCheck(.atLogin(.parameter)) == "started at login")
+        #expect(MenuLog.loginCheck(.atLogin(.propertyData)) == "started at login")
+        #expect(MenuLog.loginCheck(.noEvent) == "login check: no event")
+        #expect(MenuLog.loginCheck(.notAtLogin(eventClass: aevt, eventID: oapp, keys: []))
+                == "login check: not at login (event aevt/oapp, keys none)")
+        #expect(MenuLog.loginCheck(.notAtLogin(eventClass: aevt, eventID: oapp, keys: [prdt]))
+                == "login check: not at login (event aevt/oapp, keys prdt)")
+        #expect(MenuLog.loginCheck(.notAtLogin(eventClass: aevt, eventID: oapp, keys: [0x2D2D_2D2D, prdt]))
+                == "login check: not at login (event aevt/oapp, keys ----,prdt)")
+        // A code with a byte that is not printable ASCII is written as hexadecimal digits.
+        #expect(MenuLog.loginCheck(.notAtLogin(eventClass: 0, eventID: 0x6F61_70FF, keys: [0x0A6C_6774]))
+                == "login check: not at login (event 0x00000000/0x6f6170ff, keys 0x0a6c6774)")
+        let new = [MenuLog.loginCheck(.noEvent),
+                   MenuLog.loginCheck(.notAtLogin(eventClass: aevt, eventID: oapp, keys: [])),
+                   MenuLog.loginCheck(.notAtLogin(eventClass: aevt, eventID: oapp, keys: [prdt, 0x6C67_6974])),
+                   MenuLog.loginCheck(.notAtLogin(eventClass: 0, eventID: 0xFFFF_FFFF, keys: [0x2020_2020]))]
+        for line in new {
+            #expect(line.hasPrefix("login check: "))
+            #expect(!line.contains("started at login"))
+            #expect(!line.contains("main menu: "))
+            #expect(!line.contains("app hidden"))
+            #expect(!line.contains("window opened"))
+            #expect(!line.contains("login item"))
+        }
+    }
+
     /// Issue #107: a change held back while the menu is open with a submenu, and when it was shown.
     @Test func theHeldChangeLinesAreFixedWords() {
         #expect(MenuLog.held(.open) == "menu held a change: open with a submenu")

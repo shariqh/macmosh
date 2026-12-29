@@ -1,0 +1,17 @@
+macmosh-host	1	0.1.0
+os	27.3	arm64
+console	alex
+server	down
+signins	ok
+filevault	on
+authrestart	yes
+power	sleep=0	womp=1	autorestart=-	disablesleep=-
+battery	present	ac	64
+home	192.168.1.20	24	attic.local
+firewall	off
+screensharing	off
+agent	installed
+tool	brew	/opt/homebrew/bin/brew	-
+tool	mosh-server	/opt/homebrew/bin/mosh-server	1.4.0
+tool	tmux	-	-
+end

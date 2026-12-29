@@ -21,8 +21,10 @@ public struct ActionButton: Sendable, Equatable {
 /// name, both plain words.
 public enum ButtonRules {
     /// The button right under a workhorse's hint, if its state has one: Fix… when sign-ins are off,
-    /// Log in…, Unlock disk… (only on a Mac that can be unlocked over ssh), Pair… or Finish setting up….
+    /// Log in…, Unlock disk… (only on a Mac that can be unlocked over ssh), Pair… or Finish setting up…. None for
+    /// This Mac in any state (#136): each of those runs a remote Mac's flow, which This Mac refuses.
     public static func forState(_ r: CheckResult) -> [ActionButton] {
+        guard !r.workhorse.isThisMac else { return [] }
         let id = r.workhorse.id
         switch r.state {
         case .ready(let signIns):
@@ -58,10 +60,10 @@ public enum ButtonRules {
     }
 
     /// The buttons in a Ready workhorse's own submenu (issue #107): Share screen, on a laptop the
-    /// lid-closed switch, and Restart…. None in any other state, and none for a Linux server, where all three are a
-    /// Mac's (issue #225).
+    /// lid-closed switch, and Restart…. None in any other state, none for a Linux server, where all three are a
+    /// Mac's (issue #225), and none for This Mac (#136): it is the Mac you sit at.
     public static func forHeadline(_ r: CheckResult) -> [ActionButton] {
-        guard case .ready = r.state, !r.isLinux else { return [] }
+        guard case .ready = r.state, !r.isLinux, !r.workhorse.isThisMac else { return [] }
         let id = r.workhorse.id
         return [share(id)] + (lid(r).map { [$0] } ?? []) + [restart(id)]
     }
@@ -157,7 +159,7 @@ public enum ButtonRules {
     /// The key of a desk's Name a window… button.
     public static let nameWindowKey = "nameWindow"
 
-    /// Every workhorse's last button, in every state.
+    /// Every workhorse's last button, in every state, except This Mac's (#136): it has no checklist.
     public static func checklist(_ id: String) -> ActionButton {
         ActionButton(key: "checklist", title: "Run the checklist…", action: .tab(["prepare", id, "--pause"]))
     }
