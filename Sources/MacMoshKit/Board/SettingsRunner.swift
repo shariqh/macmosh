@@ -159,6 +159,12 @@ public final class SettingsRunner: ObservableObject {
     @Published public private(set) var openAtLogin = false
     /// The one line under that box (`LoginRule.line`), from the status and the last change.
     @Published public private(set) var loginLine: LoginLine?
+    /// Whether MacMosh's script is in `hostHome`, as the last read looked (#494).
+    @Published public private(set) var scriptOnThisMac = false
+    /// The last Remove MacMosh from this Mac… did not end well, until the page opens again or a removal works.
+    @Published public private(set) var removeFailed = false
+    /// True while Remove MacMosh from this Mac… runs: a second one is not started meanwhile.
+    @Published public private(set) var removingFromThisMac = false
 
     private let writer: SettingsWriter
     private let pick: @Sendable () -> TerminalApp
@@ -167,6 +173,8 @@ public final class SettingsRunner: ObservableObject {
     private let check: @MainActor @Sendable () -> Void
     private let setInMenuBar: @MainActor @Sendable (Bool) -> Void
     private let loginItem: LoginItemService
+    /// The script and its login agent on this Mac, for Remove MacMosh from this Mac… (#494).
+    private let thisMac: LocalInstaller
     /// How the last `register()` or `unregister()` ended, until the page opens again (ruling 5).
     private var lastLoginChange: LoginItemChange?
     /// Tests only: runs after a read of the files and before it is shown, with the read's number.
@@ -214,7 +222,8 @@ public final class SettingsRunner: ObservableObject {
     /// check a key file's path; `pickForMe` is `TabOpener.terminal` with no setting; `log` takes `MenuLog`'s lines;
     /// `saved` runs after each save; `check` asks for one check without waiting for it (`SettingField.asksForCheck`).
     /// `loginItem` is macOS's login-item service, or a stand-in. `showsInMenuBar` is the box when the app starts;
-    /// `setInMenuBar` puts the M in or takes it out of the menu bar.
+    /// `setInMenuBar` puts the M in or takes it out of the menu bar. `thisMac` runs the script on this Mac for Remove
+    /// MacMosh from this Mac…; with none, the script in the store's own `hostHome`, run for real.
     public init(store: WorkhorseStore, home: String, keyFileExists: @escaping @Sendable (String) -> Bool,
                 pickForMe: @escaping @Sendable () -> TerminalApp,
                 log: @escaping @Sendable (String) -> Void = { MenuLog.write($0) },
@@ -222,7 +231,9 @@ public final class SettingsRunner: ObservableObject {
                 check: @escaping @MainActor @Sendable () -> Void = {},
                 loginItem: LoginItemService,
                 showsInMenuBar: Bool = true,
-                setInMenuBar: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) {
+                setInMenuBar: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+                thisMac: LocalInstaller? = nil) {
+        self.thisMac = thisMac ?? LocalInstaller(paths: store.paths, runner: ProcessRunner())
         self.showsInMenuBar = showsInMenuBar
         self.setInMenuBar = setInMenuBar
         self.loginItem = loginItem
@@ -240,7 +251,7 @@ public final class SettingsRunner: ObservableObject {
     public var page: SettingsPage {
         SettingsPage(list: list, listProblem: listProblem, settings: settings, settingsProblem: settingsProblem,
                      pickForMe: pickForMe, lines: lines, login: LoginBox(isOn: openAtLogin, line: loginLine),
-                     showsInMenuBar: showsInMenuBar)
+                     showsInMenuBar: showsInMenuBar, scriptOnThisMac: scriptOnThisMac, removeFailed: removeFailed)
     }
 
     /// Runs `work` off the main thread after every piece of work asked earlier through this function has ended, and
@@ -272,19 +283,21 @@ public final class SettingsRunner: ObservableObject {
     /// was left is still explained (a line about a workhorse no longer listed goes too). A read that started before
     /// one already shown changes nothing. The same read asks macOS for the login item's status and nothing else: it
     /// never registers or unregisters. `clearingLines` also forgets how the last change of Open at login ended, so
-    /// its line goes; a read without it keeps that line (ruling 5).
+    /// its line goes; a read without it keeps that line (ruling 5). It also looks whether MacMosh's script is on this
+    /// Mac, for Remove MacMosh from this Mac…, and `clearingLines` forgets a removal that did not end well.
     public func reload(clearingLines: Bool = false) async {
         reads &+= 1
         let mine = reads
         let store = writer.store, pick = self.pick, loginItem = self.loginItem
-        let read = await inOrder { () -> (Result<[Workhorse], ReadProblem>, Result<AppSettings, ReadProblem>, TerminalApp, LoginItemStatus) in
+        let look = thisMac.look, hostPaths = thisMac.paths
+        let read = await inOrder { () -> (Result<[Workhorse], ReadProblem>, Result<AppSettings, ReadProblem>, TerminalApp, LoginItemStatus, Bool) in
             let list: Result<[Workhorse], ReadProblem>
             do { list = .success(try store.load()) } catch { list = .failure(ReadProblem(StatusFormat.storeMessage(error))) }
             let settings: Result<AppSettings, ReadProblem>
             do { settings = .success(try store.loadSettings()) } catch {
                 settings = .failure(ReadProblem(StatusFormat.storeMessage(error)))
             }
-            return (list, settings, pick(), loginItem.status())
+            return (list, settings, pick(), loginItem.status(), look.scriptExists(hostPaths))
         }
         if let holdRead { await holdRead(mine) }
         guard mine > shownRead else { return }
@@ -306,7 +319,11 @@ public final class SettingsRunner: ObservableObject {
             settingsProblem = problem.words
         }
         if pickForMe != read.2 { pickForMe = read.2 }
-        if clearingLines { lastLoginChange = nil }
+        if scriptOnThisMac != read.4 { scriptOnThisMac = read.4 }
+        if clearingLines {
+            lastLoginChange = nil
+            if removeFailed { removeFailed = false }
+        }
         showLogin(status: read.3)
         if clearingLines {
             let listed = Set(list.map(\.id))
@@ -404,6 +421,30 @@ public final class SettingsRunner: ObservableObject {
         guard ok else { return }
         await saved()
         check()
+    }
+
+    /// Remove MacMosh from this Mac… (#494, Open point 2 (a)), after the page's confirmation: the script's own
+    /// `uninstall --keep-key` (`LocalInstaller.uninstall`). Refused here, whatever the page shows, while the box is
+    /// on: the box is read again from settings.json in the runner's order (`inOrder`), after any box save asked
+    /// before it, and then nothing runs, is written or logged. Otherwise one log line, as for a setting, says how it
+    /// ended, a failure leaves the page's one line, and the files are read again, so the button goes once the script
+    /// has. A box ticked while the script runs is saved at once; the next round then puts the script back.
+    @discardableResult
+    public func removeFromThisMac() async -> Bool {
+        guard !removingFromThisMac else { return false }
+        removingFromThisMac = true
+        defer { removingFromThisMac = false }
+        let store = writer.store
+        let boxOn = await inOrder { AppSettings.desksOnThisMac(in: store) }
+        guard !boxOn else {
+            await reload()
+            return false
+        }
+        let ok = await thisMac.uninstall()
+        removeFailed = !ok
+        log(MenuLog.windowSetting(ok: ok))
+        await reload()
+        return ok
     }
 
     /// Ticks or clears Open at login (regular-app design rule 12): `register()` or `unregister()`, then `status()`,

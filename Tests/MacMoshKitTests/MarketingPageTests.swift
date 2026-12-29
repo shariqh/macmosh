@@ -170,6 +170,8 @@ private let contact = "admin@bundleapps.io"
         let readme = try String(contentsOf: repoRoot().appendingPathComponent("README.md"), encoding: .utf8)
         #expect(readme.contains("## Remove MacMosh"))
         #expect(readme.contains("`\(SettingsWords.removeMacMosh)`"))
+        // The button for MacMosh's script on the daily Mac (#494), as Settings says it, after the box it sits under.
+        #expect(readme.contains("untick `\(SettingsWords.desksOnThisMac)` in Settings, then click `\(SettingsWords.removeFromThisMac)`"))
         for item in Removal.whatIsRemoved {
             let path = item.split(separator: " ").first { $0.hasPrefix("~/") }.map(String.init) ?? item
             #expect(readme.contains("`\(path)`"), "\(item)")

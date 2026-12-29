@@ -185,6 +185,8 @@ What stays on the remote Mac: desks that are open keep running until you close t
 
 Removing the app leaves two things behind, whether you installed it from the disk image or with Homebrew: the folder `~/Library/Application Support/MacMosh`, which holds your list of remote Macs, their host keys and the app's settings, and MacMosh's ssh key, the two files `~/.ssh/macmosh_ed25519` and `~/.ssh/macmosh_ed25519.pub`.
 
+If you kept desks on the daily Mac, untick `Desks on this Mac` in Settings, then click `Remove MacMosh from this Mac…` below it. Desks that are open keep running until you close them. If another Mac uses the daily Mac as its remote Mac, that Mac's MacMosh then shows the daily Mac as `Needs setting up`.
+
 1. **Quit MacMosh.** Choose `Quit MacMosh` in the menu. The M leaves the menu bar.
 2. **Remove the app.** If you installed it from the disk image, drag MacMosh from Applications to the Trash. If you installed it with Homebrew, run `brew uninstall --cask macmosh` in Terminal instead. Either way, MacMosh is no longer in your Applications folder.
 3. **Remove its folder.** In Terminal, run `open -R ~/Library/Application\ Support/MacMosh`. Finder opens with the MacMosh folder selected. Drag it to the Trash.

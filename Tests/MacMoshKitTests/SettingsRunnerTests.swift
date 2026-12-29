@@ -25,8 +25,10 @@ import Testing
     }
 
     /// `readFirst: false` leaves out the first read, for a stand-in whose first `status()` is held.
+    /// `thisMac` answers the script's calls on this Mac (Remove MacMosh from this Mac); none reaches a real script.
     private func rig(_ list: [Workhorse]? = nil, keyFiles: Set<String> = [],
-                     login: FakeLoginItem = FakeLoginItem(status: .notRegistered), readFirst: Bool = true) async throws -> Rig {
+                     login: FakeLoginItem = FakeLoginItem(status: .notRegistered), readFirst: Bool = true,
+                     thisMac: FakeRunner = FakeRunner { _ in FakeRunner.ok() }) async throws -> Rig {
         let paths = try temporaryPaths()
         let store = WorkhorseStore(paths: paths)
         try store.save(list ?? [attic, spare])
@@ -34,7 +36,8 @@ import Testing
         let runner = SettingsRunner(store: store, home: "/Users/alex", keyFileExists: { keyFiles.contains($0) },
                                     pickForMe: { .iterm2 }, log: { line in log.value.append(line) },
                                     saved: { reloaded.value += 1 }, check: { checks.value += 1 },
-                                    loginItem: login, showsInMenuBar: true, setInMenuBar: { moved.value.append($0) })
+                                    loginItem: login, showsInMenuBar: true, setInMenuBar: { moved.value.append($0) },
+                                    thisMac: LocalInstaller(paths: paths, runner: thisMac))
         if readFirst { await runner.reload() }
         return Rig(paths: paths, store: store, runner: runner, log: log, reloaded: reloaded, checks: checks, moved: moved,
                    login: login)
@@ -317,6 +320,77 @@ import Testing
         #expect(!AppSettings.desksOnThisMac(in: r.store))
         #expect(r.checks.value == 0)
         #expect(r.reloaded.value == 0)
+    }
+
+    // MARK: Remove MacMosh from this Mac (#494)
+
+    /// A script file in this rig's own temporary `hostHome`, never the real `~/.macmosh`.
+    private func putScript(_ paths: Paths) throws -> URL {
+        let home = try #require(paths.hostHome)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let script = try #require(LocalInvocation.scriptFile(paths))
+        try Data("#!/bin/bash\n".utf8).write(to: script)
+        return script
+    }
+
+    /// The runner itself refuses while the box is on, whatever the view shows: nothing runs, nothing is written or
+    /// logged, and the script stays.
+    @Test func removeIsRefusedWhileTheBoxIsOn() async throws {
+        let calls = FakeRunner { _ in FakeRunner.ok() }
+        let r = try await rig(thisMac: calls)
+        let script = try putScript(r.paths)
+        await r.runner.setDesksOnThisMac(true)
+        r.log.value = []
+        let settingsBefore = try Data(contentsOf: r.paths.settingsFile)
+        #expect(await !r.runner.removeFromThisMac())
+        #expect(calls.calls.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: script.path))
+        #expect(try Data(contentsOf: r.paths.settingsFile) == settingsBefore)
+        #expect(r.log.value.isEmpty)
+        #expect(!r.runner.page.thisMac.canRemove)
+        #expect(r.runner.page.thisMac.removeLine == nil)
+    }
+
+    /// With the box off and the script there, the button shows; a removal runs `uninstall --keep-key` once, and once
+    /// the script has gone the button hides. settings.json and the saved list are not touched.
+    @Test func aRemovalRunsTheScriptsUninstallAndHidesTheButton() async throws {
+        let calls = FakeRunner { argv in
+            // What the script's own uninstall does to its file, in this rig's temporary folder only.
+            if let script = argv.first(where: { $0.hasSuffix("/macmosh-host") }) { unlink(script) }
+            return FakeRunner.ok()
+        }
+        let r = try await rig(thisMac: calls)
+        let script = try putScript(r.paths)
+        await r.runner.reload()
+        #expect(r.runner.page.thisMac.canRemove)
+        let listBefore = try Data(contentsOf: r.paths.workhorsesFile)
+        let settingsBefore = try? Data(contentsOf: r.paths.settingsFile)
+        #expect(await r.runner.removeFromThisMac())
+        #expect(calls.calls.count == 1)
+        #expect(Array(try #require(calls.calls.first).argv.suffix(2)) == ["uninstall", "--keep-key"])
+        #expect(!FileManager.default.fileExists(atPath: script.path))
+        #expect(!r.runner.page.thisMac.canRemove)
+        #expect(r.runner.page.thisMac.removeLine == nil)
+        #expect(r.log.value == ["window action: setting ok"])
+        #expect(try Data(contentsOf: r.paths.workhorsesFile) == listBefore)
+        #expect((try? Data(contentsOf: r.paths.settingsFile)) == settingsBefore)
+        #expect(r.checks.value == 0)
+    }
+
+    /// A removal that fails says so under the button, as a refused save does, and the button stays; the line goes
+    /// when the page opens again.
+    @Test func aFailedRemovalSaysSoAndKeepsTheButton() async throws {
+        let calls = FakeRunner { _ in FakeRunner.failed(1) }
+        let r = try await rig(thisMac: calls)
+        _ = try putScript(r.paths)
+        await r.runner.reload()
+        #expect(await !r.runner.removeFromThisMac())
+        #expect(calls.calls.count == 1)
+        #expect(r.runner.page.thisMac.removeLine == "MacMosh couldn't be removed from this Mac.")
+        #expect(r.runner.page.thisMac.canRemove)
+        #expect(r.log.value == ["window action: setting failed"])
+        await r.runner.reload(clearingLines: true)
+        #expect(r.runner.page.thisMac.removeLine == nil)
     }
 
     // MARK: A key saved by another writer in between
