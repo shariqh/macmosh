@@ -335,4 +335,116 @@ private let noTailscale = Hints(tailscaleRunning: nil, peerOnline: nil, hasNetwo
         let probes = ProbeSet(main: .unresolved, home: .refused, local: .unreachable(detail: "No route to host"))
         #expect(resolve(probes) == .cantReach(.nothingAnswers))
     }
+
+    // MARK: a Linux server (issue #225): the kind decides rules 5, 5a, 7, 8 and 10
+
+    /// The report answered at the main address.
+    private static let answered = ProbeSet(main: .ok(stdout: ""), home: nil, local: nil)
+
+    /// `sampleReady` as a server's script sends it, with the `system` record, then `change`.
+    private static func serverReport(_ change: (inout HostStatus) -> Void = { _ in }) -> HostStatus {
+        var report = HostStatus.sampleReady
+        report.system = MachineSystem.linux
+        change(&report)
+        return report
+    }
+
+    @Test func aServerWithNobodyAtTheScreenIsReady() {
+        let report = Self.serverReport { $0.consoleUser = nil }
+        #expect(resolve(Self.answered, status: .success(report)) == .ready(signIns: true))
+        // A report from a script older than the record: the kind saved at pairing decides.
+        var older = HostStatus.sampleReady
+        older.consoleUser = nil
+        #expect(resolve(Self.answered, status: .success(older), workhorse: .sample(system: MachineSystem.linux))
+                == .ready(signIns: true))
+    }
+
+    @Test func aServerWithAnotherAccountAtTheScreenIsNotWaiting() {
+        let report = Self.serverReport { $0.consoleIsAnotherAccount = true; $0.serverUp = false }
+        #expect(resolve(Self.answered, status: .success(report)) == .notSetUp(.deskServerDown))
+    }
+
+    @Test func aServerWithNobodyAtTheScreenAndNoDeskServerNeedsSettingUp() {
+        // Rule 6, as on a Mac: opening a desk would fail, so it is not Ready.
+        let report = Self.serverReport { $0.consoleUser = nil; $0.serverUp = false }
+        #expect(resolve(Self.answered, status: .success(report)) == .notSetUp(.deskServerDown))
+    }
+
+    @Test func aServerIsNeverSignInsOff() {
+        for signIns in [HostStatus.Tri.unknown, .no, .yes] {
+            let report = Self.serverReport { $0.signIns = signIns }
+            #expect(resolve(Self.answered, status: .success(report)) == .ready(signIns: true))
+        }
+    }
+
+    @Test func aServerWhoseKeyIsRefusedIsNotPairedNotLocked() {
+        let server = Workhorse.sample(lastKeyAccepted: someTimeAgo, system: MachineSystem.linux)
+        // Rule 8: no address offers key sign-in.
+        var homeNetwork = Hints.allFine
+        homeNetwork.peerOnline = nil
+        let passwordOnly = ProbeSet(main: .authDenied(methods: ["password"]), home: nil, local: nil)
+        #expect(resolve(passwordOnly, workhorse: server, hints: homeNetwork) == .notSetUp(.notPaired))
+        let passwordOnlyLocal = ProbeSet(main: .timedOut, home: nil, local: .authDenied(methods: ["password"]))
+        #expect(resolve(passwordOnlyLocal, workhorse: server) == .notSetUp(.notPaired))
+        // Rule 10: a key that worked before, refused.
+        let refused = ProbeSet(main: .timedOut, home: .authDenied(methods: keysOffered), local: nil)
+        #expect(resolve(refused, workhorse: server) == .notSetUp(.notPaired))
+        #expect(resolve(refusedAtHome, workhorse: server, hints: homeNetwork) == .notSetUp(.notPaired))
+    }
+
+    /// The floor: every input of the server tests, and each rule they change, gives today's state for a Mac, whether
+    /// the Mac's kind is unknown (an older script, a file saved before the field) or `darwin`.
+    @Test func aMacIsUnchanged() {
+        var homeNetwork = Hints.allFine
+        homeNetwork.peerOnline = nil
+        let passwordOnly = ProbeSet(main: .authDenied(methods: ["password"]), home: nil, local: nil)
+        let passwordOnlyLocal = ProbeSet(main: .timedOut, home: nil, local: .authDenied(methods: ["password"]))
+        let refused = ProbeSet(main: .timedOut, home: .authDenied(methods: keysOffered), local: nil)
+        for kind in [nil, MachineSystem.darwin] {
+            func report(_ change: (inout HostStatus) -> Void) -> Result<HostStatus, HostStatusError> {
+                var r = HostStatus.sampleReady
+                r.system = kind
+                change(&r)
+                return .success(r)
+            }
+            let mac = Workhorse.sample(lastKeyAccepted: someTimeAgo, system: kind)
+            func state(_ status: Result<HostStatus, HostStatusError>) -> WorkhorseState {
+                resolve(Self.answered, status: status, workhorse: mac)
+            }
+            // Rule 5.
+            #expect(state(report { $0.consoleUser = nil }) == .waitingForLogin)
+            #expect(state(report { $0.consoleUser = nil; $0.serverUp = false }) == .waitingForLogin)
+            // Rule 5a.
+            #expect(state(report { $0.consoleIsAnotherAccount = true; $0.serverUp = false }) == .waitingForLogin)
+            #expect(state(report { $0.consoleIsAnotherAccount = true }) == .ready(signIns: true))
+            // Rule 6.
+            #expect(state(report { $0.serverUp = false }) == .notSetUp(.deskServerDown))
+            // Rule 7.
+            #expect(state(report { _ in }) == .ready(signIns: true))
+            #expect(state(report { $0.signIns = .no }) == .ready(signIns: false))
+            #expect(state(report { $0.signIns = .unknown }) == .ready(signIns: false))
+            // Rule 8.
+            #expect(resolve(passwordOnly, workhorse: mac, hints: homeNetwork) == .locked)
+            #expect(resolve(passwordOnlyLocal, workhorse: mac) == .locked)
+            // Rule 10.
+            #expect(resolve(refused, workhorse: mac) == .locked)
+            #expect(resolve(refusedAtHome, workhorse: mac, hints: homeNetwork) == .locked)
+            // Rules 9 and 11 are the same for both kinds.
+            #expect(resolve(refusedAtHome, workhorse: mac) == .notSetUp(.notPaired))
+            #expect(resolve(refused, workhorse: .sample(paired: false, lastKeyAccepted: nil, system: kind))
+                    == .notSetUp(.notPaired))
+        }
+    }
+
+    @Test func theReportsKindWinsOverTheSavedOne() {
+        // A report that says darwin is a Mac's, whatever was saved; rule 5 applies.
+        var mac = HostStatus.sampleReady
+        mac.system = MachineSystem.darwin
+        mac.consoleUser = nil
+        #expect(resolve(Self.answered, status: .success(mac), workhorse: .sample(system: MachineSystem.linux))
+                == .waitingForLogin)
+        // A server's report counts for a machine saved without a kind.
+        let server = Self.serverReport { $0.consoleUser = nil }
+        #expect(resolve(Self.answered, status: .success(server), workhorse: .sample()) == .ready(signIns: true))
+    }
 }

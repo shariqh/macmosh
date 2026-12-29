@@ -1,0 +1,15 @@
+macmosh-host	1	0.1.0
+os	24.04	x86_64
+system	linux	ubuntu
+console	alex	self
+server	up
+linger	yes
+tool	mosh-server	/usr/bin/mosh-server	1.4.0
+tool	tmux	/usr/bin/tmux	3.4
+desk	Den	2	0
+window	Den	0	bash
+window	Den	1	vim
+windowinfo	Den	0	@1	1	0
+windowinfo	Den	1	@2	0	0
+def	Den	1	0	0	/home/alex/Development/den	
+end

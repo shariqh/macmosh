@@ -1,0 +1,12 @@
+# The two commands the app sends to put macmosh-host on a machine (issue #225, rule R11 of its plan), kept here so
+# both readers take them from one table: HostInstallerTests.theContractFileHoldsTheCommandsTheAppSends checks each row
+# against HostInstaller.copyCommand(byteCount:) and HostInstaller.updateCommand(token:byteCount:), and the runner job
+# on Ubuntu (scripts/ci/linux-host-check.sh) runs the same rows under /bin/sh and /bin/bash.
+#
+# A row is: the command's name, a tab, the command. In the command, {N} stands for the script's size in bytes and {T}
+# for the 16 hexadecimal characters of the temporary name; each reader puts its own values in. The Kit test uses
+# 117992 and 0123456789abcdef; the runner job uses the size of host/macmosh-host and a fixed token.
+# Lines that start with # and empty lines are comments.
+
+install	mkdir -p ~/.macmosh && cat > ~/.macmosh/macmosh-host.new && wc -c < ~/.macmosh/macmosh-host.new | grep -qx ' *{N}' && chmod 755 ~/.macmosh/macmosh-host.new && mv ~/.macmosh/macmosh-host.new ~/.macmosh/macmosh-host || /bin/sh -c 'rm -f ~/.macmosh/macmosh-host.new; exit 1'
+update	ln -f ~/.macmosh/macmosh-host ~/.macmosh/macmosh-host.previous && cat > ~/.macmosh/macmosh-host.new-{T} && wc -c < ~/.macmosh/macmosh-host.new-{T} | grep -qx ' *{N}' && chmod 755 ~/.macmosh/macmosh-host.new-{T} && mv ~/.macmosh/macmosh-host.new-{T} ~/.macmosh/macmosh-host || /bin/sh -c 'rm -f ~/.macmosh/macmosh-host.new-{T}; exit 1'

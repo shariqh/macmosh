@@ -141,6 +141,29 @@ import Testing
         #expect(await HostInstaller(runner: slow, paths: .test, token: { "0123456789abcdef" }).replaceScript(on: .sample(), address: "workhorse") == .timedOut)
     }
 
+    // MARK: the commands as a file the runner job also reads (issue #225)
+
+    /// Each row of `Fixtures/host-install/commands.txt`: its name, then its command with `{N}` and `{T}` left in.
+    /// Comment lines and empty lines are skipped.
+    private func commandRows(_ text: String) -> [String: String] {
+        var rows: [String: String] = [:]
+        for line in text.split(separator: "\n") where !line.hasPrefix("#") {
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2 else { continue }
+            rows[String(parts[0])] = String(parts[1])
+        }
+        return rows
+    }
+
+    @Test func theContractFileHoldsTheCommandsTheAppSends() throws {
+        let rows = commandRows(try fixture("host-install/commands.txt"))
+        let install = try #require(rows["install"])
+        let update = try #require(rows["update"])
+        #expect(install.replacingOccurrences(of: "{N}", with: "117992") == HostInstaller.copyCommand(byteCount: 117992))
+        #expect(update.replacingOccurrences(of: "{N}", with: "117992").replacingOccurrences(of: "{T}", with: t)
+                == HostInstaller.updateCommand(token: t, byteCount: 117992))
+    }
+
     @Test func noSSHWithoutAUsableKeyForTheCopy() async throws {
         let paths = try temporaryPaths()
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: paths.defaultIdentity.path)

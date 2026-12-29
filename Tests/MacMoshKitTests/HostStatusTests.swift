@@ -63,6 +63,19 @@ private func versionLine(in text: String) -> String {
         #expect(s.isLaptop)
     }
 
+    /// A Linux server's report (issue #225), the file the runner job on Ubuntu also reads: its record types,
+    /// in the order they first appear, are the ones the host script prints there. Only fields the app reads
+    /// today are checked.
+    @Test func parsesTheLinuxExample() throws {
+        let s = try HostStatus.parse(fixture("status/linux.txt"))
+        #expect(s.osVersion == "24.04")
+        #expect(s.arch == "x86_64")
+        #expect(s.consoleUser == "alex")
+        #expect(s.serverUp)
+        #expect(s.tools.map(\.name) == ["mosh-server", "tmux"])
+        #expect(s.desks.map(\.name.value) == ["Den"])
+    }
+
     @Test func parsesTheTools() throws {
         let s = try HostStatus.parse(fullReport())
         let names: [String] = s.tools.map(\.name)
@@ -256,6 +269,18 @@ private func versionLine(in text: String) -> String {
         #expect(!intel.canUnlockOverSSH)
         let silent = try HostStatus.parse(report([]))
         #expect(silent.canUnlockOverSSH)
+    }
+
+    @Test func aServerCanNeverUnlockOverSSH() throws {
+        #expect(!OSSupport.canUnlockOverSSH(osVersion: "26.04", arch: "arm64", system: "linux"))
+        #expect(!OSSupport.canUnlockOverSSH(osVersion: nil, arch: nil, system: "linux"))
+        #expect(OSSupport.canUnlockOverSSH(osVersion: "27.3", arch: "arm64", system: "darwin"))
+        #expect(OSSupport.canUnlockOverSSH(osVersion: "27.3", arch: "arm64", system: nil))
+        // The report passes its own kind.
+        let server = try HostStatus.parse(report([["os", "26.04", "arm64"], ["system", "linux", "ubuntu"]]))
+        #expect(!server.canUnlockOverSSH)
+        let mac = try HostStatus.parse(report([["os", "27.3", "arm64"], ["system", "darwin"]]))
+        #expect(mac.canUnlockOverSSH)
     }
 
     @Test func aWindowLineBeforeItsDeskIsKept() throws {
@@ -599,6 +624,99 @@ private func versionLine(in text: String) -> String {
             #expect(s.heat != nil, "\(heat)")
             s.heat = nil
             #expect(s == before, "\(heat)")
+        }
+    }
+
+    /// A Mac's script from 0.18.0 (issue #225) adds `system<TAB>darwin` right after its `os` line; the report reads
+    /// exactly as it did without it, but for the kind it names.
+    @Test func aMacsSystemRecordChangesNoField() throws {
+        let text = try fullReport()
+        #expect(text.contains("\nos\t27.3\tarm64\n"))
+        let withSystem = text.replacingOccurrences(of: "\nos\t27.3\tarm64\n", with: "\nos\t27.3\tarm64\nsystem\tdarwin\n")
+        #expect(withSystem != text)
+        var s = try HostStatus.parse(withSystem)
+        #expect(s.system == MachineSystem.darwin)
+        #expect(s.systemID == nil)
+        s.system = nil
+        #expect(try s == HostStatus.parse(text))
+    }
+
+    // MARK: the system and linger records (script 0.18.0, issue #225)
+
+    @Test func theLinuxExampleSaysItsKind() throws {
+        let s = try HostStatus.parse(fixture("status/linux.txt"))
+        #expect(s.system == "linux")
+        #expect(s.systemID == "ubuntu")
+        #expect(s.linger == .yes)
+        #expect(s.osVersion == "24.04")
+    }
+
+    @Test func aMacReportWithoutTheRecordHasNoKind() throws {
+        let s = try HostStatus.parse(fullReport())
+        #expect(s.system == nil)
+        #expect(s.systemID == nil)
+        #expect(s.linger == .unknown)
+    }
+
+    /// os-release allows an ID or a version only "0–9, a–z, ".", "_" and "-""; the app takes nothing else from a
+    /// server. A Mac's version is read as before.
+    @Test func anIDOrVersionWithOtherCharactersIsDropped() throws {
+        let badID = try HostStatus.parse(report([["os", "24.04", "x86_64"], ["system", "linux", "Ubuntu Linux"]]))
+        #expect(badID.system == "linux")
+        #expect(badID.systemID == nil)
+        #expect(badID.osVersion == "24.04")
+        for id in ["", "Ubuntu", "ubuntu linux", "ubuntu\\", "ubuntu\"", "ubunt\u{00FC}", "ubuntu/24"] {
+            let s = try HostStatus.parse(report([["system", "linux", id]]))
+            #expect(s.systemID == nil, "\(id)")
+        }
+        for id in ["ubuntu", "debian", "opensuse-leap", "rhel_9", "pop.os", "0"] {
+            let s = try HostStatus.parse(report([["system", "linux", id]]))
+            #expect(s.systemID == id, "\(id)")
+        }
+        let badVersion = try HostStatus.parse(report([["os", "24.04 LTS", "x86_64"], ["system", "linux", "ubuntu"]]))
+        #expect(badVersion.osVersion == "")
+        #expect(badVersion.arch == "x86_64")
+        #expect(badVersion.systemID == "ubuntu")
+        for version in ["24.04\\", "\"24.04\"", "24,04", "24.04 "] {
+            let s = try HostStatus.parse(report([["os", version, "x86_64"], ["system", "linux", "ubuntu"]]))
+            #expect(s.osVersion == "", "\(version)")
+        }
+        let mac = try HostStatus.parse(report([["os", "27.3", "arm64"]]))
+        #expect(mac.osVersion == "27.3")
+        let macWithRecord = try HostStatus.parse(report([["os", "27.3 beta", "arm64"], ["system", "darwin"]]))
+        #expect(macWithRecord.osVersion == "27.3 beta")
+    }
+
+    @Test func anUnknownKindIsSkipped() throws {
+        for record in [["system", "bsd"], ["system", "bsd", "freebsd"], ["system", "Linux", "ubuntu"], ["system", ""],
+                       ["system"]] {
+            let s = try HostStatus.parse(report([["os", "24.04 LTS", "x86_64"], record]))
+            #expect(s.system == nil, "\(record)")
+            #expect(s.systemID == nil, "\(record)")
+            #expect(s.osVersion == "24.04 LTS", "\(record)")
+        }
+    }
+
+    @Test func theOSLineMayComeBeforeOrAfterTheSystemLine() throws {
+        let os = ["os", "24.04 LTS", "x86_64"]
+        let system = ["system", "linux", "ubuntu"]
+        for records in [[os, system], [system, os]] {
+            let s = try HostStatus.parse(report(records))
+            #expect(s.osVersion == "", "\(records)")
+            #expect(s.system == "linux", "\(records)")
+        }
+        let good = ["os", "24.04", "x86_64"]
+        for records in [[good, system], [system, good]] {
+            let s = try HostStatus.parse(report(records))
+            #expect(s.osVersion == "24.04", "\(records)")
+        }
+    }
+
+    @Test func theLingerRecordIsRead() throws {
+        for (value, linger) in [("yes", HostStatus.Tri.yes), ("no", .no), ("unknown", .unknown), ("", .unknown),
+                                ("on", .unknown)] {
+            let s = try HostStatus.parse(report([["linger", value]]))
+            #expect(s.linger == linger, "\(value)")
         }
     }
 

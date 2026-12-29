@@ -464,6 +464,74 @@ import Testing
         let desk = ButtonRules.forDesk(workhorse: "mbp", desk: "website", isOpen: true)
         #expect(Set(desk.map(\.key)).count == desk.count)
     }
+
+    // MARK: a Linux server (issue #225)
+
+    /// Share screen, the lid switch and Restart… are a Mac's. A server has none, whether its kind comes from the
+    /// report or from what was saved, and even when its report carries a battery.
+    @Test func aReadyServerHasNoShareScreenLidOrRestart() throws {
+        let example = try HostStatus.parse(fixture("status/linux.txt"))
+        let shed = Workhorse.sample(id: "shed", name: "Shed")
+        let savedShed = Workhorse.sample(id: "shed", name: "Shed", system: MachineSystem.linux)
+        var laptopLike = example
+        laptopLike.battery = .init(present: true, onAC: true, percent: 82)
+        laptopLike.power.disableSleep = 1
+        var noRecord = HostStatus.sampleWithDesk
+        noRecord.system = nil
+        let readyLinux: [CheckResult] = [
+            .sample(.ready(signIns: true), workhorse: shed, status: example),
+            .sample(.ready(signIns: true), workhorse: savedShed, status: example),
+            .sample(.ready(signIns: true), workhorse: shed, status: laptopLike),
+            .sample(.ready(signIns: true), workhorse: savedShed, status: noRecord),
+            .sample(.ready(signIns: true), workhorse: savedShed, status: nil),
+        ]
+        for r in readyLinux {
+            #expect(r.isLinux)
+            #expect(ButtonRules.forHeadline(r).isEmpty)
+            #expect(ButtonRules.forReady(r) == [ButtonRules.newDesk("shed")])
+        }
+    }
+
+    /// A laptop report (`battery present`) keeps Share screen, the lid switch and Restart…; a desktop keeps Share
+    /// screen and Restart…, with no kind and with a 0.18.0 script's `darwin`, in the report or saved.
+    @Test func aReadyMacKeepsItsButtons() {
+        var desktop = HostStatus.sampleWithDesk
+        desktop.battery = .init(present: false, onAC: nil, percent: nil)
+        for reportKind in [nil, MachineSystem.darwin] as [String?] {
+            for savedKind in [nil, MachineSystem.darwin] as [String?] {
+                let w = Workhorse.sample(system: savedKind)
+                var laptop = HostStatus.sampleWithDesk
+                laptop.system = reportKind
+                var desk = desktop
+                desk.system = reportKind
+                let onLaptop = CheckResult.sample(.ready(signIns: true), workhorse: w, status: laptop)
+                let onDesktop = CheckResult.sample(.ready(signIns: true), workhorse: w, status: desk)
+                #expect(!onLaptop.isLinux && !onDesktop.isLinux)
+                #expect(ButtonRules.forHeadline(onLaptop) == [
+                    ActionButton(key: "share", title: "Share screen", action: .run(["screen", "mbp"])),
+                    ActionButton(key: "lid", title: "Turn on lid-closed mode…", action: .tab(["power", "mbp", "lid", "on"])),
+                    ActionButton(key: "restart", title: "Restart…", action: .tab(["restart", "mbp"])),
+                ], "\(String(describing: reportKind)) \(String(describing: savedKind))")
+                #expect(titles(ButtonRules.forHeadline(onDesktop)) == ["Share screen", "Restart…"])
+                #expect(ButtonRules.forReady(onLaptop) == [ButtonRules.newDesk("mbp")] + ButtonRules.forHeadline(onLaptop))
+            }
+        }
+    }
+
+    /// A Ready server's block, which the menu and the window both draw: New desk… and the checklist, its one facts
+    /// line, and no glance.
+    @Test func aReadyServersBlockHasItsFactsLineAndNoMacButtons() throws {
+        var example = try HostStatus.parse(fixture("status/linux.txt"))
+        example.glance = .sample
+        let r = CheckResult.sample(.ready(signIns: true), workhorse: .sample(id: "shed", name: "Shed"), status: example)
+        let block = WorkhorseBlock.of(r, waitingForDeskServer: [], now: formatNow, timeZone: formatZone)
+        #expect(block.kind == .ready)
+        #expect(titles(block.buttons) == ["New desk…", "Run the checklist…"])
+        #expect(block.rareButtons.isEmpty)
+        #expect(block.summaryFacts == ["Ubuntu 24.04"])
+        #expect(block.summary == "Ubuntu 24.04")
+        #expect(block.glance.isEmpty)
+    }
 }
 
 // MARK: The five known differences between the menu's buttons and the window's (a desk's first line, its
