@@ -29,9 +29,11 @@ swiftc -typecheck scripts/disk-image/draw-background.swift
 echo "check.sh: swift build"
 swift build
 
-echo "check.sh: macmosh desk --json on the built binary"
+echo "check.sh: macmosh mcp and desk --json on the built binary"
 # With no remote Macs saved in a fresh support folder, each run stops before any ssh or key file (issue #99).
 smoke=$(mktemp -d)
+version=$(sed -n 's/^ *public static let version = "\([0-9][0-9.]*\)".*/\1/p' Sources/MacMoshKit/MacMoshKit.swift)
+sed "s/@VERSION@/$version/g" Tests/MacMoshKitTests/Fixtures/mcp/smoke-out.jsonl > "$smoke/expected"
 
 # Runs "$@" with standard input from $1 and a deadline of 30 seconds; its exit status goes in $status,
 # its standard output in $smoke/out.
@@ -50,6 +52,12 @@ run_with_deadline() {
     status=0
     wait "$pid" || status=$?
 }
+
+# Standard output carries only protocol lines, and the server ends at the end of its input.
+run_with_deadline Tests/MacMoshKitTests/Fixtures/mcp/smoke-in.jsonl .build/debug/macmosh mcp
+[ "$status" -eq 0 ] || { echo "check.sh: FAILED: macmosh mcp exited $status" >&2; exit 1; }
+cmp "$smoke/expected" "$smoke/out" \
+    || { echo "check.sh: FAILED: macmosh mcp did not print the expected lines" >&2; exit 1; }
 
 # The ~ is the remote Mac's, so it stays unexpanded here.
 # shellcheck disable=SC2088

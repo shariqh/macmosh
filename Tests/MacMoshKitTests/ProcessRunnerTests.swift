@@ -176,10 +176,22 @@ private let timeLimitWithRoom: Duration = .seconds(15)
     }
     #endif
 
-    // MARK: runAttached (serialized: they share the process's Ctrl-C handling)
+    // MARK: runAttached, and a child of a process that ignores SIGTERM (serialized: they change the process's signal
+    // handling)
 
     @Suite(.serialized) struct Attached {
         let runner = ProcessRunner()
+
+        @Test func aChildGetsTheDefaultTerminateBackWhenMacMoshIgnoresIt() async {
+            // `macmosh mcp` ignores SIGTERM (Ruling R12), and an ignored signal stays ignored in a child (execve(2),
+            // DESCRIPTION) unless the spawn sets it back, so `Child.stop`'s SIGTERM would not stop the server's ssh.
+            // The shell sends the signal to itself only. The handler before the test is put back when it ends.
+            let previous = signal(SIGTERM, SIG_IGN)
+            defer { signal(SIGTERM, previous) }
+            let r = await runner.run("/bin/sh", ["-c", "kill -TERM $$; echo alive"],
+                                     environment: [:], stdin: nil, timeout: .seconds(5))
+            #expect(!r.stdout.contains("alive"))
+        }
 
         @Test func runAttachedReturnsTheChildsExitCode() async {
             let code = await runner.runAttached(["/bin/sh", "-c", "exit 7"], environment: [:])
