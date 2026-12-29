@@ -25,6 +25,22 @@ public enum AgentTool: String, Sendable, CaseIterable {
         case .removeDesk: return "desk remove"
         }
     }
+
+    /// The tool's arguments, in the order they are checked; every one is required, and no other is taken.
+    public var properties: [String] {
+        switch self {
+        case .listMacs: return []
+        case .listDesks: return ["mac"]
+        case .newDesk: return ["mac", "desk", "folder"]
+        case .renameDesk: return ["mac", "desk", "newName"]
+        case .addWindow, .removeDesk: return ["mac", "desk"]
+        }
+    }
+}
+
+/// What the MCP server calls a tool through, so its tests can hand it a stand-in.
+public protocol AgentCalling: Sendable {
+    func call(_ tool: AgentTool, arguments: [String: JSONValue]) async -> AgentResult
 }
 
 /// What `new_desk` or `desk new --json` was given. The tool gives only `mac`, `desk` and `folder`, so its flags are
@@ -154,6 +170,59 @@ public struct AgentActions: Sendable {
         }
     }
 
+    // MARK: - The two lists
+
+    /// Checks every saved remote Mac at once and gives `macmosh status --json`'s rows, in the saved order (Ruling
+    /// R8). A remote Mac's state is in its row, never a failure; only a list that can't be read is.
+    public func listMacs() async -> AgentResult {
+        let list: [Workhorse]
+        do { list = try store.load() } catch { return Self.storeFailure(error) }
+        let checker = self.checker
+        let results = await withTaskGroup(of: (Int, CheckResult).self) { group in
+            for (i, w) in list.enumerated() {
+                group.addTask {
+                    let check = await checker.check(w)
+                    await save(check)
+                    return (i, check)
+                }
+            }
+            var results: [(Int, CheckResult)] = []
+            for await pair in group { results.append(pair) }
+            return results.sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        do {
+            return .listed(try JSONValue.parse(StatusFormat.json(results, now: now())), mac: nil)
+        } catch {
+            return .failed(.failed, "\(error)")
+        }
+    }
+
+    /// The desks on one remote Mac, with its state beside them. A remote Mac that is not Ready is `not-ready` with
+    /// no rows, as `macmosh desks` exits 1 for it (design 2).
+    public func listDesks(mac: String?, face: AgentFace) async -> AgentResult {
+        let given: [(Argument, String?)] = [(.mac, mac)]
+        if let stop = Self.needs(.listDesks, face, given) { return stop }
+        if let stop = Self.controlCharacter(face, given) { return stop }
+        let found: Workhorse
+        do { found = try store.find(mac ?? "") } catch { return Self.storeFailure(error) }
+        let check = await checker.check(found)
+        await save(check)
+        guard case .ready = check.state, let status = check.status else {
+            return .notReady(check, message: DeskFormat.notReady(check, for: .window))
+        }
+        do {
+            let desks = try JSONValue.parse(StatusFormat.desksJSON(status))
+            let data: JSONValue = .object([
+                "desks": desks,
+                "state": .string(StatusFormat.stateName(check.state)),
+                "reason": StatusFormat.reasonName(check.state).map(JSONValue.string) ?? .null,
+            ])
+            return .listed(data, mac: check.workhorse.id)
+        } catch {
+            return .failed(.failed, "\(error)")
+        }
+    }
+
     // MARK: - One action, after its arguments
 
     /// Finds the Mac, checks it once, saves what the check learned, runs `before` (the rename guard), then
@@ -268,6 +337,39 @@ public struct AgentActions: Sendable {
             return .failed(cause, DeskFormat.withoutCommand(StatusFormat.storeMessage(error)))
         default:
             return .failed(cause, StatusFormat.storeMessage(error))
+        }
+    }
+}
+
+extension AgentActions: AgentCalling {
+    /// One tool call from the MCP server. Before anything else: an argument the tool does not take, the first in
+    /// sorted key order; then, in the tool's order, a value that is not a string. A missing one is left to the
+    /// action, which names it. `remove_desk` always closes the desk's windows, and `new_desk` takes only its three
+    /// arguments (design 2).
+    public func call(_ tool: AgentTool, arguments: [String: JSONValue]) async -> AgentResult {
+        if let key = arguments.keys.sorted().first(where: { !tool.properties.contains($0) }) {
+            return .failed(.badInput, "\(tool.rawValue) has no argument \(key).")
+        }
+        var given: [String: String] = [:]
+        for key in tool.properties {
+            guard let value = arguments[key] else { continue }
+            guard case .string(let text) = value else { return .failed(.badInput, "\(key) must be a string.") }
+            given[key] = text
+        }
+        let mac = given["mac"], desk = given["desk"]
+        switch tool {
+        case .listMacs:
+            return await listMacs()
+        case .listDesks:
+            return await listDesks(mac: mac, face: .tool)
+        case .newDesk:
+            return await newDesk(NewDeskInput(mac: mac, desk: desk, folder: given["folder"]), face: .tool)
+        case .renameDesk:
+            return await renameDesk(mac: mac, desk: desk, newName: given["newName"], face: .tool)
+        case .addWindow:
+            return await addWindow(mac: mac, desk: desk, face: .tool)
+        case .removeDesk:
+            return await removeDesk(mac: mac, desk: desk, kill: true, face: .tool)
         }
     }
 }

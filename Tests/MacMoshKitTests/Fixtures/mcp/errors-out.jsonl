@@ -1,0 +1,15 @@
+{"error":{"code":-32602,"message":"Unknown tool: make_coffee"},"id":7,"jsonrpc":"2.0"}
+{"error":{"code":-32602,"message":"Invalid params for tools/call: 'arguments' must be an object"},"id":8,"jsonrpc":"2.0"}
+{"id":9,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"macmosh","version":"@VERSION@"}},"content":[{"text":"{\"cause\":\"bad-input\",\"message\":\"new_desk needs a folder.\",\"ok\":false}","type":"text"}],"isError":true,"resultType":"complete","structuredContent":{"cause":"bad-input","message":"new_desk needs a folder.","ok":false}}}
+{"error":{"code":-32601,"message":"Method not found"},"id":10,"jsonrpc":"2.0"}
+{"error":{"code":-32600,"message":"Invalid Request"},"jsonrpc":"2.0"}
+{"error":{"code":-32600,"message":"Invalid Request"},"jsonrpc":"2.0"}
+{"error":{"code":-32700,"message":"Parse error"},"jsonrpc":"2.0"}
+{"error":{"code":-32601,"message":"Method not found"},"id":"7","jsonrpc":"2.0"}
+{"id":12,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"macmosh","version":"@VERSION@"}},"resultType":"complete"}}
+{"id":13,"jsonrpc":"2.0","result":{}}
+{"error":{"code":-32602,"message":"Missing _meta io.modelcontextprotocol/clientCapabilities."},"id":14,"jsonrpc":"2.0"}
+{"error":{"code":-32602,"message":"Invalid params for tools/call: 'name' must be a string"},"id":15,"jsonrpc":"2.0"}
+{"id":16,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"macmosh","version":"@VERSION@"}},"content":[{"text":"{\"data\":[{\"checkedAt\":\"2027-01-15T08:00:00Z\",\"desks\":[{\"attached\":0,\"name\":\"Loft\",\"windows\":1}],\"hint\":null,\"homeReachable\":null,\"id\":\"attic\",\"name\":\"Attic\",\"reason\":null,\"state\":\"ready\"}],\"ok\":true}","type":"text"}],"isError":false,"resultType":"complete","structuredContent":{"data":[{"checkedAt":"2027-01-15T08:00:00Z","desks":[{"attached":0,"name":"Loft","windows":1}],"hint":null,"homeReachable":null,"id":"attic","name":"Attic","reason":null,"state":"ready"}],"ok":true}}}
+{"id":17,"jsonrpc":"2.0","result":{"capabilities":{"tools":{}},"protocolVersion":"2025-11-25","serverInfo":{"name":"macmosh","version":"@VERSION@"}}}
+{"error":{"code":-32601,"message":"Method not found"},"id":18,"jsonrpc":"2.0"}

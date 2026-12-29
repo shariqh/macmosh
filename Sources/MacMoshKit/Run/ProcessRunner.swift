@@ -257,7 +257,7 @@ private enum Spawn {
     }
 
     /// Starts a program with only the descriptors named in `stdio` (0, 1, 2) open.
-    /// Ctrl-C and broken-pipe handling are set back to the defaults, and no signals are blocked.
+    /// Ctrl-C, broken-pipe and terminate handling are set back to the defaults, and no signals are blocked.
     static func spawn(path: String, argv: [String], environment: [String: String],
                       stdio: [Stdio], ownProcessGroup: Bool) -> Result<pid_t, Spawn.Failure> {
         var actions: posix_spawn_file_actions_t?
@@ -279,6 +279,9 @@ private enum Spawn {
         sigemptyset(&defaults)
         sigaddset(&defaults, SIGINT)
         sigaddset(&defaults, SIGPIPE)
+        // `macmosh mcp` ignores SIGTERM (Ruling R12), and an ignored signal stays ignored in a child (execve(2)), so
+        // without this `Child.stop`'s SIGTERM would not stop the server's ssh.
+        sigaddset(&defaults, SIGTERM)
         posix_spawnattr_setsigdefault(&attr, &defaults)
         var mask = sigset_t()
         sigemptyset(&mask)

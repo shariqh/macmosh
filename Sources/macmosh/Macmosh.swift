@@ -14,6 +14,7 @@ struct Macmosh: AsyncParsableCommand {
             DesksCommand.self,
             FoldersCommand.self,
             ListCommand.self,
+            McpCommand.self,
             OpenCommand.self,
             PairCommand.self,
             PowerCommand.self,
