@@ -1,0 +1,43 @@
+# The host script on Linux (issue #225, plan Task 3.2). On GitHub's Ubuntu 24.04 runner it installs Ubuntu's own tmux
+# and mosh with apt and runs scripts/ci/linux-host-check.sh, which installs the branch's host/macmosh-host with the
+# app's own commands, runs its desk commands, its start through systemd-run and its uninstall against Ubuntu's tools,
+# and compares its status report with the Linux report the app's tests parse. The script says what it checks.
+#
+# It runs on every pull request and every push to main, with no paths filter, so it can become a required check: a
+# required workflow skipped by a path filter stays "Pending" and blocks merging
+# (https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks,
+# read 14 December 2026, R10 of the plan). ubuntu-24.04 by name, since ubuntu-latest is another release (R10). No
+# secret and no Swift step.
+name: host-linux
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: host-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+
+      # -y because no one answers apt's question on a runner (apt-get(8); unverified here, the first run shows it).
+      - name: Install tmux and mosh
+        timeout-minutes: 5
+        run: sudo apt-get update && sudo apt-get install -y tmux mosh
+
+      - timeout-minutes: 10
+        run: scripts/ci/linux-host-check.sh
