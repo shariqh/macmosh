@@ -1495,12 +1495,13 @@ view_place() {
 # the element's bottom minus the window's bottom (below) or the window's top plus 28 minus the element's top (above),
 # plus 24, and a step is that divided by 12 lines, at least 1 and at most 40, negative for below and positive for
 # above. Once the place flips from below to above or back, every later step is 1 line toward it. It stops when the
-# element is inside, when its box did not move after a step (the page is at its end), or after 30 scrolls in all, and
+# element is inside, when its box did not move after two steps in a row (the page is at its end: one posted scroll on a
+# busy runner has not moved the page, and the next one did, PR #501), or after 30 scrolls in all, and
 # says in one line where the element is, how many scrolls it took and the last one's lines. No check and no result: it
 # is false when the element is not inside, so the check that follows fails on its own. Inside already, it costs two
 # reads and no scroll.
 into_view() {
-    local fx fy fw fh px py place was b prev top h dist lines=0 n=0 turned=0 why=""
+    local fx fy fw fh px py place was b prev top h dist lines=0 n=0 turned=0 still=0 why=""
     read -r _ fx fy fw fh <<< "$(wax frame | grep '^frame' | tail -n 1)"
     if [ -z "${fh:-}" ]; then say "into_view [$1]: no frame for the window"; return 1; fi
     place=$(view_place "$1" "$fy" "$fh")
@@ -1539,7 +1540,12 @@ into_view() {
         prev=$b; was=$place
         b=$(box "$1")
         place=$(view_place "$1" "$fy" "$fh")
-        if [ "$b" = "$prev" ]; then why="; the box did not move after that scroll: the page is at its end"; break; fi
+        if [ "$b" = "$prev" ]; then
+            still=$((still + 1))
+            if [ "$still" -ge 2 ]; then why="; the box did not move after two scrolls: the page is at its end"; break; fi
+            continue
+        fi
+        still=0
         if [ "$was:$place" = below:above ] || [ "$was:$place" = above:below ]; then turned=1; fi
     done
     say "into_view [$1]: $place after $n scroll(s), the last of $lines lines at $px,$py (box $b, window $fy+$fh)$why"
