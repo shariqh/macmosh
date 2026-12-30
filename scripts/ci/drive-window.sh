@@ -559,10 +559,16 @@ inside_window() {
 # click_id <identifier>: a posted click on the centre of the window's element with that identifier, only when that
 # centre lies in the window's frame (inside_window): outside it the click would land on whatever is behind the window,
 # so it is not posted and click_id is false. With no frame read the click is posted as before, and the log says so.
+# A missed find is tried twice more, half a second apart, before click_id says there is no such element: one read of
+# the window on a busy runner has missed a field that the next read found (PR #499, "no element [form.name]").
 click_id() {
-    local found x y
-    found=$(wax find "$1" | grep '^found' | tail -n 1)
-    read -r _ x y _ <<< "$found"
+    local found x y try
+    for try in 1 2 3; do
+        found=$(wax find "$1" | grep '^found' | tail -n 1)
+        read -r _ x y _ <<< "$found"
+        [ -n "${y:-}" ] && break
+        [ "$try" -lt 3 ] && sleep 0.5
+    done
     if [ -z "${y:-}" ]; then
         say "no element [$1] in the window"
         return 1
@@ -1617,17 +1623,21 @@ expect_value() {
 }
 
 # expect_line <check> <moment> <line>: one of the stand-in's desk-new lines since then is exactly that line, with
-# nothing after it (expect_log only looks for the text inside a line).
+# nothing after it (expect_log only looks for the text inside a line). The log is read again each second for up to
+# 10 s, not once: a single read has come back before the line was in it (PRs #485 and #497).
 expect_line() {
-    local lines
+    local lines deadline=$((SECONDS + 10))
     wait_log "$2" " desk-new " 10 > /dev/null
-    sleep 1
-    lines=$(applog "$2" | grep -F "sample ssh: " | grep -F " desk-new " | sed 's/.*sample ssh: /sample ssh: /')
-    if grep -qxF -- "$3" <<<"$lines"; then
-        result PASS "$1" "the log has exactly: $3"
-    else
-        result FAIL "$1" "expected exactly: $3; desk-new lines: $(printf '%s' "$lines" | tr '\n' '|')"
-    fi
+    while :; do
+        lines=$(applog "$2" | grep -F "sample ssh: " | grep -F " desk-new " | sed 's/.*sample ssh: /sample ssh: /')
+        if grep -qxF -- "$3" <<<"$lines"; then
+            result PASS "$1" "the log has exactly: $3"
+            return 0
+        fi
+        [ "$SECONDS" -ge "$deadline" ] && break
+        sleep 1
+    done
+    result FAIL "$1" "expected exactly: $3; desk-new lines: $(printf '%s' "$lines" | tr '\n' '|')"
 }
 
 # expect_row <check> <desk> <start>: within 10 s the desk's row reads its name, its windows' names and its folder,
