@@ -559,10 +559,16 @@ inside_window() {
 # click_id <identifier>: a posted click on the centre of the window's element with that identifier, only when that
 # centre lies in the window's frame (inside_window): outside it the click would land on whatever is behind the window,
 # so it is not posted and click_id is false. With no frame read the click is posted as before, and the log says so.
+# A missed find is tried twice more, half a second apart, before click_id says there is no such element: one read of
+# the window on a busy runner has missed a field that the next read found (PR #499, "no element [form.name]").
 click_id() {
-    local found x y
-    found=$(wax find "$1" | grep '^found' | tail -n 1)
-    read -r _ x y _ <<< "$found"
+    local found x y try
+    for try in 1 2 3; do
+        found=$(wax find "$1" | grep '^found' | tail -n 1)
+        read -r _ x y _ <<< "$found"
+        [ -n "${y:-}" ] && break
+        [ "$try" -lt 3 ] && sleep 0.5
+    done
     if [ -z "${y:-}" ]; then
         say "no element [$1] in the window"
         return 1
@@ -1489,12 +1495,13 @@ view_place() {
 # the element's bottom minus the window's bottom (below) or the window's top plus 28 minus the element's top (above),
 # plus 24, and a step is that divided by 12 lines, at least 1 and at most 40, negative for below and positive for
 # above. Once the place flips from below to above or back, every later step is 1 line toward it. It stops when the
-# element is inside, when its box did not move after a step (the page is at its end), or after 30 scrolls in all, and
+# element is inside, when its box did not move after two steps in a row (the page is at its end: one posted scroll on a
+# busy runner has not moved the page, and the next one did, PR #501), or after 30 scrolls in all, and
 # says in one line where the element is, how many scrolls it took and the last one's lines. No check and no result: it
 # is false when the element is not inside, so the check that follows fails on its own. Inside already, it costs two
 # reads and no scroll.
 into_view() {
-    local fx fy fw fh px py place was b prev top h dist lines=0 n=0 turned=0 why=""
+    local fx fy fw fh px py place was b prev top h dist lines=0 n=0 turned=0 still=0 why=""
     read -r _ fx fy fw fh <<< "$(wax frame | grep '^frame' | tail -n 1)"
     if [ -z "${fh:-}" ]; then say "into_view [$1]: no frame for the window"; return 1; fi
     place=$(view_place "$1" "$fy" "$fh")
@@ -1533,7 +1540,12 @@ into_view() {
         prev=$b; was=$place
         b=$(box "$1")
         place=$(view_place "$1" "$fy" "$fh")
-        if [ "$b" = "$prev" ]; then why="; the box did not move after that scroll: the page is at its end"; break; fi
+        if [ "$b" = "$prev" ]; then
+            still=$((still + 1))
+            if [ "$still" -ge 2 ]; then why="; the box did not move after two scrolls: the page is at its end"; break; fi
+            continue
+        fi
+        still=0
         if [ "$was:$place" = below:above ] || [ "$was:$place" = above:below ]; then turned=1; fi
     done
     say "into_view [$1]: $place after $n scroll(s), the last of $lines lines at $px,$py (box $b, window $fy+$fh)$why"
@@ -1617,17 +1629,21 @@ expect_value() {
 }
 
 # expect_line <check> <moment> <line>: one of the stand-in's desk-new lines since then is exactly that line, with
-# nothing after it (expect_log only looks for the text inside a line).
+# nothing after it (expect_log only looks for the text inside a line). The log is read again each second for up to
+# 10 s, not once: a single read has come back before the line was in it (PRs #485 and #497).
 expect_line() {
-    local lines
+    local lines deadline=$((SECONDS + 10))
     wait_log "$2" " desk-new " 10 > /dev/null
-    sleep 1
-    lines=$(applog "$2" | grep -F "sample ssh: " | grep -F " desk-new " | sed 's/.*sample ssh: /sample ssh: /')
-    if grep -qxF -- "$3" <<<"$lines"; then
-        result PASS "$1" "the log has exactly: $3"
-    else
-        result FAIL "$1" "expected exactly: $3; desk-new lines: $(printf '%s' "$lines" | tr '\n' '|')"
-    fi
+    while :; do
+        lines=$(applog "$2" | grep -F "sample ssh: " | grep -F " desk-new " | sed 's/.*sample ssh: /sample ssh: /')
+        if grep -qxF -- "$3" <<<"$lines"; then
+            result PASS "$1" "the log has exactly: $3"
+            return 0
+        fi
+        [ "$SECONDS" -ge "$deadline" ] && break
+        sleep 1
+    done
+    result FAIL "$1" "expected exactly: $3; desk-new lines: $(printf '%s' "$lines" | tr '\n' '|')"
 }
 
 # expect_row <check> <desk> <start>: within 10 s the desk's row reads its name, its windows' names and its folder,
